@@ -24,6 +24,7 @@ sqlite3 "$out/xi.sqlite" "UPDATE zone_settings SET zoneip = '127.0.0.1', zonepor
 
 # The servers find the database by SQL_DATABASE.
 sed -i "s/SQL_DATABASE = '[^']*'/SQL_DATABASE = 'xi.sqlite'/" "$out/settings/default/network.lua"
+python3 "$src/3ds/make_bundle.py" "$out"
 grep -n "SQL_DATABASE" "$out/settings/default/network.lua"
 du -sh "$out"
 find "$out" -type f | wc -l

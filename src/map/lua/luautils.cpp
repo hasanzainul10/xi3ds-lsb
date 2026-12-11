@@ -140,6 +140,10 @@ std::unordered_map<uint32, sol::table> customMenuContext;
 #ifdef XI_LITE
 void PopulateIDLookups(uint16 zoneId, const std::string& zoneName);
 
+extern std::chrono::steady_clock::duration liteIdQueryTime;
+extern std::chrono::steady_clock::duration liteIdFileTime;
+extern int                                 liteIdTables;
+
 namespace
 {
 // The lite server runs a cached script the first time its entry in xi.* is
@@ -565,6 +569,11 @@ void init(IPP mapIPP, bool isRunningInCI)
         }
 
         LITE_STEP("globals");
+#ifdef XI_LITE
+        ShowInfo("luautils: %d zone ID tables so far: queries %d ms, IDs.lua %d ms", liteIdTables,
+                 static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(liteIdQueryTime).count()),
+                 static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(liteIdFileTime).count()));
+#endif
         // Load Commands
         for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/commands"))
         {
@@ -1143,6 +1152,13 @@ void OnEntityLoad(CBaseEntity* PEntity)
     }
 }
 
+#ifdef XI_LITE
+// Where the zone ID tables' time goes, for the start's log.
+std::chrono::steady_clock::duration liteIdQueryTime{};
+std::chrono::steady_clock::duration liteIdFileTime{};
+int                                 liteIdTables = 0;
+#endif
+
 void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
 {
     TracyZoneScoped;
@@ -1157,16 +1173,22 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
 
     // Load all Name/ID pairs from mobs and npcs. Nearly every ID is
     // 0x01000000 + (zone << 12) + index, a range the primary key finds; the
-    // second test keeps the few IDs above that range.
+    // second SELECT keeps the few IDs above that range. They are two SELECTs,
+    // not one OR, as SQLite scans the whole table for such an OR.
     std::unordered_map<std::string, std::vector<uint32>> lookup;
 
     const uint32 firstId = 0x01000000 | (static_cast<uint32>(zoneId) << 12);
     const uint32 lastId  = firstId | 0xFFF;
 
+#ifdef XI_LITE
+    const auto queryStart = std::chrono::steady_clock::now();
+#endif
+
     // Mobs
     {
-        const auto rset = db::preparedStmt("SELECT mobname, mobid FROM mob_spawn_points "
-                                           "WHERE mobid BETWEEN ? AND ? OR (mobid > 0x01FFFFFF AND ((mobid >> 12) & 0xFFF) = ?) "
+        const auto rset = db::preparedStmt("SELECT mobname, mobid FROM mob_spawn_points WHERE mobid BETWEEN ? AND ? "
+                                           "UNION ALL "
+                                           "SELECT mobname, mobid FROM mob_spawn_points WHERE mobid > 0x01FFFFFF AND ((mobid >> 12) & 0xFFF) = ? "
                                            "ORDER BY mobid ASC",
                                            firstId, lastId, zoneId);
         if (rset && rset->rowsCount())
@@ -1183,8 +1205,9 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
 
     // NPCs
     {
-        const auto rset = db::preparedStmt("SELECT name, npcid FROM npc_list "
-                                           "WHERE npcid BETWEEN ? AND ? OR (npcid > 0x01FFFFFF AND ((npcid >> 12) & 0xFFF) = ?) "
+        const auto rset = db::preparedStmt("SELECT name, npcid FROM npc_list WHERE npcid BETWEEN ? AND ? "
+                                           "UNION ALL "
+                                           "SELECT name, npcid FROM npc_list WHERE npcid > 0x01FFFFFF AND ((npcid >> 12) & 0xFFF) = ? "
                                            "ORDER BY npcid ASC",
                                            firstId, lastId, zoneId);
         if (rset && rset->rowsCount())
@@ -1266,12 +1289,21 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
     // clang-format on
 
     // Pre-require
+#ifdef XI_LITE
+    const auto fileStart = std::chrono::steady_clock::now();
+#endif
     auto result = lua.safe_script_file(fmt::format("scripts/zones/{}/IDs.lua", zoneName.c_str()));
     if (!result.valid())
     {
         sol::error err = result;
         ShowError(err.what());
     }
+#ifdef XI_LITE
+    const auto fileEnd = std::chrono::steady_clock::now();
+    liteIdQueryTime += fileStart - queryStart;
+    liteIdFileTime += fileEnd - fileStart;
+    ++liteIdTables;
+#endif
 
     // clang-format off
         lua.set_function("GetFirstID", [&](std::string const& name) -> void

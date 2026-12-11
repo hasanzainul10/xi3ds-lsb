@@ -1,0 +1,219 @@
+/*
+ * Serves the card folder's Lua files from xi.bundle (3ds/make_bundle.py).
+ *
+ * Opening a file on the 3DS's SD card costs a fraction of a second, and the
+ * map server reads about 1,600 scripts as it starts. The link wraps fopen()
+ * and stat() (-Wl,--wrap): a path found in the bundle is read from the one
+ * open bundle file instead. LuaJIT's loadfile and require, and the server's
+ * std::filesystem checks, go through these two calls. Other paths, and any
+ * file opened to write, reach the SD card as before.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+FILE *__real_fopen(const char *path, const char *mode);
+int __real_stat(const char *path, struct stat *st);
+
+struct entry {
+	uint64_t hash;
+	uint32_t offset;
+	uint32_t size;
+};
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static FILE *bundle;
+static struct entry *entries;
+static uint32_t count;
+static int tried;
+static char base[256]; /* the card folder, "/3ds/xiserver/" */
+
+static uint64_t fnv1a64(const char *s)
+{
+	uint64_t h = 0xcbf29ce484222325ULL;
+
+	while (*s) {
+		h ^= (unsigned char)*s++;
+		h *= 0x100000001b3ULL;
+	}
+	return h;
+}
+
+/* Called with lock held. */
+static void open_bundle(void)
+{
+	char magic[4], cwd[256];
+	const char *dir;
+
+	tried = 1;
+	if (getcwd(cwd, sizeof(cwd))) {
+		dir = strchr(cwd, ':') ? strchr(cwd, ':') + 1 : cwd;
+		snprintf(base, sizeof(base), "%s%s", dir,
+			 dir[strlen(dir) - 1] == '/' ? "" : "/");
+	}
+
+	bundle = __real_fopen("xi.bundle", "rb");
+	if (!bundle)
+		return;
+	if (fread(magic, 1, 4, bundle) != 4 || memcmp(magic, "XIB1", 4) != 0 ||
+	    fread(&count, 4, 1, bundle) != 1)
+		goto fail;
+	entries = malloc(sizeof(*entries) * count);
+	if (!entries || fread(entries, sizeof(*entries), count, bundle) != count)
+		goto fail;
+	return;
+
+fail:
+	free(entries);
+	entries = NULL;
+	count = 0;
+	fclose(bundle);
+	bundle = NULL;
+}
+
+/* The path relative to the card folder, with "./" and "//" removed. */
+static void normalize(const char *path, char *out, size_t size)
+{
+	const char *p = strchr(path, ':') ? strchr(path, ':') + 1 : path;
+	size_t n = 0, baselen = strlen(base);
+
+	if (baselen && strncmp(p, base, baselen) == 0)
+		p += baselen;
+	while (*p && n + 1 < size) {
+		if (p[0] == '.' && p[1] == '/' && (n == 0 || out[n - 1] == '/')) {
+			p += 2;
+			continue;
+		}
+		if (p[0] == '/' && (n == 0 || out[n - 1] == '/')) {
+			p++;
+			continue;
+		}
+		out[n++] = *p++;
+	}
+	out[n] = '\0';
+}
+
+static const struct entry *find(const char *path)
+{
+	char rel[512];
+	uint64_t h;
+	uint32_t lo = 0, hi;
+
+	pthread_mutex_lock(&lock);
+	if (!tried)
+		open_bundle();
+	pthread_mutex_unlock(&lock);
+	if (!entries)
+		return NULL;
+
+	normalize(path, rel, sizeof(rel));
+	h = fnv1a64(rel);
+	hi = count;
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (entries[mid].hash < h)
+			lo = mid + 1;
+		else if (entries[mid].hash > h)
+			hi = mid;
+		else
+			return &entries[mid];
+	}
+	return NULL;
+}
+
+struct memfile {
+	char *data;
+	size_t size;
+	size_t at;
+};
+
+static ssize_t mem_read(void *cookie, char *buf, size_t size)
+{
+	struct memfile *m = cookie;
+	size_t left = m->size - m->at;
+
+	if (size > left)
+		size = left;
+	memcpy(buf, m->data + m->at, size);
+	m->at += size;
+	return (ssize_t)size;
+}
+
+static int mem_seek(void *cookie, _off64_t *offset, int whence)
+{
+	struct memfile *m = cookie;
+	long long to;
+
+	if (whence == SEEK_SET)
+		to = *offset;
+	else if (whence == SEEK_CUR)
+		to = (long long)m->at + *offset;
+	else
+		to = (long long)m->size + *offset;
+	if (to < 0 || to > (long long)m->size)
+		return -1;
+	m->at = (size_t)to;
+	*offset = to;
+	return 0;
+}
+
+static int mem_close(void *cookie)
+{
+	struct memfile *m = cookie;
+
+	free(m->data);
+	free(m);
+	return 0;
+}
+
+FILE *__wrap_fopen(const char *path, const char *mode)
+{
+	const struct entry *e;
+	struct memfile *m;
+	cookie_io_functions_t io = { mem_read, NULL, mem_seek, mem_close };
+
+	if (mode[0] != 'r' || strchr(mode, '+') || !(e = find(path)))
+		return __real_fopen(path, mode);
+
+	m = malloc(sizeof(*m));
+	if (!m)
+		return NULL;
+	m->data = malloc(e->size ? e->size : 1);
+	m->size = e->size;
+	m->at = 0;
+	if (!m->data) {
+		free(m);
+		errno = ENOMEM;
+		return NULL;
+	}
+
+	pthread_mutex_lock(&lock);
+	if (fseek(bundle, (long)e->offset, SEEK_SET) != 0 ||
+	    fread(m->data, 1, e->size, bundle) != e->size) {
+		pthread_mutex_unlock(&lock);
+		mem_close(m);
+		return __real_fopen(path, mode);
+	}
+	pthread_mutex_unlock(&lock);
+	return fopencookie(m, mode, io);
+}
+
+int __wrap_stat(const char *path, struct stat *st)
+{
+	const struct entry *e = find(path);
+
+	if (!e)
+		return __real_stat(path, st);
+	memset(st, 0, sizeof(*st));
+	st->st_mode = S_IFREG | 0444;
+	st->st_size = e->size;
+	st->st_nlink = 1;
+	return 0;
+}
