@@ -80,9 +80,17 @@ if(NOT ${Python_VERSION_MAJOR} EQUAL 3)
     message(FATAL_ERROR "Python 3 is required")
 endif()
 
-# Find MariaDB
-find_package(MariaDB REQUIRED)
-find_package(MariaDBCPP REQUIRED)
+# SQLite in place of MariaDB, for the lite server.
+option(XI_SQLITE "Use SQLite instead of MariaDB." OFF)
+message(STATUS "XI_SQLITE: ${XI_SQLITE}")
+if(XI_SQLITE)
+    add_compile_definitions(XI_SQLITE)
+    include(SQLite)
+else()
+    # Find MariaDB
+    find_package(MariaDB REQUIRED)
+    find_package(MariaDBCPP REQUIRED)
+endif()
 
 # Find ZMQ
 find_package(ZeroMQ REQUIRED)

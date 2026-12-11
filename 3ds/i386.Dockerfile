@@ -3,6 +3,6 @@
 FROM i386/alpine:3.22
 RUN apk --update-cache add bash binutils-dev cmake g++ git linux-headers \
     luajit-dev luajit make mariadb-dev mariadb-connector-c openssl-dev \
-    python3 python3-dev samurai zeromq-dev zlib-dev tini
+    python3 python3-dev samurai zeromq-dev zlib-dev tini py3-pymysql sqlite
 WORKDIR /server
 CMD ["/bin/bash"]

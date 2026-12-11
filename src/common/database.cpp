@@ -341,6 +341,11 @@ void db::checkCharset()
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    // SQLite text is always UTF-8.
+    return;
+#endif
+
     // Check that the SQL charset is what we require
     const auto rset = preparedStmt("SELECT @@character_set_database, @@collation_database");
     if (rset && rset->rowsCount())
@@ -372,7 +377,11 @@ void db::checkCharset()
 
 void db::checkTriggers()
 {
+#ifdef XI_SQLITE
+    const auto triggerQuery = "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE ?";
+#else
     const auto triggerQuery = "SHOW TRIGGERS WHERE `Trigger` LIKE ?";
+#endif
 
     const auto triggers = {
         "account_delete",
@@ -410,6 +419,11 @@ bool db::setAutoCommit(bool value)
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    // SQLite commits each statement outside BEGIN ... COMMIT by itself.
+    return true;
+#endif
+
     if (!db::preparedStmt("SET @@autocommit = ?", value ? 1 : 0))
     {
         ShowError("Failed to set autocommit value");
@@ -422,6 +436,10 @@ bool db::setAutoCommit(bool value)
 bool db::getAutoCommit()
 {
     TracyZoneScoped;
+
+#ifdef XI_SQLITE
+    return true;
+#endif
 
     const auto rset = db::preparedStmt("SELECT @@autocommit");
     FOR_DB_SINGLE_RESULT(rset)
@@ -515,7 +533,11 @@ auto db::getTableColumnNames(const std::string& tableName) -> std::vector<std::s
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    const auto rset = db::preparedStmt("SELECT name FROM pragma_table_info(?)", tableName);
+#else
     const auto rset = db::preparedStmt("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_NAME = ? AND TABLE_SCHEMA = ?", tableName, db::getDatabaseSchema());
+#endif
     if (rset && rset->rowsCount())
     {
         std::vector<std::string> columnNames;
