@@ -45,6 +45,30 @@ CTaskManager::CTask* CTaskManager::AddTask(CTask* PTask)
     return PTask;
 }
 
+void CTaskManager::RemoveTasksIf(const std::function<bool(const CTask*)>& match)
+{
+    TracyZoneScoped;
+
+    // As in RemoveTask, the queue is rebuilt without the matching tasks.
+    TaskList_t newPq;
+    while (!m_TaskList.empty())
+    {
+        CTask* PTask = m_TaskList.top();
+        m_TaskList.pop();
+
+        if (match(PTask))
+        {
+            destroy(PTask);
+        }
+        else
+        {
+            newPq.push(PTask);
+        }
+    }
+
+    m_TaskList = newPq;
+}
+
 void CTaskManager::RemoveTask(const std::string& TaskName)
 {
     TracyZoneScoped;

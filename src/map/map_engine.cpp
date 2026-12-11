@@ -323,6 +323,14 @@ void MapEngine::do_init()
     if (!engineConfig_.isTestServer)
     {
         CTaskManager::getInstance()->AddTask("map_cleanup", timer::now(), nullptr, CTaskManager::TASK_INTERVAL, 5s, std::bind(&MapEngine::map_cleanup, this, std::placeholders::_1, std::placeholders::_2));
+#ifdef XI_LITE
+        CTaskManager::getInstance()->AddTask("unload_idle_zones", timer::now(), nullptr, CTaskManager::TASK_INTERVAL, 10s,
+                                             [](timer::time_point, CTaskManager::CTask*)
+                                             {
+                                                 zoneutils::UnloadIdleZones();
+                                                 return 0;
+                                             });
+#endif
         CTaskManager::getInstance()->AddTask("garbage_collect", timer::now(), nullptr, CTaskManager::TASK_INTERVAL, 15min, std::bind(&MapEngine::map_garbage_collect, this, std::placeholders::_1, std::placeholders::_2));
     }
 

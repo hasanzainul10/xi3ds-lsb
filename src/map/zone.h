@@ -597,6 +597,10 @@ public:
     void UpdateWeather();
     bool CheckMobsPathedBack();
 
+    // True when no player has been in the zone for the given time and its
+    // logic timer has stopped.
+    bool IsIdle(timer::duration emptyFor) const;
+
     virtual void SpawnPCs(CCharEntity* PChar);
     virtual void SpawnMOBs(CCharEntity* PChar);
     virtual void SpawnPETs(CCharEntity* PChar);

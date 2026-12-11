@@ -53,6 +53,12 @@ auto IsLazyLoadingEnabled() -> bool;
 auto IsZoneReady(uint16 zoneId) -> bool;
 auto GetManagedZones() -> std::vector<std::pair<uint16, std::string>>;
 void FreeZoneList();
+
+#ifdef XI_LITE
+// Unloads every zone that has been empty for a minute. Must not run inside
+// a zone's own task.
+void UnloadIdleZones();
+#endif
 void InitializeWeather();
 void TOTDChange(vanadiel_time::TOTD TOTD);
 void SavePlayTime();

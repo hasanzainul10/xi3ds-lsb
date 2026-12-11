@@ -96,6 +96,19 @@ public:
     auto doExpiredTasks(timer::time_point tick) -> timer::duration;
     void RemoveTask(const std::string& TaskName);
 
+    // Removes every task whose data is p.
+    template <typename T>
+    void RemoveTasksFor(T* p)
+    {
+        RemoveTasksIf([p](const CTask* PTask)
+                      {
+                          const auto* data = std::any_cast<T*>(&PTask->m_data);
+                          return data != nullptr && *data == p;
+                      });
+    }
+
+    void RemoveTasksIf(const std::function<bool(const CTask*)>& match);
+
 protected:
     CTaskManager() = default;
 

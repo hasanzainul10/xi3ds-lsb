@@ -86,6 +86,7 @@ CZone::CZone(ZONEID ZoneID, REGION_TYPE RegionID, CONTINENT_TYPE ContinentID, ui
     m_BattlefieldHandler = nullptr;
     m_Weather            = Weather::None;
     m_zoneEntities       = new CZoneEntities(this);
+    m_timeZoneEmpty      = timer::now();
     m_CampaignHandler    = new CCampaignHandler(this);
     m_spawnHandler       = std::make_unique<SpawnHandler>(this);
 
@@ -854,6 +855,11 @@ void CZone::ZoneServer(timer::time_point tick)
         ZoneTimerTriggerAreas->m_type = CTaskManager::TASK_REMOVE;
         ZoneTimerTriggerAreas         = nullptr;
     }
+}
+
+bool CZone::IsIdle(const timer::duration emptyFor) const
+{
+    return ZoneTimer == nullptr && m_zoneEntities->CharListEmpty() && m_timeZoneEmpty + emptyFor < timer::now();
 }
 
 void CZone::ForEachChar(const std::function<void(CCharEntity*)>& func)
