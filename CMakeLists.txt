@@ -126,6 +126,14 @@ add_definitions(
 set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 
 option(PCH_ENABLE "Enable precompiled headers." ON)
+
+# The lite server is for small devices such as the 3DS: it loads data
+# when first used instead of all at start.
+option(XI_LITE "Build the lite server." OFF)
+if(XI_LITE)
+    add_compile_definitions(XI_LITE)
+endif()
+message(STATUS "XI_LITE: ${XI_LITE}")
 message(STATUS "PCH_ENABLE: ${PCH_ENABLE}")
 
 # Tracy flags

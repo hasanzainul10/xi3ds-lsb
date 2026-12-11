@@ -29,6 +29,8 @@
 #include "common/database.h"
 #include "common/logging.h"
 
+#include <bitset>
+
 #include "entities/battleentity.h"
 #include "enums/item_types.h"
 #include "items/item_furnishing.h"
@@ -118,6 +120,11 @@ namespace itemutils
  *                                                                       *
  ************************************************************************/
 
+namespace
+{
+void ensureItem(uint16 itemId);
+} // namespace
+
 CItem* CreateItem(const uint16 itemId, const ItemType itemType)
 {
     switch (itemType)
@@ -159,6 +166,7 @@ CItem* GetItem(const uint16 ItemID)
         return new CItemCurrency(ItemID);
     }
 
+    ensureItem(ItemID);
     if (ItemID < MAX_ITEMID && g_pItemList[ItemID] != nullptr)
     {
         return GetItem(g_pItemList[ItemID]);
@@ -234,6 +242,7 @@ CItem* GetItemPointer(uint16 ItemID)
 {
     if (ItemID < MAX_ITEMID)
     {
+        ensureItem(ItemID);
         // False positive: this is CItem*, so it's OK
         // cppcheck-suppress CastIntegerToAddressAtReturn
         return g_pItemList[ItemID];
@@ -287,9 +296,10 @@ DropList_t* GetDropList(uint16 DropID)
  *                                                                       *
  ************************************************************************/
 
-void LoadItemList()
+namespace
 {
-    auto rset = db::preparedStmt("SELECT "
+
+const std::string itemQuery = "SELECT "
                                  "b.itemId,b.name,b.type,b.stackSize,b.flags,"
                                  "b.aH,b.BaseSell,b.subid,"
                                  "u.validTargets,u.activation,u.animation,u.animationTime,"
@@ -307,9 +317,10 @@ void LoadItemList()
                                  "LEFT JOIN item_equipment  AS a USING (itemId) "
                                  "LEFT JOIN item_weapon AS w USING (itemId) "
                                  "LEFT JOIN item_furnishing AS f USING (itemId) "
-                                 "LEFT JOIN item_puppet AS p USING (itemId) "
-                                 "WHERE itemId < ?",
-                                 MAX_ITEMID);
+                                 "LEFT JOIN item_puppet AS p USING (itemId) ";
+
+void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         CItem* PItem = CreateItem(rset->get<uint16>("itemId"), rset->get<ItemType>("type"));
@@ -428,11 +439,10 @@ void LoadItemList()
             luautils::CacheLuaObjectFromFile(filename);
         }
     }
+}
 
-    rset = db::preparedStmt("SELECT itemId, modId, value "
-                            "FROM item_mods "
-                            "WHERE itemId IN "
-                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+void addMods(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto ItemID = rset->get<uint16>("itemId");
@@ -444,11 +454,10 @@ void LoadItemList()
             static_cast<CItemEquipment*>(g_pItemList[ItemID])->addModifier(CModifier(modID, value));
         }
     }
+}
 
-    rset = db::preparedStmt("SELECT itemId, modId, value, petType "
-                            "FROM item_mods_pet "
-                            "WHERE itemId IN "
-                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+void addPetMods(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto ItemID  = rset->get<uint16>("itemId");
@@ -461,11 +470,10 @@ void LoadItemList()
             static_cast<CItemEquipment*>(g_pItemList[ItemID])->addPetModifier(CPetModifier(modID, petType, value));
         }
     }
+}
 
-    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam "
-                            "FROM item_latents "
-                            "WHERE itemId IN "
-                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+void addLatents(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto ItemID      = rset->get<uint16>("itemId");
@@ -479,6 +487,68 @@ void LoadItemList()
             static_cast<CItemEquipment*>(g_pItemList[ItemID])->addLatent(latentId, latentParam, modID, value);
         }
     }
+}
+
+#ifdef XI_LITE
+// Items whose rows have been asked for, found or not.
+std::bitset<MAX_ITEMID> itemAsked;
+
+void ensureItem(const uint16 itemId)
+{
+    if (itemId >= MAX_ITEMID || itemAsked[itemId])
+    {
+        return;
+    }
+    itemAsked[itemId] = true;
+
+    auto rset = db::preparedStmt(itemQuery + "WHERE itemId = ?", itemId);
+    addItems(rset);
+    if (g_pItemList[itemId] == nullptr || !g_pItemList[itemId]->isType(ITEM_EQUIPMENT))
+    {
+        return;
+    }
+
+    rset = db::preparedStmt("SELECT itemId, modId, value FROM item_mods WHERE itemId = ?", itemId);
+    addMods(rset);
+    rset = db::preparedStmt("SELECT itemId, modId, value, petType FROM item_mods_pet WHERE itemId = ?", itemId);
+    addPetMods(rset);
+    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam FROM item_latents WHERE itemId = ?", itemId);
+    addLatents(rset);
+}
+#else
+void ensureItem(const uint16 /* itemId */)
+{
+}
+#endif
+
+} // namespace
+
+void LoadItemList()
+{
+#ifdef XI_LITE
+    // Items load on first use, in ensureItem().
+    return;
+#endif
+    auto rset = db::preparedStmt(itemQuery + "WHERE itemId < ?", MAX_ITEMID);
+    addItems(rset);
+
+    rset = db::preparedStmt("SELECT itemId, modId, value "
+                            "FROM item_mods "
+                            "WHERE itemId IN "
+                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+    addMods(rset);
+
+    rset = db::preparedStmt("SELECT itemId, modId, value, petType "
+                            "FROM item_mods_pet "
+                            "WHERE itemId IN "
+                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+    addPetMods(rset);
+
+    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam "
+                            "FROM item_latents "
+                            "WHERE itemId IN "
+                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+    addLatents(rset);
 }
 
 /************************************************************************

@@ -137,6 +137,72 @@ namespace luautils
 std::unique_ptr<Filewatcher>           filewatcher;
 std::unordered_map<uint32, sol::table> customMenuContext;
 
+#ifdef XI_LITE
+namespace
+{
+// The lite server runs a cached script the first time its entry in xi.* is
+// read, not at start. xiLiteDefer() keeps each waiting script by table and
+// key, and the table's __index runs it.
+const char* deferScript = R"(
+do
+    local waiting = setmetatable({}, { __mode = 'k' })
+    function xiLiteDefer(t, k, file)
+        local w = waiting[t]
+        if w == nil then
+            w = {}
+            waiting[t] = w
+            local mt = getmetatable(t) or {}
+            local old = mt.__index
+            mt.__index = function(tt, key)
+                local f = w[key]
+                if f ~= nil then
+                    w[key] = nil
+                    xiLiteLoad(f)
+                    return rawget(tt, key)
+                end
+                if type(old) == 'function' then
+                    return old(tt, key)
+                elseif type(old) == 'table' then
+                    return old[key]
+                end
+            end
+            setmetatable(t, mt)
+        end
+        w[k] = file
+    end
+end
+)";
+
+// True while xiLiteLoad runs a script, so that one is not deferred again.
+bool loadingNow = false;
+
+void loadNow(const std::string& filename)
+{
+    loadingNow = true;
+    CacheLuaObjectFromFile(filename);
+    loadingNow = false;
+}
+
+// Registers the script at filename to run on first use. parts is its
+// path under xi, as CacheLuaObjectFromFile builds it.
+void deferObject(const std::string& filename, const std::vector<std::string>& parts)
+{
+    auto table = lua["xi"].get_or_create<sol::table>();
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i)
+    {
+        table = table[parts[i]].get_or_create<sol::table>(lua.create_table());
+    }
+
+    if (table.raw_get<sol::object>(parts.back()).valid())
+    {
+        return;
+    }
+
+    lua["xiLiteDefer"](table, parts.back(), filename);
+}
+} // namespace
+#endif
+
 namespace detail
 {
 
@@ -238,6 +304,10 @@ void init(IPP mapIPP, bool isRunningInCI)
                           [](float n, float m) { return xirand::GetRandomNumber<float>(n, m); });
     // clang-format on
 
+#ifdef XI_LITE
+    lua.set_function("xiLiteLoad", &loadNow);
+    lua.safe_script(deferScript);
+#endif
     lua.set_function("GarbageCollectStep", &luautils::garbageCollectStep);
     lua.set_function("GarbageCollectFull", &luautils::garbageCollectFull);
     lua.set_function("GetZone", &luautils::GetZone);
@@ -858,6 +928,14 @@ void init(IPP mapIPP, bool isRunningInCI)
 
         return;
     }
+
+#ifdef XI_LITE
+    if (!overwriteCurrentEntry && !loadingNow)
+    {
+        deferObject(filename, parts);
+        return;
+    }
+#endif
 
     if (!std::filesystem::exists(filename))
     {
