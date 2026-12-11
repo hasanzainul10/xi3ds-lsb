@@ -301,6 +301,7 @@ void MapEngine::do_init()
         ShowInfo("./losmeshes/ directory isn't present or is empty");
     }
 
+    ShowInfo("do_init: loading zones");
     zoneutils::Initialize(mapIPP, engineConfig_.lazyZones, !engineConfig_.isTestServer);
 
     if (!engineConfig_.lazyZones)
@@ -309,6 +310,7 @@ void MapEngine::do_init()
         CTransportHandler::getInstance()->InitializeTransport(mapIPP);
     }
 
+    ShowInfo("do_init: loading fishing");
     fishingutils::InitializeFishingSystem();
 
     monstrosity::LoadStaticData();

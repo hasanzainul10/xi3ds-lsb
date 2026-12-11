@@ -138,6 +138,8 @@ std::unique_ptr<Filewatcher>           filewatcher;
 std::unordered_map<uint32, sol::table> customMenuContext;
 
 #ifdef XI_LITE
+void PopulateIDLookups(uint16 zoneId, const std::string& zoneName);
+
 namespace
 {
 // The lite server runs a cached script the first time its entry in xi.* is
@@ -170,8 +172,38 @@ do
         end
         w[k] = file
     end
+
+    -- names maps zone IDs to the zone folders that hold an IDs.lua.
+    function xiLiteZones(names)
+        zones = zones or {}
+        setmetatable(zones, {
+            __index = function(t, id)
+                local name = names[id]
+                if name == nil then
+                    return nil
+                end
+                names[id] = nil
+                xiLiteZoneIDs(id, name)
+                return rawget(t, id)
+            end,
+        })
+        for id, name in pairs(names) do
+            package.preload['scripts/zones/' .. name .. '/IDs'] = function()
+                return zones[id]
+            end
+        end
+    end
 end
 )";
+
+// Logs how long the step of the Lua start that just ended took.
+void startStep(const char* step)
+{
+    static auto last = std::chrono::steady_clock::now();
+    const auto  now  = std::chrono::steady_clock::now();
+    ShowInfo("luautils: %s took %d ms", step, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count()));
+    last = now;
+}
 
 // True while xiLiteLoad runs a script, so that one is not deferred again.
 bool loadingNow = false;
@@ -181,6 +213,22 @@ void loadNow(const std::string& filename)
     loadingNow = true;
     CacheLuaObjectFromFile(filename);
     loadingNow = false;
+}
+
+// Registers every zone's IDs.lua to run the first time zones[id] is read.
+void deferZoneIDs()
+{
+    sol::table names = lua.create_table();
+    const auto rset  = db::preparedStmt("SELECT zoneid, name FROM zone_settings");
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        const auto name = rset->get<std::string>("name");
+        if (name != "286" && std::filesystem::exists(fmt::format("scripts/zones/{}/IDs.lua", name)))
+        {
+            names[rset->get<uint16>("zoneid")] = name;
+        }
+    }
+    lua["xiLiteZones"](names);
 }
 
 // Registers the script at filename to run on first use. parts is its
@@ -201,6 +249,9 @@ void deferObject(const std::string& filename, const std::vector<std::string>& pa
     lua["xiLiteDefer"](table, parts.back(), filename);
 }
 } // namespace
+#define LITE_STEP(step) startStep(step)
+#else
+#define LITE_STEP(step)
 #endif
 
 namespace detail
@@ -293,6 +344,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     TracyZoneScoped;
 
     ShowInfo("luautils: Lua initializing");
+    LITE_STEP("nothing");
 
     // Bind math.randon(...) globally
     // clang-format off
@@ -306,6 +358,8 @@ void init(IPP mapIPP, bool isRunningInCI)
 
 #ifdef XI_LITE
     lua.set_function("xiLiteLoad", &loadNow);
+    lua.set_function("xiLiteZoneIDs", [](uint16 zoneId, const std::string& zoneName)
+                     { PopulateIDLookups(zoneId, zoneName); });
     lua.safe_script(deferScript);
 #endif
     lua.set_function("GarbageCollectStep", &luautils::garbageCollectStep);
@@ -446,6 +500,7 @@ void init(IPP mapIPP, bool isRunningInCI)
             }
         }
 
+        LITE_STEP("enums");
         // Load global utilities
         for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/utils"))
         {
@@ -464,6 +519,7 @@ void init(IPP mapIPP, bool isRunningInCI)
             }
         }
 
+        LITE_STEP("utils");
         // Load global data
         for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/data"))
         {
@@ -482,7 +538,13 @@ void init(IPP mapIPP, bool isRunningInCI)
             }
         }
 
+        LITE_STEP("data");
+#ifdef XI_LITE
+        deferZoneIDs();
+#else
         PopulateIDLookupsByFilename();
+#endif
+        LITE_STEP("zone IDs");
 
         // Then the rest...
         for (auto const& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts/globals"))
@@ -502,6 +564,7 @@ void init(IPP mapIPP, bool isRunningInCI)
             }
         }
 
+        LITE_STEP("globals");
         // Load Commands
         for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/commands"))
         {
@@ -511,6 +574,7 @@ void init(IPP mapIPP, bool isRunningInCI)
             }
         }
 
+        LITE_STEP("commands");
         // Load all lua files (for sanity testing, no need for during regular use)
         if (isRunningInCI)
         {
@@ -549,6 +613,7 @@ void init(IPP mapIPP, bool isRunningInCI)
 
         // Handle settings
         moduleutils::LoadLuaModules(mapIPP);
+        LITE_STEP("modules");
 
         filewatcher = std::make_unique<Filewatcher>(std::vector<std::string>{ "scripts", "modules", "settings" });
 
@@ -1090,12 +1155,20 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
         return;
     }
 
-    // Load all Name/ID pairs from mobs and npcs
+    // Load all Name/ID pairs from mobs and npcs. Nearly every ID is
+    // 0x01000000 + (zone << 12) + index, a range the primary key finds; the
+    // second test keeps the few IDs above that range.
     std::unordered_map<std::string, std::vector<uint32>> lookup;
+
+    const uint32 firstId = 0x01000000 | (static_cast<uint32>(zoneId) << 12);
+    const uint32 lastId  = firstId | 0xFFF;
 
     // Mobs
     {
-        const auto rset = db::preparedStmt("SELECT mobname, mobid FROM mob_spawn_points WHERE ((mobid >> 12) & 0xFFF) = ? ORDER BY mobid ASC", zoneId);
+        const auto rset = db::preparedStmt("SELECT mobname, mobid FROM mob_spawn_points "
+                                           "WHERE mobid BETWEEN ? AND ? OR (mobid > 0x01FFFFFF AND ((mobid >> 12) & 0xFFF) = ?) "
+                                           "ORDER BY mobid ASC",
+                                           firstId, lastId, zoneId);
         if (rset && rset->rowsCount())
         {
             while (rset->next())
@@ -1110,7 +1183,10 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
 
     // NPCs
     {
-        const auto rset = db::preparedStmt("SELECT name, npcid FROM npc_list WHERE ((npcid >> 12) & 0xFFF) = ? ORDER BY npcid ASC", zoneId);
+        const auto rset = db::preparedStmt("SELECT name, npcid FROM npc_list "
+                                           "WHERE npcid BETWEEN ? AND ? OR (npcid > 0x01FFFFFF AND ((npcid >> 12) & 0xFFF) = ?) "
+                                           "ORDER BY npcid ASC",
+                                           firstId, lastId, zoneId);
         if (rset && rset->rowsCount())
         {
             while (rset->next())
