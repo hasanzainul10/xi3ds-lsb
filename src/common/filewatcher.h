@@ -29,6 +29,30 @@
 #include <vector>
 
 #include <concurrentqueue.h>
+
+#ifdef XI_3DS
+// The 3DS build does not watch files: no change is ever reported.
+class Filewatcher final
+{
+public:
+    enum class Action
+    {
+        Add      = 1,
+        Delete   = 2,
+        Modified = 3,
+        Moved    = 4,
+    };
+
+    explicit Filewatcher(const std::vector<std::string>& /* paths */)
+    {
+    }
+
+    auto popChangedLuaFilesList() -> std::vector<std::pair<std::filesystem::path, Action>>
+    {
+        return {};
+    }
+};
+#else
 #include <efsw/efsw.hpp>
 
 class Filewatcher final : public efsw::FileWatchListener
@@ -59,3 +83,4 @@ private:
 
     moodycamel::ConcurrentQueue<std::pair<std::filesystem::path, Action>> actionQueue;
 };
+#endif

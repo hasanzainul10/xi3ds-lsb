@@ -103,6 +103,8 @@ CPMAddPackage(
     SYSTEM ON
 ) # defines: argparse
 
+# The 3DS build does not watch files.
+if(NOT XI_3DS)
 CPMAddPackage(
     NAME efsw
     GITHUB_REPOSITORY zach2good/efsw
@@ -115,6 +117,7 @@ CPMAddPackage(
         "BUILD_TEST_APP OFF"
         "EFSW_INSTALL OFF"
 ) # defines: efsw
+endif()
 
 # TODO: std::expected lands in C++23. Remove this once all compilers for all platforms implement.
 CPMAddPackage(
@@ -286,6 +289,10 @@ elseif(UNIX)
         bfd
         dl
     )
+endif()
+
+if(XI_3DS)
+    list(REMOVE_ITEM SHARED_EXTERNAL_LIBS efsw bfd dl)
 endif()
 
 set(CONNECT_ONLY_EXTERNAL_LIBS

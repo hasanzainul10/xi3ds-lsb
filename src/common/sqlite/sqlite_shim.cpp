@@ -28,7 +28,12 @@
 #include <cstring>
 #include <ctime>
 #include <iterator>
+#include <mutex>
 #include <regex>
+
+#ifdef XI_3DS
+#include <unistd.h>
+#endif
 
 namespace sql
 {
@@ -855,6 +860,87 @@ auto DatabaseMetaData::getDriverVersion() const -> std::string
     return sqlite3_libversion();
 }
 
+#ifdef XI_3DS
+namespace
+{
+// On the 3DS every server runs in one process. They share one handle, which
+// SQLITE_THREADSAFE=1 serializes, and EXCLUSIVE locking keeps WAL's index in
+// memory, as the 3DS has no mmap.
+struct Shared
+{
+    std::mutex mutex;
+    sqlite3*   db    = nullptr;
+    int        users = 0;
+};
+
+auto shared() -> Shared&
+{
+    static Shared s;
+    return s;
+}
+
+// SQLite makes a relative name absolute with the working directory, which
+// on the 3DS starts with a device ("sdmc:/3ds/..."), and its path code
+// cannot take that. A path from "/" is on the default device, the SD card.
+auto absolutePath(const std::string& path) -> std::string
+{
+    if (path.empty() || path[0] == '/' || path.find(':') != std::string::npos)
+    {
+        return path;
+    }
+    char cwd[512];
+    if (!getcwd(cwd, sizeof(cwd)))
+    {
+        return path;
+    }
+    std::string dir = cwd;
+    if (const auto colon = dir.find(':'); colon != std::string::npos)
+    {
+        dir = dir.substr(colon + 1);
+    }
+    if (dir.empty() || dir.back() != '/')
+    {
+        dir += '/';
+    }
+    return dir + path;
+}
+} // namespace
+
+Connection::Connection(const std::string& path)
+: path_(path)
+{
+    auto&                 s = shared();
+    const std::lock_guard lock(s.mutex);
+    if (!s.db)
+    {
+        // One process holds the file, so it needs no file locks, which the
+        // 3DS does not have: SQLite's "unix-none" layer takes none.
+        if (sqlite3_open_v2(absolutePath(path).c_str(), &s.db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, "unix-none") != SQLITE_OK)
+        {
+            const std::string error = s.db ? std::string(sqlite3_errmsg(s.db)) + " (errno " + std::to_string(sqlite3_system_errno(s.db)) + ")" : "out of memory";
+            sqlite3_close(s.db);
+            s.db = nullptr;
+            throw SQLException("cannot open " + path + ": " + error);
+        }
+        sqlite3_busy_timeout(s.db, 5000);
+        sqlite3_exec(s.db, "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", nullptr, nullptr, nullptr);
+        addFunctions(s.db);
+    }
+    ++s.users;
+    db_ = s.db;
+}
+
+Connection::~Connection()
+{
+    auto&                 s = shared();
+    const std::lock_guard lock(s.mutex);
+    if (--s.users == 0)
+    {
+        sqlite3_close_v2(s.db);
+        s.db = nullptr;
+    }
+}
+#else
 Connection::Connection(const std::string& path)
 : path_(path)
 {
@@ -876,6 +962,7 @@ Connection::~Connection()
 {
     sqlite3_close_v2(db_);
 }
+#endif
 
 auto Connection::prepareStatement(const char* query) -> PreparedStatement*
 {

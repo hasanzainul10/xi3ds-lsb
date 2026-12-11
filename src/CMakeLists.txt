@@ -4,3 +4,7 @@ add_subdirectory(map)
 add_subdirectory(search)
 add_subdirectory(world)
 add_subdirectory(test)
+
+if(XI_3DS)
+    add_subdirectory(${CMAKE_SOURCE_DIR}/3ds/xiserver ${CMAKE_BINARY_DIR}/xiserver)
+endif()

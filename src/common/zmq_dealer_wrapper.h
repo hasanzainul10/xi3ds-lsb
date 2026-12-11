@@ -32,6 +32,10 @@
 #include <zmq.hpp>
 #include <zmq_addon.hpp>
 
+#ifdef XI_3DS
+// One process, no ZeroMQ: zmq_router_wrapper.h brings both wrappers.
+#include "common/zmq_router_wrapper.h"
+#else
 class ZMQDealerWrapper final
 {
     class ZMQWorker final
@@ -139,3 +143,4 @@ private:
     std::atomic<bool> requestExit_;
     std::jthread      thread_;
 };
+#endif

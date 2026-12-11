@@ -99,19 +99,19 @@ inline uint32 get_hour(const time_point& tp = now())
 inline uint32 get_monthday(const time_point& tp = now())
 {
     const auto ymd = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(tp));
-    return static_cast<uint32>(ymd.day());
+    return static_cast<uint32>(static_cast<unsigned>(ymd.day()));
 }
 // current month – [​1​, 12]
 inline uint32 get_month(const time_point& tp = now())
 {
     const auto ymd = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(tp));
-    return static_cast<uint32>(ymd.month());
+    return static_cast<uint32>(static_cast<unsigned>(ymd.month()));
 }
 // current year
 inline int32 get_year(const time_point& tp = now())
 {
     const auto ymd = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(tp));
-    return static_cast<int32>(ymd.year());
+    return static_cast<int32>(static_cast<int>(ymd.year()));
 }
 // days since Sunday – [​0​, 6]
 inline uint32 get_weekday(const time_point& tp = now())
@@ -171,7 +171,7 @@ inline uint32 get_monthday(const time_point& tp = now())
     // const auto jst_tp = std::chrono::zoned_time(std::chrono::locate_zone("Asia/Tokyo"), tp).get_local_time();
     const auto jst_tp = time_point(tp + 9h);
     const auto ymd    = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(jst_tp));
-    return static_cast<uint32>(ymd.day());
+    return static_cast<uint32>(static_cast<unsigned>(ymd.day()));
 }
 // current month – [​1​, 12]
 inline uint32 get_month(const time_point& tp = now())
@@ -179,7 +179,7 @@ inline uint32 get_month(const time_point& tp = now())
     // const auto jst_tp = std::chrono::zoned_time(std::chrono::locate_zone("Asia/Tokyo"), tp).get_local_time();
     const auto jst_tp = time_point(tp + 9h);
     const auto ymd    = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(jst_tp));
-    return static_cast<uint32>(ymd.month());
+    return static_cast<uint32>(static_cast<unsigned>(ymd.month()));
 }
 // current year
 inline int32 get_year(const time_point& tp = now())
@@ -187,7 +187,7 @@ inline int32 get_year(const time_point& tp = now())
     // const auto jst_tp = std::chrono::zoned_time(std::chrono::locate_zone("Asia/Tokyo"), tp).get_local_time();
     const auto jst_tp = time_point(tp + 9h);
     const auto ymd    = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(jst_tp));
-    return static_cast<int32>(ymd.year());
+    return static_cast<int32>(static_cast<int>(ymd.year()));
 }
 // days since Sunday – [​0​, 6]
 inline uint32 get_weekday(const time_point& tp = now())

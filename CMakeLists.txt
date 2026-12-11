@@ -80,6 +80,50 @@ if(NOT ${Python_VERSION_MAJOR} EQUAL 3)
     message(FATAL_ERROR "Python 3 is required")
 endif()
 
+# The 3DS build (devkitARM) is one process with no ZMQ, OpenSSL or bfd.
+# XI_3DS_DEPS holds what 3ds/build_luajit.sh makes.
+option(XI_3DS "Build for the Nintendo 3DS." OFF)
+message(STATUS "XI_3DS: ${XI_3DS}")
+if(XI_3DS)
+    set(XI_3DS_DEPS "" CACHE PATH "The 3DS builds of the dependencies")
+    # newlib declares POSIX calls (strnlen, fileno) only with _GNU_SOURCE.
+    # linux__ is the one Linux name alpaca accepts that nothing else reads:
+    # it picks plain __builtin_prefetch and <sys/param.h>, which newlib has.
+    # asio uses select() with no epoll or eventfd.
+    add_compile_definitions(XI_3DS _GNU_SOURCE linux__
+        ASIO_DISABLE_EPOLL ASIO_DISABLE_EVENTFD ASIO_DISABLE_SERIAL_PORT ASIO_DISABLE_LOCAL_SOCKETS)
+    include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/src/common/inproc)
+    include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/src/common/compat3ds)
+    # newlib makes int32_t a long; the code mixes it with int (std::max,
+    # std::clamp, alpaca's type lists), as int32_t is int on x86. Both are
+    # 32 bits with the same calling convention on ARM, so int32_t is int here.
+    add_compile_options(
+        -U__INT32_TYPE__ -D__INT32_TYPE__=int
+        -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int"
+        -U__INT_LEAST32_TYPE__ -D__INT_LEAST32_TYPE__=int
+        -U__UINT_LEAST32_TYPE__ "-D__UINT_LEAST32_TYPE__=unsigned int"
+        -include ${CMAKE_SOURCE_DIR}/src/common/compat3ds/xi3ds_compat.h)
+    add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c)
+    link_libraries(${XI_3DS_DEPS}/lib/libluajit-5.1.a)
+    include_directories(SYSTEM ${XI_3DS_DEPS}/include)
+else()
+    # Find ZMQ
+    find_package(ZeroMQ REQUIRED)
+
+    # Find LuaJIT
+    find_package(LuaJIT REQUIRED)
+
+    # Find OpenSSL libcrypto
+    find_package(OpenSSLlibcrypto REQUIRED)
+
+    # Find OpenSSL libssl
+    find_package(OpenSSLlibssl REQUIRED)
+
+    if(UNIX AND NOT APPLE)
+        find_package(Binutils REQUIRED)
+    endif()
+endif()
+
 # SQLite in place of MariaDB, for the lite server.
 option(XI_SQLITE "Use SQLite instead of MariaDB." OFF)
 message(STATUS "XI_SQLITE: ${XI_SQLITE}")
@@ -90,22 +134,6 @@ else()
     # Find MariaDB
     find_package(MariaDB REQUIRED)
     find_package(MariaDBCPP REQUIRED)
-endif()
-
-# Find ZMQ
-find_package(ZeroMQ REQUIRED)
-
-# Find LuaJIT
-find_package(LuaJIT REQUIRED)
-
-# Find OpenSSL libcrypto
-find_package(OpenSSLlibcrypto REQUIRED)
-
-# Find OpenSSL libssl
-find_package(OpenSSLlibssl REQUIRED)
-
-if(UNIX AND NOT APPLE)
-    find_package(Binutils REQUIRED)
 endif()
 
 # Link this 'library' to set the c++ standard / compile-time options requested

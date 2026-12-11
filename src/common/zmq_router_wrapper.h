@@ -38,6 +38,11 @@ struct IPPMessage
     std::vector<uint8> payload;
 };
 
+#ifdef XI_3DS
+// One process, no ZeroMQ: the wrappers are in-process queues.
+#include "common/inproc_bus.h"
+#else
+
 class ZMQRouterWrapper final
 {
     class ZMQWorker final
@@ -159,3 +164,4 @@ private:
     std::atomic<bool> requestExit_;
     std::jthread      thread_;
 };
+#endif
