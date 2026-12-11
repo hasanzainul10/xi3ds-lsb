@@ -212,6 +212,8 @@ CPMAddPackage(
     DOWNLOAD_ONLY ON
 ) # defines: bcrypt
 if(bcrypt_ADDED) # bcrypt's cmake isn't suitable for us
+    # x86.S holds the 32-bit x86 Blowfish code; elsewhere it assembles to nothing.
+    enable_language(ASM)
     add_library(bcrypt
         STATIC
             ${bcrypt_SOURCE_DIR}/src/bcrypt.c
