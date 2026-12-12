@@ -102,7 +102,7 @@ if(XI_3DS)
         -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int"
         -U__INT_LEAST32_TYPE__ -D__INT_LEAST32_TYPE__=int
         -U__UINT_LEAST32_TYPE__ "-D__UINT_LEAST32_TYPE__=unsigned int"
-        -include ${CMAKE_SOURCE_DIR}/src/common/compat3ds/xi3ds_compat.h)
+        "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/src/common/compat3ds/xi3ds_compat.h>")
     add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c)
     link_libraries(${XI_3DS_DEPS}/lib/libluajit-5.1.a)
     include_directories(SYSTEM ${XI_3DS_DEPS}/include)

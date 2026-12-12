@@ -111,7 +111,7 @@ private:
 class RouterOutgoing final
 {
 public:
-    auto enqueue(IPPMessage&& message) -> bool
+    auto enqueue(const IPPMessage& message) -> bool
     {
         return Bus::get().dealerQueue(message.ipp.getRawIPP()).enqueue(zmq::message_t(message.payload));
     }

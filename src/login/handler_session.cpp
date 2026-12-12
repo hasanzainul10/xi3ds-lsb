@@ -39,7 +39,9 @@ void handler_session::start()
 {
     if (socket_.lowest_layer().is_open())
     {
-        // Enable keepalives for long sessions (view_session in particular)
+#ifndef XI_3DS
+        // Enable keepalives for long sessions (view_session in particular).
+        // The 3DS's sockets have none, and its lobby is in the same program.
         socket_.lowest_layer().set_option(asio::socket_base::keep_alive(true));
 
         socket_.lowest_layer().set_option(asio::detail::socket_option::integer<IPPROTO_TCP, TCP_KEEPINTVL>(5 * 60)); // interval between keepalive
@@ -49,6 +51,7 @@ void handler_session::start()
         socket_.lowest_layer().set_option(asio::detail::socket_option::integer<IPPROTO_TCP, TCP_KEEPALIVE>(5 * 60)); // secs before keepalive probes
 #else
         socket_.lowest_layer().set_option(asio::detail::socket_option::integer<IPPROTO_TCP, TCP_KEEPIDLE>(5 * 60)); // secs before keepalive probes
+#endif
 #endif
 
         do_read();

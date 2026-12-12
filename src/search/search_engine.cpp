@@ -27,6 +27,16 @@ SearchEngine::SearchEngine(asio::io_context& io_context)
 : m_searchHandler(io_context, settings::get<uint32>("network.SEARCH_PORT"), m_ipWhitelist)
 , m_periodicCleanupTimer(io_context, std::chrono::seconds(settings::get<uint32>("search.EXPIRE_INTERVAL")))
 {
+#ifdef XI_3DS
+    // The 3DS's only client is in the same program. The servers share one Lua
+    // state, which the map server uses on its own thread, so this one keeps
+    // out of it.
+    m_ipWhitelist.write(
+        [](auto& ipWhitelist)
+        {
+            ipWhitelist.insert("127.0.0.1");
+        });
+#else
     const auto accessWhitelist = lua["xi"]["settings"]["search"]["ACCESS_WHITELIST"].get_or_create<sol::table>();
     for (const auto& [_, value] : accessWhitelist)
     {
@@ -37,6 +47,7 @@ SearchEngine::SearchEngine(asio::io_context& io_context)
                 ipWhitelist.insert(str);
             });
     }
+#endif
 
     if (settings::get<bool>("search.EXPIRE_AUCTIONS"))
     {

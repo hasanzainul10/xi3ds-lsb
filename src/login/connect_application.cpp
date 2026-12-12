@@ -21,7 +21,9 @@
 
 #include "connect_application.h"
 
+#ifndef XI_3DS
 #include "cert_helpers.h"
+#endif
 #include "common/console_service.h"
 #include "connect_engine.h"
 
@@ -47,7 +49,10 @@ ConnectApplication::~ConnectApplication() = default;
 
 auto ConnectApplication::createEngine() -> std::unique_ptr<Engine>
 {
+#ifndef XI_3DS
+    // The 3DS's lobby runs without TLS (common/compat3ds/asio/ssl.hpp).
     certificateHelpers::generateSelfSignedCert();
+#endif
     return std::make_unique<ConnectEngine>(ioContext());
 }
 

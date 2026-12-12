@@ -22,9 +22,11 @@
 
 #include <cctype>
 #include <chrono>
+#ifndef XI_3DS
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
+#endif
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -87,6 +89,11 @@ std::vector<uint8_t> base32Decode(const std::string& base32)
 
 std::string generateTOTP(const std::string& base32Secret, uint64_t epochSeconds, int digits = 6, int period = 30)
 {
+#ifdef XI_3DS
+    // No OpenSSL on the 3DS, and its local accounts have no one-time codes:
+    // this matches no code a player can type.
+    return "-";
+#else
     std::vector<uint8_t> key     = base32Decode(base32Secret);
     uint64_t             counter = epochSeconds / period;
 
@@ -111,6 +118,7 @@ std::string generateTOTP(const std::string& base32Secret, uint64_t epochSeconds,
     char result[10];
     snprintf(result, sizeof(result), "%0*u", digits, otp);
     return std::string(result);
+#endif
 }
 
 // Base32 used for OTP standard. Doesn't use repeat alike characters such as both O and 0, and opts to use letters over similar numbers.
@@ -306,18 +314,36 @@ inline bool isValidTrustTokenFormat(const std::string& token)
 
 inline std::string hashTrustToken(const std::string& token)
 {
+#ifdef XI_3DS
+    // Trust tokens go with one-time codes, which the 3DS's local accounts
+    // do not have: a plain hash will do.
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const unsigned char c : token)
+    {
+        hash = (hash ^ c) * 0x100000001b3ULL;
+    }
+    return toHexString(reinterpret_cast<const unsigned char*>(&hash), sizeof(hash));
+#else
     unsigned char hash[SHA256_DIGEST_LENGTH];
     SHA256(reinterpret_cast<const unsigned char*>(token.data()), token.size(), hash);
     return toHexString(hash, SHA256_DIGEST_LENGTH);
+#endif
 }
 
 inline std::string generateTrustToken()
 {
     unsigned char bytes[32];
+#ifdef XI_3DS
+    for (auto& byte : bytes)
+    {
+        byte = static_cast<unsigned char>(xirand::GetRandomNumber<uint32_t>(0, 255));
+    }
+#else
     if (RAND_bytes(bytes, sizeof(bytes)) != 1)
     {
         throw std::runtime_error("Failed to generate random bytes for trust token");
     }
+#endif
     return toHexString(bytes, sizeof(bytes));
 }
 

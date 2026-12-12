@@ -29,6 +29,16 @@
 
 #include <mutex>
 
+#ifdef XI_3DS
+// The 3DS build serves no HTTP status API.
+class HTTPServer
+{
+public:
+    void LockingUpdate()
+    {
+    }
+};
+#else
 #include <httplib.h>
 
 class HTTPServer
@@ -52,3 +62,4 @@ private:
 
     SynchronizedShared<APIDataCache> m_apiDataCache;
 };
+#endif

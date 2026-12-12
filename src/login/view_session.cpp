@@ -247,6 +247,10 @@ void view_session::read_func()
                     }
                 }
 
+#ifndef XI_3DS
+                // On the 3DS the map server uses the shared Lua state on its own
+                // thread, and a local player's names need no word list.
+
                 // TODO: Don't raw-access Lua like this outside of Lua helper code.
                 // (optional) Check if the name contains any words on the bad word list
                 const auto loginSettingsTable = lua["xi"]["settings"]["login"].get<sol::table>();
@@ -262,6 +266,7 @@ void view_session::read_func()
                         }
                     }
                 }
+#endif
 
                 if (invalidNameReason.has_value())
                 {
