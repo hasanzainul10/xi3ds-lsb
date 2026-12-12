@@ -23,6 +23,12 @@ set(CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(Cache)
 include(CPM)
 include(Platform)
+# The 3DS build (XI_3DS, below) goes without LTO: its objects made the 3DS
+# client's link crash (lto1 on Windows). This comes before the settings that
+# read ENABLE_IPO.
+if(XI_3DS)
+    set(ENABLE_IPO OFF CACHE BOOL "" FORCE)
+endif()
 include(StandardProjectSettings)
 include(CompilerWarnings)
 include(Sanitizers)
