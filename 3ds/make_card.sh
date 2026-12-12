@@ -1,7 +1,9 @@
 #!/bin/bash
 # Makes the card folder of xiserver.3dsx in $1 (sdmc:/3ds/xiserver):
-# scripts, settings, modules, res, the navmeshes of the zones named after
-# $2, and xi.sqlite from the MariaDB database $3 on host "database".
+# scripts, settings, modules, res, the navmeshes in $2 of the zones $3
+# names ("106,235", or "all"), and xi.sqlite from the MariaDB database $4
+# on host "database". With $5 "release", the database keeps no accounts,
+# characters, sessions or IP records.
 #
 #   make_card.sh /w/card/xiserver /nav 106,235 xi3ds
 set -e
@@ -9,18 +11,28 @@ out=$1
 nav=$2
 zones=$3
 db=$4
+release=$5
 src=/w/src
 
 rm -rf "$out"
 mkdir -p "$out/navmeshes" "$out/log"
 cp -r "$src/scripts" "$src/settings" "$src/modules" "$src/res" "$out/"
-for z in ${zones//,/ }; do
-	cp "$nav/$z.nav" "$out/navmeshes/" 2> /dev/null || echo "no navmesh for zone $z"
-done
+if [ "$zones" = all ]; then
+	cp "$nav"/*.nav "$out/navmeshes/"
+else
+	for z in ${zones//,/ }; do
+		cp "$nav/$z.nav" "$out/navmeshes/" 2> /dev/null || echo "no navmesh for zone $z"
+	done
+fi
 
 python3 "$src/3ds/make_sqlite.py" --host database --db "$db" --out "$out/xi.sqlite"
 # One map server on the 3DS serves every zone, on the client's loopback.
 sqlite3 "$out/xi.sqlite" "UPDATE zone_settings SET zoneip = '127.0.0.1', zoneport = 57240; DELETE FROM accounts_sessions;"
+if [ "$release" = release ]; then
+	# The chars trigger takes each character's rows in other tables with it.
+	sqlite3 "$out/xi.sqlite" "DELETE FROM chars; DELETE FROM accounts; DELETE FROM account_ip_record; VACUUM;"
+	sqlite3 "$out/xi.sqlite" "SELECT 'accounts', COUNT(*) FROM accounts; SELECT 'chars', COUNT(*) FROM chars;"
+fi
 
 # The servers find the database by SQL_DATABASE. The ports are the 57xxx
 # ones of the client's offline mode: in Azahar the 3DS's ports are the PC's.
