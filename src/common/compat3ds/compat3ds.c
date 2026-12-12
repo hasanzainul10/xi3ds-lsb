@@ -208,3 +208,53 @@ void __cxa_guard_abort(int *guard)
 {
 	__atomic_and_fetch(guard, ~GUARD_BUSY, __ATOMIC_RELEASE);
 }
+
+/*
+ * /dev/urandom, which bcrypt opens for its salts and the 3DS lacks. The
+ * link wraps open() (3ds/xiserver/CMakeLists.txt): for that one path it
+ * returns the read end of a pipe() already holding bytes from a xorshift
+ * seeded by the time, so bcrypt's own read() and close() work. Salts need
+ * to differ, not to be secret.
+ */
+#include <fcntl.h>
+#include <stdarg.h>
+#include <time.h>
+
+int __real_open(const char *path, int flags, ...);
+
+int __wrap_open(const char *path, int flags, ...)
+{
+	static uint64_t state;
+	unsigned char bytes[64];
+	int fds[2], mode = 0;
+	va_list args;
+
+	if (strcmp(path, "/dev/urandom") != 0 &&
+	    strcmp(path, "/dev/random") != 0) {
+		if (flags & O_CREAT) {
+			va_start(args, flags);
+			mode = va_arg(args, int);
+			va_end(args);
+		}
+		return __real_open(path, flags, mode);
+	}
+
+	if (!state)
+		state = (uint64_t)time(NULL) * 0x9E3779B97F4A7C15ULL ^
+			(uint64_t)clock() << 17 ^ (uintptr_t)&state;
+	for (size_t i = 0; i < sizeof(bytes); ++i) {
+		state ^= state << 13;
+		state ^= state >> 7;
+		state ^= state << 17;
+		bytes[i] = (unsigned char)(state >> 24);
+	}
+	if (pipe(fds) != 0)
+		return -1;
+	if (write(fds[1], bytes, sizeof(bytes)) != (ssize_t)sizeof(bytes)) {
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
+	close(fds[1]);
+	return fds[0];
+}

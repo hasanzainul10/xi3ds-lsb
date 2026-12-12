@@ -5782,6 +5782,21 @@ void SaveMissionsList(CCharEntity* PChar)
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    // SQLite updates one table a statement: chars, then char_profile. No
+    // transaction: a caller may be in one, and SQLite does not nest them.
+    db::preparedStmt("UPDATE chars SET missions = ?, assault = ?, campaign = ? WHERE charid = ?",
+                     PChar->m_missionLog,
+                     PChar->m_assaultLog,
+                     PChar->m_campaignLog,
+                     PChar->id);
+    db::preparedStmt("UPDATE char_profile SET rank_points = ?, rank_sandoria = ?, rank_bastok = ?, rank_windurst = ? WHERE charid = ?",
+                     PChar->profile.rankpoints,
+                     PChar->profile.rank[0],
+                     PChar->profile.rank[1],
+                     PChar->profile.rank[2],
+                     PChar->id);
+#else
     db::preparedStmt("UPDATE chars "
                      "LEFT JOIN char_profile USING(charid) "
                      "SET "
@@ -5802,6 +5817,7 @@ void SaveMissionsList(CCharEntity* PChar)
                      PChar->profile.rank[1],
                      PChar->profile.rank[2],
                      PChar->id);
+#endif
 }
 
 /************************************************************************
@@ -5921,6 +5937,11 @@ void SaveTitles(CCharEntity* PChar)
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    // SQLite updates one table a statement: chars, then char_stats.
+    db::preparedStmt("UPDATE chars SET titles = ? WHERE charid = ?", PChar->m_TitleList, PChar->id);
+    db::preparedStmt("UPDATE char_stats SET title = ? WHERE charid = ?", PChar->profile.title, PChar->id);
+#else
     db::preparedStmt("UPDATE chars "
                      "LEFT JOIN char_stats USING(charid) "
                      "SET "
@@ -5931,6 +5952,7 @@ void SaveTitles(CCharEntity* PChar)
                      PChar->m_TitleList,
                      PChar->profile.title,
                      PChar->id);
+#endif
 }
 
 void SaveZonesVisited(CCharEntity* PChar)

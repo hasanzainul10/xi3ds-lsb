@@ -254,7 +254,14 @@ void data_session::read_func()
                 ShowWarning(fmt::format("data_session: login data corrupt (0xA2). Disconnecting client {}", ipAddress));
 
                 loginHelpers::generateErrorMessage(buffer_.data(), loginErrors::errorCode::COULD_NOT_CONNECT_TO_LOBBY_SERVER);
+#ifdef XI_3DS
+                // Written now: the 3DS's select() reactor would send an async
+                // write only after the close below aborts it.
+                std::error_code writeError;
+                asio::write(socket_.next_layer(), asio::buffer(buffer_.data(), 0x24), writeError);
+#else
                 do_write(0x24);
+#endif
                 socket_.lowest_layer().close();
                 return;
             }
@@ -447,7 +454,15 @@ void data_session::read_func()
             if (auto viewSession = session.view_session.get())
             {
                 std::memcpy(viewSession->buffer_.data(), &characterSelectionResponse, sizeof(characterSelectionResponse));
+#ifdef XI_3DS
+                // The socket closes right after. asio's epoll reactor sends an
+                // async write at once, but the 3DS's select() reactor would send
+                // it only after the close, which aborts it: write it now.
+                std::error_code writeError;
+                asio::write(viewSession->socket_.next_layer(), asio::buffer(viewSession->buffer_.data(), sizeof(characterSelectionResponse)), writeError);
+#else
                 viewSession->do_write(sizeof(characterSelectionResponse));
+#endif
 
                 viewSession->socket_.lowest_layer().shutdown(asio::socket_base::shutdown_both); // Client waits for us to close the socket
                 viewSession->socket_.lowest_layer().close();

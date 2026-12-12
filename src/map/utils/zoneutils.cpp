@@ -307,9 +307,13 @@ void LoadNPCList(const std::vector<uint16>& zoneIds)
                                    "widescan "
                                    "FROM npc_list INNER JOIN zone_settings "
                                    "ON (npcid & 0xFFF000) >> 12 = zone_settings.zoneid "
-                                   "WHERE ((npcid & 0xFFF000) >> 12) = ?";
+                                   "WHERE (npcid BETWEEN ? AND ? OR npcid > 0x01FFFFFF) "
+                                   "AND ((npcid & 0xFFF000) >> 12) = ?";
 
-                const auto rset = db::preparedStmt(query, zoneId);
+                // The zone's ID range lets the primary key find its NPCs; the
+                // OR keeps the few IDs above that range.
+                const uint32 firstId = 0x01000000 | (static_cast<uint32>(zoneId) << 12);
+                const auto   rset    = db::preparedStmt(query, firstId, firstId | 0xFFF, zoneId);
                 if (rset && rset->rowsCount())
                 {
                     while (rset->next())
@@ -433,10 +437,14 @@ void LoadMOBList(const std::vector<uint16>& zoneIds)
                                    "INNER JOIN mob_family_system ON mob_pools.familyid = mob_family_system.familyID "
                                    "INNER JOIN zone_settings ON mob_groups.zoneid = zone_settings.zoneid "
                                    "WHERE NOT (pos_x = 0 AND pos_y = 0 AND pos_z = 0) "
+                                   "AND (mobid BETWEEN ? AND ? OR mobid > 0x01FFFFFF) "
                                    "AND mob_groups.zoneid = ((mobid >> 12) & 0xFFF) "
                                    "AND mob_groups.zoneid = ?";
 
-                const auto rset = db::preparedStmt(query, zoneId);
+                // The zone's ID range, 0x01000000 + (zone << 12) + index, lets
+                // the primary key find its mobs without a scan of them all.
+                const uint32 firstId = 0x01000000 | (static_cast<uint32>(zoneId) << 12);
+                const auto   rset    = db::preparedStmt(query, firstId, firstId | 0xFFF, zoneId);
                 if (rset && rset->rowsCount())
                 {
                     while (rset->next())
@@ -759,7 +767,9 @@ void LoadZones(const std::vector<uint16>& zoneIds)
         }
     }
 
-    Async::getInstance()->setThreadpoolSize(std::max<std::size_t>(std::thread::hardware_concurrency() - 1, 1));
+    // hardware_concurrency() may be 0 when it is not known (the 3DS): taken
+    // as unsigned, 0 - 1 asked for four billion threads.
+    Async::getInstance()->setThreadpoolSize(std::max(std::thread::hardware_concurrency(), 2U) - 1);
 
     if (g_PTrigger == nullptr)
     {

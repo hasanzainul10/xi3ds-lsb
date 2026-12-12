@@ -7,8 +7,9 @@ add_library(xilocal STATIC
 )
 target_include_directories(xilocal PUBLIC ${CMAKE_SOURCE_DIR}/3ds/xilocal)
 target_link_libraries(xilocal PUBLIC xi_map_lib xi_world_lib xi_connect_lib xi_search_lib xi3ds_compat)
-# bundle.c serves the scripts from xi.bundle in place of these two.
-target_link_options(xilocal INTERFACE -Wl,--wrap=fopen -Wl,--wrap=stat)
+# bundle.c serves the scripts from xi.bundle in place of fopen and stat;
+# compat3ds.c's open stands in for /dev/urandom.
+target_link_options(xilocal INTERFACE -Wl,--wrap=fopen -Wl,--wrap=stat -Wl,--wrap=open)
 
 # xiserver.3dsx: the servers alone, for testing on a 3DS or in Azahar. See
 # main.cpp.

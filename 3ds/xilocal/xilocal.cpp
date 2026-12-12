@@ -35,10 +35,12 @@
 #include <chrono>
 #include <cstdio>
 #include <exception>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <unistd.h>
 
@@ -94,8 +96,22 @@ extern "C" void xi_local_run(void*)
         }
 
         setStatus("loading the servers");
-        const char* mapArgs[] = { "xi_map", "--ip", "127.0.0.1", "--port", "57240", "--lazy" };
-        auto        map       = std::make_unique<MapApplication>(6, const_cast<char**>(mapArgs));
+        // The map server's arguments; a test may give its own in map.args.
+        std::vector<std::string> words = { "xi_map", "--ip", "127.0.0.1", "--port", "57240", "--lazy" };
+        if (std::ifstream file("map.args"); file)
+        {
+            words.clear();
+            for (std::string word; file >> word;)
+            {
+                words.push_back(word);
+            }
+        }
+        std::vector<char*> mapArgs;
+        for (auto& word : words)
+        {
+            mapArgs.push_back(word.data());
+        }
+        auto map = std::make_unique<MapApplication>(static_cast<int>(mapArgs.size()), mapArgs.data());
         auto        world     = make<WorldApplication>("xi_world");
         auto        connect   = make<ConnectApplication>("xi_connect");
         auto        search    = make<SearchApplication>("xi_search");

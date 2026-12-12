@@ -105,6 +105,17 @@ void MapSocket::send(const IPP& ipp, std::span<uint8> buffer)
     const auto ip       = ntohl(ipp.getIP());
     const auto endpoint = asio::ip::udp::endpoint(asio::ip::address_v4(ip), ipp.getPort());
 
+#ifdef XI_3DS
+    // The caller reuses the buffer as soon as this returns. asio's epoll
+    // reactor sends an async datagram at once, but the 3DS's select() reactor
+    // sends it later, from bytes that have changed by then: send it now.
+    std::error_code ec;
+    socket_.send_to(asio::buffer(buffer), endpoint, 0, ec);
+    if (ec)
+    {
+        ShowErrorFmt("Error sending data: {}", ec.message());
+    }
+#else
     socket_.async_send_to(
         asio::buffer(buffer),
         endpoint,
@@ -115,6 +126,7 @@ void MapSocket::send(const IPP& ipp, std::span<uint8> buffer)
                 ShowErrorFmt("Error sending data: {}", ec.message());
             }
         });
+#endif
 
     // This will only be called in the middle of a doSocketsFor() call, so we don't
     // need to enqueue more work when we're done here.

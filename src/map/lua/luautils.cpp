@@ -214,8 +214,16 @@ bool loadingNow = false;
 
 void loadNow(const std::string& filename)
 {
+    // Called from Lua (a table's __index): no C++ exception may cross it.
     loadingNow = true;
-    CacheLuaObjectFromFile(filename);
+    try
+    {
+        CacheLuaObjectFromFile(filename);
+    }
+    catch (const std::exception& e)
+    {
+        ShowError(fmt::format("luautils: loading {} failed: {}", filename, e.what()));
+    }
     loadingNow = false;
 }
 
@@ -1011,7 +1019,9 @@ void init(IPP mapIPP, bool isRunningInCI)
     }
 #endif
 
-    if (!std::filesystem::exists(filename))
+    // A name the file system cannot take (an NPC's, with characters outside
+    // its set) is an error, not a missing file: the throwing form would throw.
+    if (std::error_code ec; !std::filesystem::exists(filename, ec))
     {
         ShowTrace("luautils::CacheLuaObjectFromFile: Tried to load file but it does not exist: %s", filename);
         return;

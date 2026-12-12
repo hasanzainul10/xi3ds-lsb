@@ -183,6 +183,15 @@ void fnSubtime(sqlite3_context* ctx, int, sqlite3_value** argv)
     sqlite3_result_text(ctx, text.c_str(), -1, SQLITE_TRANSIENT);
 }
 
+// PASSWORD(x): MariaDB's old hash, which the login server checks a stored
+// password against when it is not bcrypt. A database the lite server made
+// holds only bcrypt hashes, so this answers what no stored hash equals:
+// an unknown name, whose stored hash is "", fails as with MariaDB.
+void fnPassword(sqlite3_context* ctx, int, sqlite3_value**)
+{
+    sqlite3_result_text(ctx, "!", 1, SQLITE_STATIC);
+}
+
 void addFunctions(sqlite3* db)
 {
     const int flags = SQLITE_UTF8;
@@ -194,6 +203,7 @@ void addFunctions(sqlite3* db)
     sqlite3_create_function(db, "CONCAT", -1, flags | SQLITE_DETERMINISTIC, nullptr, fnConcat, nullptr, nullptr);
     sqlite3_create_function(db, "FIELD", -1, flags | SQLITE_DETERMINISTIC, nullptr, fnField, nullptr, nullptr);
     sqlite3_create_function(db, "SUBTIME", 2, flags | SQLITE_DETERMINISTIC, nullptr, fnSubtime, nullptr, nullptr);
+    sqlite3_create_function(db, "PASSWORD", 1, flags | SQLITE_DETERMINISTIC, nullptr, fnPassword, nullptr, nullptr);
 }
 
 auto toInteger(const Value& v) -> int64_t
@@ -494,6 +504,7 @@ auto translateQuery(const std::string& query) -> std::string
     static const std::regex values(R"(\bVALUES\s*\(\s*`?(\w+)`?\s*\))", std::regex::icase);
     static const std::regex insertIgnore(R"(\bINSERT\s+IGNORE\b)", std::regex::icase);
     static const std::regex limit(R"(\bLIMIT\s+(\?|\d+)\s*,\s*(\?|\d+))", std::regex::icase);
+    static const std::regex insertLimit(R"(^(\s*(?:INSERT|REPLACE)\b[\s\S]*?)\s+LIMIT\s+\d+\s*$)", std::regex::icase);
     static const std::regex startTransaction(R"(^\s*START\s+TRANSACTION\b)", std::regex::icase);
     static const std::regex forUpdate(R"(\s+FOR\s+UPDATE\b)", std::regex::icase);
     static const std::regex nowParens(R"(\bCURRENT_TIMESTAMP\s*\(\s*\))", std::regex::icase);
@@ -516,6 +527,8 @@ auto translateQuery(const std::string& query) -> std::string
 
     q = std::regex_replace(q, insertIgnore, "INSERT OR IGNORE");
     q = std::regex_replace(q, limit, "LIMIT $2 OFFSET $1");
+    // MariaDB takes a LIMIT after an INSERT's values and ignores it.
+    q = std::regex_replace(q, insertLimit, "$1");
     q = std::regex_replace(q, startTransaction, "BEGIN");
     q = std::regex_replace(q, forUpdate, "");
     q = std::regex_replace(q, nowParens, "CURRENT_TIMESTAMP");

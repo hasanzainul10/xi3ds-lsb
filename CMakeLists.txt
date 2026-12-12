@@ -103,6 +103,10 @@ if(XI_3DS)
         -U__INT_LEAST32_TYPE__ -D__INT_LEAST32_TYPE__=int
         -U__UINT_LEAST32_TYPE__ "-D__UINT_LEAST32_TYPE__=unsigned int"
         "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/src/common/compat3ds/xi3ds_compat.h>")
+    # libctru has static thread-local storage only (no __tls_get_addr).
+    # char is signed, as on x86, where the code is written and tested: on
+    # ARM it is unsigned, and the zone packets' checksums failed.
+    add_compile_options(-ftls-model=local-exec -fsigned-char)
     add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c)
     link_libraries(${XI_3DS_DEPS}/lib/libluajit-5.1.a)
     include_directories(SYSTEM ${XI_3DS_DEPS}/include)

@@ -31,6 +31,10 @@ grep -nE "_PORT *=" "$net"
 # Any client version may sign in, as the 3DS client's data sets differ.
 sed -i -E "s/(VER_LOCK *=) *[0-9]+/\1 0/" "$out/settings/default/login.lua"
 grep -n "VER_LOCK" "$out/settings/default/login.lua"
+# A zone loads in seconds on the 3DS, not milliseconds: the map server's
+# watchdog, which stops the program, waits two minutes.
+sed -i -E "s/(INACTIVITY_WATCHDOG_PERIOD *=) *[0-9]+/\1 120000/" "$out/settings/default/main.lua"
+grep -n "INACTIVITY_WATCHDOG_PERIOD" "$out/settings/default/main.lua"
 python3 "$src/3ds/make_bundle.py" "$out"
 grep -n "SQL_DATABASE" "$out/settings/default/network.lua"
 du -sh "$out"
