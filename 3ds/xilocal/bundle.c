@@ -6,7 +6,9 @@
  * and stat() (-Wl,--wrap): a path found in the bundle is read from the one
  * open bundle file instead. LuaJIT's loadfile and require, and the server's
  * std::filesystem checks, go through these two calls. Other paths, and any
- * file opened to write, reach the SD card as before.
+ * file opened to write, reach the SD card as before. The bundle is read
+ * only once xi_bundle_open() names its folder: until the servers start, a
+ * client's calls pass straight through.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -31,8 +33,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static FILE *bundle;
 static struct entry *entries;
 static uint32_t count;
-static int tried;
-static char base[256]; /* the card folder, "/3ds/xiserver/" */
+static char base[256]; /* the card folder without its device, "/3ds/xiserver/" */
 
 static uint64_t fnv1a64(const char *s)
 {
@@ -45,36 +46,34 @@ static uint64_t fnv1a64(const char *s)
 	return h;
 }
 
-/* Called with lock held. */
-static void open_bundle(void)
+void xi_bundle_open(const char *dir)
 {
-	char magic[4], cwd[256];
-	const char *dir;
+	char magic[4], path[300];
+	const char *nodev = strchr(dir, ':') ? strchr(dir, ':') + 1 : dir;
+	size_t len = strlen(nodev);
+	struct entry *index = NULL;
+	uint32_t n = 0;
 
-	tried = 1;
-	if (getcwd(cwd, sizeof(cwd))) {
-		dir = strchr(cwd, ':') ? strchr(cwd, ':') + 1 : cwd;
-		snprintf(base, sizeof(base), "%s%s", dir,
-			 dir[strlen(dir) - 1] == '/' ? "" : "/");
+	pthread_mutex_lock(&lock);
+	snprintf(base, sizeof(base), "%s%s", nodev,
+		 len && nodev[len - 1] == '/' ? "" : "/");
+	snprintf(path, sizeof(path), "%s/xi.bundle", dir);
+	bundle = __real_fopen(path, "rb");
+	if (bundle && fread(magic, 1, 4, bundle) == 4 &&
+	    memcmp(magic, "XIB1", 4) == 0 && fread(&n, 4, 1, bundle) == 1 &&
+	    (index = malloc(sizeof(*index) * n)) &&
+	    fread(index, sizeof(*index), n, bundle) == n) {
+		/* Other threads look entries up without the lock: it is set
+		 * only once whole. */
+		count = n;
+		__atomic_store_n(&entries, index, __ATOMIC_RELEASE);
+	} else {
+		free(index);
+		if (bundle)
+			fclose(bundle);
+		bundle = NULL;
 	}
-
-	bundle = __real_fopen("xi.bundle", "rb");
-	if (!bundle)
-		return;
-	if (fread(magic, 1, 4, bundle) != 4 || memcmp(magic, "XIB1", 4) != 0 ||
-	    fread(&count, 4, 1, bundle) != 1)
-		goto fail;
-	entries = malloc(sizeof(*entries) * count);
-	if (!entries || fread(entries, sizeof(*entries), count, bundle) != count)
-		goto fail;
-	return;
-
-fail:
-	free(entries);
-	entries = NULL;
-	count = 0;
-	fclose(bundle);
-	bundle = NULL;
+	pthread_mutex_unlock(&lock);
 }
 
 /* The path relative to the card folder, with "./" and "//" removed. */
@@ -105,11 +104,7 @@ static const struct entry *find(const char *path)
 	uint64_t h;
 	uint32_t lo = 0, hi;
 
-	pthread_mutex_lock(&lock);
-	if (!tried)
-		open_bundle();
-	pthread_mutex_unlock(&lock);
-	if (!entries)
+	if (!__atomic_load_n(&entries, __ATOMIC_ACQUIRE))
 		return NULL;
 
 	normalize(path, rel, sizeof(rel));

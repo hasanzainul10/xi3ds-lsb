@@ -7,7 +7,6 @@
 #include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
-#include <unistd.h>
 
 /* The server's start runs deep Lua calls on the main thread. */
 u32 __stacksize__ = 1 << 20;
@@ -53,9 +52,16 @@ void xi3ds_platform_init(void)
 
 	if (socInit(memalign(0x1000, SOC_BUFFER_SIZE), SOC_BUFFER_SIZE) != 0)
 		xi3ds_note("socInit failed");
-	if (chdir("sdmc:/3ds/xiserver") != 0)
-		xi3ds_note("no sdmc:/3ds/xiserver");
-	xi3ds_note("starting the map server");
+	xi3ds_note("starting the servers");
+}
+
+/* One frame of waiting: 0 once the system asks the program to close. */
+int xi3ds_main_loop(void)
+{
+	if (!aptMainLoop())
+		return 0;
+	gspWaitForVBlank();
+	return 1;
 }
 
 /* Keeps the last lines on screen until START. */

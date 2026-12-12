@@ -171,3 +171,40 @@ int __syscall_tls_delete(uint32_t key)
 	pthread_mutex_unlock(&tls_lock);
 	return 0;
 }
+
+/*
+ * Guards for function-local statics. libstdc++'s wait on a condition
+ * variable with a recursive mutex, which libctru's pthread_cond_wait does not
+ * take: two threads that met at one static threw __concurrence_wait_error.
+ * On ARM the guard is an int whose bit 0 says the static is made; bit 8 here
+ * says a thread is making it. A thread that finds bit 8 set sleeps rather
+ * than yields, as the 3DS never yields to a thread of lower priority.
+ */
+#define GUARD_DONE 0x001
+#define GUARD_BUSY 0x100
+
+int __cxa_guard_acquire(int *guard)
+{
+	for (;;) {
+		int v = __atomic_load_n(guard, __ATOMIC_ACQUIRE);
+
+		if (v & GUARD_DONE)
+			return 0;
+		if (!(v & GUARD_BUSY) &&
+		    __atomic_compare_exchange_n(guard, &v, v | GUARD_BUSY, 0,
+						__ATOMIC_ACQ_REL,
+						__ATOMIC_ACQUIRE))
+			return 1;
+		usleep(1000);
+	}
+}
+
+void __cxa_guard_release(int *guard)
+{
+	__atomic_store_n(guard, GUARD_DONE, __ATOMIC_RELEASE);
+}
+
+void __cxa_guard_abort(int *guard)
+{
+	__atomic_and_fetch(guard, ~GUARD_BUSY, __ATOMIC_RELEASE);
+}

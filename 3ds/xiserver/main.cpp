@@ -19,70 +19,34 @@
 ===========================================================================
 */
 
-// xiserver.3dsx: the lite servers on a 3DS, for testing them before they
-// run inside the client. Its data is in sdmc:/3ds/xiserver (3ds/make_card.sh).
-//
-// All four servers run in this one program. The map server is made first:
-// it sets up the logs, Lua and settings that the others share. World,
-// connect and search each run their own event loop on a thread; the map
-// server runs on the main thread. The ports are the 57xxx ones the card's
-// settings name: in Azahar the 3DS's ports are the PC's, where a server on
-// the PC may hold the usual ones.
+// xiserver.3dsx: the lite servers alone on a 3DS, started as the client's
+// "Play offline" starts them (3ds/xilocal), for testing them on their own.
+// Its data is in sdmc:/3ds/xiserver (3ds/make_card.sh).
 
-#include "login/connect_application.h"
-#include "map/map_application.h"
-#include "search/search_application.h"
-#include "world/world_application.h"
-
-#include <exception>
-#include <memory>
-#include <thread>
+#include "xilocal.h"
 
 extern "C" void xi3ds_platform_init(void);
 extern "C" void xi3ds_platform_wait(void);
 extern "C" void xi3ds_note(const char* fmt, ...);
-
-namespace
-{
-
-template <typename App>
-auto make(const char* name) -> std::unique_ptr<App>
-{
-    const char* args[] = { name };
-    return std::make_unique<App>(1, const_cast<char**>(args));
-}
-
-} // namespace
+extern "C" int  xi3ds_main_loop(void);
 
 int main()
 {
     xi3ds_platform_init();
-    std::set_terminate(
-        []
+    if (!xi_local_start("sdmc:/3ds/xiserver"))
+    {
+        xi3ds_note("not started: %s", xi_local_status());
+    }
+
+    // The status every five seconds (300 frames) while the servers start.
+    for (int frame = 1; xi3ds_main_loop() && xi_local_state() == XI_LOCAL_STARTING; ++frame)
+    {
+        if (frame % 300 == 0)
         {
-            xi3ds_note("terminate called");
-            xi3ds_platform_wait();
-            std::abort();
-        });
-
-    try
-    {
-        const char* mapArgs[] = { "xi_map", "--ip", "127.0.0.1", "--port", "57240", "--lazy" };
-        auto        map       = std::make_unique<MapApplication>(6, const_cast<char**>(mapArgs));
-        auto        world     = make<WorldApplication>("xi_world");
-        auto        connect   = make<ConnectApplication>("xi_connect");
-        auto        search    = make<SearchApplication>("xi_search");
-        xi3ds_note("servers made, running");
-
-        std::jthread worldThread([&] { world->run(); });
-        std::jthread connectThread([&] { connect->run(); });
-        std::jthread searchThread([&] { search->run(); });
-        map->run();
+            xi3ds_note("%s", xi_local_status());
+        }
     }
-    catch (const std::exception& e)
-    {
-        xi3ds_note("exception: %s", e.what());
-    }
+    xi3ds_note("%s: %s", xi_local_state() == XI_LOCAL_READY ? "ready" : "stopped", xi_local_status());
 
     xi3ds_platform_wait();
     return 0;
