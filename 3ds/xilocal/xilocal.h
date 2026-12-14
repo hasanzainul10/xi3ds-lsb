@@ -9,6 +9,8 @@
  */
 #pragma once
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,6 +21,14 @@ enum xi_local_state {
 	XI_LOCAL_STARTING = 1,
 	XI_LOCAL_READY = 2,
 };
+
+/*
+ * The player's dialogue files, set before xi_local_start(). path writes a
+ * zone's file name to out and returns 1, or 0 for none; the servers call it
+ * from their own threads. Each zone's text numbers then follow that file
+ * (src/map/lua/textmap.h), whatever game version it is from.
+ */
+void xi_local_dialogue(int (*path)(int zone, char *out, size_t n));
 
 /*
  * Starts the servers from dir ("sdmc:/3ds/xiserver") and returns at once:

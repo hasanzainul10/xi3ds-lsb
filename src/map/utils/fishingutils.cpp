@@ -1126,7 +1126,12 @@ std::vector<fishmob_t*> GetMobPool(uint16 zoneId)
 
 uint16 GetMessageOffset(uint16 ZoneID)
 {
+#ifdef XI_LITE
+    // Read when it is used: reading a zone's numbers reads its dialogue file.
+    return luautils::GetTextIDVariable(ZoneID, "FISHING_MESSAGE_OFFSET");
+#else
     return MessageOffset[ZoneID];
+#endif
 }
 
 bool IsFish(CItem* fish)
@@ -2904,11 +2909,13 @@ CItemFish* GetFish(uint16 itemid)
  ************************************************************************/
 void LoadFishingMessages()
 {
+#ifndef XI_LITE
     zoneutils::ForEachZone(
         [](const CZone* PZone)
         {
             MessageOffset[PZone->GetID()] = luautils::GetTextIDVariable(PZone->GetID(), "FISHING_MESSAGE_OFFSET");
         });
+#endif
 }
 
 void LoadFishingAreas()

@@ -35,5 +35,7 @@ set(LUA_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/luautils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sol_bindings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sol_bindings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/textmap.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/textmap.h
     PARENT_SCOPE
 )

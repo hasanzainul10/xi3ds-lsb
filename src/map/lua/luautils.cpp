@@ -44,6 +44,7 @@
 #include "lua_treasure_pool.h"
 #include "lua_trigger_area.h"
 #include "lua_zone.h"
+#include "textmap.h"
 
 #include "ai/ai_container.h"
 
@@ -177,6 +178,30 @@ do
         w[k] = file
     end
 
+    -- Empties zone id's text table until a number is first read from it,
+    -- so that only the zones in use read their dialogue file.
+    function xiLiteText(id, name)
+        local text = rawget(zones[id] or {}, 'text')
+        if text == nil or getmetatable(text) ~= nil then
+            return
+        end
+        local values = {}
+        for k, v in pairs(text) do
+            values[k] = v
+            text[k] = nil
+        end
+        setmetatable(text, {
+            __index = function(t, key)
+                setmetatable(t, nil)
+                for k, v in pairs(values) do
+                    rawset(t, k, v)
+                end
+                xiLiteMapText(id, name)
+                return rawget(t, key)
+            end,
+        })
+    end
+
     -- names maps zone IDs to the zone folders that hold an IDs.lua.
     function xiLiteZones(names)
         zones = zones or {}
@@ -225,6 +250,68 @@ void loadNow(const std::string& filename)
         ShowError(fmt::format("luautils: loading {} failed: {}", filename, e.what()));
     }
     loadingNow = false;
+}
+
+// Moves zone's text numbers to the lines the player's dialogue file has them
+// on (textmap.h).
+void mapTextIds(const uint16 zoneId, const std::string& zoneName)
+{
+    char path[256];
+    if (!textmap::dialoguePaths()(zoneId, path, sizeof(path)))
+    {
+        return;
+    }
+
+    // In the card folder, the servers' working directory.
+    static textmap::Cache cache("textmap.bin");
+
+    const auto      start   = std::chrono::steady_clock::now();
+    const auto      source  = textmap::readFile(fmt::format("scripts/zones/{}/IDs.lua", zoneName));
+    const auto      entries = textmap::readEntries(source);
+    std::error_code error;
+    const auto      size    = static_cast<uint32>(std::filesystem::file_size(path, error));
+    auto            numbers = error ? std::vector<uint32_t>{} : cache.find(zoneId, size, source);
+    const bool      kept    = numbers.size() == entries.size();
+    if (!kept)
+    {
+        numbers = textmap::mapNumbers(textmap::readFile(path), entries);
+        if (!error && numbers.size() == entries.size())
+        {
+            cache.store(zoneId, size, source, numbers);
+        }
+    }
+    sol::table text = lua["zones"][zoneId]["text"];
+    if (numbers.size() != entries.size() || !text.valid())
+    {
+        ShowWarning(fmt::format("luautils: {} text numbers not mapped to {}", zoneName, path));
+        return;
+    }
+
+    int moved = 0;
+    for (std::size_t i = 0; i < entries.size(); ++i)
+    {
+        // Only the numbers of the text table have quotes to go by.
+        if (numbers[i] != entries[i].number && text[entries[i].key].get_or<uint32>(0) == entries[i].number)
+        {
+            text[entries[i].key] = numbers[i];
+            ++moved;
+        }
+    }
+    const auto taken = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    ShowInfo(fmt::format("luautils: {}: {} text numbers moved, {} ms{}", zoneName, moved, taken.count(), kept ? " (saved)" : ""));
+}
+
+// Called from Lua (a table's __index): no C++ exception may cross it.
+void mapTextNow(const uint16 zoneId, const std::string& zoneName)
+{
+    try
+    {
+        mapTextIds(zoneId, zoneName);
+    }
+    catch (const std::exception& e)
+    {
+        ShowError(fmt::format("luautils: mapping {} text numbers failed: {}", zoneName, e.what()));
+    }
 }
 
 // Registers every zone's IDs.lua to run the first time zones[id] is read.
@@ -370,6 +457,7 @@ void init(IPP mapIPP, bool isRunningInCI)
 
 #ifdef XI_LITE
     lua.set_function("xiLiteLoad", &loadNow);
+    lua.set_function("xiLiteMapText", &mapTextNow);
     lua.set_function("xiLiteZoneIDs", [](uint16 zoneId, const std::string& zoneName)
                      { PopulateIDLookups(zoneId, zoneName); });
     lua.safe_script(deferScript);
@@ -1309,6 +1397,10 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
         ShowError(err.what());
     }
 #ifdef XI_LITE
+    if (textmap::dialoguePaths())
+    {
+        lua["xiLiteText"](zoneId, zoneName);
+    }
     const auto fileEnd = std::chrono::steady_clock::now();
     liteIdQueryTime += fileStart - queryStart;
     liteIdFileTime += fileEnd - fileStart;

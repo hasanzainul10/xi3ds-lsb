@@ -27,6 +27,7 @@
 #include "xilocal.h"
 
 #include "login/connect_application.h"
+#include "map/lua/textmap.h"
 #include "map/map_application.h"
 #include "search/search_application.h"
 #include "world/world_application.h"
@@ -188,6 +189,11 @@ extern "C" void xi_local_run(void*)
         setStatus(e.what());
     }
     state = XI_LOCAL_STOPPED;
+}
+
+extern "C" void xi_local_dialogue(int (*path)(int zone, char* out, size_t n))
+{
+    textmap::setDialoguePaths(path);
 }
 
 extern "C" int xi_local_start(const char* folder)
