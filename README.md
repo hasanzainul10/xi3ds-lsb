@@ -7,9 +7,15 @@ The point is offline play: on the client's sign-in screen, **Play offline**
 starts this server in the same app and signs in to it. There is no PC, no
 internet and no database server. It is meant for one player.
 
-**Status: experimental.** In the Azahar emulator, Play offline starts the
-server in about 35 seconds, makes an account and a character, and enters
-Bastok Markets. It has not yet been run on a real console.
+**Status: experimental.** It runs on a real New 3DS: the server starts, you
+sign in and you play. In the Azahar emulator it makes an account and a
+character, enters Bastok Markets and logs out. The game version tested is
+**`30251227_0`**.
+
+**Download:** the
+[3ds-offline-v0.1 release](https://github.com/hasanzainul10/xi-on-3dswitch/releases/tag/3ds-offline-v0.1)
+has the offline CIA and the card folder, with install steps. You don't need
+to build anything to play.
 
 The work is on the branch `3ds/lite`, behind build options, so the normal
 PC server still builds as before.
@@ -24,12 +30,13 @@ PC server still builds as before.
 
 The library the client links is `3ds/xilocal` (`xilocal.h`). It starts
 login, world, search and map on their own threads from a card folder, on
-`127.0.0.1` ports 57231, 57230, 57001, 57002 and 57240.
+`127.0.0.1` ports 57231, 57230, 57001, 57002 and 57240. The client's traffic
+to them is carried in memory (`src/common/compat3ds/memnet.c`), not through
+the 3DS's sockets.
 
-## Using it
+## Building it
 
-You need a New 3DS (or Azahar set to New 3DS) and the client's offline CIA,
-which must be built: there is no download. The client also needs its own
+You need a New 3DS (or Azahar set to New 3DS). The client also needs its own
 data, made from your FFXI install (see xi-on-anything).
 
 1. Build the server library (Docker, from this branch):
@@ -63,13 +70,16 @@ data, made from your FFXI install (see xi-on-anything).
    ```
 
    `<zones>` lists the zones whose navmeshes to copy, as `106,235`.
-   Copy `/w/card/xiserver` to the card as `sdmc:/3ds/xiserver`.
+   A last argument of `release`, after `<database>`, leaves out every
+   account and character. Copy `/w/card/xiserver` to the card as
+   `sdmc:/3ds/xiserver`. The card does not lock the game version.
 
 3. Build the client's offline CIA: in xi-on-anything, branch
    `3ds/local-server`, copy `xilocal-out` to `build/3ds/xilocal`, then run
    `py -3.12 tools/build_3ds.py offline`. It makes
    `build/3ds/xizone_offline.cia`, a title of its own beside the usual app.
-   It uses the New 3DS's 178 MB mode.
+   It uses the New 3DS's 124 MB mode. The 178 MB mode does not start on a
+   retail console.
 
 4. Install the CIA and start it, then choose **Play offline**. The first
    time it makes the profile "Offline (this 3DS)" and a local account; make
@@ -78,12 +88,19 @@ data, made from your FFXI install (see xi-on-anything).
 `xiserver.3dsx` (in `/w/build-3ds/xiserver`) runs the servers alone, to test
 them without the client. It writes `boot.txt` and `log/` in the card folder.
 
+## If it fails
+
+`sdmc:/3ds/xiserver/log/xilocal.txt` lists each step of the server's start
+with its time, and the error that stopped it. The servers' own logs are in
+the same folder.
+
 ## Known limits
 
-- Not yet tried on a console. Loopback sockets are untested there without
-  Wi-Fi.
 - Made for one player. More than one has not been tried.
-- A zone takes the 3DS a few seconds to load the first time you enter it.
+- Only game version `30251227_0` is tested.
+- Cutscenes are not right yet.
+- The first start, and the first time you enter a zone, take a while.
+- Closing the game from the HOME menu is not tested.
 - Making the card's database still needs a LandSandBoat MariaDB on a PC.
 - Content that needs every zone loaded at once (roaming notorious monsters
   such as Dark Ixion) may not behave as on a full server.
