@@ -42,6 +42,25 @@ constexpr bool isBcryptHash(const std::string& passHash)
            passHash[3] == '$';
 }
 
+#ifdef XI_3DS
+// A cost of 12 takes the 3DS's CPU seconds, past the client's wait. The
+// offline world's one account has a random password and no network.
+constexpr int hashCost = 4;
+#else
+constexpr int hashCost = 12;
+#endif
+
+std::string hashPassword(const std::string& password)
+{
+    return BCrypt::generateHash(password, hashCost);
+}
+
+// The cost is the two digits after "$2a$".
+bool costsMore(const std::string& passHash)
+{
+    return (passHash[4] - '0') * 10 + (passHash[5] - '0') > hashCost;
+}
+
 } // namespace
 
 void auth_session::start()
@@ -367,7 +386,7 @@ void auth_session::read_func()
                     "VALUES(?, ?, ?, ?, NULL, ?, ?)",
                     accid,
                     username,
-                    BCrypt::generateHash(password),
+                    hashPassword(password),
                     strtimecreate,
                     static_cast<uint8>(ACCOUNT_STATUS_CODE::NORMAL),
                     static_cast<uint8>(ACCOUNT_PRIVILEGE_CODE::USER));
@@ -430,7 +449,7 @@ void auth_session::read_func()
 
                 const auto rset2 = db::preparedStmt(
                     "UPDATE accounts SET accounts.password = ? WHERE accounts.id = ?",
-                    BCrypt::generateHash(updated_password),
+                    hashPassword(updated_password),
                     accid);
 
                 if (!rset2)
@@ -623,6 +642,10 @@ std::optional<std::pair<uint32, uint32>> auth_session::validatePassword(std::str
         {
             return std::nullopt;
         }
+        if (costsMore(passHash))
+        {
+            db::preparedStmt("UPDATE accounts SET accounts.password = ? WHERE accounts.login = ?", hashPassword(password), username);
+        }
     }
     else
     {
@@ -636,7 +659,7 @@ std::optional<std::pair<uint32, uint32>> auth_session::validatePassword(std::str
                 return std::nullopt;
             }
 
-            passHash = BCrypt::generateHash(password);
+            passHash = hashPassword(password);
             db::preparedStmt("UPDATE accounts SET accounts.password = ? WHERE accounts.login = ?", passHash, username);
             if (!BCrypt::validatePassword(password, passHash))
             {

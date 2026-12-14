@@ -113,7 +113,8 @@ if(XI_3DS)
     # char is signed, as on x86, where the code is written and tested: on
     # ARM it is unsigned, and the zone packets' checksums failed.
     add_compile_options(-ftls-model=local-exec -fsigned-char)
-    add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c)
+    add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c
+        ${CMAKE_SOURCE_DIR}/src/common/compat3ds/memnet.c)
     link_libraries(${XI_3DS_DEPS}/lib/libluajit-5.1.a)
     include_directories(SYSTEM ${XI_3DS_DEPS}/include)
 else()

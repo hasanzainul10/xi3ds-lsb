@@ -1,37 +1,240 @@
 /*
  * POSIX calls the 3DS lacks, for the XI_3DS build.
  *
- * pipe() and socketpair(): asio wakes its select() loop through a pipe, and
- * libctru's select() takes only sockets, so both make a connected pair of
- * loopback TCP sockets.
+ * pipe(): asio wakes its select() loop through a pipe, and libctru has none.
+ * These pipes live in memory, as a device of their own in newlib's file
+ * table. memnet.c's select() and poll() wait on them.
+ *
+ * socketpair() makes a connected pair of loopback TCP sockets.
  */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/iosupport.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
+
+#define PIPE_SIZE 4096
+
+void xi3ds_memnet_kick(void);
+
+struct mem_pipe {
+	pthread_mutex_t lock;
+	unsigned int head, count;
+	int ends, writer_open;
+	unsigned char buf[PIPE_SIZE];
+};
+
+struct pipe_end {
+	struct mem_pipe *pipe;
+	int writer;
+};
+
+/* newlib's struct for each file holds a pointer to its pipe_end. */
+static struct pipe_end *end_in(void *file)
+{
+	return *(struct pipe_end **)file;
+}
+
+static int pipe_close(struct _reent *r, void *fd)
+{
+	struct pipe_end *end = end_in(fd);
+	struct mem_pipe *p = end->pipe;
+	int last;
+
+	(void)r;
+	pthread_mutex_lock(&p->lock);
+	if (end->writer)
+		p->writer_open = 0;
+	last = --p->ends == 0;
+	pthread_mutex_unlock(&p->lock);
+	free(end);
+	xi3ds_memnet_kick();
+	if (last) {
+		pthread_mutex_destroy(&p->lock);
+		free(p);
+	}
+	return 0;
+}
+
+/* Never blocks: an empty pipe with a writer gives EAGAIN. */
+static ssize_t pipe_read(struct _reent *r, void *fd, char *ptr, size_t len)
+{
+	struct pipe_end *end = end_in(fd);
+	struct mem_pipe *p = end->pipe;
+	size_t n = 0;
+
+	if (end->writer) {
+		r->_errno = EBADF;
+		return -1;
+	}
+	pthread_mutex_lock(&p->lock);
+	while (n < len && p->count) {
+		ptr[n++] = (char)p->buf[p->head];
+		p->head = (p->head + 1) % PIPE_SIZE;
+		p->count--;
+	}
+	if (!n && len && p->writer_open) {
+		pthread_mutex_unlock(&p->lock);
+		r->_errno = EAGAIN;
+		return -1;
+	}
+	pthread_mutex_unlock(&p->lock);
+	return (ssize_t)n;
+}
+
+static ssize_t pipe_write(struct _reent *r, void *fd, const char *ptr,
+			  size_t len)
+{
+	struct pipe_end *end = end_in(fd);
+	struct mem_pipe *p = end->pipe;
+	size_t n = 0;
+
+	if (!end->writer) {
+		r->_errno = EBADF;
+		return -1;
+	}
+	pthread_mutex_lock(&p->lock);
+	while (n < len && p->count < PIPE_SIZE) {
+		p->buf[(p->head + p->count) % PIPE_SIZE] = (unsigned char)ptr[n++];
+		p->count++;
+	}
+	pthread_mutex_unlock(&p->lock);
+	if (!n && len) {
+		r->_errno = EAGAIN;
+		return -1;
+	}
+	xi3ds_memnet_kick();
+	return (ssize_t)n;
+}
+
+static const devoptab_t pipe_devoptab = {
+	.name = "xipipe",
+	.structSize = sizeof(struct pipe_end *),
+	.close_r = pipe_close,
+	.write_r = pipe_write,
+	.read_r = pipe_read,
+};
+
+static int pipe_device = -1;
+
+static void __attribute__((constructor)) pipe_device_add(void)
+{
+	pipe_device = AddDevice(&pipe_devoptab);
+}
+
+static struct pipe_end *pipe_end_of(int fd)
+{
+	__handle *handle = __get_handle(fd);
+
+	if (!handle || pipe_device < 0 || (int)handle->device != pipe_device)
+		return NULL;
+	return end_in(handle->fileStruct);
+}
+
+static int pipe_end_open(struct mem_pipe *p, int writer)
+{
+	struct pipe_end *end = malloc(sizeof(*end));
+	int fd = end ? __alloc_handle(pipe_device) : -1;
+
+	if (fd < 0) {
+		free(end);
+		return -1;
+	}
+	end->pipe = p;
+	end->writer = writer;
+	*(struct pipe_end **)__get_handle(fd)->fileStruct = end;
+	return fd;
+}
+
+int pipe(int fds[2])
+{
+	struct mem_pipe *p;
+
+	if (pipe_device < 0) {
+		errno = ENOSYS;
+		return -1;
+	}
+	p = calloc(1, sizeof(*p));
+	if (!p) {
+		errno = ENOMEM;
+		return -1;
+	}
+	pthread_mutex_init(&p->lock, NULL);
+	p->ends = 2;
+	p->writer_open = 1;
+	fds[0] = pipe_end_open(p, 0);
+	fds[1] = fds[0] < 0 ? -1 : pipe_end_open(p, 1);
+	if (fds[1] < 0) {
+		if (fds[0] >= 0) {
+			free(pipe_end_of(fds[0]));
+			__release_handle(fds[0]);
+		}
+		pthread_mutex_destroy(&p->lock);
+		free(p);
+		errno = EMFILE;
+		return -1;
+	}
+	return 0;
+}
+
+/* 1 when the pipe end is ready, 0 when not, -1 for a file that is no pipe */
+int compat3ds_pipe_ready(int fd, int for_write)
+{
+	struct pipe_end *end = pipe_end_of(fd);
+	struct mem_pipe *p;
+	int ready;
+
+	if (!end)
+		return -1;
+	p = end->pipe;
+	pthread_mutex_lock(&p->lock);
+	ready = for_write ? p->count < PIPE_SIZE :
+			    p->count || !p->writer_open;
+	pthread_mutex_unlock(&p->lock);
+	return ready;
+}
+
+/*
+ * A console's socket service does not pick a port for a bind to port 0 (an
+ * emulator does), so the pairs take ports from their own range.
+ */
+#define PAIR_PORT_FIRST 47000
+#define PAIR_PORT_COUNT 1000
+
+static int pair_listener(struct sockaddr_in *addr)
+{
+	static unsigned int next;
+	int listener, tries;
+
+	for (tries = 0; tries < 64; tries++) {
+		listener = socket(AF_INET, SOCK_STREAM, 0);
+		if (listener < 0)
+			return -1;
+		memset(addr, 0, sizeof(*addr));
+		addr->sin_family = AF_INET;
+		addr->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		addr->sin_port = htons(PAIR_PORT_FIRST + next++ % PAIR_PORT_COUNT);
+		if (bind(listener, (struct sockaddr *)addr, sizeof(*addr)) == 0 &&
+		    listen(listener, 1) == 0)
+			return listener;
+		close(listener);
+	}
+	return -1;
+}
 
 static int loopback_pair(int fds[2])
 {
 	struct sockaddr_in addr;
-	socklen_t len = sizeof(addr);
 	int listener, writer, reader;
 
-	listener = socket(AF_INET, SOCK_STREAM, 0);
+	listener = pair_listener(&addr);
 	if (listener < 0)
 		return -1;
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	addr.sin_port = 0;
-	if (bind(listener, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
-	    listen(listener, 1) < 0 ||
-	    getsockname(listener, (struct sockaddr *)&addr, &len) < 0) {
-		close(listener);
-		return -1;
-	}
 
 	writer = socket(AF_INET, SOCK_STREAM, 0);
 	if (writer < 0 ||
@@ -52,11 +255,6 @@ static int loopback_pair(int fds[2])
 	fds[0] = reader;
 	fds[1] = writer;
 	return 0;
-}
-
-int pipe(int fds[2])
-{
-	return loopback_pair(fds);
 }
 
 int socketpair(int domain, int type, int protocol, int sv[2])

@@ -136,8 +136,10 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
 
     // If you create more than one worker thread, messages may be delivered out of order
     spdlog::init_thread_pool(8192, 1);
+#ifndef XI_3DS
     spdlog::flush_on(spdlog::level::warn);
     spdlog::flush_every(5s);
+#endif
 
     // Sink to console
     std::vector<spdlog::sink_ptr> sinks;
@@ -154,9 +156,16 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
         sinks.emplace_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(logFile));
     }
 
+    // On the 3DS a crash keeps nothing still queued: each line goes to the
+    // card before the call returns.
     for (auto& name : logNames)
     {
+#ifdef XI_3DS
+        auto logger = std::make_shared<spdlog::logger>(name, sinks.begin(), sinks.end());
+        logger->flush_on(spdlog::level::trace);
+#else
         auto logger = std::make_shared<spdlog::async_logger>(name, sinks.begin(), sinks.end(), spdlog::thread_pool());
+#endif
         spdlog::register_logger(logger);
     }
 

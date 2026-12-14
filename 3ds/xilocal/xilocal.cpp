@@ -34,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <memory>
@@ -42,6 +43,7 @@
 #include <thread>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern "C" int  xi_local_thread(void);
@@ -64,6 +66,57 @@ void setStatus(const std::string& text)
 {
     const std::lock_guard lock(statusMutex);
     status = text;
+    // Each status also goes to the card, to tell after the fact where a
+    // start stopped: dir/log/xilocal.txt.
+    if (!dir.empty())
+    {
+        if (FILE* f = std::fopen((dir + "/log/xilocal.txt").c_str(), "a"))
+        {
+            const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - startTime).count();
+            std::fprintf(f, "%lld s: %s\n", static_cast<long long>(seconds), text.c_str());
+            std::fclose(f);
+        }
+    }
+}
+
+// An exception no thread catches ends the app with the system's error
+// screen: its message goes to the card first.
+void onTerminate()
+{
+    std::string what = "stopped: no exception";
+    if (auto e = std::current_exception())
+    {
+        try
+        {
+            std::rethrow_exception(e);
+        }
+        catch (const std::exception& ex)
+        {
+            what = std::string("stopped: ") + ex.what();
+        }
+        catch (...)
+        {
+            what = "stopped: an unknown exception";
+        }
+    }
+    setStatus(what);
+    std::abort();
+}
+
+// Runs one server on its own thread; an error stops only that server.
+template <typename App>
+auto serve(const char* name, App& app) -> std::jthread
+{
+    return std::jthread([name, &app] {
+        try
+        {
+            app.run();
+        }
+        catch (const std::exception& e)
+        {
+            setStatus(std::string(name) + " server: " + e.what());
+        }
+    });
 }
 
 template <typename App>
@@ -74,6 +127,13 @@ auto make(const char* name) -> std::unique_ptr<App>
 }
 
 } // namespace
+
+extern "C" void xi3ds_memnet_start(void);
+
+extern "C" void xi3ds_socket_failed(int domain, int type, int err)
+{
+    setStatus("socket(" + std::to_string(domain) + ", " + std::to_string(type) + ") failed: errno " + std::to_string(err));
+}
 
 // Application::markLoaded calls this as each server becomes ready.
 extern "C" void xi3ds_server_ready(const char* name)
@@ -117,9 +177,9 @@ extern "C" void xi_local_run(void*)
         auto        search    = make<SearchApplication>("xi_search");
 
         setStatus("loading the scripts and zones");
-        std::jthread worldThread([&] { world->run(); });
-        std::jthread connectThread([&] { connect->run(); });
-        std::jthread searchThread([&] { search->run(); });
+        auto worldThread   = serve("world", *world);
+        auto connectThread = serve("connect", *connect);
+        auto searchThread  = serve("search", *search);
         map->run();
         setStatus("the map server stopped");
     }
@@ -140,6 +200,14 @@ extern "C" int xi_local_start(const char* folder)
 
     dir       = folder;
     startTime = std::chrono::steady_clock::now();
+    // The servers' logs and the status go here; a card folder copied from a
+    // zip may lack the empty folder.
+    mkdir((dir + "/log").c_str(), 0777);
+    setStatus("starting");
+    std::set_terminate(onTerminate);
+    // From here on new sockets stay inside the program (memnet.c), so the
+    // client and the servers reach each other with no Wi-Fi network.
+    xi3ds_memnet_start();
     xi_bundle_open(folder);
     if (!xi_local_thread())
     {
