@@ -32,6 +32,7 @@
 #include "search/search_application.h"
 #include "world/world_application.h"
 
+#include <sqlite3.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -194,6 +195,33 @@ extern "C" void xi_local_run(void*)
 extern "C" void xi_local_dialogue(int (*path)(int zone, char* out, size_t n))
 {
     textmap::setDialoguePaths(path);
+}
+
+extern "C" int xi_local_sql(const char* path, const char* sql, int (*row)(void*, int, char**, char**), void* user)
+{
+    // Before the servers: they keep the file open from their start on.
+    if (state != XI_LOCAL_IDLE)
+    {
+        return 0;
+    }
+    // SQLite cannot take a device name; a path from "/" is on the card.
+    std::string file = path;
+    if (const auto colon = file.find(':'); colon != std::string::npos)
+    {
+        file = file.substr(colon + 1);
+    }
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, "unix-none") != SQLITE_OK)
+    {
+        sqlite3_close(db);
+        return 0;
+    }
+    sqlite3_busy_timeout(db, 5000);
+    sqlite3_exec(db, "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", nullptr, nullptr, nullptr);
+    const int result = sqlite3_exec(db, sql, row, user, nullptr);
+    // The close folds the log into the file, as the servers' own start expects.
+    sqlite3_close(db);
+    return result == SQLITE_OK;
 }
 
 extern "C" int xi_local_start(const char* folder)

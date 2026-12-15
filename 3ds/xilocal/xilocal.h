@@ -31,6 +31,17 @@ enum xi_local_state {
 void xi_local_dialogue(int (*path)(int zone, char *out, size_t n));
 
 /*
+ * Runs one SQL statement on the player's database file (path, as
+ * "sdmc:/3ds/xiserver/xi.sqlite"), before xi_local_start(): the servers
+ * hold the file once they run. row is called for each result row with the
+ * values as text (NULL for none); a non-zero return stops the statement.
+ * Returns 1, or 0 when the servers were started or the statement failed.
+ */
+int xi_local_sql(const char *path, const char *sql,
+		int (*row)(void *user, int n, char **values, char **names),
+		void *user);
+
+/*
  * Starts the servers from dir ("sdmc:/3ds/xiserver") and returns at once:
  * 1, or 0 when they were started before or no thread could be made. The
  * process's working directory becomes dir.
