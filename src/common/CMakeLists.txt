@@ -96,6 +96,16 @@ set(COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/version.h
 )
 
+# The 3DS build moves messages in process: zmq_service_inproc replaces the
+# ZeroMQ endpoints and I/O thread.
+if(XI_3DS)
+    list(FILTER COMMON_SOURCES EXCLUDE REGEX "zmq/(endpoint|router_endpoint|dealer_endpoint)\\.")
+    list(APPEND COMMON_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/zmq/zmq_service_inproc.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/zmq/zmq_service_inproc.h
+    )
+endif()
+
 # The SQLite backend replaces the libmariadb one. Its result set is plain data and stays.
 if(XI_SQLITE)
     list(FILTER COMMON_SOURCES EXCLUDE REGEX "libmariadb_(connection|database|prepared_statement|include)\\.")

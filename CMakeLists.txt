@@ -54,10 +54,49 @@ if(XI_SQLITE)
 else()
     find_package(MariaDB REQUIRED)
 endif()
-find_package(ZeroMQ REQUIRED)
-find_package(LuaJIT REQUIRED)
-find_package(OpenSSLlibcrypto REQUIRED)
-find_package(OpenSSLlibssl REQUIRED)
+# The 3DS build (devkitARM) is one process with no ZeroMQ, OpenSSL or bfd.
+# XI_3DS_DEPS holds what 3ds/build_luajit.sh makes.
+option(XI_3DS "Build for the Nintendo 3DS." OFF)
+message(STATUS "XI_3DS: ${XI_3DS}")
+if(XI_3DS)
+    set(XI_3DS_DEPS "" CACHE PATH "The 3DS builds of the dependencies")
+    # newlib declares POSIX calls (strnlen, fileno) only with _GNU_SOURCE.
+    # linux__ is the one Linux name alpaca accepts that nothing else reads:
+    # it picks plain __builtin_prefetch and <sys/param.h>, which newlib has.
+    # asio uses select() with no epoll or eventfd.
+    add_compile_definitions(XI_3DS _GNU_SOURCE linux__
+        ASIO_DISABLE_EPOLL ASIO_DISABLE_EVENTFD ASIO_DISABLE_SERIAL_PORT ASIO_DISABLE_LOCAL_SOCKETS)
+    # inproc has the stand-in zmq.hpp.
+    include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/src/common/inproc)
+    include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/src/common/compat3ds)
+    # newlib makes int32_t a long; the code mixes it with int (std::max,
+    # std::clamp, alpaca's type lists), as int32_t is int on x86. Both are
+    # 32 bits with the same calling convention on ARM, so int32_t is int here.
+    add_compile_options(
+        -U__INT32_TYPE__ -D__INT32_TYPE__=int
+        -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int"
+        -U__INT_LEAST32_TYPE__ -D__INT_LEAST32_TYPE__=int
+        -U__UINT_LEAST32_TYPE__ "-D__UINT_LEAST32_TYPE__=unsigned int"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/src/common/compat3ds/xi3ds_compat.h>")
+    # libctru has static thread-local storage only (no __tls_get_addr).
+    # char is signed, as on x86, where the code is written and tested: on
+    # ARM it is unsigned, and the zone packets' checksums failed.
+    add_compile_options(-ftls-model=local-exec -fsigned-char)
+    add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c
+        ${CMAKE_SOURCE_DIR}/src/common/compat3ds/memnet.c)
+    # ext/ links these names. They are empty here, except LuaJIT.
+    add_library(zeromq INTERFACE)
+    add_library(libcrypto INTERFACE)
+    add_library(libssl INTERFACE)
+    add_library(luajit INTERFACE)
+    target_link_libraries(luajit INTERFACE ${XI_3DS_DEPS}/lib/libluajit-5.1.a)
+    target_include_directories(luajit SYSTEM INTERFACE ${XI_3DS_DEPS}/include)
+else()
+    find_package(ZeroMQ REQUIRED)
+    find_package(LuaJIT REQUIRED)
+    find_package(OpenSSLlibcrypto REQUIRED)
+    find_package(OpenSSLlibssl REQUIRED)
+endif()
 
 include(tools/Tracy)
 add_subdirectory(ext)

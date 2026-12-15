@@ -21,6 +21,10 @@
 
 #pragma once
 
+#ifdef XI_3DS
+#include <common/zmq/zmq_service_inproc.h>
+#else
+
 #include <common/cbasetypes.h>
 #include <common/ipp_message.h>
 #include <common/zmq/channel.h>
@@ -73,3 +77,5 @@ private:
 
     std::jthread thread_;
 };
+
+#endif // XI_3DS
