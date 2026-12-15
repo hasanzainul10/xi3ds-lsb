@@ -21,7 +21,11 @@
 
 #include <common/database/database.h>
 
+#ifdef XI_SQLITE
+#include <common/sqlite/sqlite_database.h>
+#else
 #include <common/database/libmariadb/libmariadb_database.h>
+#endif
 
 namespace
 {
@@ -35,7 +39,11 @@ auto db::getDatabase() -> Database&
     if (gActiveDatabase == nullptr)
     {
         // Default backend for all apps: the MariaDB Connector/C (libmariadb) backend.
+#ifdef XI_SQLITE
+        static SqliteDatabase defaultDatabase;
+#else
         static LibMariaDBDatabase defaultDatabase;
+#endif
         gActiveDatabase = &defaultDatabase;
     }
 

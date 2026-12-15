@@ -136,9 +136,13 @@ public:
     auto executeQuery() -> ResultSet*;
     auto executeUpdate() -> int32_t;
 
-private:
+    // For the db:: backend, which builds its own result sets.
     void bind(int32_t index, Value value);
     void run(std::vector<std::string>* labels, std::vector<std::vector<Value>>* rows);
+    auto parameterCount() const -> std::size_t;
+    auto rowsChanged() const -> int32_t;
+
+private:
 
     sqlite3*           db_;
     sqlite3_stmt*      stmt_ = nullptr;

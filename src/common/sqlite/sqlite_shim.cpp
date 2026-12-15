@@ -839,6 +839,16 @@ void PreparedStatement::run(std::vector<std::string>* labels, std::vector<std::v
     sqlite3_reset(stmt_);
 }
 
+auto PreparedStatement::parameterCount() const -> std::size_t
+{
+    return params_.size();
+}
+
+auto PreparedStatement::rowsChanged() const -> int32_t
+{
+    return sqlite3_changes(db_);
+}
+
 auto PreparedStatement::executeQuery() -> ResultSet*
 {
     std::vector<std::string>        labels;
