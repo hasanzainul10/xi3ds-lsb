@@ -141,9 +141,12 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
     spdlog::flush_every(5s);
 #endif
 
-    // Sink to console
+    // Sink to console. On the 3DS the console is the bottom screen, which
+    // the player's menus use: the lines go to the log file only.
     std::vector<spdlog::sink_ptr> sinks;
+#ifndef XI_3DS
     sinks.emplace_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+#endif
 
     // Daily Sink, creating new files at midnight
     if (appendDate)
