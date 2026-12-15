@@ -9,6 +9,7 @@
 ---@field events CClientEntityPairEvents Event helper methods
 ---@field entities CClientEntityPairEntities Entity helper methods
 ---@field packets CClientEntityPairPackets Packet helper methods
+---@field network CClientEntityPairNetwork Datagram-level client, created on first use
 local CClientEntityPair = {}
 
 ---@class ZonePosition
@@ -30,10 +31,29 @@ end
 function CClientEntityPair:gotoZone(zoneId, pos)
 end
 
+---Zone into the player's own Mog House in the given zone
+---@param zoneId xi.zone Zone whose Mog House to enter
+---@return nil
+function CClientEntityPair:gotoMogHouse(zoneId)
+end
+
 ---Check if the client is currently waiting for a zone change
 ---@nodiscard
 ---@return boolean
 function CClientEntityPair:isPendingZone()
+end
+
+---Search comment the server currently holds for the player
+---@nodiscard
+---@return string
+function CClientEntityPair:getSearchMessage()
+end
+
+---Linkshell id in slot 1 or 2, 0 if none
+---@nodiscard
+---@param lsNum integer 1 or 2
+---@return integer
+function CClientEntityPair:getLinkshellId(lsNum)
 end
 
 ---Get the inventory slot of an item with the specified quantity.
@@ -42,6 +62,11 @@ end
 ---@param quantity integer Minimum quantity needed
 ---@return integer? slotId Slot ID if found, nil otherwise
 function CClientEntityPair:getItemInvSlot(itemId, quantity)
+end
+
+---@param items (integer|{ id: integer, quantity: integer })[]
+---@return boolean
+function CClientEntityPair:addItems(items)
 end
 
 ---Claim and kill a mob, handling death and despawn

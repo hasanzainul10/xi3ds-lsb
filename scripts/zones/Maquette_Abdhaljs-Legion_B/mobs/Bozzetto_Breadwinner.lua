@@ -14,17 +14,20 @@ mixins = { require('scripts/mixins/job_special') }
 -----------------------------------
 local entity = {}
 
+local warbles =
+{
+    xi.mobSkill.FIRE_MEEBLE_WARBLE,
+    xi.mobSkill.BLIZZARD_MEEBLE_WARBLE,
+    xi.mobSkill.THUNDER_MEEBLE_WARBLE,
+    xi.mobSkill.STONE_MEEBLE_WARBLE,
+    xi.mobSkill.WATER_MEEBLE_WARBLE,
+    xi.mobSkill.AERO_MEEBLE_WARBLE,
+}
+
 local doWarble
 doWarble = function(mob)
-    -- 3968 -- fire_meeble_warble
-    -- 3969 -- blizzard_meeble_warble
-    -- 3970 -- thunder_meeble_warble
-    -- 3971 -- stone_meeble_warble
-    -- 3972 -- water_meeble_warble
-    -- 3973 -- aero_meeble_warble
     if mob:isEngaged() then
-        local randomOffset = math.random(0, 5)
-        mob:useMobAbility(3968 + randomOffset)
+        mob:useMobAbility(warbles[math.randomInt(1, #warbles)])
 
         -- Again in 30s
         mob:timer(30000, function(mobArg)
@@ -39,7 +42,7 @@ entity.onMobInitialize = function(mob)
     -- The Slow effect is strong enough to overwite Haste II.
     mob:addListener('TAKE_DAMAGE', 'BREADWINNDER_TAKE_DAMAGE', function(mobArg, amount, attacker, attackType, damageType)
         if mobArg:hasStatusEffect(xi.effect.HUNDRED_FISTS) then
-            attacker:addStatusEffect(xi.effect.SLOW, 30 * 100, 0, 60)
+            attacker:addStatusEffect(xi.effect.SLOW, { power = 30 * 100, duration = 60, origin = mob })
         end
     end)
 end
@@ -48,7 +51,7 @@ entity.onMobSpawn = function(mob)
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.HUNDRED_FISTS, hpp = 50, duration = 45 },
+            { id = xi.mobSkill.HUNDRED_FISTS_1, hpp = 50, duration = 45 },
         },
     })
 end
@@ -58,15 +61,6 @@ entity.onMobEngage = function(mob, target)
     mob:timer(30000, function(mobArg)
         doWarble(mobArg)
     end)
-end
-
-entity.onMobFight = function(mob, target)
-end
-
-entity.onMobWeaponSkill = function(target, mob, skill)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

@@ -17,7 +17,7 @@ end
 entity.onMobSpawn = function(mob)
     mob:setLocalVar('[rage]timer', 3600) -- 60 minutes
     mob:setLocalVar('changeTime', 150)
-    mob:setLocalVar('useWise', math.random(25, 50))
+    mob:setLocalVar('useWise', math.randomInt(25, 50))
     mob:addMod(xi.mod.UFASTCAST, 150)
 end
 
@@ -41,18 +41,18 @@ entity.onMobFight = function(mob, target)
         mob:getHPP() < mob:getLocalVar('useWise') and
         mob:getLocalVar('usedMainSpec') == 0
     then
-        mob:useMobAbility(1702)
+        mob:useMobAbility(xi.mobSkill.WISECRACK)
         mob:setLocalVar('usedMainSpec', 1)
     end
 
     if mob:getBattleTime() == changeTime then
         if mob:getAnimationSub() == 0 then
             mob:setAnimationSub(1)
-            mob:setSpellList(0)
+            mob:setSpellList(xi.mobSpellList.NONE)
             mob:setLocalVar('changeTime', mob:getBattleTime() + 150)
         else
             mob:setAnimationSub(0)
-            mob:setSpellList(302)
+            mob:setSpellList(xi.mobSpellList.CHAMROSH)
             mob:setLocalVar('changeTime', mob:getBattleTime() + 150)
         end
     end
@@ -67,9 +67,6 @@ entity.onMagicHit = function(caster, target, spell)
         target:setLocalVar('COPY_SPELL', spell:getID())
         target:setLocalVar('LAST_CAST', target:getBattleTime())
     end
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

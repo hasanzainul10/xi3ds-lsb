@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,8 +21,6 @@
 
 #pragma once
 
-#include "common/cbasetypes.h"
-
 /************************************************************************
  *                                                                       *
  *  Methods required for the synthesis to work                           *
@@ -30,6 +28,7 @@
  ************************************************************************/
 
 class CCharEntity;
+struct SynthOffer;
 
 namespace synthutils
 {
@@ -43,20 +42,11 @@ enum SYNTHESIS_ELEMENT
     ELEMENT_LIGHTNING = 4,
     ELEMENT_WATER     = 5,
     ELEMENT_LIGHT     = 6,
-    ELEMENT_DARK      = 7
-};
-
-enum SYNTHESIS_RESULT
-{
-    SYNTHESIS_FAIL    = 0,
-    SYNTHESIS_SUCCESS = 1,
-    SYNTHESIS_HQ      = 2,
-    SYNTHESIS_HQ2     = 3,
-    SYNTHESIS_HQ3     = 4
+    ELEMENT_DARK      = 7,
 };
 
 void LoadSynthRecipes();
-void startSynth(CCharEntity* PChar);
+void startSynth(CCharEntity* PChar, const SynthOffer& offer);
 void sendSynthDone(CCharEntity* PChar);
 void doSynthCriticalFail(CCharEntity* PChar);
 

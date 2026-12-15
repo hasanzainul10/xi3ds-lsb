@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,43 +21,44 @@
 
 #include "common/logging.h"
 
-#include <cstring>
-
 #include "item_container.h"
-#include "utils/itemutils.h"
 
-CItemContainer::CItemContainer(uint16 LocationID)
+#include "entities/char_entity.h"
+
+#include <algorithm>
+
+CItemContainer::CItemContainer(const xi::Container LocationID, const CCharEntity* owner)
 : SortingPacket(0)
 , LastSortingTime(timer::time_point::min())
 , m_id(LocationID)
 , m_buff(0)
 , m_size(0)
 , m_count(0)
+, owner_(owner)
 {
-    std::memset(m_ItemList, 0, sizeof(m_ItemList));
 }
 
-CItemContainer::~CItemContainer()
-{
-    for (uint8 SlotID = 0; SlotID <= m_size; ++SlotID)
-    {
-        destroy(m_ItemList[SlotID]);
-    }
-}
+CItemContainer::~CItemContainer() = default;
 
-uint16 CItemContainer::GetID() const
+auto CItemContainer::GetID() const -> xi::Container
 {
     return m_id;
 }
 
-uint8 CItemContainer::GetSize() const
+auto CItemContainer::GetSize() const -> uint8
 {
     return m_size;
 }
 
-uint8 CItemContainer::GetFreeSlotsCount() const
+auto CItemContainer::GetFreeSlotsCount() const -> uint8
 {
-    return m_size - m_count;
+    int32 used = m_count;
+    if (owner_)
+    {
+        used += owner_->heldSlots(m_id);
+    }
+
+    return static_cast<uint8>(std::max(m_size - used, 0));
 }
 
 /************************************************************************
@@ -66,12 +67,12 @@ uint8 CItemContainer::GetFreeSlotsCount() const
  *                                                                       *
  ************************************************************************/
 
-uint16 CItemContainer::GetBuff() const
+auto CItemContainer::GetBuff() const -> uint16
 {
     return m_buff;
 }
 
-uint8 CItemContainer::AddBuff(int8 buff)
+auto CItemContainer::AddBuff(int8 buff) -> uint8
 {
     m_buff += buff;
     return SetSize(std::clamp<int>(m_buff, 0, 80)); // Limit in 0-80 cells for character
@@ -85,7 +86,7 @@ uint8 CItemContainer::AddBuff(int8 buff)
 
 // The container is not responsible for the fact that items can remain outside the size.
 
-uint8 CItemContainer::SetSize(uint8 size)
+auto CItemContainer::SetSize(uint8 size) -> uint8
 {
     if (size <= MAX_CONTAINER_SIZE)
     {
@@ -95,7 +96,7 @@ uint8 CItemContainer::SetSize(uint8 size)
             return m_size;
         }
     }
-    ShowDebug("ItemContainer <%u>: Bad new container size %u", m_id, size);
+    ShowDebug("ItemContainer <%u>: Bad new container size %u", static_cast<uint8>(m_id), size);
     return -1;
 }
 
@@ -105,7 +106,7 @@ uint8 CItemContainer::SetSize(uint8 size)
  *                                                                       *
  ************************************************************************/
 
-uint8 CItemContainer::AddSize(int8 size)
+auto CItemContainer::AddSize(int8 size) -> uint8
 {
     uint8 newsize = m_size + size;
 
@@ -117,15 +118,21 @@ uint8 CItemContainer::AddSize(int8 size)
             return m_size;
         }
     }
-    ShowDebug("ItemContainer <%u>: Bad new container size %u", m_id, newsize);
+    ShowDebug("ItemContainer <%u>: Bad new container size %u", static_cast<uint8>(m_id), newsize);
     return -1;
 }
 
-uint8 CItemContainer::InsertItem(CItem* PItem)
+auto CItemContainer::InsertItem(std::unique_ptr<CItem> PItem) -> uint8
 {
     if (PItem == nullptr)
     {
         ShowWarning("Null item passed into function.");
+        return ERROR_SLOTID;
+    }
+
+    if (GetFreeSlotsCount() == 0)
+    {
+        ShowDebug("ItemContainer: Container is full");
         return ERROR_SLOTID;
     }
 
@@ -136,57 +143,87 @@ uint8 CItemContainer::InsertItem(CItem* PItem)
             m_count++;
 
             PItem->setSlotID(SlotID);
-            PItem->setLocationID((uint8)m_id);
+            PItem->setLocationID(static_cast<uint8>(m_id));
 
-            m_ItemList[SlotID] = PItem;
+            m_ItemList[SlotID] = std::move(PItem);
             return SlotID;
         }
     }
     ShowDebug("ItemContainer: Container is full");
-
-    // destroy(PItem); //TODO: what if the item is a valid item??
     return ERROR_SLOTID;
 }
 
 /************************************************************************
  *                                                                       *
- *  Add an item to the specified cell. nullptr removes an item           *
+ *  Add an item to the specified cell.                                   *
  *                                                                       *
  ************************************************************************/
 
-uint8 CItemContainer::InsertItem(CItem* PItem, uint8 SlotID)
+auto CItemContainer::InsertItem(std::unique_ptr<CItem> PItem, uint8 SlotID) -> uint8
 {
-    if (SlotID <= m_size)
+    if (SlotID > m_size)
     {
-        if (PItem != nullptr)
-        {
-            PItem->setSlotID(SlotID);
-            PItem->setLocationID((uint8)m_id);
-
-            if (m_ItemList[SlotID] == nullptr && SlotID != 0)
-            {
-                m_count++;
-            }
-        }
-        else if (m_ItemList[SlotID] != nullptr && SlotID != 0)
-        {
-            m_count--;
-        }
-
-        m_ItemList[SlotID] = PItem;
-        return SlotID;
+        ShowDebug("ItemContainer: SlotID %i is out of range", SlotID);
+        return ERROR_SLOTID;
     }
-    ShowDebug("ItemContainer: SlotID %i is out of range", SlotID);
 
-    destroy(PItem);
-    return ERROR_SLOTID;
+    PItem->setSlotID(SlotID);
+    PItem->setLocationID(static_cast<uint8>(m_id));
+
+    if (m_ItemList[SlotID] == nullptr && SlotID != 0)
+    {
+        m_count++;
+    }
+
+    m_ItemList[SlotID] = std::move(PItem);
+    return SlotID;
 }
 
-CItem* CItemContainer::GetItem(uint8 slotID) const
+auto CItemContainer::RemoveItem(uint8 SlotID) -> std::unique_ptr<CItem>
+{
+    if (SlotID > m_size)
+    {
+        return nullptr;
+    }
+
+    if (m_ItemList[SlotID] != nullptr && SlotID != 0)
+    {
+        m_count--;
+    }
+
+    return std::move(m_ItemList[SlotID]);
+}
+
+auto CItemContainer::MoveItemTo(uint8 fromSlot, CItemContainer& dst, Maybe<uint8> dstSlot) -> uint8
+{
+    if (dstSlot.has_value())
+    {
+        if (*dstSlot > dst.m_size || dst.m_ItemList[*dstSlot] != nullptr)
+        {
+            return ERROR_SLOTID;
+        }
+    }
+    else if (dst.GetFreeSlotsCount() == 0)
+    {
+        return ERROR_SLOTID;
+    }
+
+    auto PItem = RemoveItem(fromSlot);
+    if (PItem == nullptr)
+    {
+        return ERROR_SLOTID;
+    }
+
+    return dstSlot.has_value()
+               ? dst.InsertItem(std::move(PItem), *dstSlot)
+               : dst.InsertItem(std::move(PItem));
+}
+
+auto CItemContainer::GetItem(uint8 slotID) const -> CItem*
 {
     if (slotID <= m_size)
     {
-        return m_ItemList[slotID];
+        return m_ItemList[slotID].get();
     }
 
     return nullptr;
@@ -220,7 +257,7 @@ auto CItemContainer::SearchItems(const uint16 itemId) const -> std::vector<uint8
     return slotIds;
 }
 
-uint8 CItemContainer::SearchItemWithSpace(uint16 ItemID, uint32 quantity)
+auto CItemContainer::SearchItemWithSpace(uint16 ItemID, uint32 quantity) -> uint8
 {
     for (uint8 SlotID = 0; SlotID <= m_size; ++SlotID)
     {
@@ -237,7 +274,8 @@ void CItemContainer::Clear()
 {
     for (uint8 SlotID = 0; SlotID <= m_size; ++SlotID)
     {
-        destroy(m_ItemList[SlotID]);
-        m_ItemList[SlotID] = nullptr;
+        m_ItemList[SlotID].reset();
     }
+
+    m_count = 0;
 }

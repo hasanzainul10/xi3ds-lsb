@@ -19,16 +19,26 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
+spellObject.onSpellCast = function(caster, target, spell, action)
     local duration        = 30
     local resistThreshold = 0.5
     local returnEffect    = xi.effect.DEFENSE_DOWN
 
-    local resist = xi.combat.magicHitRate.calculateResistRate(caster, target, spell:getSpellGroup(), xi.skill.BLUE_MAGIC, 0, spell:getElement(), xi.mod.INT, xi.effect.DEFENSE_DOWN, 0)
+    local params =
+    {
+        effectId       = xi.effect.DEFENSE_DOWN,
+        magicalElement = spell:getElement(),
+        actorStat      = xi.mod.INT,
+        skillType      = xi.skill.BLUE_MAGIC,
+        spellGroup     = spell:getSpellGroup(),
+    }
+
+    local resist = xi.combat.magicHitRate.calculateResistRate(caster, target, params)
+
     if resist >= resistThreshold then
 
-        local actionOne = target:addStatusEffect(xi.effect.DEFENSE_DOWN, 10, 0, duration * resist)
-        local actionTwo = target:addStatusEffect(xi.effect.MAGIC_DEF_DOWN, 8, 0, duration * resist)
+        local actionOne = target:addStatusEffect(xi.effect.DEFENSE_DOWN, { power = 10, duration = duration * resist, origin = caster })
+        local actionTwo = target:addStatusEffect(xi.effect.MAGIC_DEF_DOWN, { power = 8, duration = duration * resist, origin = caster })
 
         -- If at least one of effects got applied, set the message type
         if actionOne or actionTwo then

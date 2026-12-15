@@ -21,29 +21,32 @@
 
 #include "0x0cb_myroom_is.h"
 
-#include "entities/charentity.h"
+#include "data/enums/key_item.h"
+#include "entities/char_entity.h"
 #include "enums/msg_std.h"
+#include "packets/c2s/validation.h"
 #include "utils/charutils.h"
+#include "zone.h"
 
 namespace
 {
 
-const std::map<uint8, GP_CLI_COMMAND_MYROOM_IS_PARAM2> default2fStyles = {
-    { NATION_SANDORIA, GP_CLI_COMMAND_MYROOM_IS_PARAM2::SandorianStyle },
-    { NATION_BASTOK, GP_CLI_COMMAND_MYROOM_IS_PARAM2::BastokanStyle },
-    { NATION_WINDURST, GP_CLI_COMMAND_MYROOM_IS_PARAM2::WindurstianStyle },
+const std::map<xi::Nation, GP_CLI_COMMAND_MYROOM_IS_PARAM2> default2fStyles = {
+    { xi::Nation::Sandoria, GP_CLI_COMMAND_MYROOM_IS_PARAM2::SandorianStyle },
+    { xi::Nation::Bastok, GP_CLI_COMMAND_MYROOM_IS_PARAM2::BastokanStyle },
+    { xi::Nation::Windurst, GP_CLI_COMMAND_MYROOM_IS_PARAM2::WindurstianStyle },
 };
 
 const auto isRentARoom = [](const CCharEntity* PChar)
 {
     switch (PChar->profile.nation)
     {
-        case NATION_SANDORIA:
-            return PChar->loc.zone->GetRegionID() != REGION_TYPE::SANDORIA;
-        case NATION_BASTOK:
-            return PChar->loc.zone->GetRegionID() != REGION_TYPE::BASTOK;
-        case NATION_WINDURST:
-            return PChar->loc.zone->GetRegionID() != REGION_TYPE::WINDURST;
+        case xi::Nation::Sandoria:
+            return PChar->loc.zone->GetRegionID() != xi::Region::Sandoria;
+        case xi::Nation::Bastok:
+            return PChar->loc.zone->GetRegionID() != xi::Region::Bastok;
+        case xi::Nation::Windurst:
+            return PChar->loc.zone->GetRegionID() != xi::Region::Windurst;
         default:
             return true;
     }
@@ -53,10 +56,12 @@ const auto isRentARoom = [](const CCharEntity* PChar)
 
 auto GP_CLI_COMMAND_MYROOM_IS::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
         .mustEqual(PChar->m_moghouseID, PChar->id, "Character not in their mog house")
-        .oneOf<GP_CLI_COMMAND_MYROOM_IS_KIND>(Kind)
-        .oneOf<GP_CLI_COMMAND_MYROOM_IS_PARAM2>(Param2);
+        .mustEqual(this->Kind == static_cast<uint8_t>(GP_CLI_COMMAND_MYROOM_IS_KIND::Remodel) && PChar->moghouse().isOpen(), false, "Mog House is open to visitors")
+        .oneOf<GP_CLI_COMMAND_MYROOM_IS_KIND>(this->Kind)
+        .oneOf<GP_CLI_COMMAND_MYROOM_IS_PARAM2>(this->Param2);
 }
 
 void GP_CLI_COMMAND_MYROOM_IS::process(MapSession* PSession, CCharEntity* PChar) const
@@ -68,19 +73,17 @@ void GP_CLI_COMMAND_MYROOM_IS::process(MapSession* PSession, CCharEntity* PChar)
         ShowWarning(fmt::format("Player {} modifying Rent-a-Room state.", PChar->getName()));
     }
 
-    switch (static_cast<GP_CLI_COMMAND_MYROOM_IS_KIND>(Kind))
+    switch (static_cast<GP_CLI_COMMAND_MYROOM_IS_KIND>(this->Kind))
     {
         case GP_CLI_COMMAND_MYROOM_IS_KIND::Open:
-            // Not implemented
-            // NOTE: If you zone or move floors while in the MH and you have someone visiting, they will be booted.
-            // NOTE: When you zone or move floors your "open MH" flag will be reset.
+            PChar->moghouse().open();
             break;
         case GP_CLI_COMMAND_MYROOM_IS_KIND::Close:
-            // Not implemented
+            PChar->moghouse().close();
             break;
         case GP_CLI_COMMAND_MYROOM_IS_KIND::Remodel:
         {
-            auto newStyle = Param2;
+            auto newStyle = this->Param2;
 
             // Retail forces you to nation default style on invalid Param2.
             auto default2fStyle = GP_CLI_COMMAND_MYROOM_IS_PARAM2::SandorianStyle;
@@ -94,7 +97,7 @@ void GP_CLI_COMMAND_MYROOM_IS::process(MapSession* PSession, CCharEntity* PChar)
                 ShowWarning(fmt::format("Player {} remodeling MH2F without it unlocked.", PChar->getName()));
             }
 
-            if (Param2 == static_cast<uint16_t>(GP_CLI_COMMAND_MYROOM_IS_PARAM2::MogPatio) && !charutils::hasKeyItem(PChar, KeyItem::MOG_PATIO_DESIGN_DOCUMENT))
+            if (this->Param2 == static_cast<uint16_t>(GP_CLI_COMMAND_MYROOM_IS_PARAM2::MogPatio) && !charutils::hasKeyItem(PChar, xi::KeyItem::MogPatioDesignDocument))
             {
                 ShowWarning(fmt::format("Player {} remodeling MH2F to Patio without owning the KI to unlock it.", PChar->getName()));
                 newStyle = static_cast<uint16_t>(default2fStyle);
@@ -118,12 +121,12 @@ void GP_CLI_COMMAND_MYROOM_IS::process(MapSession* PSession, CCharEntity* PChar)
             PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(MsgStd::SuccessfulRemodel);
 
             // If the model changes AND you're on MH2F; force a rezone so the model change can take effect.
-            if (Param2 != oldType && PChar->profile.mhflag & 0x0040)
+            if (this->Param2 != oldType && PChar->profile.mhflag & 0x0040)
             {
                 const auto zoneid = PChar->getZone();
 
                 PChar->loc.destination = zoneid;
-                PChar->status          = STATUS_TYPE::DISAPPEAR;
+                PChar->status          = xi::Status::Disappear;
 
                 PChar->clearPacketList();
                 PChar->requestedZoneChange = true;

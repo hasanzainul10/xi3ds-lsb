@@ -9,10 +9,6 @@ mixins = { require('scripts/mixins/job_special') }
 ---@type TMobEntity
 local entity = {}
 
-entity.spawnPoints =
-{
-    { x = 281.000, y = 43.000, z = 96.000 }
-}
 entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
 end
@@ -36,10 +32,6 @@ entity.onAdditionalEffect = function(mob, target, damage)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.ADAMANTKING_USURPER)
-    end
-
     if optParams.isKiller then
         mob:showText(mob, ID.text.QUADAV_KING_DEATH)
     end
@@ -52,8 +44,7 @@ entity.onMobDespawn = function(mob)
     SetServerVariable('[PH]Za_Dha_Adamantking', 0)
     DisallowRespawn(mob:getID(), true)
     DisallowRespawn(nqId, false)
-    xi.mob.updateNMSpawnPoint(nqId)
-    GetMobByID(nqId):setRespawnTime(math.random(75600, 86400))
+    GetMobByID(nqId):setRespawnTime(math.randomInt(75600, 86400))
 end
 
 return entity

@@ -14,11 +14,11 @@ entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
 
     -- 50% chance to immediately TP move again (but only once per chain)
-    mob:addListener('WEAPONSKILL_STATE_EXIT', 'SHADOW_TP_CHAIN', function(mobEntity, skillID)
+    mob:addListener('WEAPONSKILL_STATE_EXIT', 'SHADOW_TP_CHAIN', function(mobEntity, skillId, wasExecuted)
         local justChained = mobEntity:getLocalVar('justChained')
 
         -- Only allow chaining if this wasn't already a chained TP move
-        if justChained == 0 and math.random(1, 100) <= 50 then
+        if justChained == 0 and math.randomInt(1, 100) <= 50 then
             mobEntity:setTP(3000)
             mobEntity:setLocalVar('justChained', 1) -- Mark this as a chained TP
         else

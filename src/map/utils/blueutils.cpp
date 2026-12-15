@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,7 +21,6 @@
 
 #include "blueutils.h"
 
-#include "common/database.h"
 #include "common/logging.h"
 #include "common/utils.h"
 
@@ -33,6 +32,7 @@
 #include "blue_spell.h"
 #include "blue_trait.h"
 #include "charutils.h"
+#include "data/enums/msg_basic.h"
 #include "job_points.h"
 #include "merit.h"
 #include "modifier.h"
@@ -45,6 +45,12 @@ namespace blueutils
 
 void SetBlueSpell(CCharEntity* PChar, CBlueSpell* PSpell, uint8 slotIndex, bool addingSpell)
 {
+    if (addingSpell && slotIndex >= GetTotalSlots(PChar))
+    {
+        ShowWarningFmt("SetBlueSpell: Player {} trying to set a spell in slot {} beyond their slot count", PChar->getName(), slotIndex);
+        return;
+    }
+
     // sanity check
     if (slotIndex < 20)
     {
@@ -53,7 +59,7 @@ void SetBlueSpell(CCharEntity* PChar, CBlueSpell* PSpell, uint8 slotIndex, bool 
             // Blue spells in SetBlueSpells must be 0x200 ofsetted so it's 1 byte per spell.
             if (PChar->m_SetBlueSpells[slotIndex] != 0)
             {
-                CBlueSpell* POldSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(PChar->m_SetBlueSpells[slotIndex] + 0x200));
+                CBlueSpell* POldSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(PChar->m_SetBlueSpells[slotIndex] + 0x200)));
                 PChar->delModifiers(&POldSpell->modList);
                 PChar->m_SetBlueSpells[slotIndex] = 0x00;
             }
@@ -86,7 +92,7 @@ void TryLearningSpells(CCharEntity* PChar, CMobEntity* PMob)
     std::vector<CSpell*> PLearnableSpells;
     for (auto& m_UsedSkillId : PMob->m_UsedSkillIds)
     {
-        CSpell* PSpell = spell::GetSpellByMonsterSkillId(m_UsedSkillId.first);
+        CSpell* PSpell = spell::GetSpellByMonsterSkillId(std::to_underlying(m_UsedSkillId.first));
         if (PSpell != nullptr)
         {
             PLearnableSpells.emplace_back(PSpell);
@@ -105,7 +111,7 @@ void TryLearningSpells(CCharEntity* PChar, CMobEntity* PMob)
         {
             auto* PMember = dynamic_cast<CCharEntity*>(member);
             if (PMember &&
-                PMember->GetMJob() == JOB_BLU &&
+                PMember->GetMJob() == xi::Job::BLU &&
                 PMember->getZone() == PMob->getZone())
             {
                 PBlueMages.emplace_back(PMember);
@@ -128,7 +134,7 @@ void TryLearningSpells(CCharEntity* PChar, CMobEntity* PMob)
             AddBlueMages(PChar->PParty);
         }
     }
-    else if (PChar->GetMJob() == JOB_BLU)
+    else if (PChar->GetMJob() == xi::Job::BLU)
     {
         PBlueMages.emplace_back(PChar);
     }
@@ -154,19 +160,19 @@ void TryLearningSpells(CCharEntity* PChar, CMobEntity* PMob)
             }
 
             // get the skill cap for the spell level
-            auto skillLvlForSpell = battleutils::GetMaxSkill(SKILL_BLUE_MAGIC, JOB_BLU, PSpell->getJob(JOB_BLU));
+            auto skillLvlForSpell = battleutils::GetMaxSkill(xi::SkillType::BlueMagic, xi::Job::BLU, PSpell->getJob(xi::Job::BLU));
             // get player skill level with bonus from gear
-            auto playerSkillLvl = PBlueMage->GetSkill(SKILL_BLUE_MAGIC);
+            auto playerSkillLvl = PBlueMage->GetSkill(xi::SkillType::BlueMagic);
 
-            // make sure the difference between spell skill and player is at most 31 points
-            if (playerSkillLvl >= skillLvlForSpell - 31)
+            // make sure the difference between spell skill and player is at most 29 points
+            if (playerSkillLvl >= skillLvlForSpell - 29)
             {
-                auto chanceToLearn = 33 + PBlueMage->getMod(Mod::BLUE_LEARN_CHANCE);
+                auto chanceToLearn = 33 + PBlueMage->getMod(xi::Mod::BLUE_LEARN_CHANCE);
                 if (xirand::GetRandomNumber(100) < chanceToLearn)
                 {
                     if (charutils::addSpell(PBlueMage, static_cast<uint16>(PSpell->getID())))
                     {
-                        PBlueMage->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PBlueMage, PBlueMage, static_cast<uint16>(PSpell->getID()), 0, MsgBasic::LEARNS_SPELL);
+                        PBlueMage->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PBlueMage, PBlueMage, static_cast<uint16>(PSpell->getID()), 0, xi::MsgBasic::LearnsSpell);
                         charutils::SaveSpell(PBlueMage, static_cast<uint16>(PSpell->getID()));
                         PBlueMage->pushPacket<GP_SERV_COMMAND_MAGIC_DATA>(PBlueMage);
                     }
@@ -177,14 +183,14 @@ void TryLearningSpells(CCharEntity* PChar, CMobEntity* PMob)
     }
 }
 
-bool HasEnoughSetPoints(CCharEntity* PChar, CBlueSpell* PSpellToAdd, uint8 slotToPut)
+auto HasEnoughSetPoints(CCharEntity* PChar, CBlueSpell* PSpellToAdd, uint8 slotToPut) -> bool
 {
     uint8 setpoints = 0;
     for (int slot = 0; slot < 20; slot++)
     {
         if (slot != slotToPut && PChar->m_SetBlueSpells[slot] != 0)
         {
-            CBlueSpell* setSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(PChar->m_SetBlueSpells[slot] + 0x200));
+            CBlueSpell* setSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(PChar->m_SetBlueSpells[slot] + 0x200)));
             if (setSpell)
             {
                 setpoints += setSpell->getSetPoints();
@@ -201,7 +207,7 @@ void UnequipAllBlueSpells(CCharEntity* PChar)
     {
         if (m_SetBlueSpell != 0)
         {
-            CBlueSpell* PSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(m_SetBlueSpell + 0x200));
+            CBlueSpell* PSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(m_SetBlueSpell + 0x200)));
             m_SetBlueSpell     = 0;
             PChar->delModifiers(&PSpell->modList);
         }
@@ -215,7 +221,7 @@ void UnequipAllBlueSpells(CCharEntity* PChar)
     PChar->updatemask |= UPDATE_HP;
 }
 
-bool IsSpellSet(CCharEntity* PChar, CBlueSpell* PSpell)
+auto IsSpellSet(CCharEntity* PChar, CBlueSpell* PSpell) -> bool
 {
     for (unsigned char m_SetBlueSpell : PChar->m_SetBlueSpells)
     {
@@ -252,11 +258,11 @@ void CompactSpells(CCharEntity* PChar)
 void CheckSpellLevels(CCharEntity* PChar)
 {
     uint8 level = 0;
-    if (PChar->GetMJob() == JOB_BLU)
+    if (PChar->GetMJob() == xi::Job::BLU)
     {
         level = PChar->GetMLevel();
     }
-    else if (PChar->GetSJob() == JOB_BLU)
+    else if (PChar->GetSJob() == xi::Job::BLU)
     {
         level = PChar->GetSLevel();
     }
@@ -267,8 +273,8 @@ void CheckSpellLevels(CCharEntity* PChar)
         {
             if (PChar->m_SetBlueSpells[slot] != 0)
             {
-                CBlueSpell* PSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(PChar->m_SetBlueSpells[slot] + 0x200));
-                if (PSpell && level < PSpell->getJob(JOB_BLU))
+                CBlueSpell* PSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(PChar->m_SetBlueSpells[slot] + 0x200)));
+                if (PSpell && level < PSpell->getJob(xi::Job::BLU))
                 {
                     SetBlueSpell(PChar, PSpell, slot, false);
                 }
@@ -277,14 +283,14 @@ void CheckSpellLevels(CCharEntity* PChar)
     }
 }
 
-uint8 GetTotalSlots(CCharEntity* PChar)
+auto GetTotalSlots(CCharEntity* PChar) -> uint8
 {
     uint8 level = 0;
-    if (PChar->GetMJob() == JOB_BLU)
+    if (PChar->GetMJob() == xi::Job::BLU)
     {
         level = PChar->GetMLevel();
     }
-    else if (PChar->GetSJob() == JOB_BLU)
+    else if (PChar->GetSJob() == xi::Job::BLU)
     {
         level = PChar->GetSLevel();
     }
@@ -299,14 +305,14 @@ uint8 GetTotalSlots(CCharEntity* PChar)
     }
 }
 
-uint8 GetTotalBlueMagicPoints(CCharEntity* PChar)
+auto GetTotalBlueMagicPoints(CCharEntity* PChar) -> uint8
 {
     uint8 level = 0;
-    if (PChar->GetMJob() == JOB_BLU)
+    if (PChar->GetMJob() == xi::Job::BLU)
     {
         level = PChar->GetMLevel();
     }
-    else if (PChar->GetSJob() == JOB_BLU)
+    else if (PChar->GetSJob() == xi::Job::BLU)
     {
         level = PChar->GetSLevel();
     }
@@ -320,12 +326,12 @@ uint8 GetTotalBlueMagicPoints(CCharEntity* PChar)
         uint8 points = std::clamp(((level - 1) / 10) * 5 + 10, 0, 55);
         if (level >= 75)
         {
-            points = points + PChar->PMeritPoints->GetMeritValue(MERIT_ASSIMILATION, PChar);
+            points = points + PChar->PMeritPoints->GetMeritValue(xi::Merit::Assimilation, PChar);
         }
 
         if (level >= 99)
         {
-            points = points + PChar->PJobPoints->GetJobPointValue(JP_BLUE_MAGIC_POINT_BONUS);
+            points = points + PChar->PJobPoints->GetJobPointValue(xi::JobPoint::BlueMagicPointBonus);
         }
 
         return points;
@@ -334,7 +340,7 @@ uint8 GetTotalBlueMagicPoints(CCharEntity* PChar)
 
 void SaveSetSpells(CCharEntity* PChar)
 {
-    if (PChar->GetMJob() == JOB_BLU || PChar->GetSJob() == JOB_BLU)
+    if (PChar->GetMJob() == xi::Job::BLU || PChar->GetSJob() == xi::Job::BLU)
     {
         if (!db::preparedStmt("UPDATE chars SET set_blue_spells = ? WHERE charid = ? LIMIT 1",
                               PChar->m_SetBlueSpells,
@@ -349,7 +355,7 @@ void LoadSetSpells(CCharEntity* PChar)
 {
     TracyZoneScoped;
 
-    if (PChar->GetMJob() == JOB_BLU || PChar->GetSJob() == JOB_BLU)
+    if (PChar->GetMJob() == xi::Job::BLU || PChar->GetSJob() == xi::Job::BLU)
     {
         auto rset = db::preparedStmt("SELECT set_blue_spells FROM chars WHERE charid = ? LIMIT 1", PChar->id);
         if (rset && rset->rowsCount() && rset->next())
@@ -361,7 +367,7 @@ void LoadSetSpells(CCharEntity* PChar)
         {
             if (m_SetBlueSpell != 0)
             {
-                CBlueSpell* PSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(m_SetBlueSpell + 0x200));
+                CBlueSpell* PSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(m_SetBlueSpell + 0x200)));
                 if (PSpell == nullptr)
                 {
                     m_SetBlueSpell = 0;
@@ -387,7 +393,7 @@ void ValidateBlueSpells(CCharEntity* PChar)
     {
         if (PChar->m_SetBlueSpells[slot] != 0)
         {
-            CBlueSpell* PSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(PChar->m_SetBlueSpells[slot] + 0x200));
+            CBlueSpell* PSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(PChar->m_SetBlueSpells[slot] + 0x200)));
             if (currentPoints + PSpell->getSetPoints() > maxSetPoints)
             {
                 SetBlueSpell(PChar, PSpell, slot, false);
@@ -407,7 +413,7 @@ void ValidateBlueSpells(CCharEntity* PChar)
     {
         if (PChar->m_SetBlueSpells[slot] != 0)
         {
-            SetBlueSpell(PChar, (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(PChar->m_SetBlueSpells[slot] + 0x200)), slot, false);
+            SetBlueSpell(PChar, static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(PChar->m_SetBlueSpells[slot] + 0x200))), slot, false);
         }
     }
 
@@ -423,16 +429,16 @@ void ValidateBlueSpells(CCharEntity* PChar)
 // ***note*** this function assumes Blue Traits are added with `tier` in ascending order to reduce complexity
 void CalculateTraits(CCharEntity* PChar)
 {
-    TraitList_t*           PTraitsList = traits::GetTraits(JOB_BLU);
+    TraitList_t*           PTraitsList = traits::GetTraits(xi::Job::BLU);
     std::map<uint8, uint8> points;
     std::vector<CTrait*>   traitsToAdd;
-    auto                   traitTierBonus = PChar->getMod(Mod::BLUE_JOB_TRAIT_BONUS);
+    auto                   traitTierBonus = PChar->getMod(xi::Mod::BLUE_JOB_TRAIT_BONUS);
 
     for (unsigned char m_SetBlueSpell : PChar->m_SetBlueSpells)
     {
         if (m_SetBlueSpell != 0)
         {
-            CBlueSpell* PSpell = (CBlueSpell*)spell::GetSpell(static_cast<SpellID>(m_SetBlueSpell + 0x200));
+            CBlueSpell* PSpell = static_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(m_SetBlueSpell + 0x200)));
 
             if (PSpell)
             {
@@ -462,7 +468,7 @@ void CalculateTraits(CCharEntity* PChar)
         {
             if (i->getLevel() == 0)
             {
-                CBlueTrait* PTrait = (CBlueTrait*)i;
+                CBlueTrait* PTrait = static_cast<CBlueTrait*>(i);
 
                 // Player is eligible for this Blue Trait
                 if (PTrait && PTrait->getCategory() == category && totalWeight >= PTrait->getPoints() && !PTrait->getJobPointsOnly())
@@ -504,22 +510,22 @@ void CalculateTraits(CCharEntity* PChar)
         // Gilfinder upgrades to Treasure Hunter
         if (PBluTraitA->getMod() != PBluTraitB->getMod())
         {
-            if (PBluTraitA->getMod() == Mod::DOUBLE_ATTACK && PBluTraitB->getMod() == Mod::TRIPLE_ATTACK)
+            if (PBluTraitA->getMod() == xi::Mod::DOUBLE_ATTACK && PBluTraitB->getMod() == xi::Mod::TRIPLE_ATTACK)
             {
                 return true;
             }
 
-            if (PBluTraitA->getMod() == Mod::TRIPLE_ATTACK && PBluTraitB->getMod() == Mod::DOUBLE_ATTACK)
+            if (PBluTraitA->getMod() == xi::Mod::TRIPLE_ATTACK && PBluTraitB->getMod() == xi::Mod::DOUBLE_ATTACK)
             {
                 return true;
             }
 
-            if (PBluTraitA->getMod() == Mod::GILFINDER && PBluTraitB->getMod() == Mod::TREASURE_HUNTER)
+            if (PBluTraitA->getMod() == xi::Mod::GILFINDER && PBluTraitB->getMod() == xi::Mod::TREASURE_HUNTER)
             {
                 return true;
             }
 
-            if (PBluTraitA->getMod() == Mod::TREASURE_HUNTER && PBluTraitB->getMod() == Mod::GILFINDER)
+            if (PBluTraitA->getMod() == xi::Mod::TREASURE_HUNTER && PBluTraitB->getMod() == xi::Mod::GILFINDER)
             {
                 return true;
             }
@@ -541,7 +547,7 @@ void CalculateTraits(CCharEntity* PChar)
     {
         for (auto it = traitsToAdd.begin(); it != traitsToAdd.end();)
         {
-            auto        currentTrait = (CBlueTrait*)*it;
+            auto        currentTrait = static_cast<CBlueTrait*>(*it);
             auto        newRank      = currentTrait->getRank() + traitTierBonus;
             CBlueTrait* newTrait     = nullptr;
 
@@ -549,7 +555,7 @@ void CalculateTraits(CCharEntity* PChar)
             {
                 if (i->getLevel() == 0)
                 {
-                    CBlueTrait* PTrait = (CBlueTrait*)i;
+                    CBlueTrait* PTrait = static_cast<CBlueTrait*>(i);
 
                     if (isSameBluTrait(PTrait, currentTrait) && newRank >= PTrait->getRank())
                     {
@@ -571,7 +577,7 @@ void CalculateTraits(CCharEntity* PChar)
     }
 
     // Append in upgraded traits in place of ones that were removed in the search for upgraded traits, if any
-    if (upgradedTraits.size() > 0)
+    if (!upgradedTraits.empty())
     {
         traitsToAdd.insert(traitsToAdd.end(), upgradedTraits.begin(), upgradedTraits.end());
     }

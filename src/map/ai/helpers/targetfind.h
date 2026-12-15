@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,13 +19,13 @@
 ===========================================================================
 */
 
-#ifndef _TARGETFIND_H
-#define _TARGETFIND_H
+#pragma once
 
 #include "common/cbasetypes.h"
 #include "common/mmo.h"
-#include "entities/baseentity.h"
+#include "entities/base_entity.h"
 
+#include "data/enums/target_type.h"
 #include <vector>
 
 class CBattleEntity;
@@ -98,9 +98,9 @@ public:
     void reset(); // remove all found targets
 
     // Main methods for finding targets
-    void findSingleTarget(CBattleEntity* PTarget, uint8 findFlags, uint16 targetflags);
-    void findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, float radius, uint8 findFlags, uint16 targetFlags);
-    void findWithinCone(CBattleEntity* PTarget, float distance, float angle, uint8 findFlags, uint16 targetFlags, uint8 aoeType = 4);
+    void findSingleTarget(CBattleEntity* PTarget, uint8 findFlags, xi::TargetType targetFlags);
+    void findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, float radius, uint8 findFlags, xi::TargetType targetFlags);
+    void findWithinCone(CBattleEntity* PTarget, float distance, float angle, uint8 findFlags, xi::TargetType targetFlags, uint8 aoeType = 4);
 
     // add all targets in contexts
     void addAllInZone(CBattleEntity* PTarget, bool withPet);
@@ -108,20 +108,21 @@ public:
     void addAllInParty(CBattleEntity* PTarget, bool withPet);
     void addAllInMobList(CBattleEntity* PTarget, bool withPet);
     void addAllInEnmityList();
-    void addAllInRange(CBattleEntity* PTarget, float radius, ALLEGIANCE_TYPE allegiance);
+    void addAllInRange(CBattleEntity* PTarget, float radius, xi::Allegiance allegiance);
     void addEntity(CBattleEntity* PTarget, bool withPet);
 
     // helpers
-    bool           isMobOwner(CBattleEntity* PTarget);
-    CBattleEntity* findMaster(CBattleEntity* PTarget);
-    bool           validEntity(CBattleEntity* PTarget);
-    bool           checkIsPlayer(CBattleEntity* PTarget);
+    auto isMobOwner(CBattleEntity* PTarget) -> bool;
+    auto findMaster(CBattleEntity* PTarget) -> CBattleEntity*;
+    auto validEntity(CBattleEntity* PTarget) -> bool;
+    auto checkIsPlayer(CBattleEntity* PTarget) -> bool;
 
-    bool isWithinArea(position_t* pos);
-    bool isWithinCone(position_t* pos);
-    bool isWithinRange(position_t* pos, float range);
+    auto isWithinArea(position_t* pos) -> bool;
+    auto isWithinCone(position_t* pos) -> bool;
+    auto isWithinRange(position_t* pos, float range) -> bool;
 
-    CBattleEntity* getValidTarget(uint16 actionTargetID, uint16 validTargetFlags);
+    auto getValidTarget(uint16 actionTargetID, xi::TargetType validTargetFlags) const -> CBattleEntity*;
+    auto getValidTarget(CBattleEntity* PTarget, xi::TargetType validTargetFlags) const -> CBattleEntity*;
 
     std::vector<CBattleEntity*> m_targets; // contains all found entities
 
@@ -135,10 +136,10 @@ protected:
     CBattleEntity* m_PMasterTarget; // mater of target
     CBattleEntity* m_PTarget;       // first target
 
-    uint16    m_zone;
-    FIND_TYPE m_findType;
-    uint8     m_findFlags;   // what to search for
-    uint16    m_targetFlags; // targetflags to reject potentially bad targets
+    xi::ZoneId     m_zone;
+    FIND_TYPE      m_findType;
+    uint8          m_findFlags;   // what to search for
+    xi::TargetType m_targetFlags; // targetflags to reject potentially bad targets
 
     // conal vars
     bool        m_conal;
@@ -150,5 +151,3 @@ protected:
     // For self-centered AoEs (radiusType == AOE_RADIUS::ATTACKER)
     bool m_selfCenteredAoE;
 };
-
-#endif

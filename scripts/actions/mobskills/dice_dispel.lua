@@ -1,7 +1,6 @@
 -----------------------------------
 -- Goblin Dice
--- Description: Stun
--- Type: Physical (Blunt)
+-- Description: Dispels 3 effects
 -----------------------------------
 ---@type TMobSkill
 local mobskillObject = {}
@@ -10,7 +9,7 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
     local effect = target:dispelStatusEffect()
     local effect2 = target:dispelStatusEffect()
     local effect3 = target:dispelStatusEffect()

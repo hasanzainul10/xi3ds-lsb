@@ -25,10 +25,10 @@ local bowPhases =
 
 local formTable =
 {
-    [forms.SHEATHED] = { skill = 0,    delay = 2000, standback = xi.behavior.NONE      },
-    [forms.MELEE   ] = { skill = 0,    delay = 2000, standback = xi.behavior.NONE      },
-    [forms.BOW_LOW ] = { skill = 2056, delay = 2400, standback = xi.behavior.STANDBACK },
-    [forms.BOW_HIGH] = { skill = 2055, delay = 1500, standback = xi.behavior.STANDBACK },
+    [forms.SHEATHED] = { skill = xi.mobSkillList.NONE,               delay = 200, standback = xi.behavior.NONE      },
+    [forms.MELEE   ] = { skill = xi.mobSkillList.NONE,               delay = 200, standback = xi.behavior.NONE      },
+    [forms.BOW_LOW ] = { skill = xi.mobSkillList.TENZEN_RANGED_LOW,  delay = 240, standback = xi.behavior.STANDBACK },
+    [forms.BOW_HIGH] = { skill = xi.mobSkillList.TENZEN_RANGED_HIGH, delay = 150, standback = xi.behavior.STANDBACK },
 }
 
 local bowSequence =
@@ -86,7 +86,7 @@ local function setupBowPhase(mob, phase)
     mob:setLocalVar('[Tenzen]ShotCount', 0)
     mob:setLocalVar('[Tenzen]ShouldOisoya', 0)
     mob:setLocalVar('[Tenzen]TransitionActive', 0)
-    mob:setLocalVar('[Tenzen]ShotAmount', math.random(config.minShots, config.maxShots))
+    mob:setLocalVar('[Tenzen]ShotAmount', math.randomInt(config.minShots, config.maxShots))
 end
 
 local function wsSequence(mob)
@@ -134,8 +134,8 @@ entity.onMobSpawn = function(mob)
     mob:setLocalVar('[Tenzen]ShiftTimer', 0)
     mob:setLocalVar('[Tenzen]RiceBallTimer', 0)
     mob:setLocalVar('[Tenzen]LastWeaponskill', 0)
-    mob:setLocalVar('[Tenzen]EnrageHP', math.random(25, 30))
-    mob:setLocalVar('[Tenzen]MeikyoHP', math.random(60, 80))
+    mob:setLocalVar('[Tenzen]EnrageHP', math.randomInt(25, 30))
+    mob:setLocalVar('[Tenzen]MeikyoHP', math.randomInt(60, 80))
 end
 
 entity.onMobEngage = function(mob, target)
@@ -143,7 +143,7 @@ entity.onMobEngage = function(mob, target)
 
     local currentTime = GetSystemTime()
     mob:setLocalVar('[Tenzen]ShiftTimer', currentTime + 40)
-    mob:setLocalVar('[Tenzen]RiceBallTimer', currentTime + math.random(90, 120))
+    mob:setLocalVar('[Tenzen]RiceBallTimer', currentTime + math.randomInt(90, 120))
 
     -- Update Taru helpers enmity.
     local mobId = mob:getID()
@@ -170,7 +170,7 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
                 xi.mobSkill.AMATSU_YUKIARASHI,
                 xi.mobSkill.AMATSU_TSUKIOBORO,
             }
-            chosenSkill = tpList[math.random(1, #tpList)]
+            chosenSkill = tpList[math.randomInt(1, #tpList)]
             skill = chosenSkill
         end,
 
@@ -194,7 +194,7 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
     return skill
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     local skillId = skill:getID()
 
     -- Track last time Tenzen did a mobskill. Dont Meikyo Shisui immediately after.
@@ -216,7 +216,7 @@ entity.onMobWeaponSkill = function(target, mob, skill)
 
             mob:setLocalVar('[Tenzen]MeikyoActive', 1)
             mob:setLocalVar('[Tenzen]MeikyoStep', 0)
-            mob:setLocalVar('[Tenzen]ShiftTimer', GetSystemTime() + math.random(25, 70))
+            mob:setLocalVar('[Tenzen]ShiftTimer', GetSystemTime() + math.randomInt(25, 70))
             setupForm(mob, forms.MELEE)
             wsSequence(mob)
         end,
@@ -343,7 +343,7 @@ entity.onMobFight = function(mob, target)
 
             -- Return to melee
             if not phaseConfig or phaseConfig.nextPhase == 0 then
-                mob:setLocalVar('[Tenzen]ShiftTimer', currentTime + math.random(25, 70))
+                mob:setLocalVar('[Tenzen]ShiftTimer', currentTime + math.randomInt(25, 70))
                 mob:setLocalVar('[Tenzen]ShotCount', 0)
                 mob:setLocalVar('[Tenzen]BowPhase', 0)
                 setupForm(mob, forms.MELEE)

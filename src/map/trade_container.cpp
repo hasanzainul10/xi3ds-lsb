@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,6 +19,7 @@
 ===========================================================================
 */
 
+#include <algorithm>
 #include <cstring>
 
 #include "trade_container.h"
@@ -29,55 +30,37 @@ CTradeContainer::CTradeContainer()
     Clean();
 }
 
-CItem* CTradeContainer::getItem(uint8 slotID)
+auto CTradeContainer::getItemID(uint8 slotID) -> uint16
 {
-    if (slotID < m_PItem.size())
-    {
-        return m_PItem[slotID];
-    }
-    return nullptr;
-}
-
-uint16 CTradeContainer::getItemID(uint8 slotID)
-{
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
         return m_itemID[slotID];
     }
     return 0;
 }
 
-uint8 CTradeContainer::getInvSlotID(uint8 slotID)
+auto CTradeContainer::getInvSlotID(uint8 slotID) -> uint8
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
         return m_slotID[slotID];
     }
     return 0xFF;
 }
 
-uint32 CTradeContainer::getQuantity(uint8 slotID)
+auto CTradeContainer::getQuantity(uint8 slotID) -> uint32
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
         return m_quantity[slotID];
     }
     return 0;
 }
 
-uint32 CTradeContainer::getConfirmedStatus(uint8 slotID)
-{
-    if (slotID < m_PItem.size())
-    {
-        return m_confirmed[slotID];
-    }
-    return 0;
-}
-
-uint32 CTradeContainer::getItemQuantity(uint16 itemID)
+auto CTradeContainer::getItemQuantity(uint16 itemID) -> uint32
 {
     uint32 quantity = 0;
-    for (std::size_t slotID = 0; slotID < m_PItem.size(); ++slotID)
+    for (std::size_t slotID = 0; slotID < m_itemID.size(); ++slotID)
     {
         if (m_itemID[slotID] == itemID)
         {
@@ -87,58 +70,38 @@ uint32 CTradeContainer::getItemQuantity(uint16 itemID)
     return quantity;
 }
 
-uint32 CTradeContainer::getTotalQuantity()
+auto CTradeContainer::getTotalQuantity() -> uint32
 {
     uint32 quantity = 0;
-    for (std::size_t slotID = 0; slotID < m_PItem.size(); ++slotID)
+    for (std::size_t slotID = 0; slotID < m_itemID.size(); ++slotID)
     {
         quantity += (m_itemID[slotID] == 0xFFFF ? 1 : m_quantity[slotID]);
     }
     return quantity;
 }
 
-uint8 CTradeContainer::getSlotCount()
+auto CTradeContainer::getSlotCount() -> uint8
 {
-    uint8 count = 0;
-    for (std::size_t slotID = 0; slotID < m_PItem.size(); ++slotID)
-    {
-        if (m_itemID[slotID] != 0)
-        {
-            count += 1;
-        }
-    }
-    return count;
+    return static_cast<uint8>(std::ranges::count_if(m_itemID,
+                                                    [](const uint16 itemID)
+                                                    {
+                                                        return itemID != 0;
+                                                    }));
 }
 
-uint8 CTradeContainer::getGuildID(uint8 slotID)
+auto CTradeContainer::getRestriction(uint8 slotID) const -> SlotRestriction
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
-        return m_guildID[slotID];
+        return restrictions_[slotID];
     }
-    return 0;
-}
 
-uint16 CTradeContainer::getGuildRank(uint8 slotID)
-{
-    if (slotID < m_PItem.size())
-    {
-        return m_guildRank[slotID];
-    }
-    return 0;
-}
-
-void CTradeContainer::setItem(uint8 slotID, CItem* item)
-{
-    if (slotID < m_PItem.size())
-    {
-        m_PItem[slotID] = item;
-    }
+    return std::monostate{};
 }
 
 void CTradeContainer::setItemID(uint8 slotID, uint16 itemID)
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
         m_itemID[slotID] = itemID;
     }
@@ -146,7 +109,7 @@ void CTradeContainer::setItemID(uint8 slotID, uint16 itemID)
 
 void CTradeContainer::setInvSlotID(uint8 slotID, uint8 invSlotID)
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
         m_slotID[slotID] = invSlotID;
     }
@@ -154,68 +117,46 @@ void CTradeContainer::setInvSlotID(uint8 slotID, uint8 invSlotID)
 
 void CTradeContainer::setQuantity(uint8 slotID, uint32 quantity)
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
         m_quantity[slotID] = quantity;
     }
 }
 
-bool CTradeContainer::setConfirmedStatus(uint8 slotID, uint32 amount)
+void CTradeContainer::setItem(const uint8 slotId, const uint16 itemId, const uint8 invSlotId, const uint32 quantity)
 {
-    if (slotID < m_PItem.size() && m_PItem[slotID] && m_PItem[slotID]->getQuantity() >= amount)
-    {
-        m_confirmed[slotID] = std::min<uint32>(amount, m_PItem[slotID]->getQuantity());
-        return true;
-    }
-    return false;
-}
-
-void CTradeContainer::setItem(const uint8 slotId, const uint16 itemId, const uint8 invSlotId, const uint32 quantity, CItem* item)
-{
-    if (slotId < m_PItem.size())
+    if (slotId < m_itemID.size())
     {
         m_ItemsCount += 1;
 
-        m_PItem[slotId]    = item;
         m_itemID[slotId]   = itemId;
         m_slotID[slotId]   = invSlotId;
         m_quantity[slotId] = quantity;
     }
 }
 
-void CTradeContainer::setGuildID(uint8 slotID, uint8 guildID)
+void CTradeContainer::setRestriction(uint8 slotID, SlotRestriction restriction)
 {
-    if (slotID < m_PItem.size())
+    if (slotID < m_itemID.size())
     {
-        m_guildID[slotID] = guildID;
+        restrictions_[slotID] = restriction;
     }
 }
 
-void CTradeContainer::setGuildRank(uint8 slotID, uint16 guildRank)
+auto CTradeContainer::getSize() -> uint8
 {
-    if (slotID < m_PItem.size())
-    {
-        m_guildRank[slotID] = guildRank;
-    }
-}
-
-uint8 CTradeContainer::getSize()
-{
-    return (uint8)m_PItem.size();
+    return (uint8)m_itemID.size();
 }
 
 void CTradeContainer::setSize(uint8 size)
 {
-    m_PItem.resize(size, nullptr);
     m_itemID.resize(size, 0);
     m_slotID.resize(size, 0xFF);
     m_quantity.resize(size, 0);
-    m_confirmed.resize(size, 0);
-    m_guildID.resize(size, 0);
-    m_guildRank.resize(size, 0);
+    restrictions_.resize(size);
 }
 
-uint8 CTradeContainer::getExSize() const
+auto CTradeContainer::getExSize() const -> uint8
 {
     return m_exSize;
 }
@@ -225,7 +166,7 @@ void CTradeContainer::setExSize(uint8 size)
     m_exSize = size;
 }
 
-uint8 CTradeContainer::getItemsCount() const
+auto CTradeContainer::getItemsCount() const -> uint8
 {
     return m_ItemsCount;
 }
@@ -235,7 +176,7 @@ void CTradeContainer::setItemsCount(uint8 count)
     m_ItemsCount = count;
 }
 
-uint8 CTradeContainer::getType() const
+auto CTradeContainer::getType() const -> uint8
 {
     return m_type;
 }
@@ -245,56 +186,40 @@ void CTradeContainer::setType(uint8 type)
     m_type = type;
 }
 
-uint8 CTradeContainer::getCraftType() const
+auto CTradeContainer::getShopFameArea() const -> uint8
 {
-    return m_craftType;
+    return m_shopFameArea;
 }
 
-void CTradeContainer::setCraftType(uint8 craftType)
+void CTradeContainer::setShopFameArea(uint8 fameArea)
 {
-    m_craftType = craftType;
+    m_shopFameArea = fameArea;
 }
 
-void CTradeContainer::unreserveUnconfirmed()
+auto CTradeContainer::getShopVendorId() const -> uint32
 {
-    for (uint8 slotID = 0; slotID < CONTAINER_SIZE; ++slotID)
-    {
-        CItem* PItem = m_PItem[slotID];
+    return m_shopVendorId;
+}
 
-        if (PItem)
-        {
-            uint32 confirmedStatus = getConfirmedStatus(slotID);
-            if (confirmedStatus > 0)
-            {
-                PItem->setReserve(confirmedStatus);
-            }
-            else
-            {
-                PItem->setReserve(0);
-            }
-        }
-    }
+void CTradeContainer::setShopVendorId(uint32 vendorId)
+{
+    m_shopVendorId = vendorId;
 }
 
 void CTradeContainer::Clean()
 {
-    m_type       = 0;
-    m_craftType  = 0;
-    m_ItemsCount = 0;
-    m_exSize     = 0;
+    m_type         = 0;
+    m_shopFameArea = 0xFF; // match the lua side default value
+    m_shopVendorId = 0;
+    m_ItemsCount   = 0;
+    m_exSize       = 0;
 
-    m_PItem.clear();
-    m_PItem.resize(CONTAINER_SIZE, nullptr);
     m_itemID.clear();
     m_itemID.resize(CONTAINER_SIZE, 0);
     m_slotID.clear();
     m_slotID.resize(CONTAINER_SIZE, 0xFF);
     m_quantity.clear();
     m_quantity.resize(CONTAINER_SIZE, 0);
-    m_confirmed.clear();
-    m_confirmed.resize(CONTAINER_SIZE, 0);
-    m_guildID.clear();
-    m_guildID.resize(CONTAINER_SIZE, 0);
-    m_guildRank.clear();
-    m_guildRank.resize(CONTAINER_SIZE, 0);
+    restrictions_.clear();
+    restrictions_.resize(CONTAINER_SIZE);
 }

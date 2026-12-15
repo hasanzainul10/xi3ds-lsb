@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Teams
@@ -19,13 +19,11 @@
 ===========================================================================
 */
 
-#ifndef _NOTORIETYCONTAINER_H
-#define _NOTORIETYCONTAINER_H
+#pragma once
 
 #include <set>
 
 class CBattleEntity;
-class CMobEntity;
 
 // If enmity is a one-to-many list held by monsters,
 // notoriety is the many-to-one opposite list held by players (or other targets of enmity)
@@ -33,20 +31,17 @@ class CNotorietyContainer
 {
 public:
     CNotorietyContainer(CBattleEntity* owner);
-    ~CNotorietyContainer() = default;
 
-    std::set<CBattleEntity*>::iterator begin();
-    std::set<CBattleEntity*>::iterator end();
+    auto begin() -> std::set<CBattleEntity*>::iterator;
+    auto end() -> std::set<CBattleEntity*>::iterator;
 
-    void        add(CBattleEntity* entity);
-    void        remove(CBattleEntity* entity);
-    std::size_t size();
+    void add(CBattleEntity* entity);
+    void remove(CBattleEntity* entity);
+    auto size() -> std::size_t;
 
-    bool hasEnmity();
+    auto hasEnmity() -> bool;
 
 private:
     CBattleEntity*           m_POwner;
     std::set<CBattleEntity*> m_Lookup;
 };
-
-#endif // _NOTORIETYCONTAINER_H

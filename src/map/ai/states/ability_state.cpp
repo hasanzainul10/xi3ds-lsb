@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -23,13 +23,14 @@
 
 #include "ability.h"
 #include "action/action.h"
-#include "action/interrupts.h"
 #include "ai/ai_container.h"
 #include "common/utils.h"
+#include "data/enums/msg_basic.h"
 #include "enmity_container.h"
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
-#include "entities/petentity.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
+#include "entities/pet_entity.h"
+#include "lua/luautils.h"
 #include "packets/s2c/0x028_battle2.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "petskill.h"
@@ -37,9 +38,11 @@
 #include "status_effect_container.h"
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
+#include "utils/zoneutils.h"
 
 namespace
 {
+
 // Handle Blood Pacts and Ready distance checks separately.
 // They come in as the final ability to be used through the packets but must pass the intermediary ability distance before triggering
 // Examples:
@@ -48,7 +51,7 @@ namespace
 auto PetSkillDistanceCheck(CCharEntity* PChar, CBaseEntity* PTarget, const CAbility* PAbility) -> bool
 {
     auto*            PPet      = dynamic_cast<CPetEntity*>(PChar->PPet);
-    const CPetSkill* PPetSkill = battleutils::GetPetSkill(PAbility->getID());
+    const CPetSkill* PPetSkill = battleutils::GetPetSkill(std::to_underlying(PAbility->getID()));
 
     if (!PPet || !PPetSkill)
     {
@@ -67,7 +70,7 @@ auto PetSkillDistanceCheck(CCharEntity* PChar, CBaseEntity* PTarget, const CAbil
 
         if (distance(PPet->loc.p, PTarget->loc.p) > PPetSkill->getDistance() + PPet->modelHitboxSize + PTarget->modelHitboxSize)
         {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, MsgBasic::TARG_OUT_OF_RANGE);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, xi::MsgBasic::TargetOutOfRange);
             return false;
         }
     }
@@ -78,15 +81,15 @@ auto PetSkillDistanceCheck(CCharEntity* PChar, CBaseEntity* PTarget, const CAbil
         // 2 - Pet must be within skill range + hitboxes from enemy (if skill targets enemy)
         if (distance(PChar->loc.p, PPet->loc.p) > 4.0f + PChar->modelHitboxSize + PPet->modelHitboxSize)
         {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::TARG_OUT_OF_RANGE);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::TargetOutOfRange);
             return false;
         }
 
-        if (PPetSkill->getValidTargets() & TARGET_ENEMY)
+        if ((PPetSkill->getValidTargets() & xi::TargetType::Enemy) != xi::TargetType::None)
         {
             if (auto* PPetTarget = PPet->GetBattleTarget(); PPetTarget && distance(PPet->loc.p, PPetTarget->loc.p) > PPetSkill->getDistance() + PPet->modelHitboxSize + PPetTarget->modelHitboxSize)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PPetTarget, 0, 0, MsgBasic::TARG_OUT_OF_RANGE);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PPetTarget, 0, 0, xi::MsgBasic::TargetOutOfRange);
                 return false;
             }
         }
@@ -94,55 +97,54 @@ auto PetSkillDistanceCheck(CCharEntity* PChar, CBaseEntity* PTarget, const CAbil
 
     return true;
 }
+
 } // namespace
 
-CAbilityState::CAbilityState(CBattleEntity* PEntity, uint16 targid, uint16 abilityid)
-: CState(PEntity, targid)
+CAbilityState::CAbilityState(xi::Badge<CState>, CBattleEntity* PEntity, const EntityId& target, const uint16 abilityid)
+: CState(PEntity, target)
 , m_PEntity(PEntity)
+, m_abilityId(abilityid)
 {
-    CAbility* PAbility = ability::GetAbility(abilityid);
+    // Capture constructor arguments into members and nothing else. All other logic goes into init().
+}
+
+auto CAbilityState::init() -> StateErrorOr<void>
+{
+    CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(m_abilityId));
 
     if (!PAbility)
     {
-        throw CStateInitException(std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, 0, 0, MsgBasic::UNABLE_TO_USE_JA));
+        return Error{ std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, 0, 0, xi::MsgBasic::UnableToUseJa) };
     }
-    auto* PTarget = m_PEntity->IsValidTarget(m_targid, PAbility->getValidTarget(), m_errorMsg);
+    auto* PTarget = m_PEntity->IsValidTarget(target(), PAbility->getValidTarget(), m_errorMsg);
 
     if (!PTarget || this->HasErrorMsg())
     {
-        if (this->HasErrorMsg())
-        {
-            throw CStateInitException(m_errorMsg->copy());
-        }
-        else
-        {
-            throw CStateInitException(std::make_unique<CBasicPacket>());
-        }
+        return refuseWithErrorMsg();
     }
-    SetTarget(PTarget->targid);
     m_PAbility = std::make_unique<CAbility>(*PAbility);
     m_castTime = PAbility->getCastTime();
 
     if (m_castTime > 0s && CanUseAbility())
     {
         action_t action{
-            .actorId    = PEntity->id,
-            .actiontype = ActionCategory::AbilityStart,
+            .actorId    = m_PEntity->id,
+            .actiontype = xi::ActionCategory::AbilityStart,
             .targets    = {
                 {
-                       .actorId = PTarget->id,
-                       .results = {
+                    .actorId = PTarget->id,
+                    .results = {
                         {
-                               .animation = ActionAnimation::SkillStart,
-                               .param     = PAbility->getID(),
-                               .messageID = MsgBasic::READIES_SKILL,
+                            .animation = ActionAnimation::SkillStart,
+                            .param     = std::to_underlying(PAbility->getID()),
+                            .messageID = xi::MsgBasic::ReadiesSkill2,
                         },
                     },
                 },
             }
         };
 
-        PEntity->loc.zone->PushPacket(PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
+        m_PEntity->loc.zone->PushPacket(m_PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
         m_PEntity->PAI->EventHandler.triggerListener("ABILITY_START", m_PEntity, PAbility);
 
         // face toward target
@@ -152,24 +154,26 @@ CAbilityState::CAbilityState(CBattleEntity* PEntity, uint16 targid, uint16 abili
     {
         m_PEntity->PAI->EventHandler.triggerListener("ABILITY_START", m_PEntity, PAbility);
     }
+
+    return Success();
 }
 
-CAbility* CAbilityState::GetAbility()
+auto CAbilityState::GetAbility() const -> CAbility*
 {
     return m_PAbility.get();
 }
 
-void CAbilityState::ApplyEnmity()
+void CAbilityState::ApplyEnmity() const
 {
-    auto* PTarget = GetTarget();
+    auto* PTarget = target().resolve();
     if (PTarget)
     {
-        if (m_PAbility->getValidTarget() & TARGET_ENEMY && PTarget->allegiance != m_PEntity->allegiance)
+        if ((m_PAbility->getValidTarget() & xi::TargetType::Enemy) != xi::TargetType::None && PTarget->allegiance != m_PEntity->allegiance)
         {
             if (PTarget->objtype == TYPE_MOB && !(m_PAbility->getCE() == 0 && m_PAbility->getVE() == 0))
             {
-                CMobEntity* mob = (CMobEntity*)PTarget;
-                mob->PEnmityContainer->UpdateEnmity(m_PEntity, m_PAbility->getCE(), m_PAbility->getVE(), false, m_PAbility->getID() == ABILITY_CHARM);
+                CMobEntity* mob = static_cast<CMobEntity*>(PTarget);
+                mob->PEnmityContainer->UpdateEnmity(m_PEntity, m_PAbility->getCE(), m_PAbility->getVE(), false, m_PAbility->getID() == xi::JobAbility::Charm);
                 battleutils::ClaimMob(mob, m_PEntity);
             }
         }
@@ -180,17 +184,17 @@ void CAbilityState::ApplyEnmity()
     }
 }
 
-bool CAbilityState::CanChangeState()
+auto CAbilityState::CanChangeState() -> bool
 {
     return IsCompleted();
 }
 
-bool CAbilityState::Update(timer::time_point tick)
+auto CAbilityState::Update(const timer::time_point tick) -> bool
 {
     // Rotate towards target during ability
     if (m_castTime > 0s && tick < GetEntryTime() + m_castTime)
     {
-        CBaseEntity* PTarget = GetTarget();
+        CBaseEntity* PTarget = target().resolve();
         if (PTarget)
         {
             battleutils::turnTowardsTarget(m_PEntity, PTarget);
@@ -199,30 +203,47 @@ bool CAbilityState::Update(timer::time_point tick)
 
     if (!IsCompleted() && tick > GetEntryTime() + m_castTime)
     {
-        if (CanUseAbility())
+        // A failed validity check exits immediately and doesn't serve out the animation lock.
+        if (!CanUseAbility())
         {
-            action_t action{};
-            m_PEntity->OnAbility(*this, action);
-            m_PEntity->PAI->EventHandler.triggerListener("ABILITY_USE", m_PEntity, GetTarget(), m_PAbility.get(), &action);
-            // Only send packet if action was populated (e.g. interrupts return early)
-            if (!action.targets.empty())
+            return true;
+        }
+
+        action_t action{};
+        m_PEntity->OnAbility(*this, action);
+        m_PEntity->PAI->EventHandler.triggerListener("ABILITY_USE", m_PEntity, target().resolve(), m_PAbility.get(), &action);
+        // Only send packet if action was populated (e.g. interrupts return early)
+        if (!action.targets.empty())
+        {
+            m_PEntity->loc.zone->PushPacket(m_PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
+        }
+
+        for (auto& actionTarget : action.targets)
+        {
+            auto* PActionTarget = dynamic_cast<CBattleEntity*>(zoneutils::GetEntity(actionTarget.actorId));
+            if (PActionTarget)
             {
-                m_PEntity->loc.zone->PushPacket(m_PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
-            }
-            if (auto* target = GetTarget())
-            {
-                target->PAI->EventHandler.triggerListener("ABILITY_TAKE", target, m_PEntity, m_PAbility.get(), &action);
+                PActionTarget->PAI->EventHandler.triggerListener("ABILITY_TAKE", m_PEntity, PActionTarget, m_PAbility.get(), &action);
             }
         }
+
+        m_animationLock = [&]() -> timer::duration
+        {
+            if (action.targets.empty() || action.targets.front().results.empty())
+            {
+                return battleutils::GetAnimationLock(m_PAbility->getActionType(), std::to_underlying(m_PAbility->getAnimationID())).value_or(0ms);
+            }
+
+            return battleutils::GetAnimationLock(action.actiontype, std::to_underlying(action.targets.front().results.front().animation)).value_or(0ms);
+        }();
 
         Complete();
     }
 
-    if (IsCompleted() && tick > GetEntryTime() + m_castTime + m_PAbility->getAnimationTime())
+    if (IsCompleted() && tick > GetEntryTime() + m_castTime + m_animationLock)
     {
-        if (m_PEntity->objtype == TYPE_PC)
+        if (auto* PChar = dynamic_cast<CCharEntity*>(m_PEntity))
         {
-            CCharEntity* PChar = static_cast<CCharEntity*>(m_PEntity);
             PChar->m_charHistory.abilitiesUsed++;
         }
         m_PEntity->PAI->EventHandler.triggerListener("ABILITY_STATE_EXIT", m_PEntity, m_PAbility.get());
@@ -232,36 +253,36 @@ bool CAbilityState::Update(timer::time_point tick)
     return false;
 }
 
-bool CAbilityState::CanUseAbility()
+auto CAbilityState::CanUseAbility() const -> bool
 {
     CAbility*    PAbility = GetAbility();
-    CBaseEntity* PTarget  = GetTarget();
+    CBaseEntity* PTarget  = target().resolve();
 
     std::unique_ptr<CBasicPacket> errMsg;
 
-    if (m_PEntity->objtype == TYPE_PC)
+    if (auto* PChar = dynamic_cast<CCharEntity*>(m_PEntity))
     {
-        auto* PChar = static_cast<CCharEntity*>(m_PEntity);
-        if (PChar->PRecastContainer->HasRecast(RECAST_ABILITY, PAbility->getRecastId(), PAbility->getRecastTime()))
+        const bool isLuopanAbility = PAbility->getID() >= xi::JobAbility::ConcentricPulse && PAbility->getID() <= xi::JobAbility::RadialArcana;
+
+        if (PChar->PRecastContainer->HasRecast(xi::RecastType::Ability, PAbility->getRecastId(), PAbility->getRecastTime()))
         {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::WAIT_LONGER);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::WaitLonger);
             return false;
         }
 
-        if (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_AMNESIA) ||
-            (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_IMPAIRMENT) && (PChar->StatusEffectContainer->GetStatusEffect(EFFECT_IMPAIRMENT)->GetPower() == 0x01 || PChar->StatusEffectContainer->GetStatusEffect(EFFECT_IMPAIRMENT)->GetPower() == 0x03)) ||
-            (!PAbility->isPetAbility() && !charutils::hasAbility(PChar, PAbility->getID())) ||
-            (PAbility->isPetAbility() && PAbility->getID() >= ABILITY_HEALING_RUBY && !charutils::hasPetAbility(PChar, PAbility->getID() - ABILITY_HEALING_RUBY)))
+        if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Amnesia) ||
+            (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Impairment) && (PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Impairment)->GetPower() == 0x01 || PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Impairment)->GetPower() == 0x03)) ||
+            ((!PAbility->isPetAbility() || isLuopanAbility) && !charutils::hasAbility(PChar, std::to_underlying(PAbility->getID()))) ||
+            (PAbility->isPetAbility() && PAbility->getID() >= xi::JobAbility::HealingRuby && !charutils::hasPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby))))
         {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_JA2);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseJa2);
             return false;
         }
 
         if (PTarget && PChar->IsValidTarget(PTarget->targid, PAbility->getValidTarget(), errMsg))
         {
             // TODO: Rework the way abilities and pet abilities are laid out so it can all go through the same block and have the pet special checks done in lua
-            const CPetSkill* PPetSkill       = PAbility->isPetAbility() ? battleutils::GetPetSkill(PAbility->getID()) : nullptr;
-            const bool       isLuopanAbility = PAbility->getID() >= ABILITY_CONCENTRIC_PULSE && PAbility->getID() <= ABILITY_RADIAL_ARCANA;
+            const CPetSkill* PPetSkill = PAbility->isPetAbility() ? battleutils::GetPetSkill(std::to_underlying(PAbility->getID())) : nullptr;
             if (PPetSkill && !isLuopanAbility && (PPetSkill->isBloodPactRage() || PPetSkill->isBloodPactWard() || PPetSkill->getMobSkillID() > 0))
             {
                 if (!PetSkillDistanceCheck(PChar, PTarget, PAbility))
@@ -271,13 +292,13 @@ bool CAbilityState::CanUseAbility()
             }
             else if (PChar != PTarget && distance(PChar->loc.p, PTarget->loc.p) > PAbility->getRange() + PChar->modelHitboxSize + PTarget->modelHitboxSize)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, MsgBasic::TOO_FAR_AWAY);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, xi::MsgBasic::TooFarAway);
                 return false;
             }
 
-            if (m_PEntity->loc.zone->CanUseMisc(MISC_LOS_PLAYER_BLOCK) && !m_PEntity->CanSeeTarget(PTarget, false))
+            if (m_PEntity->loc.zone->CanUseMisc(xi::ZoneMisc::LosPlayerBlock) && !m_PEntity->CanSeeTarget(PTarget))
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, MsgBasic::UNABLE_TO_SEE_TARG);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, xi::MsgBasic::UnableToSeeTarget);
                 return false;
             }
 
@@ -285,7 +306,7 @@ bool CAbilityState::CanUseAbility()
             int32        errNo      = luautils::OnAbilityCheck(PChar, PTarget, PAbility, &PMsgTarget);
             if (errNo != 0)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PMsgTarget, PAbility->getID(), PAbility->getID(), static_cast<MsgBasic>(errNo));
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PMsgTarget, std::to_underlying(PAbility->getID()), std::to_underlying(PAbility->getID()), static_cast<xi::MsgBasic>(errNo));
                 return false;
             }
             return true;
@@ -295,9 +316,9 @@ bool CAbilityState::CanUseAbility()
     else
     {
         bool   cancelAbility   = false;
-        bool   hasAmnesia      = m_PEntity->StatusEffectContainer->HasStatusEffect(EFFECT_AMNESIA);
-        bool   hasImpairment   = m_PEntity->StatusEffectContainer->HasStatusEffect(EFFECT_IMPAIRMENT);
-        uint16 impairmentPower = hasImpairment ? m_PEntity->StatusEffectContainer->GetStatusEffect(EFFECT_IMPAIRMENT)->GetPower() : 0;
+        bool   hasAmnesia      = m_PEntity->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Amnesia);
+        bool   hasImpairment   = m_PEntity->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Impairment);
+        uint16 impairmentPower = hasImpairment ? m_PEntity->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Impairment)->GetPower() : 0;
 
         if (!PTarget)
         {
@@ -326,4 +347,18 @@ bool CAbilityState::CanUseAbility()
         // TODO: should luautils::OnAbilityCheck go here too?
     }
     return true;
+}
+
+auto CAbilityState::CanFollowPath() -> bool
+{
+    return true;
+}
+
+auto CAbilityState::CanInterrupt() -> bool
+{
+    return true;
+}
+
+void CAbilityState::Cleanup(timer::time_point tick)
+{
 }

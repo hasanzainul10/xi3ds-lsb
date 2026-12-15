@@ -16,17 +16,16 @@
 local weaponskillObject = {}
 
 weaponskillObject.onUseWeaponSkill = function(player, target, wsID, tp, primary, action, taChar)
-    local params = {}
-    params.numHits = 5
-    params.ftpMod = { 1.0, 1.0, 1.0 }
-    params.dex_wsc = 0.3
-    params.critVaries = { 0.1, 0.3, 0.5 }
+    local params      = {}
+    params.numHits    = 5
+    params.ftpMod     = { 1.0, 1.0, 1.0 }
+    params.dex_wsc    = 0.3
+    params.critVaries = { 0.1, 0.24, 0.48 } -- DAT, pre-2014 values unknown
 
     if xi.settings.main.USE_ADOULIN_WEAPON_SKILL_CHANGES then
         params.multiHitfTP = true
-        params.ftpMod = { 1.25, 1.25, 1.25 }
-        params.crit200 = 0.25
-        params.dex_wsc = 0.5
+        params.ftpMod      = { 1.25, 1.25, 1.25 }
+        params.dex_wsc     = 0.5
     end
 
     local damage, criticalHit, tpHits, extraHits = xi.weaponskills.doPhysicalWeaponskill(player, target, wsID, params, tp, action, primary, taChar)

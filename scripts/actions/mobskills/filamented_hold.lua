@@ -9,10 +9,13 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    skill:setMsg(xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.SLOW, 2500, 0, 120))
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local effectTable =
+    {
+        [1] = { effectId = xi.effect.SLOW, power = 2500, duration = 120, tier = 8 },
+    }
 
-    return xi.effect.SLOW
+    return xi.combat.action.executeMobskillStatusEffect(mob, target, skill, effectTable, {})
 end
 
 return mobskillObject

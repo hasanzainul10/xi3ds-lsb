@@ -7,8 +7,6 @@ local ID = zones[xi.zone.ULEGUERAND_RANGE]
 local zoneObject = {}
 
 zoneObject.onInitialize = function(zone)
-    -- Set to move every 5 vana minutes as observed on retail
-    GetNPCByID(ID.npc.RABBIT_FOOTPRINT):addPeriodicTrigger(0, 5, 0)
 end
 
 zoneObject.onConquestUpdate = function(zone, updatetype, influence, owner, ranking, isConquestAlliance)
@@ -29,6 +27,10 @@ zoneObject.onZoneIn = function(player, prevZone)
     return cs
 end
 
+zoneObject.afterZoneIn = function(player)
+    xi.monstrosity.applyBelligerencyCap(player)
+end
+
 zoneObject.onTriggerAreaEnter = function(player, triggerArea)
 end
 
@@ -43,12 +45,12 @@ zoneObject.onZoneWeatherChange = function(weather)
 
     if waterfall then
         if weather == xi.weather.SNOW or weather == xi.weather.BLIZZARDS then
-            if waterfall:getAnimation() ~= xi.anim.CLOSE_DOOR then
-                waterfall:setAnimation(xi.anim.CLOSE_DOOR)
+            if waterfall:getAnimation() ~= xi.animation.CLOSE_DOOR then
+                waterfall:setAnimation(xi.animation.CLOSE_DOOR)
             end
         else
-            if waterfall:getAnimation() ~= xi.anim.OPEN_DOOR then
-                waterfall:setAnimation(xi.anim.OPEN_DOOR)
+            if waterfall:getAnimation() ~= xi.animation.OPEN_DOOR then
+                waterfall:setAnimation(xi.animation.OPEN_DOOR)
             end
         end
     end

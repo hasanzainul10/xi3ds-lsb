@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -21,58 +21,68 @@
 
 #pragma once
 
-#include "enums/msg_basic.h"
+#include "data/enums/msg_basic.h"
 
-#include <unordered_map>
+#include <common/types/hash_map.h>
 
 namespace messageutils
 {
+
 // Maps the main message used by skills for their subtarget variant
-const std::unordered_map<MsgBasic, MsgBasic> aoeVariants = {
-    { MsgBasic::MAGIC_RECOVERS_HP, MsgBasic::TARGET_RECOVERS_HP },
-    { MsgBasic::MAGIC_TELEPORT, MsgBasic::TARGET_TELEPORT },
-    { MsgBasic::MAGIC_RESISTED, MsgBasic::MAGIC_RESISTED_TARGET },
-    { MsgBasic::MAGIC_GAINS_EFFECT, MsgBasic::TARGET_GAINS_EFFECT },
-    { MsgBasic::MAGIC_STATUS, MsgBasic::TARGET_STATUS },
-    { MsgBasic::MAGIC_RECEIVES_EFFECT, MsgBasic::TARGET_RECEIVES_EFFECT },
-    { MsgBasic::MAGIC_DAMAGE, MsgBasic::TARGET_TAKES_DAMAGE },
-    { MsgBasic::USES_SKILL_TAKES_DAMAGE, MsgBasic::TARGET_TAKES_DAMAGE },
-    { MsgBasic::USES_SKILL_GAINS_EFFECT, MsgBasic::TARGET_GAINS_EFFECT },
-    { MsgBasic::USES_SKILL_HP_DRAINED, MsgBasic::TARGET_HP_DRAINED },
-    { MsgBasic::USES_SKILL_MISSES, MsgBasic::TARGET_EVADES },
-    { MsgBasic::USES_SKILL_NO_EFFECT, MsgBasic::TARGET_NO_EFFECT },
-    { MsgBasic::USES_SKILL_MP_DRAINED, MsgBasic::TARGET_MP_DRAINED },
-    { MsgBasic::USES_SKILL_STATUS, MsgBasic::TARGET_STATUS },
-    { MsgBasic::USES_SKILL_RECEIVES_EFFECT, MsgBasic::TARGET_RECEIVES_EFFECT },
-    { MsgBasic::USES_SKILL_EFFECT_DRAINED, MsgBasic::TARGET_EFFECT_DRAINED },
-    { MsgBasic::USES_SKILL_TP_REDUCED, MsgBasic::TARGET_TP_REDUCED },
-    { MsgBasic::USES_SKILL_RECOVERS_MP, MsgBasic::TARGET_RECOVERS_MP },
-    { MsgBasic::USES_RECOVERS_HP, MsgBasic::TARGET_RECOVERS_HP2 },
-    { MsgBasic::SKILL_RECOVERS_HP, MsgBasic::TARGET_RECOVERS_HP_SIMPLE },
-    { MsgBasic::USES_SKILL_RECOVERS_HP_AOE, MsgBasic::TARGET_RECOVERS_HP_SIMPLE },
-    { MsgBasic::USES_ITEM_RECOVERS_HP_AOE, MsgBasic::TARGET_RECOVERS_HP_SIMPLE },
-    { MsgBasic::USES_ITEM_RECOVERS_HP_AOE2, MsgBasic::TARGET_RECOVERS_HP_SIMPLE },
-    { MsgBasic::USES_BUT_MISSES, MsgBasic::TARGET_EVADES },
-    { MsgBasic::ABILITY_MISSES, MsgBasic::TARGET_EVADES },
-    { MsgBasic::USES_ABILITY_DISPEL, MsgBasic::TARGET_EFFECT_DISAPPEARS },
-    { MsgBasic::USES_JA_TAKE_DAMAGE, MsgBasic::TARGET_TAKES_DAMAGE },
-    { MsgBasic::USES_ABILITY_FORTIFIED_DRAGONS, MsgBasic::TARGET_FORTIFIED_DRAGONS },
-    { MsgBasic::USES_ABILITY_RECHARGE, MsgBasic::TARGET_ABILITIES_RECHARGED },
-    { MsgBasic::USES_ABILITY_RECHARGE_TP, MsgBasic::TARGET_RECHARGED_TP },
-    { MsgBasic::USES_ABILITY_RECHARGE_MP, MsgBasic::TARGET_RECHARGED_MP },
-    { MsgBasic::VALLATION_GAIN, MsgBasic::VALIANCE_GAIN_PARTY_MEMBER },
-    { MsgBasic::ROLL_MAIN, MsgBasic::ROLL_SUB },
-    { MsgBasic::DOUBLEUP, MsgBasic::ROLL_SUB },
-    { MsgBasic::ROLL_MAIN_FAIL, MsgBasic::ROLL_SUB_FAIL },
-    { MsgBasic::DOUBLEUP_FAIL, MsgBasic::ROLL_SUB_FAIL },
-    { MsgBasic::DOUBLEUP_BUST, MsgBasic::DOUBLEUP_BUST_SUB },
+const HashMap<xi::MsgBasic, xi::MsgBasic> aoeVariants = {
+    { xi::MsgBasic::MagicRecoversHp, xi::MsgBasic::TargetRecoversHp },
+    { xi::MsgBasic::MagicTeleport, xi::MsgBasic::TargetTeleport },
+    { xi::MsgBasic::MagicResist, xi::MsgBasic::MagicResistedTarget },
+    { xi::MsgBasic::MagicGainEffect, xi::MsgBasic::JaGainEffect },
+    { xi::MsgBasic::MagicEnfeebIs, xi::MsgBasic::TargetStatus },
+    { xi::MsgBasic::MagicEnfeeb, xi::MsgBasic::TargetReceivesEffect },
+    { xi::MsgBasic::MagicDmg, xi::MsgBasic::TargetTakesDamage },
+    { xi::MsgBasic::Damage, xi::MsgBasic::TargetTakesDamage },
+    { xi::MsgBasic::SkillGainEffect, xi::MsgBasic::JaGainEffect },
+    { xi::MsgBasic::UsesSkillHpDrained, xi::MsgBasic::TargetHpDrained },
+    { xi::MsgBasic::SkillMiss, xi::MsgBasic::TargetEvades },
+    { xi::MsgBasic::SkillNoEffect, xi::MsgBasic::NoEffect },
+    { xi::MsgBasic::SkillDrainMp, xi::MsgBasic::TargetMpDrained },
+    { xi::MsgBasic::SkillEnfeebIs, xi::MsgBasic::TargetStatus },
+    { xi::MsgBasic::SkillEnfeeb, xi::MsgBasic::TargetReceivesEffect },
+    { xi::MsgBasic::AttrDrained, xi::MsgBasic::NumberTargetAttributesDrained },
+    { xi::MsgBasic::EffectDrained, xi::MsgBasic::TargetEffectDrained },
+    { xi::MsgBasic::TpReduced, xi::MsgBasic::TargetTpReduced },
+    { xi::MsgBasic::SkillRecoversMp, xi::MsgBasic::TargetRecoversMp },
+    { xi::MsgBasic::JaRecoversHp, xi::MsgBasic::SelfHealSecondary },
+    { xi::MsgBasic::SkillRecoversHp, xi::MsgBasic::RecoversHp },
+    { xi::MsgBasic::UsesSkillRecoversHpAreaOfEffect, xi::MsgBasic::TargetRecoversHp },
+    { xi::MsgBasic::UsesItemRecoversHpAreaOfEffect, xi::MsgBasic::RecoversHp },
+    { xi::MsgBasic::JaRecoversHp2, xi::MsgBasic::SelfHealSecondary },
+    { xi::MsgBasic::JaMiss2, xi::MsgBasic::TargetEvades },
+    { xi::MsgBasic::JaMiss, xi::MsgBasic::TargetEvades },
+    { xi::MsgBasic::ItemEffectDisappears, xi::MsgBasic::TargetEffectDisappears },
+    { xi::MsgBasic::UsesJaTakeDamage, xi::MsgBasic::TargetTakesDamage },
+    { xi::MsgBasic::UsesAbilityFortifiedUndead, xi::MsgBasic::TargetFortifiedUndead },
+    { xi::MsgBasic::UsesAbilityFortifiedArcana, xi::MsgBasic::TargetFortifiedArcana },
+    { xi::MsgBasic::UsesAbilityFortifiedDemons, xi::MsgBasic::TargetFortifiedDemons },
+    { xi::MsgBasic::UsesAbilityFortifiedDragons, xi::MsgBasic::TargetFortifiedDragons },
+    { xi::MsgBasic::UsesAbilityGainsEffect, xi::MsgBasic::JaGainEffect },
+    { xi::MsgBasic::JaReceivesEffect2, xi::MsgBasic::JaReceivesEffect },
+    { xi::MsgBasic::JaNoEffect2, xi::MsgBasic::NoEffect },
+    { xi::MsgBasic::UsesAbilityEffect, xi::MsgBasic::ReceivesEffectAbility },
+    { xi::MsgBasic::UsesAbilityRecharge, xi::MsgBasic::TargetAbilitiesRecharged },
+    { xi::MsgBasic::UsesAbilityRechargeTp, xi::MsgBasic::TargetRechargedTp },
+    { xi::MsgBasic::UsesAbilityRechargeMp, xi::MsgBasic::TargetRechargedMp },
+    { xi::MsgBasic::VallationGain, xi::MsgBasic::ValianceGainPartyMember },
+    { xi::MsgBasic::RollMain, xi::MsgBasic::ReceivesEffectAbility },
+    { xi::MsgBasic::DoubleUp, xi::MsgBasic::ReceivesEffectAbility },
+    { xi::MsgBasic::RollMainFail, xi::MsgBasic::RollSubFail },
+    { xi::MsgBasic::DoubleUpFail, xi::MsgBasic::RollSubFail },
+    { xi::MsgBasic::DoubleUpBust, xi::MsgBasic::DoubleUpBustSub },
 };
 
-const std::unordered_map<MsgBasic, MsgBasic> absorbVariants = {
-    { MsgBasic::USES_ABILITY_TAKES_DAMAGE, MsgBasic::USES_RECOVERS_HP },
-    { MsgBasic::TARGET_TAKES_DAMAGE, MsgBasic::TARGET_RECOVERS_HP2 },
+const HashMap<xi::MsgBasic, xi::MsgBasic> absorbVariants = {
+    { xi::MsgBasic::JaDamage, xi::MsgBasic::JaRecoversHp },
+    { xi::MsgBasic::TargetTakesDamage, xi::MsgBasic::SelfHealSecondary },
 };
 
-auto GetAoEVariant(MsgBasic primary) -> MsgBasic;
-auto GetAbsorbVariant(MsgBasic primary) -> MsgBasic;
+auto GetAoEVariant(xi::MsgBasic primary) -> xi::MsgBasic;
+auto GetAbsorbVariant(xi::MsgBasic primary) -> xi::MsgBasic;
+
 } // namespace messageutils

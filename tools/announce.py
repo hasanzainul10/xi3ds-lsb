@@ -6,7 +6,7 @@
 # python3 announce.py "Here is a message from python!"
 #
 # Requirements
-# pip3 install zmq pyzmq
+# pip3 install zmq pyzmq cbor2
 #
 #############################
 
@@ -14,6 +14,7 @@ import socket
 import sys
 import zmq
 import struct
+import cbor2
 
 context = zmq.Context()
 sock = context.socket(zmq.DEALER)
@@ -39,62 +40,21 @@ def print_help():
 
 
 def build_chat_packet(gm_flag, zone, sender, msg):
-    buff_size = min(236, len(sender) + len(msg) + 10)
-    buffer = bytearray(buff_size)
+    # Keys map onto ipc::ChatMessageServerMessage (server/src/common/ipc_structs.h) by name,
+    # so field order and integer widths don't matter here.
+    body = {
+        "senderId": 0,
+        "senderName": sender or "",
+        "message": msg,
+        "zoneId": zone,
+        "gmLevel": gm_flag,
+        # MESSAGE_SYSTEM_1, see server/src/map/enums/chat_message_type.h
+        "messageType": 6,
+        "skipSender": False,
+    }
 
-    if sender is None:
-        sender = ""
-
-    # alpaca encoding for:
-    #
-    # ChatMessageServerMessage = 11;
-    #
-    # struct ChatMessageServerMessage
-    # {
-    #     uint32      senderId{};
-    #     std::string senderName{};
-    #     std::string message{};
-    #     uint16      zoneId{};
-    #     uint8       gmLevel{};
-    # };
-
-    idx = 0
-
-    # ChatMessageServerMessage
-    buffer[idx] = 11
-    idx += 1
-
-    # senderId
-    buffer[idx] = 0
-    idx += 1
-
-    # len(senderName)
-    buffer[idx] = len(sender)
-    idx += 1
-
-    # senderName
-    for i, c in enumerate(sender):
-        buffer[idx] = ord(c)
-        idx += 1
-
-    # len(message)
-    buffer[idx] = len(msg)
-    idx += 1
-
-    # message
-    for i, c in enumerate(msg):
-        buffer[idx] = ord(c)
-        idx += 1
-
-    # zoneId
-    buffer[idx] = zone
-    idx += 1
-
-    # gmLevel
-    buffer[idx] = gm_flag
-    idx += 1
-
-    return buffer
+    # MessageType::ChatMessageServerMessage, see build/generated/ipc_stubs.h
+    return bytearray([12]) + cbor2.dumps(body)
 
 
 def send_server_message(msg):

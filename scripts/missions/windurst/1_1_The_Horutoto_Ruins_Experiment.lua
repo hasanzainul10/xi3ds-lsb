@@ -51,11 +51,11 @@ end
 
 local examineGizmo = function(player, gizmoIndex, successCS, failCS)
     if mission:getVar(player, 'RandomGizmo') == gizmoIndex then
-        return mission:progressEvent(successCS)
+        return mission:progressCutscene(successCS)
     else
         if not mission:isVarBitsSet(player, 'GizmoExamined', gizmoIndex) then
             mission:setVarBit(player, 'GizmoExamined', gizmoIndex)
-            return mission:progressEvent(failCS)
+            return mission:progressCutscene(failCS)
         else
             return mission:messageSpecial(innerHorutotoRuinsID.text.EXAMINED_RECEPTACLE)
         end
@@ -63,7 +63,7 @@ local examineGizmo = function(player, gizmoIndex, successCS, failCS)
 end
 
 local gizmoSuccess = function(player, csid, option, npc)
-    npcUtil.giveKeyItem(player, xi.ki.CRACKED_MANA_ORB)
+    npcUtil.giveKeyItem(player, xi.keyItem.CRACKED_MANA_ORB)
     player:setMissionStatus(mission.areaId, 4)
     mission:setVar(player, 'GizmoExamined', 0)
     mission:setVar(player, 'RandomGizmo', 0)
@@ -203,13 +203,13 @@ mission.sections =
         [xi.zone.INNER_HORUTOTO_RUINS] =
         {
             -- Gate: Magical Gizmo
-            ['_5c5'] = mission:progressEvent(42),
+            ['_5c5'] = mission:progressCutscene(42),
 
             onEventFinish =
             {
                 [42] = function(player, csid, option, npc)
                     player:setMissionStatus(mission.areaId, 3)
-                    mission:setVar(player, 'RandomGizmo', math.random(1, 6))
+                    mission:setVar(player, 'RandomGizmo', math.randomInt(1, 6))
                 end,
             },
         },
@@ -308,14 +308,14 @@ mission.sections =
 
         [xi.zone.PORT_WINDURST] =
         {
-            ['Hakkuru-Rinkuru'] = mission:progressEvent(94, 0, xi.ki.CRACKED_MANA_ORB),
+            ['Hakkuru-Rinkuru'] = mission:progressEvent(94, 0, xi.keyItem.CRACKED_MANA_ORB),
             ['Kuroido-Moido']   = mission:event(98),
 
             onEventFinish =
             {
                 [94] = function(player, csid, option, npc)
                     if mission:complete(player) then
-                        player:delKeyItem(xi.ki.CRACKED_MANA_ORB)
+                        player:delKeyItem(xi.keyItem.CRACKED_MANA_ORB)
                     end
                 end,
             },
@@ -327,8 +327,9 @@ mission.sections =
     -- a Windurst citizen after completing this mission. For now, grouping with other
     -- gate guard-adjacent NPCs whose dialogue changes on accepting next mission.
     {
-        check = function(player)
-            return player:getNation() == mission.areaId and
+        check = function(player, currentMission)
+            return currentMission == xi.mission.id.nation.NONE and
+                player:getNation() == mission.areaId and
                 player:hasCompletedMission(mission.areaId, mission.missionId) and
                 not player:hasCompletedMission(xi.mission.log_id.WINDURST, xi.mission.id.windurst.THE_HEART_OF_THE_MATTER)
         end,

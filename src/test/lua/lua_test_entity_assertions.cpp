@@ -21,25 +21,21 @@
 
 #include "lua_test_entity_assertions.h"
 
-#include "common/lua.h"
+#include "lua/luautils.h"
 #include "lua_test_entity.h"
-#include "map/entities/charentity.h"
-#include "map/modifier.h"
-#include "map/status_effect.h"
-#include "map/zone.h"
-#include "status_effect_container.h"
 #include "test_common.h"
+
+#include <common/types/hash_map.h>
 
 #include <algorithm>
 #include <format>
 #include <sol/sol.hpp>
-#include <unordered_map>
 
 namespace
 {
 
 // Mission log IDs - used for xi.mission.id.*
-const std::unordered_map<uint8, std::string> missionLogIdMap = {
+const HashMap<uint8, std::string> missionLogIdMap = {
     { 0, "sandoria" },
     { 1, "bastok" },
     { 2, "windurst" },
@@ -60,7 +56,7 @@ const std::unordered_map<uint8, std::string> missionLogIdMap = {
 };
 
 // Quest log IDs - used for xi.quest.id.*
-const std::unordered_map<uint8, std::string> questLogIdMap = {
+const HashMap<uint8, std::string> questLogIdMap = {
     { 0, "sandoria" },
     { 1, "bastok" },
     { 2, "windurst" },
@@ -175,13 +171,13 @@ void CLuaTestEntityAssertions::assertCondition(const bool result, const std::str
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::inZone(const ZONEID expectedZone) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::inZone(const xi::ZoneId expectedZone) -> CLuaTestEntityAssertions&
 {
     const auto actualZone = entity_->getZoneID();
 
-    assertCondition(entity_->getZoneID() == expectedZone,
-                    std::format("Expected to be in zone {}, but was in zone {}", getEnumKey("xi.zone", expectedZone), getEnumKey("xi.zone", actualZone)),
-                    std::format("Expected to NOT be in zone {}", getEnumKey("xi.zone", expectedZone)));
+    assertCondition(actualZone == expectedZone,
+                    std::format("Expected to be in zone {}, but was in zone {}", getEnumKey("xi.zone", static_cast<uint32>(expectedZone)), getEnumKey("xi.zone", static_cast<uint32>(actualZone))),
+                    std::format("Expected to NOT be in zone {}", getEnumKey("xi.zone", static_cast<uint32>(expectedZone))));
     return *this;
 }
 
@@ -209,11 +205,11 @@ auto CLuaTestEntityAssertions::hasLocalVar(const std::string& varName, uint32 ex
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::hasEffect(const EFFECT effectId) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::hasEffect(const xi::StatusEffect effectId) -> CLuaTestEntityAssertions&
 {
     assertCondition(entity_->hasStatusEffect(effectId, sol::lua_nil),
-                    std::format("Expected entity to have status effect {}", getEnumKey("xi.effect", effectId)),
-                    std::format("Expected entity to NOT have status effect {}", getEnumKey("xi.effect", effectId)));
+                    std::format("Expected entity to have status effect {}", getEnumKey("xi.effect", static_cast<uint32>(effectId))),
+                    std::format("Expected entity to NOT have status effect {}", getEnumKey("xi.effect", static_cast<uint32>(effectId))));
     return *this;
 }
 
@@ -224,11 +220,11 @@ auto CLuaTestEntityAssertions::hasEffect(const EFFECT effectId) -> CLuaTestEntit
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::hasAnimation(const uint8 animation) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::hasAnimation(const xi::Animation animation) -> CLuaTestEntityAssertions&
 {
     assertCondition(entity_->getAnimation() == animation,
-                    std::format("Does not have animation {} set", getEnumKey("xi.animation", animation)),
-                    std::format("Does have animation {} set", getEnumKey("xi.animation", animation)));
+                    std::format("Does not have animation {} set", getEnumKey("xi.animation", static_cast<uint32>(animation))),
+                    std::format("Does have animation {} set", getEnumKey("xi.animation", static_cast<uint32>(animation))));
     return *this;
 }
 
@@ -258,11 +254,11 @@ auto CLuaTestEntityAssertions::hasNationRank(uint8 expectedRank) -> CLuaTestEnti
 /************************************************************************
  *  Function: hasKI()
  *  Purpose : Assert player has specified key item
- *  Example : player.assert:hasKI(xi.ki.AIRSHIP_PASS)
+ *  Example : player.assert:hasKI(xi.keyItem.AIRSHIP_PASS)
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::hasKI(KeyItem keyItemId) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::hasKI(xi::KeyItem keyItemId) -> CLuaTestEntityAssertions&
 {
     if (!entity_->isPC())
     {
@@ -271,8 +267,8 @@ auto CLuaTestEntityAssertions::hasKI(KeyItem keyItemId) -> CLuaTestEntityAsserti
     }
 
     assertCondition(entity_->hasKeyItem(keyItemId),
-                    std::format("Expected player to have key item {}", getEnumKey("xi.ki", static_cast<uint16>(keyItemId))),
-                    std::format("Expected player NOT to have key item {}", getEnumKey("xi.ki", static_cast<uint16>(keyItemId))));
+                    std::format("Expected player to have key item {}", getEnumKey("xi.keyItem", static_cast<uint16>(keyItemId))),
+                    std::format("Expected player NOT to have key item {}", getEnumKey("xi.keyItem", static_cast<uint16>(keyItemId))));
     return *this;
 }
 
@@ -357,7 +353,7 @@ auto CLuaTestEntityAssertions::hasItem(const uint16 itemId) -> CLuaTestEntityAss
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::hasModifier(const Mod modifierId, int32 expectedValue) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::hasModifier(const xi::Mod modifierId, int32 expectedValue) -> CLuaTestEntityAssertions&
 {
     auto actualValue = entity_->getMod(static_cast<uint16>(modifierId));
 
@@ -408,7 +404,7 @@ auto CLuaTestEntityAssertions::isAlive() -> CLuaTestEntityAssertions&
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::hasQuest(const QuestLog logId, const uint16 questId) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::hasQuest(const xi::QuestLog logId, const uint16 questId) -> CLuaTestEntityAssertions&
 {
     if (!entity_->isPC())
     {
@@ -433,7 +429,7 @@ auto CLuaTestEntityAssertions::hasQuest(const QuestLog logId, const uint16 quest
  *  Notes   :
  ************************************************************************/
 
-auto CLuaTestEntityAssertions::hasCompletedQuest(const QuestLog logId, const uint16 questId) -> CLuaTestEntityAssertions&
+auto CLuaTestEntityAssertions::hasCompletedQuest(const xi::QuestLog logId, const uint16 questId) -> CLuaTestEntityAssertions&
 {
     if (!entity_->isPC())
     {

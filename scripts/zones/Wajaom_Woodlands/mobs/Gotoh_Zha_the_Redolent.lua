@@ -39,32 +39,32 @@ entity.onMobSpawn = function(mob)
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.MANAFONT, hpp = math.random(66, 95) },
-            { id = xi.jsa.BENEDICTION, hpp = 0 },
+            { id = xi.mobSkill.MANAFONT_1,    hpp = math.randomInt(66, 95) },
+            { id = xi.mobSkill.BENEDICTION_1, hpp = 0 },
         },
     })
 
     mob:setLocalVar('[rage]timer', 3600) -- 60 minutes
-    mob:setSpellList(296) -- Set BLM spell list
+    mob:setSpellList(xi.mobSpellList.GOTOH_ZHA_THE_REDOLENT_BLM) -- Set BLM spell list
 end
 
 entity.onMobFight = function(mob, target)
     if mob:getAnimationSub() == 1 and mob:getLocalVar('jobChanged') == 0 then
         mob:setLocalVar('jobChanged', 1)
-        mob:setSpellList(297) -- Set WHM spell list.
+        mob:setSpellList(xi.mobSpellList.GOTOH_ZHA_THE_REDOLENT_WHM) -- Set WHM spell list.
         -- set new JSA parameters
         xi.mix.jobSpecial.config(mob, {
             specials =
             {
-                { id = xi.jsa.MANAFONT, hpp = 0 },
-                { id = xi.jsa.BENEDICTION, hpp = math.random(25, 50) },
+                { id = xi.mobSkill.MANAFONT_1,    hpp = 0 },
+                { id = xi.mobSkill.BENEDICTION_1, hpp = math.randomInt(25, 50) },
             },
         })
     end
 end
 
 entity.onCriticalHit = function(mob)
-    local randVal = math.random(1, 100)
+    local randVal = math.randomInt(1, 100)
 
     if mob:getAnimationSub() == 0 and randVal <= 10 then
         mob:setAnimationSub(1)
@@ -72,7 +72,7 @@ entity.onCriticalHit = function(mob)
 end
 
 entity.onWeaponskillHit = function(mob, attacker, weaponskill)
-    local randVal = math.random(1, 100)
+    local randVal = math.randomInt(1, 100)
 
     if mob:getAnimationSub() == 0 and randVal <= 10 then
         mob:setAnimationSub(1)

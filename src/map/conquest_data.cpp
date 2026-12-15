@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -30,29 +30,30 @@ ConquestData::ConquestData()
 : regionControls(std::vector<region_control_t>(19))
 , influences(std::vector<influence_t>(19))
 {
-    const auto rset = db::preparedStmt("SELECT region_id, region_control, region_control_prev, sandoria_influence, bastok_influence, windurst_influence, beastmen_influence "
+    const auto rset = db::preparedStmt("SELECT region_id, region_control, region_control_prev, sandoria_influence, bastok_influence, windurst_influence, mob_kills, player_homepoints "
                                        "FROM conquest_system");
     while (rset && rset->next())
     {
         const auto regionId = rset->get<uint32>("region_id");
 
         region_control_t regionControl{};
-        regionControl.current    = rset->get<uint8>("region_control");
-        regionControl.prev       = rset->get<uint8>("region_control_prev");
+        regionControl.current    = rset->get<xi::Nation>("region_control");
+        regionControl.prev       = rset->get<xi::Nation>("region_control_prev");
         regionControls[regionId] = regionControl;
 
         influence_t influence{};
-        influence.sandoria_influence = rset->get<uint16>("sandoria_influence");
-        influence.bastok_influence   = rset->get<uint16>("bastok_influence");
-        influence.windurst_influence = rset->get<uint16>("windurst_influence");
-        influence.beastmen_influence = rset->get<uint16>("beastmen_influence");
+        influence.sandoria_influence = rset->get<int32>("sandoria_influence");
+        influence.bastok_influence   = rset->get<int32>("bastok_influence");
+        influence.windurst_influence = rset->get<int32>("windurst_influence");
+        influence.mob_kills          = rset->get<int32>("mob_kills");
+        influence.player_homepoints  = rset->get<int32>("player_homepoints");
         influences[regionId]         = influence;
     }
 }
 
-int32 ConquestData::getInfluence(REGION_TYPE region, NATION_TYPE nation) const
+auto ConquestData::getInfluence(const xi::Region region, const xi::Nation nation) const -> int32
 {
-    if (static_cast<std::size_t>(region) > influences.size() - 1U)
+    if (static_cast<std::size_t>(region) >= influences.size())
     {
         ShowError("Invalid influence region requested");
         return 0;
@@ -60,21 +61,21 @@ int32 ConquestData::getInfluence(REGION_TYPE region, NATION_TYPE nation) const
 
     switch (nation)
     {
-        case NATION_SANDORIA:
+        case xi::Nation::Sandoria:
             return influences[(uint8)region].sandoria_influence;
-        case NATION_BASTOK:
+        case xi::Nation::Bastok:
             return influences[(uint8)region].bastok_influence;
-        case NATION_WINDURST:
+        case xi::Nation::Windurst:
             return influences[(uint8)region].windurst_influence;
-        case NATION_BEASTMEN:
-            return influences[(uint8)region].beastmen_influence;
+        case xi::Nation::Beastmen:
+            return CalculateBeastmenInfluence(region, influences[(uint8)region]);
         default:
-            ShowWarning("Influence not known for nation: %d", nation);
+            ShowWarningFmt("Influence not known for nation: {}", nation);
             return 0;
     }
 }
 
-uint8 ConquestData::getRegionOwner(REGION_TYPE region) const
+auto ConquestData::getRegionOwner(const xi::Region region) const -> xi::Nation
 {
     uint8 regionNum = static_cast<uint8>(region);
 
@@ -82,16 +83,16 @@ uint8 ConquestData::getRegionOwner(REGION_TYPE region) const
     // TODO: Do Sandoria/Bastok/Windurst count as "owned by" themselves, no one, or some other state where latents don't work?
     switch (region)
     {
-        case REGION_TYPE::SANDORIA:
-        case REGION_TYPE::BASTOK:
-        case REGION_TYPE::WINDURST:
-        case REGION_TYPE::JEUNO:
-        case REGION_TYPE::DYNAMIS:
-        case REGION_TYPE::TAVNAZIAN_MARQ:
-        case REGION_TYPE::PROMYVION:
-        case REGION_TYPE::LUMORIA:
-        case REGION_TYPE::LIMBUS:
-            return NATION_TYPE::NATION_BEASTMEN;
+        case xi::Region::Sandoria:
+        case xi::Region::Bastok:
+        case xi::Region::Windurst:
+        case xi::Region::Jeuno:
+        case xi::Region::Dynamis:
+        case xi::Region::TavnazianMarquisate:
+        case xi::Region::Promyvion:
+        case xi::Region::Lumoria:
+        case xi::Region::Limbus:
+            return xi::Nation::Beastmen;
         default:
             if (regionNum < regionControls.size())
             {
@@ -100,71 +101,22 @@ uint8 ConquestData::getRegionOwner(REGION_TYPE region) const
     }
 
     ShowError(fmt::format("Invalid conquest region passed to function ({})", regionNum));
-    return 0;
+    return xi::Nation::Sandoria;
 }
 
-uint8 ConquestData::getRegionControlCount(NATION_TYPE nation) const
+auto ConquestData::getRegionControlCount(const xi::Nation nation) const -> uint8
 {
-    uint8 count = 0;
-    for (const auto& regionControl : regionControls)
-    {
-        if (regionControl.current == nation)
-        {
-            count++;
-        }
-    }
-
-    return count;
+    return static_cast<uint8>(std::ranges::count(regionControls, nation, &region_control_t::current));
 }
 
-uint8 ConquestData::getPrevRegionControlCount(NATION_TYPE nation) const
+auto ConquestData::getPrevRegionControlCount(const xi::Nation nation) const -> uint8
 {
-    uint8 count = 0;
-    for (const auto& regionControl : regionControls)
-    {
-        if (regionControl.prev == nation)
-        {
-            count++;
-        }
-    }
-
-    return count;
+    return static_cast<uint8>(std::ranges::count(regionControls, nation, &region_control_t::prev));
 }
 
-auto ConquestData::getRegionControls() -> std::vector<region_control_t> const
+auto ConquestData::getRegionControls() const -> const std::vector<region_control_t>&
 {
     return regionControls;
-}
-
-void ConquestData::addInfluencePoints(int points, NATION_TYPE nation, REGION_TYPE region)
-{
-    switch (nation)
-    {
-        case NATION_SANDORIA:
-        {
-            influences[(uint8)region].sandoria_influence += points;
-            break;
-        }
-        case NATION_BASTOK:
-        {
-            influences[(uint8)region].bastok_influence += points;
-            break;
-        }
-        case NATION_WINDURST:
-        {
-            influences[(uint8)region].windurst_influence += points;
-            break;
-        }
-        case NATION_BEASTMEN:
-        {
-            influences[(uint8)region].beastmen_influence += points;
-            break;
-        }
-        default:
-        {
-            ShowWarning("Influence not known for nation: %d", nation);
-        }
-    }
 }
 
 void ConquestData::updateInfluencePoints(const std::vector<influence_t>& influencePoints)

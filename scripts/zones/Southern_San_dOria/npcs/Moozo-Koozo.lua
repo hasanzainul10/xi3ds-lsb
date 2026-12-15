@@ -37,6 +37,7 @@ local titleInfo =
             xi.title.DISCERNING_INDIVIDUAL,
             xi.title.VERY_DISCERNING_INDIVIDUAL,
             xi.title.EXTREMELY_DISCERNING_INDIVIDUAL,
+            xi.title.THE_TRUSTWORTHY,
         },
     },
     {
@@ -77,32 +78,40 @@ local titleInfo =
             xi.title.TALKS_WITH_TONBERRIES,
             xi.title.SHADOW_BANISHER,
             xi.title.MOGS_EXCEPTIONALLY_KIND_MASTER,
+            xi.title.LOVE_IS_ALIVE,
+            xi.title.THE_AWAKENER,
+            xi.title.BEARER_OF_SECRETS,
         },
     },
     {
         cost = 500,
         title =
         {
-            xi.title.SEARING_STAR,
-            xi.title.STRIKING_STAR,
-            xi.title.SOOTHING_STAR,
-            xi.title.SABLE_STAR,
-            xi.title.SCARLET_STAR,
-            xi.title.SONIC_STAR,
-            xi.title.SAINTLY_STAR,
-            xi.title.SHADOWY_STAR,
-            xi.title.SAVAGE_STAR,
-            xi.title.SINGING_STAR,
-            xi.title.SNIPING_STAR,
-            xi.title.SLICING_STAR,
-            xi.title.SNEAKING_STAR,
-            xi.title.SPEARING_STAR,
-            xi.title.SUMMONING_STAR,
-            xi.title.SAPPHIRE_STAR,
-            xi.title.SURGING_STAR,
-            xi.title.SWAYING_STAR,
-            xi.title.SPRIGHTLY_STAR,
-            xi.title.SAGACIOUS_STAR,
+            xi.title.SEARINGSTAR,
+            xi.title.STRIKINGSTAR,
+            xi.title.SOOTHINGSTAR,
+            xi.title.SABLESTAR,
+            xi.title.SCARLETSTAR,
+            xi.title.SONICSTAR,
+            xi.title.SAINTLYSTAR,
+            xi.title.SHADOWYSTAR,
+            xi.title.SAVAGESTAR,
+            xi.title.SINGINGSTAR,
+            xi.title.SNIPINGSTAR,
+            xi.title.SLICINGSTAR,
+            xi.title.SNEAKINGSTAR,
+            xi.title.SPEARINGSTAR,
+            xi.title.SUMMONINGSTAR,
+            xi.title.SAPPHIRESTAR,
+            xi.title.SURGINGSTAR,
+            xi.title.SWAYINGSTAR,
+            xi.title.SPRIGHTLYSTAR,
+            xi.title.SAGACIOUSSTAR,
+            xi.title.SPIRITUALSTAR,
+            xi.title.STIPPLINGSTAR,
+            xi.title.BRILLIANCE_MANIFEST,
+            xi.title.PENITENTES_BLASTER,
+            xi.title.CURATOR_CULLER,
         },
     },
     {
@@ -111,13 +120,13 @@ local titleInfo =
         {
             xi.title.ROOK_BUSTER,
             xi.title.BANNERET,
-            xi.title.GOLD_BALLI_STAR,
-            xi.title.MYTHRIL_BALLI_STAR,
-            xi.title.SILVER_BALLI_STAR,
-            xi.title.BRONZE_BALLI_STAR,
+            xi.title.GOLD_BALLISTAR,
+            xi.title.MYTHRIL_BALLISTAR,
+            xi.title.SILVER_BALLISTAR,
+            xi.title.BRONZE_BALLISTAR,
             xi.title.BALLISTAGER,
-            xi.title.FINAL_BALLI_STAR,
-            xi.title.BALLI_STAR_ROYALE,
+            xi.title.FINAL_BALLISTAR,
+            xi.title.BALLISTAR_ROYALE,
             xi.title.PARAGON_OF_RED_MAGE_EXCELLENCE,
             xi.title.PARAGON_OF_WHITE_MAGE_EXCELLENCE,
             xi.title.PARAGON_OF_PALADIN_EXCELLENCE,
@@ -126,6 +135,9 @@ local titleInfo =
             xi.title.MOGS_LOVING_MASTER,
             xi.title.SAN_DORIAN_ROYAL_HEIR,
             xi.title.DYNAMIS_SAN_DORIA_INTERLOPER,
+            xi.title.DYNAMIS_SAN_DORIA_D_TRESPASSER,
+            xi.title.DYNAMIS_SAN_DORIA_D_INFILTRATOR,
+            xi.title.DYNAMIS_SAN_DORIA_D_DOMINATOR,
         },
     },
     {
@@ -145,6 +157,7 @@ local titleInfo =
             xi.title.WOOD_WORSHIPER,
             xi.title.LUMBER_LATHER,
             xi.title.ACCOMPLISHED_CARPENTER,
+            xi.title.FURNITURE_STORE_OWNER,
             xi.title.ANVIL_ADVOCATE,
             xi.title.FORGE_FANATIC,
             xi.title.ACCOMPLISHED_BLACKSMITH,
@@ -159,11 +172,11 @@ local titleInfo =
 }
 
 entity.onTrigger = function(player, npc)
-    xi.titleChanger.onTrigger(player, eventId, titleInfo)
+    xi.titleChanger.onTrigger(player, npc, eventId, titleInfo)
 end
 
 entity.onEventFinish = function(player, csid, option, npc)
-    xi.titleChanger.onEventFinish(player, csid, option, eventId, titleInfo)
+    xi.titleChanger.onEventFinish(player, csid, option, npc, eventId, titleInfo)
 end
 
 return entity

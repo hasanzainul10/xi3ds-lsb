@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Teams
@@ -23,7 +23,6 @@
 #ifndef XI_3DS
 #include "http_server.h"
 
-#include "common/async.h"
 #include "common/database.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -35,14 +34,10 @@
 #include <nlohmann/json.hpp>
 using json = nlohmann::json;
 
-HTTPServer::HTTPServer()
-: m_apiDataCache(APIDataCache{})
+HTTPServer::HTTPServer(Scheduler& scheduler)
+: scheduler_(scheduler)
+, apiDataCache_(APIDataCache{})
 {
-    if (!settings::get<bool>("network.ENABLE_HTTP"))
-    {
-        return;
-    }
-
     // NOTE: Everything registered in here happens off the main thread, so lock any global resources
     //     : you might be using.
 
@@ -53,34 +48,34 @@ HTTPServer::HTTPServer()
 
     ShowInfoFmt("Starting HTTP Server on http://{}:{}/api", host, port);
 
-    Async::getInstance()->submit(
+    scheduler_.postToWorkerThread(
         [this, host, port]()
         {
-            m_httpServer.Get(
+            httpServer_.Get(
                 "/api",
                 [&](const httplib::Request& req, httplib::Response& res)
                 {
                     res.set_content("Hello LSB API", "text/plain");
                 });
 
-            m_httpServer.Get(
+            httpServer_.Get(
                 "/api/sessions",
                 [&](const httplib::Request& req, httplib::Response& res)
                 {
                     LockingUpdate();
-                    m_apiDataCache.read([&](const auto& apiDataCache)
-                                        {
-                                            json j = apiDataCache.activeSessionCount;
-                                            res.set_content(j.dump(), "application/json");
-                                        });
+                    apiDataCache_.read([&](const auto& apiDataCache)
+                                       {
+                                           json j = apiDataCache.activeSessionCount;
+                                           res.set_content(j.dump(), "application/json");
+                                       });
                 });
 
-            m_httpServer.Get(
+            httpServer_.Get(
                 "/api/ips",
                 [&](const httplib::Request& req, httplib::Response& res)
                 {
                     LockingUpdate();
-                    m_apiDataCache.read(
+                    apiDataCache_.read(
                         [&](const auto& apiDataCache)
                         {
                             json j = apiDataCache.activeUniqueIPCount;
@@ -88,12 +83,12 @@ HTTPServer::HTTPServer()
                         });
                 });
 
-            m_httpServer.Get(
+            httpServer_.Get(
                 "/api/zones",
                 [&](const httplib::Request& req, httplib::Response& res)
                 {
                     LockingUpdate();
-                    m_apiDataCache.read(
+                    apiDataCache_.read(
                         [&](const auto& apiDataCache)
                         {
                             json j = apiDataCache.zonePlayerCounts;
@@ -101,16 +96,16 @@ HTTPServer::HTTPServer()
                         });
                 });
 
-            m_httpServer.Get(
+            httpServer_.Get(
                 R"(/api/zones/(\d+))",
                 [&](const httplib::Request& req, httplib::Response& res)
                 {
                     auto   maybeZoneId = req.matches[1].str();
                     uint16 zoneId      = std::strtol(maybeZoneId.c_str(), nullptr, 10);
-                    if (zoneId && zoneId < ZONEID::MAX_ZONEID)
+                    if (zoneId && zoneId < MAX_ZONEID)
                     {
                         LockingUpdate();
-                        m_apiDataCache.read(
+                        apiDataCache_.read(
                             [&](const auto& apiDataCache)
                             {
                                 json j = apiDataCache.zonePlayerCounts[zoneId];
@@ -123,7 +118,7 @@ HTTPServer::HTTPServer()
                     }
                 });
 
-            m_httpServer.Get(
+            httpServer_.Get(
                 "/api/settings",
                 [&](const httplib::Request& req, httplib::Response& res)
                 {
@@ -140,17 +135,19 @@ HTTPServer::HTTPServer()
                     settings::visit(
                         [&](const auto& key, const auto& variant)
                         {
+                            // Keys are stored verbatim (mixed case), and the omit list is lowercase,
+                            // so match case-insensitively to still catch e.g. "...PASSWORD".
+                            const auto lowerKey = to_lower(key);
                             for (const auto& text : textToOmit)
                             {
-                                // NOTE: Remember that keys are stored as uppercase
-                                if (key.find(to_upper(text)) != std::string::npos)
+                                if (lowerKey.contains(text))
                                 {
                                     return;
                                 }
                             }
 
-                            std::visit(
-                                xi::overload{
+                            variant.visit(
+                                overload{
                                     [&](const bool& arg)
                                     {
                                         j[key] = arg;
@@ -164,14 +161,13 @@ HTTPServer::HTTPServer()
                                         // JSON can't handle non-ASCII characters, so strip them out
                                         j[key] = utils::toASCII(arg, '?');
                                     },
-                                },
-                                variant);
+                                });
                         });
 
                     res.set_content(j.dump(), "application/json");
                 });
 
-            m_httpServer.set_error_handler(
+            httpServer_.set_error_handler(
                 [](const httplib::Request& /*req*/, httplib::Response& res)
                 {
                     auto str = fmt::format("<p>Error Status: <span style='color:red;'>{} ({})</span></p>",
@@ -186,7 +182,7 @@ HTTPServer::HTTPServer()
                     res.set_content(str, "text/html");
                 });
 
-            m_httpServer.set_logger(
+            httpServer_.set_logger(
                 [](const httplib::Request& req, const httplib::Response& res)
                 {
                     // https://developer.mozilla.org/en-US/docs/Web/HTTP/Status
@@ -202,24 +198,24 @@ HTTPServer::HTTPServer()
                     }
                 });
 
-            m_httpServer.listen(host, port);
+            httpServer_.listen(host, port); // blocks
         });
 }
 
 HTTPServer::~HTTPServer()
 {
-    m_httpServer.stop();
+    httpServer_.stop();
 }
 
 void HTTPServer::LockingUpdate()
 {
     auto now = timer::now();
-    if (now < (m_lastUpdate.load() + 60s))
+    if (now < (lastUpdate_.load() + 60s))
     {
         return;
     }
 
-    m_apiDataCache.write(
+    apiDataCache_.write(
         [&](auto& apiDataCache)
         {
             ShowInfoFmt("API data is stale. Updating...");
@@ -261,7 +257,7 @@ void HTTPServer::LockingUpdate()
                 }
             }
 
-            m_lastUpdate.store(now);
+            lastUpdate_.store(now);
         });
 }
 #endif

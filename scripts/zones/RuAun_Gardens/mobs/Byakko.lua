@@ -17,19 +17,29 @@ entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.IDLE_DESPAWN, 300)
     mob:setMobMod(xi.mobMod.GIL_MIN, 18000)
     mob:setMobMod(xi.mobMod.GIL_MAX, 18000)
-    mob:setMobMod(xi.mobMod.WEAPON_BONUS, 32)
-    mob:setMod(xi.mod.SILENCE_RES_RANK, 11)
+    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MODIFIER, 25)
+    mob:setMod(xi.mod.TRIPLE_ATTACK, 45)
     mob:setMod(xi.mod.DOUBLE_ATTACK, 10)
     mob:setMod(xi.mod.VIT, 43)
 end
 
 entity.onMobSpawn = function(mob)
-    mob:messageText(mob, ID.text.SKY_GOD_OFFSET + 11) -- Spawn message
-    GetNPCByID(ID.npc.PORTAL_OFFSET + 8):setAnimation(xi.anim.CLOSE_DOOR)
+    mob:setMod(xi.mod.ATT, 391) -- 440 total attack.
+    mob:setMod(xi.mod.DEF, 345) -- 415 total defense.
+    mob:setMod(xi.mod.SILENCE_RES_RANK, 10)
+
+    GetNPCByID(ID.npc.PORTAL_OFFSET + 8):setAnimation(xi.animation.CLOSE_DOOR)
+
+    -- Add slight delay to allow Byakko to load in before the message is sent
+    mob:timer(300, function(mobArg)
+        if mobArg then
+            mobArg:messageText(mobArg, ID.text.SKY_GOD_OFFSET + 11)
+        end
+    end)
 
     -- Sky gods wait 10 seconds after spawning to start casting
     mob:setMagicCastingEnabled(false)
-    mob:timer(math.random(5000, 10000), function(mobArg)
+    mob:timer(math.randomInt(5000, 10000), function(mobArg)
         if mobArg then
             mobArg:setMagicCastingEnabled(true)
         end
@@ -50,11 +60,13 @@ entity.onAdditionalEffect = function(mob, target, damage)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    player:showText(mob, ID.text.SKY_GOD_OFFSET + 12)
+    if player then
+        player:showText(mob, ID.text.SKY_GOD_OFFSET + 12)
+    end
 end
 
 entity.onMobDespawn = function(mob)
-    GetNPCByID(ID.npc.PORTAL_OFFSET + 8):setAnimation(xi.anim.OPEN_DOOR)
+    GetNPCByID(ID.npc.PORTAL_OFFSET + 8):setAnimation(xi.animation.OPEN_DOOR)
 end
 
 return entity

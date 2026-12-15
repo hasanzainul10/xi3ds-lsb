@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,64 +22,88 @@
 #include "attack_state.h"
 
 #include "action/action.h"
-#include "entities/battleentity.h"
+#include "entities/battle_entity.h"
+#include "status_effect_container.h"
 
 #include "ai/ai_container.h"
+#include "entities/char_entity.h"
 #include "packets/s2c/0x028_battle2.h"
+#include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x058_assist.h"
 #include "utils/battleutils.h"
+#include "zone.h"
 
-CAttackState::CAttackState(CBattleEntity* PEntity, uint16 targid)
-: CState(PEntity, targid)
-, m_PEntity(PEntity)
+namespace
 {
-    PEntity->SetBattleTargetID(targid);
-    PEntity->SetBattleStartTime(timer::now());
-    CAttackState::UpdateTarget();
 
-    if (!GetTarget() || m_errorMsg)
-    {
-        PEntity->SetBattleTargetID(0);
-        if (this->HasErrorMsg())
-        {
-            throw CStateInitException(m_errorMsg->copy());
-        }
-        else
-        {
-            throw CStateInitException(std::make_unique<CBasicPacket>());
-        }
-    }
+constexpr timer::duration kEngageDelay    = 3s;     // time from engaging to the first swing
+constexpr timer::duration kEngageCooldown = 1500ms; // shortest wait before engaging again after a fight ends
 
-    if (PEntity->PAI->PathFind)
-    {
-        PEntity->PAI->PathFind->Clear();
-    }
+} // namespace
+
+CAttackState::CAttackState(xi::Badge<CState>, CBattleEntity* PEntity, const EntityId& target)
+: CState(PEntity, target)
+, m_PEntity(PEntity)
+, m_attackTime(kEngageDelay)
+{
+    // Capture constructor arguments into members and nothing else. All other logic goes into init().
 }
 
-bool CAttackState::Update(timer::time_point tick)
+auto CAttackState::init() -> StateErrorOr<void>
 {
-    auto* PTarget = static_cast<CBattleEntity*>(GetTarget());
+    m_PEntity->setBattleTarget(target());
+    m_PEntity->SetBattleStartTime(timer::now());
+    m_swingDelay = std::chrono::milliseconds(m_PEntity->GetWeaponDelay(false));
+    CAttackState::UpdateTarget();
+
+    if (!m_PEntity->GetBattleTarget() || m_errorMsg)
+    {
+        m_PEntity->setBattleTarget(std::nullopt);
+        return refuseWithErrorMsg();
+    }
+
+    if (m_PEntity->PAI->PathFind)
+    {
+        m_PEntity->PAI->PathFind->Clear();
+    }
+
+    return Success();
+}
+
+auto CAttackState::Update(timer::time_point tick) -> bool
+{
+    auto* PTarget = m_PEntity->GetBattleTarget();
     if (!PTarget || PTarget->isDead())
     {
         return true;
     }
+
+    // Don't decrement attack time if we got an update while slept/petrified/etc
+    if (m_PEntity->StatusEffectContainer->HasPreventActionEffect(true))
+    {
+        return false;
+    }
+
+    // Subtract on every tick, including the one we swing on, or each swing costs an extra tick.
+    m_attackTime -= (m_PEntity->PAI->getTick() - m_PEntity->PAI->getPrevTick());
+
     if (AttackReady())
     {
         if (CanAttack(PTarget))
         {
             // CanAttack may have set target id to 0 (disengage from out of range)
-            if (m_PEntity->GetBattleTargetID() == 0)
+            if (!m_PEntity->battleTarget().isSet())
             {
                 return true;
             }
             action_t action{};
-            if (m_PEntity->OnAttack(*this, action))
+            if (m_PEntity->OnAttack(PTarget, action))
             {
                 // TODO: what about AoE auto attacks?
                 battleutils::handleKillshotEnmity(m_PEntity, PTarget);
 
                 // CMobEntity::OnAttack(...) can generate it's own action with a mobmod, and that leaves this action.actionType = 0, which is never valid. Skip sending the packet.
-                if (action.actiontype != ActionCategory::None)
+                if (action.actiontype != xi::ActionCategory::None)
                 {
                     m_PEntity->loc.zone->PushPacket(m_PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
                 }
@@ -89,15 +113,15 @@ bool CAttackState::Update(timer::time_point tick)
         {
             m_PEntity->HandleErrorMessage(m_errorMsg);
         }
-        if (m_PEntity->GetBattleTargetID() == 0)
+        if (!m_PEntity->battleTarget().isSet())
         {
             return true;
         }
     }
-    else
-    {
-        m_attackTime -= (m_PEntity->PAI->getTick() - m_PEntity->PAI->getPrevTick());
-    }
+
+    // Don't bank time while we can't swing. Sits after the swing so leftover time carries.
+    m_attackTime = std::max<timer::duration>(m_attackTime, 0ms);
+
     return false;
 }
 
@@ -114,52 +138,65 @@ void CAttackState::ResetAttackTimer()
     m_attackTime = std::chrono::milliseconds(m_PEntity->GetWeaponDelay(false));
 }
 
-void CAttackState::UpdateTarget(CBaseEntity* target)
+auto CAttackState::EngageLockout() const -> timer::duration
 {
-    if (target != nullptr)
-    {
-        CAttackState::UpdateTarget(target->targid);
-    }
+    // Uses the delay of the last swing, not the current weapon.
+    const timer::duration timeLeftOnSwing = m_attackTime;
+    const timer::duration longestLockout  = std::max(kEngageCooldown, m_swingDelay - kEngageDelay);
+
+    return std::clamp(timeLeftOnSwing, kEngageCooldown, longestLockout);
 }
 
-void CAttackState::UpdateTarget(uint16 targid)
+void CAttackState::UpdateTarget(const EntityId& target)
 {
     m_errorMsg.reset();
-    auto           newTargid{ m_PEntity->GetBattleTargetID() };
+    auto           newTarget{ m_PEntity->battleTarget() };
     CBattleEntity* PNewTarget{ nullptr };
-    if (newTargid != 0)
+    if (newTarget.isSet())
     {
-        PNewTarget = m_PEntity->IsValidTarget(newTargid, TARGET_ENEMY, m_errorMsg);
+        PNewTarget = m_PEntity->IsValidTarget(newTarget, xi::TargetType::Enemy, m_errorMsg);
         if (!PNewTarget)
         {
-            newTargid          = 0;
+            const auto* PLostTarget = newTarget.resolve<CBattleEntity>();
+
+            newTarget          = EntityId{};
             CCharEntity* PChar = dynamic_cast<CCharEntity*>(m_PEntity);
             if (PChar && PChar->hasAutoTargetEnabled())
             {
                 for (auto&& PPotentialTarget : PChar->SpawnMOBList)
                 {
-                    if (PPotentialTarget.second->animation == ANIMATION_ATTACK && facing(PChar->loc.p, PPotentialTarget.second->loc.p, 64) &&
+                    if (PPotentialTarget.second->animation == xi::Animation::Attack && facing(PChar->loc.p, PPotentialTarget.second->loc.p, 64) &&
                         distance(PChar->loc.p, PPotentialTarget.second->loc.p) <= 10)
                     {
                         std::unique_ptr<CBasicPacket> errMsg;
-                        if (PChar->IsValidTarget(PPotentialTarget.second->targid, TARGET_ENEMY, errMsg))
+                        if (PChar->IsValidTarget(EntityId(PPotentialTarget.second), xi::TargetType::Enemy, errMsg))
                         {
-                            newTargid = PPotentialTarget.second->targid;
-                            PChar->pushPacket<GP_SERV_COMMAND_ASSIST>(PChar, static_cast<CBattleEntity*>(PPotentialTarget.second));
+                            newTarget          = EntityId(PPotentialTarget.second);
+                            auto PBattleTarget = static_cast<CBattleEntity*>(PPotentialTarget.second);
+
+                            PChar->pushPacket<GP_SERV_COMMAND_ASSIST>(PChar, PBattleTarget);
+                            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PBattleTarget, 0, 0, xi::MsgBasic::AutoTargeting);
                             break;
                         }
                     }
                 }
             }
-            m_PEntity->PAI->ChangeTarget(newTargid);
+
+            // target died: restart the swing timer at a full delay
+            if (!newTarget.isSet() && PLostTarget && PLostTarget->isDead())
+            {
+                m_attackTime = m_swingDelay;
+            }
+
+            m_PEntity->PAI->ChangeTarget(newTarget);
         }
     }
-    if (targid != newTargid)
+    if (target != newTarget)
     {
-        if (targid != 0)
+        if (target.isSet())
         {
             m_PEntity->OnChangeTarget(PNewTarget);
-            SetTarget(newTargid);
+            SetTarget(newTarget);
             if (!PNewTarget)
             {
                 m_errorMsg.reset();
@@ -167,21 +204,36 @@ void CAttackState::UpdateTarget(uint16 targid)
             }
         }
     }
-    CState::UpdateTarget(m_PEntity->GetBattleTargetID());
 }
 
-bool CAttackState::CanAttack(CBattleEntity* PTarget)
+auto CAttackState::CanAttack(CBattleEntity* PTarget) -> bool
 {
-    auto ret = m_PEntity->CanAttack(PTarget, m_errorMsg);
+    const auto ret = m_PEntity->CanAttack(PTarget, m_errorMsg);
 
     if (ret && !m_errorMsg)
     {
-        m_attackTime += std::chrono::milliseconds(m_PEntity->GetWeaponDelay(false));
+        m_swingDelay = std::chrono::milliseconds(m_PEntity->GetWeaponDelay(false));
+        m_attackTime += m_swingDelay;
     }
     return ret;
 }
 
-bool CAttackState::AttackReady()
+auto CAttackState::AttackReady() const -> bool
 {
-    return m_attackTime < 0ms && m_PEntity->isAlive();
+    return m_attackTime <= 0ms && m_PEntity->isAlive();
+}
+
+auto CAttackState::CanChangeState() -> bool
+{
+    return true;
+}
+
+auto CAttackState::CanFollowPath() -> bool
+{
+    return true;
+}
+
+auto CAttackState::CanInterrupt() -> bool
+{
+    return false;
 }

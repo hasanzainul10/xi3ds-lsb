@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,11 +19,21 @@
 ===========================================================================
 */
 
-#ifndef _CITEM_H
-#define _CITEM_H
+#pragma once
 
 #include "common/cbasetypes.h"
 #include "common/mmo.h"
+#include "common/types/badge.h"
+
+#include "data/enums/item_flag.h"
+#include "data/enums/item_state.h"
+
+namespace xi::items::detail
+{
+
+struct ItemAccess;
+
+} // namespace xi::items::detail
 
 // The main type of item m_type
 enum ITEM_TYPE
@@ -37,70 +47,55 @@ enum ITEM_TYPE
     ITEM_CURRENCY   = 0x20,
     ITEM_FURNISHING = 0x40,
     ITEM_LINKSHELL  = 0x80,
+    ITEM_FLOWERPOT  = 0x100,
 };
 
 // Additional type of object m_subtype
 enum ITEM_SUBTYPE
 {
     ITEM_NORMAL    = 0x00,
-    ITEM_LOCKED    = 0x01,
     ITEM_CHARGED   = 0x02,
     ITEM_AUGMENTED = 0x04,
-    ITEM_UNLOCKED  = 0xFE,
-};
-
-// Flags of objects
-enum ITEM_FLAG
-{
-    ITEM_FLAG_WALLHANGING  = 0x0001,
-    ITEM_FLAG_01           = 0x0002,
-    ITEM_FLAG_MYSTERY_BOX  = 0x0004, // Can be gained from Gobbie Mystery Box
-    ITEM_FLAG_MOG_GARDEN   = 0x0008, // Can use in Mog Garden
-    ITEM_FLAG_MAIL2ACCOUNT = 0x0010, // CanSendPOL Polutils Value
-    ITEM_FLAG_INSCRIBABLE  = 0x0020,
-    ITEM_FLAG_NOAUCTION    = 0x0040,
-    ITEM_FLAG_SCROLL       = 0x0080,
-    ITEM_FLAG_LINKSHELL    = 0x0100, // Linkshell Polutils Value
-    ITEM_FLAG_CANUSE       = 0x0200,
-    ITEM_FLAG_CANTRADENPC  = 0x0400,
-    ITEM_FLAG_CANEQUIP     = 0x0800,
-    ITEM_FLAG_NOSALE       = 0x1000,
-    ITEM_FLAG_NODELIVERY   = 0x2000,
-    ITEM_FLAG_EX           = 0x4000, // NoTradePC Polutils Value
-    ITEM_FLAG_RARE         = 0x8000,
 };
 
 class CItem
 {
 public:
     CItem(uint16 id);
+    CItem(const CItem& other);
+    auto operator=(const CItem&) -> CItem& = delete;
+    CItem(CItem&&)                         = delete;
+    auto operator=(CItem&&) -> CItem&      = delete;
+
     virtual ~CItem();
 
-    uint16 getID() const;
-    uint16 getSubID() const;
-    uint16 getFlag() const;
-    uint8  getAppraisalID() const;
-    uint8  getAHCat() const;
-    uint32 getReserve() const;
-    uint32 getQuantity() const;
-    uint32 getStackSize() const;
-    uint32 getBasePrice() const;
-    uint32 getCharPrice() const;
-    uint8  getLocationID() const;
-    uint8  getSlotID() const;
+    auto getID() const -> uint16;
+    auto getSubID() const -> uint16;
+    auto getFlag() const -> xi::ItemFlag;
+    auto hasFlag(xi::ItemFlag flag) const -> bool;
+    auto getAppraisalID() const -> uint8;
+    auto getAHCat() const -> uint8;
+    auto getQuantity() const -> uint32;
+    auto getStackSize() const -> uint32;
+    auto getBasePrice() const -> uint32;
+    auto getCharPrice() const -> uint32;
+    auto getLocationID() const -> uint8;
+    auto getSlotID() const -> uint8;
 
-    bool isSent() const;
-    bool isType(ITEM_TYPE) const;
-    bool isSubType(ITEM_SUBTYPE) const;
-    bool isStorageSlip() const;
+    auto isSent() const -> bool;
+    auto isType(ITEM_TYPE) const -> bool;
+    auto isSubType(ITEM_SUBTYPE) const -> bool;
+
+    // process-unique, never reused. Distinguishes this stack from an identical one
+    auto uid() const -> uint64;
+    auto isStorageSlip() const -> bool;
 
     void setID(uint16);
     void setSubID(uint16);
     void setSubType(uint8);
-    void setFlag(uint16);
+    void setFlag(xi::ItemFlag);
     void setAppraisalID(uint8 appraisailID);
     void setAHCat(uint8);
-    void setReserve(uint32);
     void setQuantity(uint32);
     void setStackSize(uint32);
     void setBasePrice(uint32);
@@ -109,51 +104,71 @@ public:
     void setSlotID(uint8 SlotID);
     void setSent(bool sent);
 
-    const std::string& getName();
-    void               setName(const std::string& name);
+    auto getName() const -> const std::string&;
+    void setName(const std::string& name);
 
-    const std::string& getSender();
-    void               setSender(const std::string& sender);
+    auto getSender() const -> const std::string&;
+    void setSender(const std::string& sender);
 
-    const std::string& getReceiver();
-    void               setReceiver(const std::string& receiver);
+    auto getReceiver() const -> const std::string&;
+    void setReceiver(const std::string& receiver);
 
-    virtual const std::string getSignature();
-    virtual void              setSignature(const std::string& signature);
+    virtual auto getSignature() const -> std::string;
+    virtual void setSignature(const std::string& signature);
 
-    bool isSoultrapper() const;
-    void setSoulPlateData(const std::string& name, uint32 interestData, uint8 zeni, uint16 skillIndex, uint8 fp);
-    auto getSoulPlateData() -> std::tuple<std::string, uint32, uint8, uint16, uint8>;
+    auto isDirty() const -> bool;
+    void setDirty(bool dirty);
 
-    bool isMannequin() const;
+    auto isSoultrapper() const -> bool;
+
+    auto isMannequin() const -> bool;
+
+    auto state() const -> xi::ItemState;
+    void setState(xi::ItemState newState, xi::Badge<xi::items::detail::ItemAccess>);
+    auto isBusy() const -> bool;
 
     static constexpr uint32_t extra_size = 0x18;
-    uint8                     m_extra[extra_size]{}; // any extra data pertaining to item (augments, furniture location, etc)
+    uint8                     m_extra[extra_size]{};
+
+    template <typename T>
+    auto exdata() -> T&
+    {
+        static_assert(sizeof(T) == extra_size, "Exdata struct must be 24 bytes");
+        return *reinterpret_cast<T*>(m_extra);
+    }
+
+    template <typename T>
+    auto exdata() const -> const T&
+    {
+        static_assert(sizeof(T) == extra_size, "Exdata struct must be 24 bytes");
+        return *reinterpret_cast<const T*>(m_extra);
+    }
 
 protected:
-    void setType(uint8);
+    void setType(uint16);
 
 private:
-    uint16 m_id;
-    uint16 m_subid;
-    uint8  m_type;
-    uint8  m_subtype;
-    uint32 m_quantity; // Current number of items
-    uint32 m_reserve;
-    uint32 m_stackSize; // The maximum number of items
-    uint32 m_BasePrice;
-    uint32 m_CharPrice; // The cost of the subject in Bazaar
-    uint8  m_ahCat;     // auction category
-    uint16 m_flag;
+    uint16       m_id;
+    uint64       m_uid;
+    uint16       m_subid;
+    uint16       m_type;
+    uint8        m_subtype;
+    uint32       m_quantity;  // Current number of items
+    uint32       m_stackSize; // The maximum number of items
+    uint32       m_BasePrice;
+    uint32       m_CharPrice; // The cost of the subject in Bazaar
+    uint8        m_ahCat;     // auction category
+    xi::ItemFlag m_flag;
 
     uint8 m_slotID;     // Cell of the object in the storage
     uint8 m_locationID; // storage number
 
     bool m_sent;
+    bool dirty_{};
 
     std::string m_name;
     std::string m_send;
     std::string m_recv;
-};
 
-#endif
+    xi::ItemState state_{ xi::ItemState::Free };
+};

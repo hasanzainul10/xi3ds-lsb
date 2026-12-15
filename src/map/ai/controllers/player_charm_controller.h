@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -18,11 +18,10 @@
 
 ===========================================================================
 */
+#pragma once
 
+#include "common/macros.h"
 #include "player_controller.h"
-
-#ifndef _PLAYERCHARMCONTROLLER_H
-#define _PLAYERCHARMCONTROLLER_H
 
 class CCharEntity;
 
@@ -30,36 +29,21 @@ class CPlayerCharmController : public CPlayerController
 {
 public:
     CPlayerCharmController(CCharEntity*);
-    virtual ~CPlayerCharmController();
+    ~CPlayerCharmController() override;
 
-    virtual void Tick(timer::time_point) override;
+    DISALLOW_COPY_AND_MOVE(CPlayerCharmController);
 
-    virtual bool Cast(uint16 targid, SpellID spellid) override
-    {
-        return false;
-    }
-    virtual bool ChangeTarget(uint16 targid) override
-    {
-        return false;
-    }
-    virtual bool WeaponSkill(uint16 targid, uint16 wsid) override
-    {
-        return false;
-    }
-
-    virtual bool Ability(uint16 targid, uint16 abilityid) override
-    {
-        return false;
-    }
-    virtual bool RangedAttack(uint16 targid) override
-    {
-        return false;
-    }
+    auto Tick(timer::time_point tick) -> Task<void> override;
+    auto Cast(EntityId target, xi::Spell spellid) -> bool override;
+    auto ChangeTarget(const EntityId& target) -> bool override;
+    auto WeaponSkill(EntityId target, uint16 wsid) -> bool override;
+    auto Ability(EntityId target, uint16 abilityid) -> bool override;
+    auto RangedAttack(EntityId target) -> bool override;
 
 private:
     static constexpr float RoamDistance{ 2.1f };
-    void                   DoCombatTick(timer::time_point tick);
-    void                   DoRoamTick(timer::time_point tick);
-};
+    void                   DoCombatTick(timer::time_point tick) const;
+    void                   DoRoamTick(timer::time_point tick) const;
 
-#endif // _PLAYERCONTROLLER
+    EntityId charmer_{};
+};

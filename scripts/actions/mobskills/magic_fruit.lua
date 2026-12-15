@@ -1,7 +1,7 @@
 -----------------------------------
 -- Magic Fruit
+-- Family: Opo-Opo
 -- Description: Restores HP for the target party member.
--- Type: Magical (Light)
 -----------------------------------
 ---@type TMobSkill
 local mobskillObject = {}
@@ -10,10 +10,19 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    skill:setMsg(xi.msg.basic.SELF_HEAL)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local params = {}
 
-    return xi.mobskills.mobHealMove(target, 188 * mob:getMaxHP() / 1024)
+    params.primaryMessage = xi.msg.basic.USES_SKILL_RECOVERS_HP_AREA_OF_EFFECT
+    params.baseHeal       = mob:getMaxHP()
+    params.fTP =
+    {
+        { tp = 1000, modifier = 47 / 256 },
+        { tp = 2000, modifier = 47 / 256 },
+        { tp = 3000, modifier = 47 / 256 },
+    }
+
+    return xi.mobskills.mobHealMove(mob, target, skill, action, params)
 end
 
 return mobskillObject

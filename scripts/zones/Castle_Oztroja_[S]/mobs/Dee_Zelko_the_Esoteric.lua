@@ -7,14 +7,8 @@ mixins = { require('scripts/mixins/job_special') }
 ---@type TMobEntity
 local entity = {}
 
-entity.spawnPoints =
-{
-    { x = -76.862, y = -40.277, z = -58.230 }
-}
-
 entity.onMobInitialize = function(mob)
-    xi.mob.updateNMSpawnPoint(mob)
-    mob:setRespawnTime(math.random(900, 10800))
+    mob:setRespawnTime(math.randomInt(900, 10800))
 
     mob:setMobMod(xi.mobMod.MAGIC_COOL, 14)
     mob:setMod(xi.mod.UFASTCAST, 100)
@@ -26,26 +20,22 @@ entity.onMobFight = function(mob, target)
     local hpp = mob:getHPP()
 
     if hpp < 25 then
-        mob:setSpellList(244)
+        mob:setSpellList(xi.mobSpellList.DEE_ZELKO_0)
     elseif hpp < 40 then
-        mob:setSpellList(243)
+        mob:setSpellList(xi.mobSpellList.DEE_ZELKO_25)
     elseif hpp < 55 then
-        mob:setSpellList(242)
+        mob:setSpellList(xi.mobSpellList.DEE_ZELKO_40)
     elseif hpp < 70 then
-        mob:setSpellList(241)
+        mob:setSpellList(xi.mobSpellList.DEE_ZELKO_55)
     elseif hpp < 85 then
-        mob:setSpellList(240)
+        mob:setSpellList(xi.mobSpellList.DEE_ZELKO_70)
     else
-        mob:setSpellList(239)
+        mob:setSpellList(xi.mobSpellList.DEE_ZELKO_85)
     end
 end
 
-entity.onMobDeath = function(mob, player, optParams)
-end
-
 entity.onMobDespawn = function(mob)
-    xi.mob.updateNMSpawnPoint(mob)
-    mob:setRespawnTime(math.random(7200, 14400)) -- 2 to 4 hours
+    mob:setRespawnTime(math.randomInt(7200, 14400)) -- 2 to 4 hours
 end
 
 return entity

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2021 LandSandBoat Dev Teams
@@ -21,24 +21,23 @@
 
 #include "moduleutils.h"
 
-#include "command_handler.h"
 #include "common/cbasetypes.h"
+#include "common/ipp.h"
 #include "common/utils.h"
 #include "lua/luautils.h"
-#include "map_networking.h"
+
+#include <common/types/hash_map.h>
 
 #include <filesystem>
 #include <fstream>
-#include <iostream>
-#include <regex>
 #include <string>
-#include <vector>
+
+#include <fmt/ranges.h>
 
 namespace
 {
 
-// static storage, init and access
-std::vector<CPPModule*>& cppModules()
+auto cppModules() -> std::vector<CPPModule*>&
 {
     static std::vector<CPPModule*> cppModules{};
     return cppModules;
@@ -49,15 +48,185 @@ std::vector<CPPModule*>& cppModules()
 namespace moduleutils
 {
 
+namespace
+{
+
+struct Override
+{
+    std::string              filename;
+    std::string              moduleName;
+    std::string              overrideName;
+    std::vector<std::string> nameParts;
+    sol::object              func;
+    bool                     enabled{ true };
+    bool                     applied{ false };
+};
+
+// Keyed by the override's parent path. Per-key order is declaration order,
+// which the apply step relies on for super chaining.
+HashMap<std::string, std::vector<Override>> overrides;
+
+auto applyOverride(sol::state& lua, sol::table table, Override& override, bool silent = false) -> bool
+{
+    if (override.nameParts.empty())
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < override.nameParts.size(); ++i)
+    {
+        const auto& part = override.nameParts[i];
+
+        if (i == override.nameParts.size() - 1)
+        {
+            DebugModulesFmt("Applying override: {}", override.overrideName);
+
+            if (table[part] == sol::lua_nil)
+            {
+                DebugModulesFmt("Inserting empty function to override for: {} ({})", override.overrideName, override.filename);
+                table[part] = []()
+                {
+                };
+            }
+            else
+            {
+                DebugModulesFmt("Override target exists for: {} ({})", override.overrideName, override.filename);
+            }
+
+            const auto result = lua["applyOverride"](table, part, override.func, override.overrideName, override.filename);
+            if (!result.valid())
+            {
+                const sol::error err = result;
+                ShowError("applyOverride failed for %s: %s", override.overrideName, err.what());
+                return false;
+            }
+
+            override.applied = true;
+            return true;
+        }
+
+        table = table[part].get_or<sol::table>(sol::lua_nil);
+        if (table == sol::lua_nil)
+        {
+            if (!silent)
+            {
+                ShowError("Cannot navigate to override path: %s (missing %s)", override.overrideName, part);
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+void registerModule(const sol::table& moduleTable, const std::string& filename, const HashMap<std::string, uint16>& zoneSettingsPorts, uint16 currentPort)
+{
+    const auto moduleName = moduleTable.get_or("name", std::string{});
+
+    // A non-boolean must not silently leave the module enabled.
+    const auto enabledField = moduleTable.get<sol::optional<bool>>("enabled");
+    if (!enabledField.has_value())
+    {
+        ShowErrorFmt("Module {} has a non-boolean 'enabled' field, skipping module ({})", moduleName, filename);
+        return;
+    }
+
+    const auto moduleEnabled = enabledField.value();
+
+    const auto stateSuffix = [&]() -> std::string_view
+    {
+        if (moduleEnabled)
+        {
+            return "";
+        }
+
+        return " (disabled)";
+    }();
+
+    ShowInfoFmt("=== Module: {}{} ===", moduleName, stateSuffix);
+
+    auto declaredCount = size_t{ 0 };
+    auto enabledCount  = size_t{ 0 };
+
+    for (const auto& overrideTable : moduleTable.get_or("overrides", std::vector<sol::table>{}))
+    {
+        const auto nameField = overrideTable.get<sol::optional<std::string>>("name");
+        if (!nameField.has_value() || nameField.value().empty())
+        {
+            ShowErrorFmt("Module {} declared an override with no target ({})", moduleName, filename);
+            continue;
+        }
+
+        const auto&       name        = nameField.value();
+        const sol::object func        = overrideTable["func"];
+        const auto        caseEnabled = overrideTable.get_or("enabled", true);
+        const auto        parts       = split(name, ".");
+
+        ++declaredCount;
+
+        auto enabled = moduleEnabled && caseEnabled;
+
+        if (!moduleEnabled)
+        {
+            DebugModulesFmt("Declared override (skipped, module condition not met): {}", name);
+        }
+        else if (!caseEnabled)
+        {
+            // Lua supplies the reason; it is logged, not kept.
+            const auto reason = overrideTable.get_or("reason", std::string{ "condition not met" });
+            DebugModulesFmt("Declared override (skipped, {}): {}", reason, name);
+        }
+
+        // Multi-process: skip overrides targeting zones on a different port
+        if (enabled && parts.size() >= 3 && parts[0] == "xi" && parts[1] == "zones")
+        {
+            const auto& zoneName = parts[2];
+            const auto  portIt   = zoneSettingsPorts.find(zoneName);
+            if (portIt != zoneSettingsPorts.end() && portIt->second != currentPort)
+            {
+                DebugModulesFmt("Declared override (skipped, {} runs on port {}): {}", zoneName, portIt->second, name);
+                enabled = false;
+            }
+        }
+
+        if (enabled)
+        {
+            DebugModulesFmt("Declared override: {}", name);
+            ++enabledCount;
+        }
+
+        overrides[name.substr(0, name.rfind('.'))].emplace_back(Override{
+            .filename     = filename,
+            .moduleName   = moduleName,
+            .overrideName = name,
+            .nameParts    = parts,
+            .func         = func,
+            .enabled      = enabled,
+        });
+    }
+
+    // Declaring no overrides is malformed whatever the condition evaluated to.
+    // Declaring some and applying none is a normal configuration.
+    if (declaredCount == 0)
+    {
+        ShowErrorFmt("No overrides declared in module: {} ({})", moduleName, filename);
+    }
+    else if (enabledCount == 0)
+    {
+        ShowInfoFmt("Module {}: {} overrides declared, none applied for this configuration", moduleName, declaredCount);
+    }
+}
+
+} // namespace
+
 void RegisterCPPModule(CPPModule* ptr)
 {
     cppModules().emplace_back(ptr);
 }
 
-// Hooks for calling modules
 void OnInit()
 {
     TracyZoneScoped;
+
     for (auto* module : cppModules())
     {
         module->OnInit();
@@ -67,6 +236,7 @@ void OnInit()
 void OnZoneTick(CZone* PZone)
 {
     TracyZoneScoped;
+
     for (auto* module : cppModules())
     {
         module->OnZoneTick(PZone);
@@ -76,6 +246,7 @@ void OnZoneTick(CZone* PZone)
 void OnTimeServerTick()
 {
     TracyZoneScoped;
+
     for (auto* module : cppModules())
     {
         module->OnTimeServerTick();
@@ -85,6 +256,7 @@ void OnTimeServerTick()
 void OnCharZoneIn(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
     for (auto* module : cppModules())
     {
         module->OnCharZoneIn(PChar);
@@ -94,6 +266,7 @@ void OnCharZoneIn(CCharEntity* PChar)
 void OnCharZoneOut(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
     for (auto* module : cppModules())
     {
         module->OnCharZoneOut(PChar);
@@ -102,7 +275,6 @@ void OnCharZoneOut(CCharEntity* PChar)
 
 void OnPushPacket(CCharEntity* PChar, const std::unique_ptr<CBasicPacket>& packet)
 {
-    TracyZoneScoped;
     for (auto* module : cppModules())
     {
         module->OnPushPacket(PChar, packet);
@@ -124,41 +296,25 @@ auto OnIncomingPacket(MapSession* PSession, CCharEntity* PChar, CBasicPacket& pa
     return false;
 }
 
-struct Override
-{
-    std::string              filename;
-    std::string              overrideName;
-    std::vector<std::string> nameParts;
-    sol::object              func;
-    bool                     applied;
-};
-
-// Lua-side Module
-// obj.name = name
-// obj.overrides = {}
-// obj.enabled = false
-
-std::vector<Override> overrides;
-
 void LoadLuaModules(IPP mapIPP)
 {
-    // Load the helper file
     lua.safe_script_file("./modules/module_utils.lua");
 
-    // Read lines from init.txt
+    // Read module list from init.txt
     std::vector<std::string> list;
-    std::ifstream            file("./modules/init.txt", std::ios_base::in);
-    std::string              line;
-    while (std::getline(file, line))
     {
-        if (!line.empty() && line.at(0) != '#' && line != "\n" && line != "\r" && line != "\r\n")
+        std::ifstream file("./modules/init.txt", std::ios_base::in);
+        std::string   line;
+        while (std::getline(file, line))
         {
-            auto str = trim("./modules/" + line, " \t\r\n");
-            list.emplace_back(str);
+            if (!line.empty() && line[0] != '#' && line != "\n" && line != "\r" && line != "\r\n")
+            {
+                list.emplace_back(trim("./modules/" + line, " \t\r\n"));
+            }
         }
     }
 
-    // Expand out folders
+    // Expand directories into individual file paths
     std::vector<std::string> expandedList = list;
     for (const auto& entry : list)
     {
@@ -166,114 +322,129 @@ void LoadLuaModules(IPP mapIPP)
         {
             for (const auto& innerEntry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>(entry))
             {
-                auto path = innerEntry.relative_path();
-                expandedList.emplace_back(path.generic_string());
+                expandedList.emplace_back(innerEntry.relative_path().generic_string());
             }
+
+            continue;
+        }
+
+        // A stale init.txt line used to load silently as if it asked for nothing.
+        if (!std::filesystem::exists(entry))
+        {
+            ShowErrorFmt("init.txt entry does not exist: {}", entry);
         }
     }
 
-    // Load zone_settings information
-    std::unordered_map<std::string, uint16> zoneSettingsPorts;
+    // Cache zone -> port mapping for multi-process override filtering
+    HashMap<std::string, uint16> zoneSettingsPorts;
 
-    auto rset = db::preparedStmt("SELECT name, zoneport FROM zone_settings");
+    const auto rset = db::preparedStmt("SELECT name, zoneport FROM zone_settings");
     while (rset && rset->next())
     {
         zoneSettingsPorts[rset->get<std::string>("name")] = rset->get<uint16>("zoneport");
     }
 
-    // Load each module file that isn't the helpers.lua file or a directory
+    const auto currentPort = [&]() -> uint16
+    {
+        if (mapIPP.getPort() == 0)
+        {
+            return settings::get<uint16>("network.MAP_PORT");
+        }
+
+        return mapIPP.getPort();
+    }();
+
+    // Module files self-register; their return values are ignored.
     for (const auto& entry : expandedList)
     {
-        auto path          = std::filesystem::path(entry).relative_path();
-        bool isHelpersFile = path.filename() == "module_utils.lua";
+        const auto path = std::filesystem::path(entry).relative_path();
 
-        if (!isHelpersFile &&
-            !std::filesystem::is_directory(path) &&
-            path.extension() == ".lua")
+        if (path.filename() == "module_utils.lua" || std::filesystem::is_directory(path) || path.extension() != ".lua")
         {
-            std::string filename = path.filename().generic_string();
-            std::string relPath  = path.relative_path().generic_string();
-
-            auto res = lua.safe_script_file(relPath);
-            if (!res.valid())
-            {
-                sol::error err = res;
-                ShowError("Failed to load module: %s", filename);
-                ShowError(err.what());
-                continue;
-            }
-
-            if (!res.valid() || res.get_type() != sol::type::table)
-            {
-                ShowError("Failed to load module: Invalid object returned from: %s", filename);
-                continue;
-            }
-
-            // We've confirmed this is a table, treat it as such from now on
-            sol::table table = res;
-
-            // Check the table is a valid command
-            if (table["cmdprops"].valid() && table["onTrigger"].valid())
-            {
-                auto commandName = path.filename().replace_extension("").generic_string();
-                ShowInfo(fmt::format("Registering module command: !{}", commandName));
-                lua[sol::create_if_nil]["xi"]["commands"][commandName] = table;
-                continue;
-            }
-
-            // Check table was created with Module:new() (or manually with the right fields)
-            if (table["overrides"].valid())
-            {
-                bool skipOverrideCheck = false;
-                auto moduleName        = table.get_or("name", std::string());
-
-                ShowInfo(fmt::format("=== Module: {} ===", moduleName));
-
-                for (auto& override : table.get_or("overrides", std::vector<sol::table>()))
-                {
-                    std::string name = override["name"];
-                    sol::object func = override["func"];
-
-                    DebugModules(fmt::format("Preparing override: {}", name));
-
-                    auto parts = split(name, ".");
-
-                    // If you are running multi-process, all of the overrides in all of your modules will try to apply
-                    // themselves. The zones they're targetting might not exist on this process and then error out, so
-                    // we need to sanity check them here by checking the name and port against the database.
-                    if (parts.size() >= 3 && parts[0] == "xi" && parts[1] == "zones")
-                    {
-                        const auto zoneName    = parts[2];
-                        const auto currentPort = mapIPP.getPort() == 0 ? settings::get<uint16>("network.MAP_PORT") : mapIPP.getPort();
-
-                        if (zoneSettingsPorts.find(zoneName) != zoneSettingsPorts.end() && zoneSettingsPorts[zoneName] != currentPort)
-                        {
-                            DebugModules(fmt::format("{} exists on a different port ({}), skipping", zoneName, zoneSettingsPorts[zoneName]));
-                            skipOverrideCheck = true;
-                            continue;
-                        }
-                    }
-
-                    overrides.emplace_back(Override{ filename, name, parts, func, false });
-                }
-
-                if (!skipOverrideCheck && overrides.empty())
-                {
-                    ShowError("No overrides found in module: %s", filename);
-                }
-
-                // NOTE: This continue is for the expandedList loop
-                // TODO: Flatten all of this surrounding logic so it's less fragile
-                continue;
-            }
-
-            // TODO: Come up with a way to differentiate if the user has sent in an invalid table, malformed module (command or overrides),
-            //     : or whether they've just got a data-only table file in their modules directory.
-
-            // If we get here, we haven't managaed to look up (cmdprops + onTrigger) or (overrides) on the table we
-            // got back from the module, so something is wrong with the module.
-            // ShowError("Failed to find valid table fields in module: %s", filename);
+            continue;
         }
+
+        const auto filename = path.filename().generic_string();
+
+        // Per file, so a file that errors cannot leak state into the next one.
+        ClearLuaModuleRegistries();
+
+        const auto res = lua.safe_script_file(path.generic_string());
+        if (!res.valid())
+        {
+            const sol::error err = res;
+            ShowError("Failed to load module: %s", filename);
+            ShowError(err.what());
+            continue;
+        }
+
+        const sol::table moduleRegistry  = lua["xi"]["module"]["registry"];
+        const sol::table commandRegistry = lua["xi"]["module"]["commandRegistry"];
+
+        if (moduleRegistry.empty() && commandRegistry.empty())
+        {
+            // The old interface returned the command table instead of
+            // registering it, and would otherwise vanish silently.
+            if (res.get_type() == sol::type::table)
+            {
+                const sol::table returned = res;
+                if (returned["cmdprops"].valid() && returned["onTrigger"].valid())
+                {
+                    ShowError("Command module returns a table instead of calling xi.module.registerCommand: %s", filename);
+                    continue;
+                }
+            }
+
+            // Anything else registering nothing is a data or helper file.
+            DebugModulesFmt("File registered no modules or commands (library/data file): {}", filename);
+            continue;
+        }
+
+        for (auto i = size_t{ 1 }; i <= commandRegistry.size(); ++i)
+        {
+            const auto entryTable = commandRegistry[i].get<sol::optional<sol::table>>();
+            if (!entryTable.has_value())
+            {
+                ShowError("Malformed entry in command registry: %s", filename);
+                continue;
+            }
+
+            const auto commandName = entryTable.value().get<sol::optional<std::string>>("name");
+            if (!commandName.has_value())
+            {
+                ShowError("Command registered with no name: %s", filename);
+                continue;
+            }
+
+            ShowInfoFmt("Registering module command: !{}", commandName.value());
+            lua[sol::create_if_nil]["xi"]["commands"][commandName.value()] = entryTable.value()["command"];
+        }
+
+        for (auto i = size_t{ 1 }; i <= moduleRegistry.size(); ++i)
+        {
+            const auto moduleTable = moduleRegistry[i].get<sol::optional<sol::table>>();
+            if (!moduleTable.has_value())
+            {
+                ShowError("Malformed entry in module registry: %s", filename);
+                continue;
+            }
+
+            registerModule(moduleTable.value(), filename, zoneSettingsPorts, currentPort);
+        }
+    }
+
+    ClearLuaModuleRegistries();
+}
+
+void ClearLuaModuleRegistries()
+{
+    // Emptied in place, so any handle held elsewhere stays valid.
+    const auto result = lua.safe_script("for i = #xi.module.registry, 1, -1 do xi.module.registry[i] = nil end "
+                                        "for i = #xi.module.commandRegistry, 1, -1 do xi.module.commandRegistry[i] = nil end");
+    if (!result.valid())
+    {
+        const sol::error err = result;
+        ShowError("Failed to clear module registries: %s", err.what());
     }
 }
 
@@ -282,41 +453,73 @@ void CleanupLuaModules()
     overrides.clear();
 }
 
-void TryApplyLuaModules()
+void TryApplyLuaModules(const std::vector<std::string>& parts, bool isReload)
 {
-    for (auto& override : overrides)
+    if (parts.empty())
     {
-        if (!override.applied)
+        return;
+    }
+
+    const auto start = [&]() -> size_t
+    {
+        if (parts[0] == "globals")
         {
-            sol::table table = lua["_G"];
-            for (auto& part : override.nameParts)
+            return 1;
+        }
+
+        return 0;
+    }();
+
+    const auto lookupKey = fmt::format("xi.{}", fmt::join(parts.cbegin() + start, parts.cend(), "."));
+
+    // Also try the bare filename stem for non-xi globals (e.g. utils, npcUtil convention files)
+    const auto& bareKey = parts.back();
+
+    const auto applyRange = [&](const std::string& key)
+    {
+        const auto it = overrides.find(key);
+        if (it == overrides.end())
+        {
+            return;
+        }
+
+        for (auto& override : it->second)
+        {
+            if (!override.enabled)
             {
-                if (part == override.nameParts.back())
-                {
-                    DebugModules(fmt::format("Applying override: {}", override.overrideName));
+                continue;
+            }
 
-                    if (table[override.nameParts.back()] == sol::lua_nil)
-                    {
-                        DebugModules("Inserting empty function to override for: %s (%s)", override.overrideName, override.filename);
-                        table[override.nameParts.back()] = []
-                        {
-                            // Empty function
-                        };
-                    }
+            if (isReload)
+            {
+                override.applied = false;
+            }
 
-                    // Function defined in LoadLuaModules()
-                    lua["applyOverride"](table, override.nameParts.back(), override.func, override.overrideName, override.filename);
+            if (!override.applied)
+            {
+                auto table = lua["_G"];
+                applyOverride(lua, table, override);
+            }
+        }
+    };
 
-                    override.applied = true;
+    applyRange(lookupKey);
+    if (bareKey != lookupKey)
+    {
+        applyRange(bareKey);
+    }
+}
 
-                    break;
-                }
-
-                table = table[part].get_or<sol::table>(sol::lua_nil);
-                if (table == sol::lua_nil)
-                {
-                    break;
-                }
+void TryApplyRemainingLuaModules()
+{
+    auto table = lua["_G"];
+    for (auto& [_, keyOverrides] : overrides)
+    {
+        for (auto& override : keyOverrides)
+        {
+            if (override.enabled && !override.applied)
+            {
+                applyOverride(lua, table, override, true);
             }
         }
     }
@@ -324,11 +527,14 @@ void TryApplyLuaModules()
 
 void ReportLuaModuleUsage()
 {
-    for (auto& override : overrides)
+    for (const auto& [_, keyOverrides] : overrides)
     {
-        if (!override.applied)
+        for (const auto& override : keyOverrides)
         {
-            ShowError(fmt::format("Override not applied: {} ({})", override.overrideName, override.filename));
+            if (override.enabled && !override.applied)
+            {
+                ShowErrorFmt("Override not applied: {} (module {}, {})", override.overrideName, override.moduleName, override.filename);
+            }
         }
     }
 }

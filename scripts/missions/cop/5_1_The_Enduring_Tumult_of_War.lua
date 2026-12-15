@@ -155,9 +155,9 @@ mission.sections =
                         return mission:noAction()
                     elseif missionStatus == 4 then
                         if player:getZPos() < 318 then
-                            return mission:progressEvent(69)
+                            return mission:progressOptionalCutscene(69, { cs_option = 0, canSkip = true })
                         else
-                            return mission:progressEvent(70)
+                            return mission:progressOptionalCutscene(70, { cs_option = 0, canSkip = true })
                         end
                     end
                 end,
@@ -216,10 +216,10 @@ mission.sections =
             onEventFinish =
             {
                 [50] = function(player, csid, option, npc)
-                    player:addKeyItem(xi.ki.MYSTERIOUS_AMULET_DRAINED)
-                    player:addKeyItem(xi.ki.LIGHT_OF_VAHZL)
-                    player:messageSpecial(promyvionVahzlID.text.AMULET_RETURNED, xi.ki.MYSTERIOUS_AMULET)
-                    player:messageSpecial(promyvionVahzlID.text.LIGHT_OF_VAHZL, xi.ki.LIGHT_OF_VAHZL)
+                    player:addKeyItem(xi.keyItem.MYSTERIOUS_AMULET_DRAINED)
+                    player:addKeyItem(xi.keyItem.LIGHT_OF_VAHZL)
+                    player:messageSpecial(promyvionVahzlID.text.AMULET_RETURNED, xi.keyItem.MYSTERIOUS_AMULET)
+                    player:messageSpecial(promyvionVahzlID.text.LIGHT_OF_VAHZL, xi.keyItem.LIGHT_OF_VAHZL)
 
                     mission:complete(player)
                 end,

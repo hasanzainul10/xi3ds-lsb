@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,23 +21,30 @@
 ===========================================================================
 */
 
+#include "common/database.h"
+
+#include "common/earth_time.h"
+
+#include <common/types/hash_map.h>
+
 #include <chrono>
 #include <iostream>
-#include <time.h>
-#include <unordered_map>
 #include <unordered_set>
 
 #include "utils/serverutils.h"
 
-#include "common/database.h"
-
 namespace serverutils
 {
 
-std::unordered_map<std::string, std::pair<int32, uint32>> serverVarCache;
-std::unordered_set<std::string>                           serverVarChanges;
+namespace
+{
 
-uint32 GetServerVar(const std::string& name)
+HashMap<std::string, std::pair<int32, uint32>> serverVarCache;
+std::unordered_set<std::string>                serverVarChanges;
+
+} // namespace
+
+auto GetServerVar(const std::string& name) -> uint32
 {
     const auto rset = db::preparedStmt("SELECT value, expiry FROM server_variables WHERE name = ? LIMIT 1", name);
 
@@ -70,7 +77,7 @@ void SetVolatileServerVar(const std::string& name, int32 value, uint32 expiry /*
     serverVarChanges.insert(name);
 }
 
-int32 GetVolatileServerVar(const std::string& name)
+auto GetVolatileServerVar(const std::string& name) -> int32
 {
     if (auto var = serverVarCache.find(name); var != serverVarCache.end())
     {
@@ -87,11 +94,11 @@ int32 GetVolatileServerVar(const std::string& name)
     return GetServerVar(name);
 }
 
-int32 PersistVolatileServerVars(timer::time_point tick, CTaskManager::CTask* PTask)
+void PersistVolatileServerVars()
 {
     if (serverVarChanges.empty())
     {
-        return 0;
+        return;
     }
 
     for (const auto& name : serverVarChanges)
@@ -111,8 +118,6 @@ int32 PersistVolatileServerVars(timer::time_point tick, CTaskManager::CTask* PTa
     }
 
     serverVarChanges.clear();
-
-    return 0;
 }
 
 void PersistServerVar(const std::string& name, int32 value, uint32 expiry /* = 0 */)

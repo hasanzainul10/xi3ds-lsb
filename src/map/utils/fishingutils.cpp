@@ -23,6 +23,7 @@
 
 #include "common/database.h"
 #include "common/logging.h"
+#include "common/timer.h"
 #include "common/utils.h"
 #include "common/vana_time.h"
 
@@ -41,23 +42,28 @@
 #include "packets/s2c/0x062_clistatus2.h"
 #include "packets/s2c/0x115_fish.h"
 
-#include "entities/battleentity.h"
-#include "entities/mobentity.h"
-#include "entities/npcentity.h"
+#include "entities/battle_entity.h"
+#include "entities/mob_entity.h"
+#include "entities/npc_entity.h"
 
 #include "ai/ai_container.h"
 
 #include "battleutils.h"
 #include "charutils.h"
+#include "data/enums/detects.h"
+#include "data/enums/key_item.h"
+#include "data/enums/mob_mod.h"
+#include "data/enums/msg_basic.h"
+#include "data/enums/weather.h"
 #include "enums/chat_message_type.h"
 #include "enums/four_cc.h"
-#include "enums/key_items.h"
 #include "enums/msg_std.h"
-#include "enums/weather.h"
 #include "item_container.h"
+#include "items.h"
+#include "items/exdata/fish.h"
+#include "items/transactions/item_claim.h"
 #include "itemutils.h"
-#include "map_engine.h"
-#include "mob_modifier.h"
+#include "lua/luautils.h"
 #include "packets/c2s/0x110_fishing_2.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "status_effect_container.h"
@@ -66,77 +72,260 @@
 namespace fishingutils
 {
 
-uint16                                            MessageOffset[MAX_ZONEID];
-fishing_area_pool                                 FishingPools[MAX_ZONEID];
-std::map<uint32, fish_t*>                         FishList;
-std::map<uint16, rod_t*>                          FishingRods;
-std::map<uint16, bait_t*>                         FishingBaits;
-std::map<uint16, std::map<uint32, fishmob_t*>>    FishZoneMobList;       // zoneid, mobid, mob
-std::map<uint16, std::map<uint8, fishingarea_t*>> FishingAreaList;       // zoneid, areaid, area
-std::map<uint16, std::map<uint8, uint16>>         FishingCatchLists;     // zoneid, areaid, groupid
-std::map<uint16, std::map<uint32, uint16>>        FishingGroups;         // groupid, fishid, rarity
-std::map<uint16, std::map<uint32, uint8>>         FishingBaitAffinities; // baitid, fishid, power
-
-/************************************************************************
- *                                                                       *
- *                            CATCH POOLS                                *
- *                                                                       *
- ************************************************************************/
-void ReduceFishPool(uint16 zoneId, uint8 areaId, uint16 fishId)
+namespace
 {
-    if (FishList[fishId] && FishList[fishId]->quest_only)
+
+std::map<xi::ZoneId, uint16>                          MessageOffset;
+std::map<uint32, fish_t*>                             FishList;
+std::map<xi::ZoneId, std::vector<uint32>>             ChestList;
+std::map<uint16, rod_t*>                              FishingRods;
+std::map<uint16, bait_t*>                             FishingBaits;
+std::map<xi::ZoneId, std::map<uint32, fishmob_t*>>    FishZoneMobList;       // zoneid, mobid, mob
+std::map<xi::ZoneId, std::map<uint8, fishingarea_t*>> FishingAreaList;       // zoneid, areaid, area
+std::map<xi::ZoneId, std::map<uint8, uint16>>         FishingCatchLists;     // zoneid, areaid, groupid
+std::map<uint16, std::map<uint32, uint16>>            FishingGroups;         // groupid, fishid, rarity
+std::map<uint16, std::map<uint32, uint8>>             FishingBaitAffinities; // baitid, fishid, power
+
+constexpr auto superLegendaryFish = std::array<uint16, 4>{ ITEMID::GUGRUSAURUS, ITEMID::LIK, ITEMID::MATSYA, ITEMID::ABAIA };
+
+auto findRod(const uint16 rodId) -> rod_t*
+{
+    const auto it = FishingRods.find(rodId);
+    if (it == FishingRods.end())
+    {
+        return nullptr;
+    }
+    return it->second;
+}
+
+auto findBait(const uint16 baitId) -> bait_t*
+{
+    const auto it = FishingBaits.find(baitId);
+    if (it == FishingBaits.end())
+    {
+        return nullptr;
+    }
+    return it->second;
+}
+
+auto findFishingArea(const xi::ZoneId zoneId, const uint8 areaId) -> fishingarea_t*
+{
+    const auto zoneIt = FishingAreaList.find(zoneId);
+    if (zoneIt == FishingAreaList.end())
+    {
+        return nullptr;
+    }
+    const auto areaIt = zoneIt->second.find(areaId);
+    if (areaIt == zoneIt->second.end())
+    {
+        return nullptr;
+    }
+    return areaIt->second;
+}
+
+auto findFishMob(const xi::ZoneId zoneId, const uint32 mobId) -> fishmob_t*
+{
+    const auto zoneIt = FishZoneMobList.find(zoneId);
+    if (zoneIt == FishZoneMobList.end())
+    {
+        return nullptr;
+    }
+    const auto mobIt = zoneIt->second.find(mobId);
+    if (mobIt == zoneIt->second.end())
+    {
+        return nullptr;
+    }
+    return mobIt->second;
+}
+
+auto rollMobRespawnDuration(const fishmob_t& mob) -> std::chrono::seconds
+{
+    if (mob.maxRespawn > mob.minRespawn)
+    {
+        return std::chrono::seconds{ xirand::GetRandomNumber<uint32>(mob.minRespawn, mob.maxRespawn) };
+    }
+
+    return std::chrono::seconds{ mob.maxRespawn };
+}
+
+auto isFishMobAvailable(const CMobEntity* PMob, const timer::time_point now) -> bool
+{
+    return PMob != nullptr && PMob->status == xi::Status::Disappear && now >= PMob->m_FishingRespawnAt;
+}
+
+auto canHookFishMob(CMobEntity* PMob, const timer::time_point now) -> bool
+{
+    return isFishMobAvailable(PMob, now) && PMob->GetLocalVar("hooked") == 0;
+}
+
+auto hasFishMobHook(CMobEntity* PMob, const CCharEntity* PChar) -> bool
+{
+    return PMob != nullptr && PMob->GetLocalVar("hookedBy") == PChar->id;
+}
+
+// Fishing meters reset at JST midnight
+void addFishingMeter(CCharEntity* PChar, const std::string& varName, const int32 amount)
+{
+    if (amount == 0)
     {
         return;
     }
 
-    if (FishingPools[zoneId].catchPools.count(areaId) && FishingPools[zoneId].catchPools[areaId].stock.count(fishId))
-    {
-        uint16 qty = FishingPools[zoneId].catchPools[areaId].stock[fishId].quantity;
-
-        if (qty > 0)
-        {
-            FishingPools[zoneId].catchPools[areaId].stock[fishId].quantity = (qty - 1);
-        }
-    }
+    PChar->setCharVar(varName, PChar->getCharVar(varName) + amount, luautils::JstMidnight());
 }
 
-void RestockFishingAreas()
+// Must run before the rod can break, since the equipped rod sets the fatigue discount
+void chargeFishing(CCharEntity* PChar, const int32 daily, const int32 fatigue)
 {
-    for (auto& FishingPool : FishingPools)
+    const auto* rod = PChar->getEquip(SLOT_RANGED);
+
+    const auto owed = [&]() -> int32
     {
-        for (const auto& a : FishingPool.catchPools)
+        if (rod == nullptr)
         {
-            for (const auto& s : a.second.stock)
+            return fatigue;
+        }
+
+        return RodFatigue(rod->getID(), fatigue);
+    }();
+
+    addFishingMeter(PChar, "[Fish]DailyPoints", daily);
+    addFishingMeter(PChar, "[Fish]Fatigue", owed);
+}
+
+// The 2006-04-18 update named coral fragment, rusty cap and rusty pick, and 97 gil is the cheapest of the three
+auto itemFatigue(const fishresponse_t& hooked) -> int32
+{
+    const auto* item = xi::items::lookup(static_cast<uint16>(hooked.catchid));
+
+    if (item == nullptr || item->getBasePrice() == 0)
+    {
+        return 0;
+    }
+
+    if (item->getBasePrice() >= 97)
+    {
+        return 400;
+    }
+
+    return 25;
+}
+
+void chargeCatch(CCharEntity* PChar)
+{
+    const auto& hooked = *PChar->hookedFish;
+
+    if (hooked.catchtype == FISHINGCATCHTYPE_ITEM)
+    {
+        const auto fatigue = itemFatigue(hooked);
+
+        if (fatigue > 0)
+        {
+            chargeFishing(PChar, 1, fatigue);
+        }
+
+        return;
+    }
+
+    chargeFishing(PChar, 1, CatchFatigue(GetFishingSkill(PChar), hooked));
+}
+
+// A loss adds fatigue but doesn't count toward the 200 daily catches
+void chargeFailedCatch(CCharEntity* PChar)
+{
+    const auto isChargedCatch = [](const fishresponse_t& hooked) -> bool
+    {
+        return hooked.catchtype == FISHINGCATCHTYPE_SMALLFISH || hooked.catchtype == FISHINGCATCHTYPE_BIGFISH || hooked.catchtype == FISHINGCATCHTYPE_ITEM;
+    };
+
+    if (PChar->hookedFish == nullptr || !PChar->hookedFish->hooked || !isChargedCatch(*PChar->hookedFish))
+    {
+        return;
+    }
+
+    const auto& hooked = *PChar->hookedFish;
+    const auto  skill  = GetFishingSkill(PChar);
+
+    if (hooked.catchtype == FISHINGCATCHTYPE_ITEM)
+    {
+        const auto fatigue = [&]() -> int32
+        {
+            if (hooked.catchlevel >= skill + 40)
             {
-                if (s.second.quantity < s.second.maxQuantity)
-                {
-                    int qty                                                 = s.second.quantity;
-                    int maxqty                                              = s.second.maxQuantity;
-                    int restock                                             = s.second.restockRate;
-                    FishingPool.catchPools[a.first].stock[s.first].quantity = std::min(maxqty, qty + restock);
-                }
+                return 1000;
             }
+
+            return itemFatigue(hooked);
+        }();
+
+        if (fatigue > 0)
+        {
+            chargeFishing(PChar, 0, fatigue);
         }
+
+        return;
     }
+
+    chargeFishing(PChar, 0, FailedCatchFatigue(skill, hooked));
 }
 
-void CreateFishingPools()
-{
-    const auto rset = db::preparedStmt("SELECT fc.zoneid, fc.areaid, fg.fishid, fg.pool_size, fg.restock_rate "
-                                       "FROM fishing_group fg "
-                                       "JOIN fishing_catch fc USING(groupid)");
-    FOR_DB_MULTIPLE_RESULTS(rset)
-    {
-        const auto zoneId = rset->get<uint16>("zoneid");
-        auto       areaId = rset->get<uint8>("areaid");
-        auto       fishId = rset->get<uint16>("fishid");
-        const auto pSize  = rset->get<uint16>("pool_size");
-        const auto rRate  = rset->get<uint16>("restock_rate");
+} // namespace
 
-        FishingPools[zoneId].catchPools[areaId].stock[fishId].quantity    = pSize;
-        FishingPools[zoneId].catchPools[areaId].stock[fishId].maxQuantity = pSize;
-        FishingPools[zoneId].catchPools[areaId].stock[fishId].restockRate = rRate;
+auto RodFatigue(const uint16 rodId, const int32 fatigue) -> int32
+{
+    if (rodId == EBISU || rodId == EBISU_1)
+    {
+        return fatigue * 85 / 100;
     }
+
+    if (rodId == LU_SHANG || rodId == LU_SHANG_1)
+    {
+        return fatigue * 95 / 100;
+    }
+
+    return fatigue;
+}
+
+auto CatchFatigue(const uint8 fishingSkill, const fishresponse_t& hooked) -> int32
+{
+    const bool large = hooked.catchtype == FISHINGCATCHTYPE_BIGFISH;
+
+    if (hooked.legendary)
+    {
+        if (std::ranges::contains(superLegendaryFish, hooked.catchid))
+        {
+            return 780;
+        }
+
+        return 140;
+    }
+
+    if (hooked.catchlevel >= fishingSkill + 17)
+    {
+        if (large)
+        {
+            return 200;
+        }
+
+        return 100;
+    }
+
+    if (large)
+    {
+        return 50;
+    }
+
+    return 25;
+}
+
+auto FailedCatchFatigue(const uint8 fishingSkill, const fishresponse_t& hooked) -> int32
+{
+    if (hooked.catchlevel >= fishingSkill + 40)
+    {
+        return 1000;
+    }
+
+    return CatchFatigue(fishingSkill, hooked);
 }
 
 /************************************************************************
@@ -145,7 +334,7 @@ void CreateFishingPools()
  *                                                                       *
  ************************************************************************/
 
-uint8 GetMoonPhase()
+auto GetMoonPhase() -> uint8
 {
     vanadiel_time::time_point vanaTime  = vanadiel_time::now();
     uint8                     phase     = static_cast<uint8>(vanadiel_time::moon::get_phase(vanaTime));
@@ -186,7 +375,7 @@ uint8 GetMoonPhase()
     return 0;
 }
 
-uint8 GetHookTime(CCharEntity* PChar)
+auto GetHookTime(CCharEntity* PChar) -> uint8
 {
     uint8          waitTime  = 13;
     uint8          moonPhase = GetMoonPhase();
@@ -211,7 +400,7 @@ uint8 GetHookTime(CCharEntity* PChar)
     return std::max<uint16>(7, waitTime);
 }
 
-float GetMonthlyTidalInfluence(fish_t* fish) // 0.25 to 1.25
+auto GetMonthlyTidalInfluence(fish_t* fish) -> float // 0.25 to 1.25
 {
     float modifier = 0.5f;
     uint8 month    = static_cast<uint8>(vanadiel_time::get_month() - 1);
@@ -253,7 +442,7 @@ float GetMonthlyTidalInfluence(fish_t* fish) // 0.25 to 1.25
     return modifier + 0.25f;
 }
 
-float GetHourlyModifier(fish_t* fish)
+auto GetHourlyModifier(fish_t* fish) -> float
 { // 0.25 to 1.25
     float modifier = 0.5f;
     uint8 hour     = static_cast<uint8>(vanadiel_time::get_hour());
@@ -295,7 +484,7 @@ float GetHourlyModifier(fish_t* fish)
     return modifier + 0.25f;
 }
 
-float GetMoonModifier(fish_t* fish) // 0.25 to 1.25
+auto GetMoonModifier(fish_t* fish) -> float // 0.25 to 1.25
 {
     float modifier  = 1.0f;
     uint8 moonPhase = GetMoonPhase();
@@ -315,14 +504,14 @@ float GetMoonModifier(fish_t* fish) // 0.25 to 1.25
             modifier = MOONPATTERN_4(moonPhase);
             break;
         case 5:
-            modifier = MOONPATTERN_4(moonPhase);
+            modifier = MOONPATTERN_5(moonPhase);
             break;
     }
 
     return modifier + 0.25f;
 }
 
-uint8 GetLuckyMoonModifier()
+auto GetLuckyMoonModifier() -> uint8
 {
     uint8 moonPhase = GetMoonPhase();
     uint8 modifier  = 1 + (uint8)std::floor(MOONPATTERN_1(moonPhase) * 3);
@@ -332,14 +521,20 @@ uint8 GetLuckyMoonModifier()
 
 auto GetWeatherModifier(const CCharEntity* PChar) -> float
 {
-    const auto weather    = zoneutils::GetZone(PChar->getZone())->GetWeather();
+    const auto* PZone = zoneutils::GetZone(PChar->getZone());
+    if (PZone == nullptr)
+    {
+        return 1.0f;
+    }
+
+    const auto weather    = PZone->weather().current();
     float      weatherMod = 1.0f;
 
-    if (weather == Weather::Rain)
+    if (weather == xi::Weather::Rain)
     {
         weatherMod = 1.1f;
     }
-    else if (weather == Weather::Squall)
+    else if (weather == xi::Weather::Squall)
     {
         weatherMod = 1.2f;
     }
@@ -347,7 +542,7 @@ auto GetWeatherModifier(const CCharEntity* PChar) -> float
     return weatherMod;
 }
 
-uint16 CalculateStamina(int skill, uint8 count)
+auto CalculateStamina(int skill, uint8 count) -> uint16
 {
     float multiplier = 1.0f + (0.1f * (count - 1));
     int   modSkill   = (int)std::floor(multiplier * skill);
@@ -355,21 +550,21 @@ uint16 CalculateStamina(int skill, uint8 count)
     return (uint16)std::floor(xirand::GetRandomNumber(95, 105) * ((modSkill + 36) / 2));
 }
 
-uint16 CalculateAttack(Legendary legendary, uint8 difficulty, rod_t* rod)
+auto CalculateAttack(Legendary legendary, uint8 difficulty, rod_t* rod) -> uint16
 {
     uint8 bonusAdd = (legendary) ? rod->lgdBonusAtk : 0;
 
     return (uint16)std::floor(difficulty * (((static_cast<float>(rod->fishAttack) + bonusAdd) / 100.0f)) * 20.0f);
 }
 
-uint16 CalculateHeal(Legendary legendary, uint8 difficulty, rod_t* rod)
+auto CalculateHeal(Legendary legendary, uint8 difficulty, rod_t* rod) -> uint16
 {
     uint16 attack = CalculateAttack(legendary, difficulty, rod);
 
     return (uint16)std::floor((static_cast<float>(attack) / 20.0f) * (static_cast<float>(rod->fishRecovery) / 100.0f)) * 10.0f;
 }
 
-uint8 CalculateRegen(uint8 fishingSkill, rod_t* rod, FISHINGCATCHTYPE catchType, uint8 sizeType, uint8 catchSkill, Legendary legendaryCatch, IsNM NM)
+auto CalculateRegen(uint8 fishingSkill, rod_t* rod, FISHINGCATCHTYPE catchType, uint8 sizeType, uint8 catchSkill, Legendary legendaryCatch, IsNM NM) -> uint8
 {
     uint8 regen     = 128;
     uint8 drainDiff = 12;
@@ -437,14 +632,14 @@ uint8 CalculateRegen(uint8 fishingSkill, rod_t* rod, FISHINGCATCHTYPE catchType,
     {
         if (fishingSkill > catchSkill)
         {
-            regen -= std::max<uint8>((uint8)xirand::GetRandomNumber(3, 5), regen);
+            regen -= (uint8)std::floor((fishingSkill - catchSkill) / 5);
         }
     }
 
     return std::clamp<uint8>(regen, 0, 182);
 }
 
-uint8 CalculateHookTime(CCharEntity* PChar, Legendary legendary, uint32 legendary_flags, uint8 sizeType, rod_t* rod, bait_t* bait)
+auto CalculateHookTime(CCharEntity* PChar, Legendary legendary, uint32 legendary_flags, uint8 sizeType, rod_t* rod, bait_t* bait) -> uint8
 {
     uint8 hookTime = rod->fishTime;
 
@@ -458,12 +653,12 @@ uint8 CalculateHookTime(CCharEntity* PChar, Legendary legendary, uint32 legendar
         hookTime += 10;
     }
 
-    if (charutils::hasKeyItem(PChar, KeyItem::MOOCHING) && (bait->baitID == DRILL_CALAMARY || bait->baitID == DWARF_PUGIL))
+    if (charutils::hasKeyItem(PChar, xi::KeyItem::Mooching) && (bait->baitID == DRILL_CALAMARY || bait->baitID == DWARF_PUGIL))
     {
         hookTime += 30;
     }
 
-    if (PChar->getMod(Mod::ALBATROSS_RING_EFFECT) > 0)
+    if (PChar->getMod(xi::Mod::ALBATROSS_RING_EFFECT) > 0)
     {
         hookTime += 30;
     }
@@ -489,7 +684,7 @@ uint8 CalculateHookTime(CCharEntity* PChar, Legendary legendary, uint32 legendar
     return hookTime;
 }
 
-uint8 CalculateLuckyTiming(CCharEntity* PChar, uint8 fishingSkill, uint8 catchSkill, uint8 sizeType, rod_t* rod, bait_t* bait, Legendary legendary)
+auto CalculateLuckyTiming(CCharEntity* PChar, uint8 fishingSkill, uint8 catchSkill, uint8 sizeType, rod_t* rod, bait_t* bait, Legendary legendary) -> uint8
 {
     uint8          luckyTiming  = 10;
     float          penalty      = 0;
@@ -602,12 +797,12 @@ uint8 CalculateLuckyTiming(CCharEntity* PChar, uint8 fishingSkill, uint8 catchSk
     }
 
     luckyTiming += (uint8)std::floor(bonus);
-    luckyTiming -= (uint8)std::floor((penalty > luckyTiming) ? luckyTiming : penalty);
+    luckyTiming -= (uint8)std::floor(std::min<float>(penalty, luckyTiming));
 
     return std::max<uint8>(5, luckyTiming);
 }
 
-uint16 CalculateHookChance(uint8 fishingSkill, fish_t* fish, bait_t* bait, rod_t* rod)
+auto CalculateHookChance(uint8 fishingSkill, fish_t* fish, bait_t* bait, rod_t* rod) -> uint16
 {
     uint16 hookChance    = 0;
     float  monthModifier = GetMonthlyTidalInfluence(fish);
@@ -672,7 +867,7 @@ uint16 CalculateHookChance(uint8 fishingSkill, fish_t* fish, bait_t* bait, rod_t
     return std::clamp<uint16>(hookChance, 20, 120);
 }
 
-uint8 CalculateDelay(CCharEntity* PChar, uint8 baseDelay, uint8 sizeType, rod_t* rod, uint8 count)
+auto CalculateDelay(CCharEntity* PChar, uint8 baseDelay, uint8 sizeType, rod_t* rod, uint8 count) -> uint8
 {
     float multiplier = 1.0f + (0.1f * (count - 1.0f));
     uint8 delay      = (uint8)std::floor(baseDelay * multiplier);
@@ -686,7 +881,7 @@ uint8 CalculateDelay(CCharEntity* PChar, uint8 baseDelay, uint8 sizeType, rod_t*
         delay += rod->lgDelayBonus;
     }
 
-    if (PChar->getMod(Mod::PENGUIN_RING_EFFECT) > 0)
+    if (PChar->getMod(xi::Mod::PENGUIN_RING_EFFECT) > 0)
     {
         delay += 2;
     }
@@ -694,7 +889,7 @@ uint8 CalculateDelay(CCharEntity* PChar, uint8 baseDelay, uint8 sizeType, rod_t*
     return std::min<uint8>(15, delay);
 }
 
-uint8 CalculateMovement(CCharEntity* PChar, uint8 baseMove, uint8 sizeType, rod_t* rod, uint8 count)
+auto CalculateMovement(CCharEntity* PChar, uint8 baseMove, uint8 sizeType, rod_t* rod, uint8 count) -> uint8
 {
     float multiplier = 1.0f + (0.1f * (count - 1.0f));
     uint8 movement   = (uint8)std::floor(baseMove * multiplier);
@@ -708,7 +903,7 @@ uint8 CalculateMovement(CCharEntity* PChar, uint8 baseMove, uint8 sizeType, rod_
         movement += rod->lgMoveBonus;
     }
 
-    if (PChar->getMod(Mod::PENGUIN_RING_EFFECT) > 0)
+    if (PChar->getMod(xi::Mod::PENGUIN_RING_EFFECT) > 0)
     {
         movement += 2;
     }
@@ -716,7 +911,7 @@ uint8 CalculateMovement(CCharEntity* PChar, uint8 baseMove, uint8 sizeType, rod_
     return std::min<uint8>(15, movement);
 }
 
-lsbret_t CalculateLoseChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill, uint8 sizeType, bool legendary, uint8 ranking, rod_t* rod)
+auto CalculateLoseChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill, uint8 sizeType, bool legendary, uint8 ranking, rod_t* rod) -> lsbret_t
 {
     lsbret_t lsb;
     uint8    tooBigChance   = 0;
@@ -729,29 +924,14 @@ lsbret_t CalculateLoseChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill
     {
         if (sizeType > rod->sizeType && ranking > rod->maxRank)
         {
-            tooBigChance = 50;
-            if (fishingSkill < maxSkill)
-            {
-                tooBigChance += maxSkill - fishingSkill;
-            }
-
-            if (fishingSkill > maxSkill)
-            {
-                tooBigChance -= fishingSkill - maxSkill;
-            }
+            // Capped at 50 so the certain low-skill loss below always wins
+            const auto skillGap = static_cast<int>(fishingSkill) - static_cast<int>(maxSkill);
+            tooBigChance        = static_cast<uint8>(std::clamp(50 - skillGap, 0, 50));
         }
-        else if (sizeType < rod->sizeType && ranking < rod->minRank)
+        else if (sizeType < rod->sizeType)
         {
-            tooSmallChance = 50;
-            if (fishingSkill < maxSkill)
-            {
-                tooSmallChance += maxSkill - fishingSkill;
-            }
-
-            if (fishingSkill > maxSkill)
-            {
-                tooSmallChance -= std::min<uint8>(fishingSkill - maxSkill, tooSmallChance);
-            }
+            // Scales with the fish's level, the angler's skill doesn't reduce it
+            tooSmallChance = static_cast<uint8>(std::min(90, static_cast<int>(std::floor(maxSkill * 1.8f))));
         }
     }
 
@@ -759,42 +939,41 @@ lsbret_t CalculateLoseChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill
     {
         uint8 diff     = maxSkill - (fishingSkill + 7);
         float diffAdd  = diff * 0.8f;
-        lowSkillChance = (uint8)std::floor(diffAdd); // min 5, max 85
+        lowSkillChance = (uint8)std::floor(diffAdd);
+
+        if (fishingSkill + 50 <= maxSkill)
+        {
+            lowSkillChance = 100;
+        }
     }
 
     if (tooBigChance > 0 && tooBigChance > lowSkillChance)
     {
         lsb.failReason = FISHINGFAILTYPE_LOST_TOOBIG;
-        lsb.chance     = std::clamp<uint8>(tooBigChance, 0, 50);
+        lsb.chance     = tooBigChance;
     }
     else if (tooSmallChance > 0 && tooSmallChance > lowSkillChance)
     {
         lsb.failReason = FISHINGFAILTYPE_LOST_TOOSMALL;
-        lsb.chance     = std::clamp<uint8>(tooSmallChance, 0, 50);
+        lsb.chance     = std::clamp<uint8>(tooSmallChance, 0, 100);
     }
     else if (catchType < FISHINGCATCHTYPE_ITEM && lowSkillChance > 0)
     {
         lsb.failReason = FISHINGFAILTYPE_LOST_LOWSKILL;
-        lsb.chance     = std::clamp<uint8>(lowSkillChance, 0, 55);
+        lsb.chance     = std::clamp<uint8>(lowSkillChance, 0, 100);
     }
 
     return lsb;
 }
 
-lsbret_t CalculateSnapChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill, uint8 sizeType, bool legendary, uint8 ranking, rod_t* rod)
+auto CalculateSnapChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill, uint8 sizeType, bool legendary, uint8 ranking, rod_t* rod) -> lsbret_t
 {
     lsbret_t lsb;
-    uint8    levelDiffBonus  = 0;
     uint8    sizePenalty     = 0;
     uint8    legendaryBonus  = 0;
     uint8    totalDurability = 0;
     lsb.failReason           = FISHINGFAILTYPE_NONE;
     lsb.chance               = 0;
-
-    if (fishingSkill + 10 > maxSkill)
-    {
-        levelDiffBonus = 2;
-    }
 
     if (!rod->legendary && sizeType > rod->sizeType)
     {
@@ -813,22 +992,21 @@ lsbret_t CalculateSnapChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill
         }
     }
 
-    totalDurability = rod->maxRank + levelDiffBonus + legendaryBonus - sizePenalty;
+    totalDurability = rod->maxRank + legendaryBonus - sizePenalty;
 
     if (ranking > totalDurability)
     {
         uint8 strDuraDiff = ranking - totalDurability;
         lsb.failReason    = FISHINGFAILTYPE_LINESNAP;
-        lsb.chance        = std::clamp<uint8>((uint8)std::floor(strDuraDiff * 8.5f), 0, 55);
+        lsb.chance        = static_cast<uint8>(std::min(55, strDuraDiff * 19));
     }
 
     return lsb;
 }
 
-lsbret_t CalculateBreakChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill, uint8 sizeType, bool legendary, uint8 ranking, rod_t* rod)
+auto CalculateBreakChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkill, uint8 sizeType, bool legendary, uint8 ranking, rod_t* rod) -> lsbret_t
 {
     lsbret_t lsb;
-    uint8    levelDiffBonus = 0;
     uint8    legendaryBonus = 0;
     uint8    sizePenalty    = 0;
     lsb.failReason          = FISHINGFAILTYPE_NONE;
@@ -837,11 +1015,6 @@ lsbret_t CalculateBreakChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkil
     if (!rod->breakable)
     {
         return lsb;
-    }
-
-    if (fishingSkill + 10 > maxSkill)
-    {
-        levelDiffBonus = 2;
     }
 
     if (!rod->legendary && sizeType > rod->sizeType)
@@ -858,11 +1031,11 @@ lsbret_t CalculateBreakChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkil
         sizePenalty = 5;
     }
 
-    if (ranking > rod->maxRank + levelDiffBonus + legendaryBonus)
+    if (ranking > rod->maxRank + legendaryBonus)
     {
-        uint8 strDuraDiff = ranking - (rod->maxRank + levelDiffBonus + legendaryBonus);
+        uint8 strDuraDiff = ranking - (rod->maxRank + legendaryBonus);
         lsb.failReason    = FISHINGFAILTYPE_RODBREAK;
-        lsb.chance        = std::clamp<uint8>((uint8)std::floor((strDuraDiff + sizePenalty) * 1.3f), 0, 55);
+        lsb.chance        = static_cast<uint8>(std::min(20, (strDuraDiff + sizePenalty) * 10));
     }
 
     return lsb;
@@ -870,7 +1043,7 @@ lsbret_t CalculateBreakChance(uint8 catchType, uint8 fishingSkill, uint8 maxSkil
 
 // TODO: figure out how to pass mobs and items and chests here...
 
-uint8 CalculateFishSense(CCharEntity* PChar, fishresponse_t* response, uint8 fishingSkill, uint8 catchType, uint8 sizeType, uint8 maxSkill, Legendary legendary, uint16 minLength, uint16 maxLength, uint8 ranking, rod_t* rod)
+auto CalculateFishSense(CCharEntity* PChar, fishresponse_t* response, uint8 fishingSkill, uint8 catchType, uint8 sizeType, uint8 maxSkill, Legendary legendary, uint16 minLength, uint16 maxLength, uint8 ranking, rod_t* rod) -> uint8
 {
     uint8 sense = FISHINGSENSETYPE_GOOD;
 
@@ -886,43 +1059,52 @@ uint8 CalculateFishSense(CCharEntity* PChar, fishresponse_t* response, uint8 fis
     lsbret_t lsnap  = CalculateSnapChance(catchType, fishingSkill, maxSkill, sizeType, legendary, ranking, rod);
     lsbret_t rbreak = CalculateBreakChance(catchType, fishingSkill, maxSkill, sizeType, legendary, ranking, rod);
 
-    if (lose.chance > 0 && lsnap.chance == 0 && rbreak.chance == 0)
+    // Roll the outcome at the bite, in the same order ReelCheck checks them
+    const bool lost     = xirand::GetRandomNumber(0, 100) < lose.chance;
+    const bool snapped  = !lost && xirand::GetRandomNumber(0, 100) < lsnap.chance;
+    const bool broken   = !lost && !snapped && xirand::GetRandomNumber(0, 100) < rbreak.chance;
+    const bool willLand = !lost && !snapped && !broken;
+
+    // Warn of the rolled outcome, and sometimes falsely on a catch that will land
+    if (broken || (willLand && xirand::GetRandomNumber(0, 100) < rbreak.chance / 2))
     {
-        if (lose.failReason == FISHINGFAILTYPE_LOST_TOOSMALL)
+        sense = FISHINGSENSETYPE_TERRIBLE;
+    }
+    else if (snapped || (willLand && xirand::GetRandomNumber(0, 100) < lsnap.chance / 2))
+    {
+        sense = FISHINGSENSETYPE_BAD;
+    }
+    else if (lose.failReason == FISHINGFAILTYPE_LOST_LOWSKILL || lose.failReason == FISHINGFAILTYPE_LOST_TOOBIG)
+    {
+        // Based on the loss chance itself, so it can show on a catch that lands
+        if (lose.chance < 20)
         {
-            sense = FISHINGSENSETYPE_GOOD;
+            sense = FISHINGSENSETYPE_NOSKILL_FEELING + (uint8)xirand::GetRandomNumber<uint16>(0, 2);
+        }
+        else if (lose.chance < 45)
+        {
+            sense = FISHINGSENSETYPE_NOSKILL_SURE_FEELING;
         }
         else
         {
-            if (lose.chance < 20)
-            {
-                sense = FISHINGSENSETYPE_NOSKILL_FEELING + (uint8)xirand::GetRandomNumber<uint16>(2);
-            }
-            else if (lose.chance < 45)
-            {
-                sense = FISHINGSENSETYPE_NOSKILL_SURE_FEELING;
-            }
-            else
-            {
-                sense = FISHINGSENSETYPE_NOSKILL_POSITIVEFEELING;
-            }
+            sense = FISHINGSENSETYPE_NOSKILL_POSITIVEFEELING;
         }
     }
-    else if (lsnap.chance > 0 || rbreak.chance > 0)
+
+    // ReelCheck rolls against these again, so store the outcome as 100 or 0
+    const auto asOutcome = [](const bool happened) -> uint8
     {
-        if (lsnap.chance < 30 && rbreak.chance < 30)
+        if (happened)
         {
-            sense = FISHINGSENSETYPE_BAD;
+            return 100;
         }
-        else if (lsnap.chance < 45 && rbreak.chance < 45)
-        {
-            sense = FISHINGSENSETYPE_BAD + (uint8)xirand::GetRandomNumber<uint16>(2);
-        }
-        else
-        {
-            sense = FISHINGSENSETYPE_TERRIBLE;
-        }
-    }
+
+        return 0;
+    };
+
+    lose.chance   = asOutcome(lost);
+    lsnap.chance  = asOutcome(snapped);
+    rbreak.chance = asOutcome(broken);
 
     response->lose   = lose;
     response->lsnap  = lsnap;
@@ -930,7 +1112,7 @@ uint8 CalculateFishSense(CCharEntity* PChar, fishresponse_t* response, uint8 fis
     return sense;
 }
 
-uint16 CalculateCriticalBite(uint8 fishingSkill, uint8 fishSkill, rod_t* rod)
+auto CalculateCriticalBite(uint8 fishingSkill, uint8 fishSkill, rod_t* rod) -> uint16
 {
     // TODO: Does gear discerment really help with this?
     // https://wiki.ffo.jp/html/24002.html
@@ -959,7 +1141,7 @@ uint16 CalculateCriticalBite(uint8 fishingSkill, uint8 fishSkill, rod_t* rod)
     return std::clamp<uint16>(chance, 0, 70);
 }
 
-big_fish_stats_t CalculateBigFishStats(uint16 minLength, uint16 maxLength)
+auto CalculateBigFishStats(uint16 minLength, uint16 maxLength) -> big_fish_stats_t
 {
     big_fish_stats_t stats;
     stats.epic   = false;
@@ -981,7 +1163,7 @@ big_fish_stats_t CalculateBigFishStats(uint16 minLength, uint16 maxLength)
     return stats;
 }
 
-fishmob_modifiers_t CalculateMobModifiers(fishmob_t* mob)
+auto CalculateMobModifiers(fishmob_t* mob) -> fishmob_modifiers_t
 {
     fishmob_modifiers_t modifiers;
     modifiers.attackPenalty = 0;
@@ -1029,7 +1211,7 @@ fishmob_modifiers_t CalculateMobModifiers(fishmob_t* mob)
  *                              DATA ACCESS                              *
  *                                                                       *
  ************************************************************************/
-fishing_gear_t GetFishingGear(CCharEntity* PChar)
+auto GetFishingGear(CCharEntity* PChar) -> fishing_gear_t
 {
     fishing_gear_t gear;
     uint32         head  = (PChar->getEquip(SLOT_HEAD) != nullptr) ? PChar->getEquip(SLOT_HEAD)->getID() : 0;
@@ -1045,7 +1227,7 @@ fishing_gear_t GetFishingGear(CCharEntity* PChar)
     gear.hands           = (hands == FISHERMANS_GLOVES || hands == ANGLERS_GLOVES) ? hands : 0;
     gear.waist           = (waist == FISHERS_ROPE) ? waist : 0;
     gear.legs            = (legs == FISHERMANS_HOSE || legs == ANGLERS_HOSE) ? legs : 0;
-    gear.feet            = (feet == FISHERMANS_BOOTS || feet == ANGLERS_BOOTS) ? feet : 0;
+    gear.feet            = (feet == FISHERMANS_BOOTS || feet == ANGLERS_BOOTS || feet == WADERS) ? feet : 0;
     gear.ring1           = 0;
     gear.ring2           = 0;
     gear.ranged          = 0;
@@ -1054,17 +1236,17 @@ fishing_gear_t GetFishingGear(CCharEntity* PChar)
     return gear;
 }
 
-bool IsLiveBait(bait_t* bait)
+auto IsLiveBait(bait_t* bait) -> bool
 {
     return (bait->baitID == DRILL_CALAMARY || bait->baitID == DWARF_PUGIL);
 }
 
-uint8 GetFishingSkill(CCharEntity* PChar)
+auto GetFishingSkill(CCharEntity* PChar) -> uint8
 {
-    return static_cast<uint8>(std::floor(PChar->RealSkills.skill[SKILL_FISHING] / 10) + PChar->getMod(Mod::FISH));
+    return static_cast<uint8>(std::floor(PChar->RealSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)] / 10) + PChar->getMod(xi::Mod::FISH));
 }
 
-uint8 GetBaitPower(bait_t* bait, fish_t* fish)
+auto GetBaitPower(bait_t* bait, fish_t* fish) -> uint8
 {
     if (FishingBaitAffinities[bait->baitID][fish->fishID])
     {
@@ -1074,39 +1256,46 @@ uint8 GetBaitPower(bait_t* bait, fish_t* fish)
     return 0;
 }
 
-std::map<fish_t*, uint16> GetFishPool(uint16 zoneID, uint8 areaID, uint16 BaitID)
+auto GetFishPool(const xi::ZoneId zoneID, const uint8 areaID, const uint16 BaitID) -> std::map<fish_t*, uint16>
 {
     std::map<fish_t*, uint16> pool;
     uint16                    groupId = FishingCatchLists[zoneID][areaID];
 
     for (auto fish : FishingGroups[groupId])
     {
-        if ((!FishList[fish.first]->item) && FishingBaitAffinities.count(BaitID) && FishingBaitAffinities[BaitID].count(fish.first))
+        auto* fishEntry = GetFish(fish.first);
+        if (fishEntry == nullptr)
         {
-            pool.insert(std::make_pair(FishList[fish.first], fish.second));
+            continue;
+        }
+
+        if (!fishEntry->item && FishingBaitAffinities.contains(BaitID) && FishingBaitAffinities[BaitID].contains(fish.first))
+        {
+            pool.insert(std::make_pair(fishEntry, fish.second));
         }
     }
 
     return pool;
 }
 
-std::vector<fish_t*> GetItemPool(uint16 zoneID, uint8 areaID)
+auto GetItemPool(const xi::ZoneId zoneID, const uint8 areaID) -> std::vector<fish_t*>
 {
     std::vector<fish_t*> pool;
     uint16               groupId = FishingCatchLists[zoneID][areaID];
 
     for (auto fish : FishingGroups[groupId])
     {
-        if (FishList[fish.first]->item)
+        auto* fishEntry = GetFish(fish.first);
+        if (fishEntry != nullptr && fishEntry->item)
         {
-            pool.emplace_back(FishList[fish.first]);
+            pool.emplace_back(fishEntry);
         }
     }
 
     return pool;
 }
 
-std::vector<fishmob_t*> GetMobPool(uint16 zoneId)
+auto GetMobPool(const xi::ZoneId zoneId) -> std::vector<fishmob_t*>
 {
     std::vector<fishmob_t*> pool;
 
@@ -1124,44 +1313,36 @@ std::vector<fishmob_t*> GetMobPool(uint16 zoneId)
     return pool;
 }
 
-uint16 GetMessageOffset(uint16 ZoneID)
+auto GetChestPool(const xi::ZoneId zoneId) -> std::vector<uint32>
 {
-#ifdef XI_LITE
-    // Read when it is used: reading a zone's numbers reads its dialogue file.
-    return luautils::GetTextIDVariable(ZoneID, "FISHING_MESSAGE_OFFSET");
-#else
-    return MessageOffset[ZoneID];
-#endif
-}
+    std::vector<uint32> pool;
 
-bool IsFish(CItem* fish)
-{
-    if (fish != nullptr && !FishList.empty())
+    if (!ChestList[zoneId].empty())
     {
-        auto f = FishList.find(fish->getID());
-
-        if (f != FishList.end())
+        for (uint32 chestId : ChestList[zoneId])
         {
-            return true;
+            pool.emplace_back(chestId);
         }
     }
 
-    return false;
+    return pool;
 }
 
-fish_t* GetFish(uint32 fishId)
+auto GetMessageOffset(const xi::ZoneId ZoneID) -> uint16
 {
-    if (!FishList.empty())
-    {
-        auto f = FishList.find(fishId);
+    const auto it = MessageOffset.find(ZoneID);
+    return it != MessageOffset.end() ? it->second : 0;
+}
 
-        if (f != FishList.end())
-        {
-            return f->second;
-        }
-    }
+auto IsFish(const CItem* fish) -> bool
+{
+    return fish && FishList.contains(fish->getID());
+}
 
-    return nullptr;
+auto GetFish(const uint32 fishId) -> fish_t*
+{
+    const auto f = FishList.find(fishId);
+    return f != FishList.end() ? f->second : nullptr;
 }
 
 /************************************************************************
@@ -1173,13 +1354,13 @@ fish_t* GetFish(uint32 fishId)
 
 // Given three colinear areavector_ts p, q, r, the function checks if
 // areavector_t q lies on line segment 'pr'
-bool onSegment(areavector_t p, areavector_t q, areavector_t r)
+auto onSegment(areavector_t p, areavector_t q, areavector_t r) -> bool
 {
     return q.x <= std::max(p.x, r.x) && q.x >= std::min(p.x, r.x) && q.z <= std::max(p.z, r.z) && q.z >= std::min(p.z, r.z);
 }
 
 // To find orientation of ordered triplet (p, q, r).
-int orientation(areavector_t p, areavector_t q, areavector_t r)
+auto orientation(areavector_t p, areavector_t q, areavector_t r) -> int
 {
     float val = std::round(q.z - p.z) * (r.x - q.x) - (q.x - p.x) * (r.z - q.z);
 
@@ -1192,7 +1373,7 @@ int orientation(areavector_t p, areavector_t q, areavector_t r)
 }
 
 // The function that returns true if line segment 'p1q1' and 'p2q2' intersect.
-bool doIntersect(areavector_t p1, areavector_t q1, areavector_t p2, areavector_t q2)
+auto doIntersect(areavector_t p1, areavector_t q1, areavector_t p2, areavector_t q2) -> bool
 {
     int o1 = orientation(p1, q1, p2);
     int o2 = orientation(p1, q1, q2);
@@ -1228,9 +1409,10 @@ bool doIntersect(areavector_t p1, areavector_t q1, areavector_t p2, areavector_t
 }
 
 // Returns true if the areavector_t p lies inside the polygon[] with n vertices
-bool isInsidePoly(areavector_t polygon[], int n, areavector_t p, float posy, uint8 height)
+auto isInsidePoly(areavector_t polygon[], int n, areavector_t p, float posy, uint8 height) -> bool
 {
-    if (p.y < (posy - (height / 2)) || p.y > (posy + (height / 2)))
+    const uint8 halfHeight = height / 2;
+    if (p.y < (posy - halfHeight) || p.y > (posy + halfHeight))
     {
         return false;
     }
@@ -1260,9 +1442,10 @@ bool isInsidePoly(areavector_t polygon[], int n, areavector_t p, float posy, uin
     return count & 1;
 }
 
-bool isInsideCylinder(areavector_t center, areavector_t p, uint16 radius, uint8 height)
+auto isInsideCylinder(areavector_t center, areavector_t p, uint16 radius, uint8 height) -> bool
 {
-    if (p.y < (center.y - (height / 2)) || p.y > (center.y + (height / 2)))
+    const uint8 halfHeight = height / 2;
+    if (p.y < (center.y - halfHeight) || p.y > (center.y + halfHeight))
     {
         return false;
     }
@@ -1289,7 +1472,7 @@ bool isInsideCylinder(areavector_t center, areavector_t p, uint16 radius, uint8 
     return (dx * dx + dz * dz <= radius * radius);
 }
 
-fishingarea_t* GetFishingArea(CCharEntity* PChar)
+auto GetFishingArea(CCharEntity* PChar) -> fishingarea_t*
 {
     if (PChar->inMogHouse())
     {
@@ -1297,19 +1480,18 @@ fishingarea_t* GetFishingArea(CCharEntity* PChar)
         return nullptr;
     }
 
-    int16        zoneId = PChar->getZone();
+    const auto   zoneId = PChar->getZone();
     position_t   p      = PChar->loc.p;
     areavector_t loc    = { p.x, p.y, p.z };
 
     for (auto area : FishingAreaList[zoneId])
     {
-        fishingarea_t* fishingArea = FishingAreaList[zoneId][area.first];
+        fishingarea_t* fishingArea = area.second;
 
         switch (fishingArea->areatype)
         {
             case 0: // Whole Zone
                 return fishingArea;
-                break;
             case 1: // Radial Boundary
                 if (isInsideCylinder(fishingArea->center, loc, fishingArea->radius, fishingArea->height))
                 {
@@ -1328,7 +1510,7 @@ fishingarea_t* GetFishingArea(CCharEntity* PChar)
     return nullptr;
 }
 
-bool BaitLoss(CCharEntity* PChar, RemoveFly removeFly, SendUpdate sendUpdate)
+auto BaitLoss(CCharEntity* PChar, RemoveFly removeFly, SendUpdate sendUpdate) -> bool
 {
     CItemWeapon* PBait = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO));
 
@@ -1340,7 +1522,7 @@ bool BaitLoss(CCharEntity* PChar, RemoveFly removeFly, SendUpdate sendUpdate)
             return false;
         }
 
-        if (PBait->getSkillType() != SKILL_FISHING)
+        if (PBait->getSkillType() != xi::SkillType::Fishing)
         {
             ShowWarning("PBait Skilltype is not Fishing.");
             return false;
@@ -1361,13 +1543,18 @@ bool BaitLoss(CCharEntity* PChar, RemoveFly removeFly, SendUpdate sendUpdate)
             {
                 if (PBait->getQuantity() == 1)
                 {
-                    charutils::UnequipItem(PChar, SLOT_AMMO, false);
+                    charutils::UnequipItem(PChar, SLOT_AMMO);
                 }
-                charutils::UpdateItem(PChar, PBait->getLocationID(), PBait->getSlotID(), -1);
+                const auto  baitLocation = static_cast<xi::Container>(PBait->getLocationID());
+                const uint8 baitSlot     = PBait->getSlotID();
 
-                if (sendUpdate)
+                if (auto transaction = ItemClaimTransaction::start(PChar); !transaction || !transaction->take(baitLocation, baitSlot, 1) || !transaction->commit())
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+                    ShowErrorFmt("fishingutils: {} did not lose bait in slot {}", PChar->getName(), baitSlot);
+                }
+                else if (sendUpdate)
+                {
+                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
                 }
             }
         }
@@ -1385,7 +1572,7 @@ void RodBreak(CCharEntity* PChar)
         return;
     }
 
-    rod_t* PRod = FishingRods[PRanged->getID()];
+    rod_t* PRod = findRod(PRanged->getID());
     if (PRod == nullptr)
     {
         ShowWarning("PRod was null.");
@@ -1395,40 +1582,22 @@ void RodBreak(CCharEntity* PChar)
     if (PRod->breakable && PRod->brokenRodId > 0)
     {
         BaitLoss(PChar, RemoveFly::Yes, SendUpdate::No);
-        charutils::UnequipItem(PChar, SLOT_RANGED, false);
-        uint8 location = PRanged->getLocationID();
-        charutils::UpdateItem(PChar, location, PRanged->getSlotID(), -1);
-        charutils::AddItem(PChar, location, PRod->brokenRodId, 1);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+        charutils::UnequipItem(PChar, SLOT_RANGED);
+        auto  location    = static_cast<xi::Container>(PRanged->getLocationID());
+        uint8 rodSlot     = PRanged->getSlotID();
+        auto  transaction = ItemClaimTransaction::start(PChar);
+        if (!transaction ||
+            !transaction->take(location, rodSlot, 1) ||
+            !transaction->give(location, PRod->brokenRodId, 1) ||
+            !transaction->commit())
+        {
+            ShowErrorFmt("fishingutils: {} kept an unbroken rod in slot {}", PChar->getName(), rodSlot);
+        }
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
     }
 }
 
-bool CanFishMob(CMobEntity* PMob)
-{
-    if (PMob == nullptr)
-    {
-        return false;
-    }
-
-    if (PMob->isAlive())
-    {
-        return false;
-    }
-
-    if (PMob->status != STATUS_TYPE::DISAPPEAR)
-    {
-        return false;
-    }
-
-    if (PMob->GetLocalVar("hooked") != 1)
-    {
-        return false;
-    }
-
-    return true;
-}
-
-int32 LoseCatch(CCharEntity* PChar, uint8 FailType)
+auto LoseCatch(CCharEntity* PChar, uint8 FailType) -> int32
 {
     uint16 MessageOffset = GetMessageOffset(PChar->getZone());
     PChar->updatemask |= UPDATE_HP;
@@ -1436,37 +1605,37 @@ int32 LoseCatch(CCharEntity* PChar, uint8 FailType)
     switch (FailType)
     {
         case FISHINGFAILTYPE_LINESNAP:
-            PChar->animation = ANIMATION_FISHING_LINE_BREAK;
+            PChar->animation = xi::Animation::NewFishingLineBreak;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LINEBREAK);
             break;
         case FISHINGFAILTYPE_RODBREAK:
-            PChar->animation = ANIMATION_FISHING_ROD_BREAK;
+            PChar->animation = xi::Animation::NewFishingRodBreak;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_RODBREAK);
             break;
         case FISHINGFAILTYPE_RODBREAK_TOOBIG:
-            PChar->animation = ANIMATION_FISHING_ROD_BREAK;
+            PChar->animation = xi::Animation::NewFishingRodBreak;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_RODBREAK_TOOBIG);
             break;
         case FISHINGFAILTYPE_RODBREAK_TOOHEAVY:
-            PChar->animation = ANIMATION_FISHING_ROD_BREAK;
+            PChar->animation = xi::Animation::NewFishingRodBreak;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_RODBREAK_TOOHEAVY);
             break;
         case FISHINGFAILTYPE_LOST_TOOSMALL:
-            PChar->animation = ANIMATION_FISHING_STOP;
+            PChar->animation = xi::Animation::NewFishingStop;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST_TOOSMALL);
             break;
         case FISHINGFAILTYPE_LOST_LOWSKILL:
-            PChar->animation = ANIMATION_FISHING_STOP;
+            PChar->animation = xi::Animation::NewFishingStop;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST_LOWSKILL);
             break;
         case FISHINGFAILTYPE_LOST_TOOBIG:
-            PChar->animation = ANIMATION_FISHING_STOP;
+            PChar->animation = xi::Animation::NewFishingStop;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST_TOOBIG);
             break;
         case FISHINGFAILTYPE_LOST:
         case FISHINGFAILTYPE_NONE:
         default:
-            PChar->animation = ANIMATION_FISHING_STOP;
+            PChar->animation = xi::Animation::NewFishingStop;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
             break;
     }
@@ -1474,10 +1643,10 @@ int32 LoseCatch(CCharEntity* PChar, uint8 FailType)
     return 1;
 }
 
-int32 CatchNothing(CCharEntity* PChar, uint8 FailType)
+auto CatchNothing(CCharEntity* PChar, uint8 FailType) -> int32
 {
     uint16 messageOffset = GetMessageOffset(PChar->getZone());
-    PChar->animation     = ANIMATION_FISHING_STOP;
+    PChar->animation     = xi::Animation::NewFishingStop;
     PChar->updatemask |= UPDATE_HP;
 
     PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, messageOffset + FISHMESSAGEOFFSET_NOCATCH);
@@ -1485,33 +1654,47 @@ int32 CatchNothing(CCharEntity* PChar, uint8 FailType)
     return 1;
 }
 
-int32 CatchFish(CCharEntity* PChar, uint16 FishID, BigFish bigFish, uint16 length, uint16 weight, uint8 Count = 1)
+auto CatchFish(CCharEntity* PChar, uint16 FishID, BigFish bigFish, uint16 length, uint16 weight, uint8 Count = 1) -> int32
 {
     uint16 MessageOffset = GetMessageOffset(PChar->getZone());
-    PChar->animation     = ANIMATION_FISHING_CAUGHT;
+    PChar->animation     = xi::Animation::NewFishingCaught;
     PChar->updatemask |= UPDATE_HP;
 
-    if (PChar->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() != 0)
+    if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0)
     {
-        CItemFish* Fish = GetFish(FishID);
+        auto Fish = GetFish(FishID);
 
         if (Fish == nullptr)
         {
             ShowError("Invalid ItemID %i for fished item", FishID);
-            PChar->animation = ANIMATION_FISHING_STOP;
+            PChar->animation = xi::Animation::NewFishingStop;
             PChar->updatemask |= UPDATE_HP;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
             return 0;
         }
 
+        // Check before the give, which would refuse it anyway but log an error
+        if (Fish->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, FishID))
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(PChar, FishID, 0, MsgStd::ItemEx);
+            return 0;
+        }
+
         if (bigFish && length > 1 && weight > 1)
         {
-            Fish->SetLength(length);
-            Fish->SetWeight(weight);
+            auto& fishData  = Fish->exdata<Exdata::Fish>();
+            fishData.Size   = length;
+            fishData.Weight = weight;
         }
 
         Fish->setQuantity(Count);
-        charutils::AddItem(PChar, LOC_INVENTORY, Fish);
+
+        auto transaction = ItemClaimTransaction::start(PChar);
+        if (!transaction || !transaction->give(xi::Container::Inventory, std::move(Fish)) || !transaction->commit())
+        {
+            ShowErrorFmt("fishingutils: {} did not receive the fish they caught", PChar->getName());
+            return 0;
+        }
 
         if (Count > 1)
         {
@@ -1532,26 +1715,51 @@ int32 CatchFish(CCharEntity* PChar, uint16 FishID, BigFish bigFish, uint16 lengt
     return 0;
 }
 
-int32 CatchItem(CCharEntity* PChar, uint16 ItemID, uint8 Count = 1)
+auto CatchItem(CCharEntity* PChar, uint16 ItemID, uint8 Count = 1) -> int32
 {
     uint16 MessageOffset = GetMessageOffset(PChar->getZone());
-    PChar->animation     = ANIMATION_FISHING_CAUGHT;
+    PChar->animation     = xi::Animation::NewFishingCaught;
     PChar->updatemask |= UPDATE_HP;
 
-    if (PChar->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() != 0)
+    // Gil has no item entry and needs no free slot
+    if (ItemID == ITEMID::GIL)
     {
-        CItem* Item = itemutils::GetItem(ItemID);
+        auto transaction = ItemClaimTransaction::start(PChar);
+        if (!transaction || !transaction->earn(1) || !transaction->commit())
+        {
+            ShowErrorFmt("fishingutils: {} did not receive the gil they caught", PChar->getName());
+            return 0;
+        }
 
-        if (Item == nullptr)
+        // TODO: The text id matches the client, but the gil amount and packet params are guesses
+        PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_TALKNUMWORK2>(PChar, 1, MessageOffset + FISHMESSAGEOFFSET_CATCH_GIL, 1));
+        return 1;
+    }
+
+    if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0)
+    {
+        const auto* PItem = xi::items::lookup(ItemID);
+        if (PItem == nullptr)
         {
             ShowError("Invalid ItemID %i for fished item", ItemID);
-            PChar->animation = ANIMATION_FISHING_STOP;
+            PChar->animation = xi::Animation::NewFishingStop;
             PChar->updatemask |= UPDATE_HP;
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
             return 0;
         }
 
-        charutils::AddItem(PChar, LOC_INVENTORY, ItemID, Count);
+        if (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, ItemID))
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(PChar, ItemID, 0, MsgStd::ItemEx);
+            return 0;
+        }
+
+        auto transaction = ItemClaimTransaction::start(PChar);
+        if (!transaction || !transaction->give(xi::Container::Inventory, ItemID, Count) || !transaction->commit())
+        {
+            ShowErrorFmt("fishingutils: {} did not receive item {} they caught", PChar->getName(), ItemID);
+            return 0;
+        }
 
         if (Count > 1)
         {
@@ -1572,30 +1780,30 @@ int32 CatchItem(CCharEntity* PChar, uint16 ItemID, uint8 Count = 1)
     return 0;
 }
 
-int32 CatchMonster(CCharEntity* PChar, uint32 MobID)
+auto CatchMonster(CCharEntity* PChar, uint32 MobID) -> int32
 {
     uint16      MessageOffset = GetMessageOffset(PChar->getZone());
     CMobEntity* PMob          = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(MobID, TYPE_MOB));
-    fishmob_t*  mob           = FishZoneMobList[PChar->getZone()][MobID];
+    fishmob_t*  mob           = findFishMob(PChar->getZone(), MobID);
 
     if (!PMob || !mob)
     {
         ShowError("Invalid MobID %i for fished monster", MobID);
-        PChar->animation = ANIMATION_FISHING_STOP;
+        PChar->animation = xi::Animation::NewFishingStop;
         PChar->updatemask |= UPDATE_HP;
         PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
         return 0;
     }
 
-    if (PMob->isAlive() || (mob->questOnly && PMob->GetLocalVar("catchable") == 0))
+    if (!isFishMobAvailable(PMob, timer::now()) || !hasFishMobHook(PMob, PChar))
     {
-        PChar->animation = ANIMATION_FISHING_STOP;
+        PChar->animation = xi::Animation::NewFishingStop;
         PChar->updatemask |= UPDATE_HP;
         PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
         return 0;
     }
 
-    PChar->animation = ANIMATION_FISHING_MONSTER;
+    PChar->animation = xi::Animation::NewFishingMonster;
     PChar->updatemask |= UPDATE_HP;
     PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_TALKNUMNAME>(PChar, MessageOffset + FISHMESSAGEOFFSET_MONSTER));
 
@@ -1609,49 +1817,43 @@ int32 CatchMonster(CCharEntity* PChar, uint32 MobID)
 
     PMob->m_SpawnPoint = m;
     PMob->Spawn();
-    PMob->setMobMod(MOBMOD_CHARMABLE, 0);
-    PMob->setMobMod(MOBMOD_IDLE_DESPAWN, 180);
+    PMob->setMobMod(xi::MobMod::Charmable, 0);
+    PMob->setMobMod(xi::MobMod::IdleDespawn, 180);
     PMob->SetDespawnTime(180s);
     PMob->SetLocalVar("hooked", 0);
+    PMob->SetLocalVar("hookedBy", 0);
 
-    if (mob->maxRespawn > mob->minRespawn)
+    if (mob->nm && mob->maxRespawn > 0)
     {
-        PMob->SetLocalVar("respawnTime", xirand::GetRandomNumber<uint32>(mob->minRespawn, mob->maxRespawn));
-    }
-    else
-    {
-        PMob->SetLocalVar("respawnTime", mob->maxRespawn);
+        PMob->m_FishingRespawnDuration = rollMobRespawnDuration(*mob);
     }
 
     // PMob->SetLocalVar("QuestBattleID", PChar->GetLocalVar("QuestBattleID"));
     // PChar->StatusEffectContainer->CopyConfrontationEffect(PMob);
-    if ((mob->log < 255 && mob->quest < 255) || mob->questOnly || (PMob->m_TrueDetection && PMob->getMobMod(MOBMOD_DETECTION) & DETECT_SCENT) || !PChar->StatusEffectContainer->HasStatusEffect(EFFECT_SNEAK))
+    if ((mob->log < 255 && mob->quest < 255) || mob->questOnly || (PMob->m_TrueDetection && (static_cast<xi::Detects>(PMob->getMobMod(xi::MobMod::Detection)) & xi::Detects::Scent) != xi::Detects::None) || !PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Sneak))
     {
-        PMob->PAI->Engage(PChar->targid);
+        PMob->PAI->Engage(PChar->entityId());
         battleutils::ClaimMob(PMob, (CBattleEntity*)PChar);
     }
 
     return 1;
 }
 
-int32 CatchChest(CCharEntity* PChar, uint32 NpcID, uint8 distance, int8 angle)
+auto CatchChest(CCharEntity* PChar, uint32 NpcID, uint8 distance, int8 angle) -> int32
 {
-    /* Disabled catching Chests until further notice.
+    uint16      MessageOffset = GetMessageOffset(PChar->getZone());
+    CNpcEntity* Chest         = dynamic_cast<CNpcEntity*>(zoneutils::GetEntity(NpcID, TYPE_NPC));
 
-    uint16 MessageOffset = GetMessageOffset(PChar->getZone());
-    // @todo: get chest npc (i.e. jade etui)
-    CNpcEntity* Chest = dynamic_cast<CNpcEntity*>(zoneutils::GetEntity(NpcID, TYPE_NPC));
-
-    if (Chest == nullptr || (Chest != nullptr && Chest->GetLocalVar("catchable") == 0))
+    if (Chest == nullptr)
     {
         ShowError("Invalid NpcID %i for fished chest", NpcID);
-        PChar->animation = ANIMATION_FISHING_STOP;
+        PChar->animation = xi::Animation::NewFishingStop;
         PChar->updatemask |= UPDATE_HP;
         PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
         return 0;
     }
 
-    PChar->animation = ANIMATION_FISHING_CAUGHT;
+    PChar->animation = xi::Animation::NewFishingCaught;
     PChar->updatemask |= UPDATE_HP;
     PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_TALKNUMNAME>(PChar, MessageOffset + FISHMESSAGEOFFSET_CATCH_CHEST));
 
@@ -1663,14 +1865,11 @@ int32 CatchChest(CCharEntity* PChar, uint32 NpcID, uint8 distance, int8 angle)
     m.z                = p.z + distance * (float)sin(Radians);
     m.rotation         = p.rotation; // getangle(m, p);
 
-    Chest->loc.p  = m; // This line is returning an error in CI, and I don't know how to fix it. Probably has to do with that "todo" above.
-    Chest->status = STATUS_TYPE::NORMAL;
+    Chest->loc.p  = m;
+    Chest->status = xi::Status::Normal;
     Chest->SetLocalVar("owner", PChar->id);
     Chest->updatemask |= UPDATE_COMBAT;
     return 1;
-    */
-
-    return 0; // Remove when catching chests is enabled.
 }
 
 /************************************************************************
@@ -1711,7 +1910,7 @@ void SendSenseMessage(CCharEntity* PChar, fishresponse_t* response)
     }
 }
 
-bool SendHookResponse(CCharEntity* PChar, fishresponse_t* response, CancelOnMobLoadFailBait cancelOnMobLoadFailBait)
+auto SendHookResponse(CCharEntity* PChar, fishresponse_t* response, CancelOnMobLoadFailBait cancelOnMobLoadFailBait) -> bool
 {
     uint16 MessageOffset = GetMessageOffset(PChar->getZone());
 
@@ -1728,9 +1927,9 @@ bool SendHookResponse(CCharEntity* PChar, fishresponse_t* response, CancelOnMobL
             break;
         case FISHINGCATCHTYPE_MOB:
         {
-            CMobEntity* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(PChar->hookedFish->catchid, TYPE_MOB));
+            CMobEntity* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(response->catchid, TYPE_MOB));
 
-            if (CanFishMob(PMob))
+            if (isFishMobAvailable(PMob, timer::now()) && hasFishMobHook(PMob, PChar))
             {
                 PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_HOOKED_MONSTER);
             }
@@ -1764,10 +1963,10 @@ void FishingSkillup(CCharEntity* PChar, uint8 catchLevel, uint8 successType)
         return;
     }
 
-    uint8        skillRank       = PChar->RealSkills.rank[SKILL_FISHING];
+    uint8        skillRank       = PChar->RealSkills.rank[static_cast<uint8>(xi::SkillType::Fishing)];
     uint16       maxSkill        = (skillRank + 1) * 100;
-    int32        charSkill       = PChar->RealSkills.skill[SKILL_FISHING];
-    int32        charSkillLevel  = (uint32)std::floor(PChar->RealSkills.skill[SKILL_FISHING] / 10);
+    int32        charSkill       = PChar->RealSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)];
+    int32        charSkillLevel  = (uint32)std::floor(PChar->RealSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)] / 10);
     uint8        levelDifference = 0;
     int          maxSkillAmount  = 1;
     CItemWeapon* Rod             = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_RANGED));
@@ -1806,56 +2005,9 @@ void FishingSkillup(CCharEntity* PChar, uint8 catchLevel, uint8 successType)
     // Configuration multiplier.
     maxChance = maxChance * settings::get<float>("map.FISHING_SKILL_MULTIPLIER");
 
-    vanadiel_time::time_point vanaTime = vanadiel_time::now();
-
-    // Moon phase skillup modifiers
-    uint8 phase         = static_cast<uint8>(vanadiel_time::moon::get_phase(vanaTime));
-    uint8 moonDirection = vanadiel_time::moon::get_direction(vanaTime);
-
-    switch (moonDirection)
-    {
-        case 0: // None
-            if (phase == 0)
-            {
-                skillRoll -= 20;
-                bonusChanceRoll -= 3;
-            }
-            else if (phase == 100)
-            {
-                skillRoll += 10;
-                bonusChanceRoll += 3;
-            }
-            break;
-
-        case 1: // Waning (decending)
-            if (phase <= 10)
-            {
-                skillRoll -= 15;
-                bonusChanceRoll -= 2;
-            }
-            else if (phase >= 95 && phase <= 100)
-            {
-                skillRoll += 5;
-                bonusChanceRoll += 2;
-            }
-            break;
-
-        case 2: // Waxing (increasing)
-            if (phase <= 5)
-            {
-                skillRoll -= 10;
-                bonusChanceRoll -= 1;
-            }
-            else if (phase >= 90 && phase <= 100)
-            {
-                bonusChanceRoll += 1;
-            }
-            break;
-    }
-
     // Not in City bonus
     CZone* PZone = zoneutils::GetZone(PChar->getZone());
-    if (!(PZone && PZone->GetTypeMask() & ZONE_TYPE::CITY))
+    if (!(PZone && (PZone->GetTypeMask() & xi::ZoneType::City) != xi::ZoneType::Unknown))
     {
         skillRoll -= 10;
     }
@@ -1886,23 +2038,23 @@ void FishingSkillup(CCharEntity* PChar, uint8 catchLevel, uint8 successType)
 
         if (skillAmount > 0)
         {
-            PChar->RealSkills.skill[SKILL_FISHING] += skillAmount;
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, SKILL_FISHING, skillAmount, MsgBasic::SKILL_GAIN);
+            PChar->RealSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)] += skillAmount;
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, static_cast<uint8>(xi::SkillType::Fishing), skillAmount, xi::MsgBasic::SkillGain);
 
             if ((charSkill / 10) < (charSkill + skillAmount) / 10)
             {
-                PChar->WorkingSkills.skill[SKILL_FISHING] += 0x20;
+                PChar->WorkingSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)] += 0x20;
 
-                if (PChar->RealSkills.skill[SKILL_FISHING] >= maxSkill)
+                if (PChar->RealSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)] >= maxSkill)
                 {
-                    PChar->WorkingSkills.skill[SKILL_FISHING] |= 0x8000; // blue capped text
+                    PChar->WorkingSkills.skill[static_cast<uint8>(xi::SkillType::Fishing)] |= 0x8000; // blue capped text
                 }
 
                 PChar->pushPacket<GP_SERV_COMMAND_CLISTATUS2>(PChar);
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, SKILL_FISHING, (charSkill + skillAmount) / 10, MsgBasic::SKILL_LEVEL_UP);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, static_cast<uint8>(xi::SkillType::Fishing), (charSkill + skillAmount) / 10, xi::MsgBasic::SkillLevelUp);
             }
 
-            charutils::SaveCharSkills(PChar, SKILL_FISHING);
+            charutils::SaveCharSkills(PChar, static_cast<uint8>(xi::SkillType::Fishing));
         }
     }
 }
@@ -1914,11 +2066,11 @@ void FishingSkillup(CCharEntity* PChar, uint8 catchLevel, uint8 successType)
  ************************************************************************/
 void InterruptFishing(CCharEntity* PChar)
 {
-    if (PChar->animation == ANIMATION_FISHING_FISH)
+    if (PChar->animation == xi::Animation::NewFishingFish)
     {
         BaitLoss(PChar, RemoveFly::No, SendUpdate::Yes);
     }
-    PChar->animation = ANIMATION_NONE;
+    PChar->animation = xi::Animation::None;
     PChar->updatemask |= UPDATE_ALL_CHAR;
 
     UnhookMob(PChar, Lost::No);
@@ -1980,6 +2132,12 @@ void StartFishing(CCharEntity* PChar)
 
     if (FishingAreaID > 0)
     {
+        // The previous cast left a fish on the line without sending an end packet
+        if (PChar->hookedFish != nullptr && PChar->hookedFish->hooked && PChar->fishingToken != 0)
+        {
+            AbandonHook(PChar);
+        }
+
         PChar->fishingToken = 1 + xirand::GetRandomNumber(9999);
         destroy(PChar->hookedFish);
 
@@ -1988,7 +2146,7 @@ void StartFishing(CCharEntity* PChar)
         PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_NONE;
 
         // If in the middle of something else, can't fish
-        if (PChar->animation != ANIMATION_NONE)
+        if (PChar->animation != xi::Animation::None)
         {
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_CANNOTFISH_MOMENT);
             PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(0, 0, MsgStd::CannotUseCommandAtTheMoment);
@@ -2001,7 +2159,7 @@ void StartFishing(CCharEntity* PChar)
         Bait = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO));
 
         // If no rod, then can't fish
-        if ((Rod == nullptr) || !(Rod->isType(ITEM_WEAPON)) || (Rod->getSkillType() != SKILL_FISHING))
+        if ((Rod == nullptr) || !(Rod->isType(ITEM_WEAPON)) || (Rod->getSkillType() != xi::SkillType::Fishing))
         {
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_NOROD);
             PChar->pushPacket<GP_SERV_COMMAND_EVENTUCOFF>(PChar, GP_SERV_COMMAND_EVENTUCOFF_MODE::Fishing);
@@ -2010,7 +2168,7 @@ void StartFishing(CCharEntity* PChar)
         }
 
         // If no bait, then can't fish
-        if ((Bait == nullptr) || !(Bait->isType(ITEM_WEAPON)) || (Bait->getSkillType() != SKILL_FISHING))
+        if ((Bait == nullptr) || !(Bait->isType(ITEM_WEAPON)) || (Bait->getSkillType() != xi::SkillType::Fishing))
         {
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_NOBAIT);
             PChar->pushPacket<GP_SERV_COMMAND_EVENTUCOFF>(PChar, GP_SERV_COMMAND_EVENTUCOFF_MODE::Fishing);
@@ -2018,13 +2176,13 @@ void StartFishing(CCharEntity* PChar)
             return;
         }
 
-        rod_t*  rod  = FishingRods[Rod->getID()];
-        bait_t* bait = FishingBaits[Bait->getID()];
+        rod_t*  rod  = findRod(Rod->getID());
+        bait_t* bait = findBait(Bait->getID());
 
         if (rod != nullptr && bait != nullptr)
         {
             PChar->hookDelay = GetHookTime(PChar);
-            PChar->animation = ANIMATION_FISHING_START;
+            PChar->animation = xi::Animation::NewFishingStart;
             PChar->updatemask |= UPDATE_HP;
         }
         else
@@ -2046,6 +2204,8 @@ void ReelInCatch(CCharEntity* PChar)
 {
     if (PChar->hookedFish != nullptr)
     {
+        int32 landed = 0;
+
         switch (PChar->hookedFish->catchtype)
         {
             case FISHINGCATCHTYPE_NONE:
@@ -2054,43 +2214,60 @@ void ReelInCatch(CCharEntity* PChar)
                 break;
             case FISHINGCATCHTYPE_SMALLFISH:
                 PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_CATCHSMALL;
-                CatchFish(PChar, PChar->hookedFish->catchid, BigFish::No, 0, 0, PChar->hookedFish->count);
+                landed                         = CatchFish(PChar, PChar->hookedFish->catchid, BigFish::No, 0, 0, PChar->hookedFish->count);
                 break;
             case FISHINGCATCHTYPE_BIGFISH:
                 PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_CATCHLARGE;
-                CatchFish(PChar, PChar->hookedFish->catchid, BigFish::Yes, PChar->hookedFish->length, PChar->hookedFish->weight, PChar->hookedFish->count);
+                landed                         = CatchFish(PChar, PChar->hookedFish->catchid, BigFish::Yes, PChar->hookedFish->length, PChar->hookedFish->weight, PChar->hookedFish->count);
                 break;
             case FISHINGCATCHTYPE_ITEM:
                 PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_CATCHITEM;
-                CatchItem(PChar, PChar->hookedFish->catchid, PChar->hookedFish->count);
+                landed                         = CatchItem(PChar, PChar->hookedFish->catchid, PChar->hookedFish->count);
                 break;
             case FISHINGCATCHTYPE_MOB:
-                PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_CATCHMOB;
-                CatchMonster(PChar, PChar->hookedFish->catchid);
+                if (CatchMonster(PChar, PChar->hookedFish->catchid))
+                {
+                    PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_CATCHMOB;
+                }
+                else
+                {
+                    UnhookMob(PChar, Lost::No);
+                }
                 break;
             case FISHINGCATCHTYPE_CHEST:
                 PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_CATCHCHEST;
-
-                // TODO: Below function is currently not implemented.
-                // CatchChest(PChar, PChar->hookedFish->catchid, PChar->hookedFish->distance, PChar->hookedFish->angle);
+                CatchChest(PChar, PChar->hookedFish->catchid, PChar->hookedFish->distance, PChar->hookedFish->angle);
                 break;
+        }
+
+        // No fatigue or skillup for a catch that didn't reach the inventory
+        if (landed)
+        {
+            chargeCatch(PChar);
+        }
+        else if (PChar->hookedFish->catchtype == FISHINGCATCHTYPE_SMALLFISH || PChar->hookedFish->catchtype == FISHINGCATCHTYPE_BIGFISH)
+        {
+            PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_NONE;
         }
     }
 }
 
-uint8 UnhookMob(CCharEntity* PChar, Lost lost)
+auto UnhookMob(CCharEntity* PChar, Lost lost) -> uint8
 {
     if (PChar->hookedFish != nullptr && PChar->hookedFish->catchtype == FISHINGCATCHTYPE_MOB)
     {
         CMobEntity* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(PChar->hookedFish->catchid, TYPE_MOB));
 
-        if (PMob != nullptr)
+        // Only the angler who hooked the mob may clear it, or a stale cleanup could free someone else's hook
+        if (hasFishMobHook(PMob, PChar))
         {
             PMob->SetLocalVar("hooked", 0);
+            PMob->SetLocalVar("hookedBy", 0);
 
-            if (lost && PChar->hookedFish->nm && PChar->hookedFish->nmFlags & FISHINGNM_RESET_RESPAWN_ON_FAIL)
+            const auto* mob = lost ? findFishMob(PMob->getZone(), PMob->id) : nullptr;
+            if (mob && mob->nm && mob->maxRespawn > 0 && (mob->nmFlags & FISHINGNM_RESET_RESPAWN_ON_FAIL))
             {
-                PMob->SetLocalVar("lastTOD", earth_time::timestamp());
+                PMob->m_FishingRespawnAt = timer::now() + rollMobRespawnDuration(*mob);
             }
         }
     }
@@ -2098,7 +2275,7 @@ uint8 UnhookMob(CCharEntity* PChar, Lost lost)
     return 0;
 }
 
-fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod, bait_t* bait, fishingarea_t* area)
+auto FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod, bait_t* bait, fishingarea_t* area) -> fishresponse_t*
 {
     fishresponse_t* response    = new fishresponse_t();
     response->angle             = 0;
@@ -2127,8 +2304,6 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     response->rbreak.chance     = 0;
     response->lsnap.failReason  = 0;
     response->lsnap.chance      = 0;
-    response->nm                = 0;
-    response->nmFlags           = 0;
     response->response          = 0;
 
     uint16 FishPoolWeight       = 0;
@@ -2142,7 +2317,7 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     float  noCatchMoonModifier  = MOONPATTERN_5(GetMoonPhase());
 
     CZone* PZone = zoneutils::GetZone(PChar->getZone());
-    if (PZone && PZone->GetTypeMask() & ZONE_TYPE::CITY)
+    if (PZone && (PZone->GetTypeMask() & xi::ZoneType::City) != xi::ZoneType::Unknown)
     {
         FishPoolWeight = (uint16)std::floor(15 * fishPoolMoonModifier);
         ItemPoolWeight = 25 + (uint16)std::floor(20 * itemPoolMoonModifier);
@@ -2173,17 +2348,17 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     int8   ChestAngle     = 0;
 
     // Get Fish and Item Lists
-    std::map<fish_t*, uint16>                FishPool;
-    std::vector<fish_t*>                     ItemPool;
-    std::vector<fishmob_t*>                  MobPool;
-    std::map<uint32, std::map<uint16, int8>> ChestPool;
+    std::map<fish_t*, uint16> FishPool;
+    std::vector<fish_t*>      ItemPool;
+    std::vector<fishmob_t*>   MobPool;
+    std::vector<uint32>       ChestPool;
 
-    FishPool = GetFishPool(PChar->getZone(), area->areaId, bait->baitID);
-    ItemPool = GetItemPool(PChar->getZone(), area->areaId);
-    MobPool  = GetMobPool(PChar->getZone());
+    FishPool  = GetFishPool(PChar->getZone(), area->areaId, bait->baitID);
+    ItemPool  = GetItemPool(PChar->getZone(), area->areaId);
+    MobPool   = GetMobPool(PChar->getZone());
+    ChestPool = GetChestPool(PChar->getZone());
 
     std::set<uint32> RemoveList;
-    std::set<uint32> NoCatchList;
 
     // Build Hookable Fish Pool
     if (!FishPool.empty())
@@ -2194,23 +2369,18 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
         {
             fish_t* fishIter = fish.first;
 
-            if (RemoveList.count(fishIter->fishID) > 0)
+            if (RemoveList.contains(fishIter->fishID))
             {
                 continue;
             }
 
             // uint16 baitPower = fish.second; //@TODO: implement this in later patch
-            if ((fishingSkill >= fishIter->maxSkill || fishIter->maxSkill - fishingSkill <= 100) && (fishIter->reqKeyItem == KeyItem::NONE || charutils::hasKeyItem(PChar, fishIter->reqKeyItem)))
+            if ((fishingSkill >= fishIter->maxSkill || fishIter->maxSkill - fishingSkill <= 100) && (fishIter->reqKeyItem == xi::KeyItem::None || charutils::hasKeyItem(PChar, fishIter->reqKeyItem)))
             { // Key item okay
-                if (!fishIter->quest_only && FishingPools[PChar->getZone()].catchPools[area->areaId].stock[fishIter->fishID].quantity == 0)
-                {
-                    NoCatchList.insert(fishIter->fishID);
-                }
-
                 uint16 hookChance = CalculateHookChance(fishingSkill, fishIter, bait, rod);
                 FishHookPool.insert(std::make_pair(fishIter, hookChance));
                 FishHookChanceTotal += hookChance;
-                maxChance = (hookChance > maxChance) ? hookChance : maxChance;
+                maxChance = std::max(maxChance, hookChance);
             }
         }
 
@@ -2222,63 +2392,41 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     {
         for (auto* item : ItemPool)
         {
-            if (RemoveList.count(item->fishID) > 0)
+            if (RemoveList.contains(item->fishID))
             {
                 continue;
             }
 
-            if (item->quest_only || item->reqKeyItem == KeyItem::NONE || charutils::hasKeyItem(PChar, item->reqKeyItem))
+            if (item->quest_only || item->reqKeyItem == xi::KeyItem::None || charutils::hasKeyItem(PChar, item->reqKeyItem))
             { // Key item okay
                 uint16 hookChance = 100;
-                if (item->quest < 255 && item->log < 255)
-                {
-                    if (charutils::getQuestStatus(PChar, item->log, item->quest) == QUEST_ACCEPTED)
-                    {
-                        ItemHookPool.insert(std::make_pair(item, 100));
-                        ItemPoolWeight += 1000;
-                    }
-                }
-                else
-                {
-                    if (!item->quest_only && FishingPools[PChar->getZone()].catchPools[area->areaId].stock[item->fishID].quantity == 0)
-                    {
-                        NoCatchList.insert(item->fishID);
-                    }
 
-                    float  chanceMultiplier = (float)item->rarity / 1000.0f;
-                    uint16 actualHookChance = (uint16)std::floor(hookChance * chanceMultiplier);
-                    ItemHookChanceTotal += actualHookChance;
-                    ItemHookPool.insert(std::make_pair(item, actualHookChance));
-                }
+                float  chanceMultiplier = static_cast<float>(item->rarity) / 1000.0f;
+                uint16 actualHookChance = static_cast<uint16>(std::floor(hookChance * chanceMultiplier));
+                ItemHookChanceTotal += actualHookChance;
+                ItemHookPool.insert(std::make_pair(item, actualHookChance));
             }
         }
     }
 
     // Build Hookable Mob Pool
+    const auto now = timer::now();
     if (!MobPool.empty())
     {
         for (auto* mob : MobPool)
         {
-            if (RemoveList.count(mob->mobId) > 0)
+            if (RemoveList.contains(mob->mobId))
             {
                 continue;
             }
 
             CMobEntity* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(mob->mobId, TYPE_MOB));
-            if (PMob != nullptr && PMob->GetLocalVar("hooked") == 0 && !PMob->isAlive())
+            if (canHookFishMob(PMob, now))
             {
                 if (mob->nm && (mob->areaId == 0 || mob->areaId == area->areaId) && ((mob->reqBaitId == 0 || mob->reqBaitId == bait->baitID) || (mob->altBaitId > 0 && mob->altBaitId == bait->baitID)))
                 {
                     bool mobAdd = false;
-                    if (mob->quest < 255 && mob->log < 255)
-                    {
-                        if (charutils::getQuestStatus(PChar, mob->log, mob->quest) == QUEST_ACCEPTED)
-                        {
-                            mobAdd = true;
-                            MobPoolWeight += 1000;
-                        }
-                    }
-                    else if (mob->rarity < 1000)
+                    if (mob->rarity < 1000)
                     {
                         uint16 randomizer = xirand::GetRandomNumber(1, 1000);
                         randomizer -= std::clamp<uint16>((uint16)std::floor((1 - MOONPATTERN_2(GetMoonPhase())) * 100), 0, randomizer);
@@ -2290,12 +2438,8 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
                     }
                     else if (mob->maxRespawn > 0)
                     {
-                        uint32 respawnTime = PMob->GetLocalVar("lastTOD") + PMob->GetLocalVar("respawnTime");
-                        if (earth_time::timestamp() > respawnTime)
-                        {
-                            mobAdd = true;
-                            MobPoolWeight += 50;
-                        }
+                        mobAdd = true;
+                        MobPoolWeight += 50;
                     }
                     else
                     {
@@ -2311,6 +2455,48 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
                 {
                     MobHookPool.insert(std::make_pair(mob, 100));
                 }
+            }
+        }
+    }
+
+    // Catches offered by interaction framework quests, as fishing_fish item ids or fishing_mob mob ids
+    for (const auto catchId : luautils::OnFishingCheck(PChar, area->areaId))
+    {
+        if (auto* mob = findFishMob(PChar->getZone(), catchId))
+        {
+            // The quest decides when it bites, the fishing_mob row still decides the area and bait
+            auto*      PMob   = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(mob->mobId, TYPE_MOB));
+            const bool inArea = mob->areaId == 0 || mob->areaId == area->areaId;
+            const bool onBait = mob->reqBaitId == 0 || mob->reqBaitId == bait->baitID || (mob->altBaitId > 0 && mob->altBaitId == bait->baitID);
+
+            if (canHookFishMob(PMob, now) && inArea && onBait && MobHookPool.insert(std::make_pair(mob, 100)).second)
+            {
+                MobPoolWeight += 1000;
+            }
+
+            continue;
+        }
+
+        auto* item = GetFish(catchId);
+        if (item == nullptr)
+        {
+            ShowWarningFmt("fishingutils: onFishingCheck returned {} which is neither a fishing_fish catch nor a fishing_mob in this zone", catchId);
+            continue;
+        }
+
+        if (item->quest_only)
+        {
+            if (ItemHookPool.insert(std::make_pair(item, 100)).second)
+            {
+                ItemPoolWeight += 1000;
+            }
+        }
+        else
+        {
+            const auto hookChance = static_cast<uint16>(std::floor(100.0f * item->rarity / 1000.0f));
+            if (ItemHookPool.insert(std::make_pair(item, hookChance)).second)
+            {
+                ItemHookChanceTotal += hookChance;
             }
         }
     }
@@ -2377,7 +2563,7 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
             uint16  hookChance = fishIter.second;
             hookChanceAggregate += hookChance;
 
-            if (hookSelect < hookChanceAggregate && NoCatchList.count(fish->fishID) == 0)
+            if (hookSelect < hookChanceAggregate)
             {
                 FishSelection   = fish;
                 uint8 skilldiff = 0;
@@ -2413,7 +2599,7 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
             uint16  hookChance = itemIter.second;
             hookChanceAggregate += hookChance;
 
-            if (hookSelect < hookChanceAggregate && NoCatchList.count(item->fishID) == 0)
+            if (hookSelect < hookChanceAggregate)
             {
                 ItemSelection = item;
                 break;
@@ -2424,6 +2610,26 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     {
         NoCatchWeight += ItemPoolWeight / 2;
         ItemPoolWeight = 0;
+    }
+
+    if (PChar->getZone() == xi::ZoneId::BuburimuPeninsula && PChar->GetLocalVar("bChartActive") == 1)
+    {
+        MobHookPool.clear();
+
+        for (auto fishmob : FishZoneMobList[PChar->getZone()])
+        {
+            if (fishmob.second->mobName == "Puffer_Pugil_Brigand")
+            {
+                CMobEntity* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(fishmob.second->mobId, TYPE_MOB));
+                if (canHookFishMob(PMob, now))
+                {
+                    auto* mob = fishmob.second;
+                    MobHookPool.insert(std::make_pair(mob, 100));
+                }
+
+                break;
+            }
+        }
     }
 
     // Select mob
@@ -2442,16 +2648,44 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
 
     if (!ChestPool.empty())
     {
-        uint16 hookSelect = xirand::GetRandomNumber((uint16)ChestPool.size());
-        auto   chestItr   = ChestPool.begin();
-        std::advance(chestItr, hookSelect);
-        ChestSelection = chestItr->first;
-        ChestAngle     = chestItr->second.begin()->second;
+        // Brigand's Chart Quest
+        if (PChar->getZone() == xi::ZoneId::BuburimuPeninsula && PChar->GetLocalVar("bChartActive") == 1)
+        {
+            for (uint32 chestId : ChestPool)
+            {
+                CNpcEntity* Chest = dynamic_cast<CNpcEntity*>(zoneutils::GetEntity(chestId, TYPE_NPC));
+                if (Chest != nullptr && Chest->GetLocalVar("owner") == 0)
+                {
+                    ChestSelection = chestId;
+                    break;
+                }
+            }
+        }
     }
     else
     {
         NoCatchWeight += ChestPoolWeight;
         ChestPoolWeight = 0;
+    }
+
+    // Pirate's Chart quest pool weighting: Catch items.
+    if (PChar->getZone() == xi::ZoneId::ValkurmDunes && PChar->GetLocalVar("pChartActive") == 1 && area->areaId == 2)
+    {
+        FishPoolWeight  = 0;
+        ItemPoolWeight  = 100;
+        MobPoolWeight   = 0;
+        ChestPoolWeight = 0;
+        NoCatchWeight   = 0;
+    }
+
+    // Brigand's Chart quest pool weighting: Catch chests.
+    else if (PChar->getZone() == xi::ZoneId::BuburimuPeninsula && PChar->GetLocalVar("bChartActive") == 1)
+    {
+        FishPoolWeight  = 0;
+        ItemPoolWeight  = 0;
+        MobPoolWeight   = !MobHookPool.empty() ? 25 : 0;
+        ChestPoolWeight = ChestSelection > 0 ? 75 : 0;
+        NoCatchWeight   = 0;
     }
 
     if (FishPoolWeight == 0 && ItemPoolWeight == 0 && MobPoolWeight == 0 && ChestPoolWeight == 0)
@@ -2475,7 +2709,8 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
 
         if (FishSelection->maxhook > 1 && bait->maxhook > 1)
         {
-            response->count = (uint8)xirand::GetRandomNumber<uint16>(1, bait->maxhook);
+            // GetRandomNumber excludes the upper bound
+            response->count = (uint8)xirand::GetRandomNumber<uint16>(1, bait->maxhook + 1);
         }
         else
         {
@@ -2546,9 +2781,10 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     { // Hooked mob
         CMobEntity* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(MobSelection->mobId, TYPE_MOB));
 
-        if (PMob != nullptr && PMob->GetLocalVar("hooked") == 0)
+        if (canHookFishMob(PMob, now))
         {
             PMob->SetLocalVar("hooked", 1);
+            PMob->SetLocalVar("hookedBy", PChar->id);
             PMob->SetLocalVar("hookedTime", earth_time::timestamp());
 
             response->hooked              = true;
@@ -2618,7 +2854,7 @@ fishresponse_t* FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod,
     return response;
 }
 
-catchresponse_t* ReelCheck(CCharEntity* PChar, fishresponse_t* fishResponse, rod_t* rod)
+auto ReelCheck(CCharEntity* PChar, fishresponse_t* fishResponse, rod_t* rod) -> catchresponse_t*
 {
     catchresponse_t* catchResponse = new catchresponse_t();
     catchResponse->caught          = true;
@@ -2648,6 +2884,39 @@ catchresponse_t* ReelCheck(CCharEntity* PChar, fishresponse_t* fishResponse, rod
     return catchResponse;
 }
 
+// Same cost as giving up in the minigame
+void AbandonHook(CCharEntity* PChar)
+{
+    BaitLoss(PChar, RemoveFly::No, SendUpdate::Yes);
+    UnhookMob(PChar, Lost::Yes);
+}
+
+void ReleaseFishing(CCharEntity* PChar)
+{
+    if (PChar->hookedFish != nullptr)
+    {
+        UnhookMob(PChar, Lost::No);
+
+        // Only a landed fish can skill up
+        if (PChar->hookedFish->successtype == FISHINGSUCCESSTYPE_CATCHSMALL || PChar->hookedFish->successtype == FISHINGSUCCESSTYPE_CATCHLARGE)
+        {
+            const uint16 skillUpChances = 1 + PChar->getMod(xi::Mod::PELICAN_RING_EFFECT);
+
+            for (uint16 i = 0; i < skillUpChances; i++)
+            {
+                FishingSkillup(PChar, PChar->hookedFish->catchlevel, PChar->hookedFish->successtype);
+            }
+        }
+
+        destroy(PChar->hookedFish);
+        PChar->hookedFish = nullptr;
+    }
+
+    PChar->fishingToken = 0;
+    PChar->animation    = xi::Animation::None;
+    PChar->updatemask |= UPDATE_HP;
+}
+
 void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode, const uint32 para, const uint32 para2)
 {
     const uint32 stamina = para;
@@ -2657,7 +2926,7 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
     {
         ShowWarning("Fishing is currently disabled, but somehow we have someone commencing a fishing action");
         // Unlikely anyone can get here legit, since we already disabled "startFishing"
-        PChar->animation = ANIMATION_FISHING_STOP;
+        PChar->animation = xi::Animation::NewFishingStop;
         return;
     }
 
@@ -2668,6 +2937,23 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
     {
         case GP_CLI_COMMAND_FISHING_2_MODE::RequestCheckHook:
         {
+            if (PChar->fishingToken == 0)
+            {
+                return;
+            }
+
+            // Ignore another check while a fish is on the line
+            if (PChar->animation == xi::Animation::NewFishingFish)
+            {
+                return;
+            }
+
+            if (PChar->animation != xi::Animation::NewFishingStart)
+            {
+                CatchNothing(PChar, FISHINGFAILTYPE_NONE);
+                return;
+            }
+
             if (vanaTime < PChar->lastCastTime + PChar->hookDelay - 2)
             {
                 CatchNothing(PChar, FISHINGFAILTYPE_NONE);
@@ -2676,6 +2962,18 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
 
             fishingarea_t*  fishingArea = GetFishingArea(PChar);
             fishresponse_t* response    = nullptr;
+            bool            chartActive = false;
+
+            if (PChar->getZone() == xi::ZoneId::ValkurmDunes && PChar->GetLocalVar("pChartActive") == 1)
+            {
+                fishingArea = findFishingArea(xi::ZoneId::ValkurmDunes, 2);
+                chartActive = true;
+            }
+            else if (PChar->getZone() == xi::ZoneId::BuburimuPeninsula && PChar->GetLocalVar("bChartActive") == 1)
+            {
+                fishingArea = findFishingArea(xi::ZoneId::BuburimuPeninsula, 2);
+                chartActive = true;
+            }
 
             if (PChar->hookedFish != nullptr)
             {
@@ -2690,19 +2988,25 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
 
                 if (Rod != nullptr && Bait != nullptr)
                 {
-                    rod_t*  FishingRod  = FishingRods[Rod->getID()];
-                    bait_t* FishingBait = FishingBaits[Bait->getID()];
+                    rod_t*  FishingRod  = findRod(Rod->getID());
+                    bait_t* FishingBait = findBait(Bait->getID());
 
-                    if (FishingRod != nullptr && FishingBait != nullptr)
+                    const auto mayBite = [PChar, chartActive]() -> bool
+                    {
+                        // A chart quest that already used its chart ignores the daily limits
+                        if (chartActive)
+                        {
+                            return true;
+                        }
+
+                        return PChar->getCharVar("[Fish]DailyPoints") < 200 && PChar->getCharVar("[Fish]Fatigue") < 20000; // Daily limits of 200 catches and 20000 fatigue
+                    };
+
+                    if (FishingRod != nullptr && FishingBait != nullptr && mayBite())
                     {
                         uint8 fishingSkill = GetFishingSkill(PChar);
                         response           = FishingCheck(PChar, fishingSkill, FishingRod, FishingBait, fishingArea);
                         PChar->hookedFish  = response;
-
-                        if (response->catchtype > FISHINGCATCHTYPE_NONE && response->catchtype < FISHINGCATCHTYPE_MOB)
-                        {
-                            ReduceFishPool(PChar->getZone(), fishingArea->areaId, response->catchid);
-                        }
                     }
                 }
             }
@@ -2718,16 +3022,20 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
                 // send catch message
                 if (!SendHookResponse(PChar, response, CancelOnMobLoadFailBait::Yes))
                 {
+                    // The angler saw nothing bite, so drop the hook before it can cost bait later
+                    UnhookMob(PChar, Lost::No);
+                    destroy(PChar->hookedFish);
+                    PChar->hookedFish = nullptr;
                     return;
                 }
 
                 // send then response sense message
                 SendSenseMessage(PChar, response);
                 // play the sweating animation
-                PChar->pushPacket<GP_SERV_COMMAND_SCHEDULOR>(PChar, PChar, FourCC::Sweating);
+                PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_SCHEDULOR>(PChar, PChar, FourCC::Sweating));
                 PChar->updatemask |= UPDATE_HP;
                 // send the fishing packet
-                PChar->animation = ANIMATION_FISHING_FISH;
+                PChar->animation = xi::Animation::NewFishingFish;
                 PChar->pushPacket<GP_SERV_COMMAND_FISH>(response->stamina, response->regen, response->response, response->attackdmg, response->delay, response->heal, response->timelimit, response->hooksense, response->special);
             }
             else
@@ -2739,12 +3047,27 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
 
         case GP_CLI_COMMAND_FISHING_2_MODE::RequestEndMiniGame:
         {
-            if (stamina <= 4)
+            if (PChar->fishingToken == 0)
             {
-                CItemWeapon* Rod = nullptr;
-                Rod              = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_RANGED));
+                return;
+            }
 
-                if (PChar->hookedFish == nullptr || Rod == nullptr)
+            const bool reelInAttempt = stamina <= 4;
+            if (reelInAttempt)
+            {
+                CItemWeapon* Rod        = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_RANGED));
+                rod_t*       FishingRod = [&]() -> rod_t*
+                {
+                    if (Rod == nullptr)
+                    {
+                        return nullptr;
+                    }
+
+                    return findRod(Rod->getID());
+                }();
+
+                // Lose the catch if the rod was unequipped or isn't a known fishing rod
+                if (PChar->hookedFish == nullptr || FishingRod == nullptr)
                 {
                     LoseCatch(PChar, FISHINGFAILTYPE_NONE);
                     UnhookMob(PChar, Lost::Yes);
@@ -2752,8 +3075,7 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
                 }
                 else
                 {
-                    rod_t*           FishingRod = FishingRods[Rod->getID()];
-                    catchresponse_t* response   = ReelCheck(PChar, PChar->hookedFish, FishingRod);
+                    catchresponse_t* response = ReelCheck(PChar, PChar->hookedFish, FishingRod);
 
                     if (response->fishingToken != PChar->fishingToken || PChar->hookedFish->special != special)
                     {
@@ -2769,6 +3091,8 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
                     }
                     else
                     {
+                        chargeFailedCatch(PChar);
+
                         if (response->linebreak)
                         {
                             BaitLoss(PChar, RemoveFly::Yes, SendUpdate::Yes);
@@ -2781,7 +3105,7 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
                         }
 
                         LoseCatch(PChar, response->failReason);
-                        UnhookMob(PChar, response->caught ? Lost::No : Lost::Yes);
+                        UnhookMob(PChar, Lost::Yes);
                     }
 
                     if (response != nullptr)
@@ -2795,8 +3119,9 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
             {
                 // you lost the catch due to lack of skill
                 // lose bait but keep lure
-                PChar->animation = ANIMATION_FISHING_LINE_BREAK;
+                PChar->animation = xi::Animation::NewFishingLineBreak;
                 PChar->updatemask |= UPDATE_HP;
+                chargeFailedCatch(PChar);
                 BaitLoss(PChar, RemoveFly::No, SendUpdate::Yes);
                 PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST_LOWSKILL);
 
@@ -2808,8 +3133,9 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
             else if (stamina <= 0x64)
             {
                 // message: "Your line breaks!"
-                PChar->animation = ANIMATION_FISHING_LINE_BREAK;
+                PChar->animation = xi::Animation::NewFishingLineBreak;
                 PChar->updatemask |= UPDATE_HP;
+                chargeFailedCatch(PChar);
                 BaitLoss(PChar, RemoveFly::Yes, SendUpdate::Yes);
                 PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LINEBREAK);
 
@@ -2821,10 +3147,11 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
             else if (stamina <= 0x100)
             {
                 // message: "You give up!"
-                PChar->animation = ANIMATION_FISHING_STOP;
+                PChar->animation = xi::Animation::NewFishingStop;
                 PChar->updatemask |= UPDATE_HP;
                 PChar->lastCastTime = 0;
 
+                // Giving up costs bait but no fatigue
                 if (PChar->hookedFish && PChar->hookedFish->hooked && BaitLoss(PChar, RemoveFly::No, SendUpdate::Yes))
                 {
                     PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_GIVEUP_BAITLOSS);
@@ -2839,8 +3166,9 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
             else
             {
                 // message: "You lost your catch!"
-                PChar->animation = ANIMATION_FISHING_STOP;
+                PChar->animation = xi::Animation::NewFishingStop;
                 PChar->updatemask |= UPDATE_HP;
+                chargeFailedCatch(PChar);
                 BaitLoss(PChar, RemoveFly::No, SendUpdate::Yes);
                 PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_LOST);
 
@@ -2849,57 +3177,54 @@ void FishingAction(CCharEntity* PChar, const GP_CLI_COMMAND_FISHING_2_MODE mode,
                     PChar->hookedFish->successtype = FISHINGSUCCESSTYPE_NONE;
                 }
             }
+
+            if (!reelInAttempt)
+            {
+                UnhookMob(PChar, Lost::Yes);
+            }
+
+            PChar->fishingToken = 0;
         }
         break;
 
         case GP_CLI_COMMAND_FISHING_2_MODE::RequestPotentialTimeout:
         {
+            if (PChar->fishingToken == 0)
+            {
+                return;
+            }
+
             // message: "You don't know how much longer you can keep this one on the line..."
             PChar->pushPacket<GP_SERV_COMMAND_TALKNUM>(PChar, MessageOffset + FISHMESSAGEOFFSET_WARNING);
             return;
         }
-        break;
 
-        default:
+        // Sent after the minigame ends, when the token is already cleared
         case GP_CLI_COMMAND_FISHING_2_MODE::RequestRelease:
         {
-            if (PChar->hookedFish != nullptr)
+            if (PChar->isFishing())
             {
-                UnhookMob(PChar, Lost::No);
-
-                // No skillups for items or mobs.
-                if (PChar->hookedFish->catchtype == FISHINGCATCHTYPE_SMALLFISH || PChar->hookedFish->catchtype == FISHINGCATCHTYPE_BIGFISH)
+                // A release mid-fight without an end packet counts as giving up
+                if (PChar->hookedFish != nullptr && PChar->hookedFish->hooked && PChar->fishingToken != 0)
                 {
-                    uint16 skillUpChances = 1 + PChar->getMod(Mod::PELICAN_RING_EFFECT);
-
-                    for (int i = 0; i < skillUpChances; i++)
-                    {
-                        FishingSkillup(PChar, PChar->hookedFish->catchlevel, PChar->hookedFish->successtype);
-                    }
+                    AbandonHook(PChar);
                 }
 
-                destroy(PChar->hookedFish);
-                PChar->hookedFish = nullptr;
+                ReleaseFishing(PChar);
             }
-
-            PChar->animation = ANIMATION_NONE;
-            PChar->updatemask |= UPDATE_HP;
         }
-
         break;
     }
 }
 
-CItemFish* GetFish(uint16 itemid)
+auto GetFish(uint16 itemid) -> std::unique_ptr<CItem>
 {
-    CItem* PItem = itemutils::GetItemPointer(itemid);
-
-    if (PItem && FishList[itemid])
+    if (!FishList.contains(itemid))
     {
-        // CItemFish constructor uses `const CItem&` input so this is ok
-        return new CItemFish(*PItem);
+        return nullptr;
     }
-    return nullptr;
+
+    return xi::items::spawn(itemid);
 }
 
 /************************************************************************
@@ -2909,13 +3234,11 @@ CItemFish* GetFish(uint16 itemid)
  ************************************************************************/
 void LoadFishingMessages()
 {
-#ifndef XI_LITE
     zoneutils::ForEachZone(
         [](const CZone* PZone)
         {
             MessageOffset[PZone->GetID()] = luautils::GetTextIDVariable(PZone->GetID(), "FISHING_MESSAGE_OFFSET");
         });
-#endif
 }
 
 void LoadFishingAreas()
@@ -2966,7 +3289,7 @@ void LoadFishingAreas()
         fishingArea->center.z   = rset->get<float>("center_z");
         fishingArea->radius     = rset->get<uint8>("bound_radius");
         fishingArea->areaName   = rset->get<std::string>("name");
-        fishingArea->zoneId     = rset->get<uint32>("zoneid");
+        fishingArea->zoneId     = rset->get<xi::ZoneId>("zoneid");
         fishingArea->difficulty = rset->get<uint8>("difficulty");
 
         FishingAreaList[fishingArea->zoneId][fishingArea->areaId] = fishingArea;
@@ -3006,7 +3329,7 @@ void LoadFishItems()
         fish->item            = rset->get<bool>("item");
         fish->maxhook         = rset->get<uint8>("max_hook");
         fish->rarity          = rset->get<uint16>("rarity");
-        fish->reqKeyItem      = rset->get<KeyItem>("required_keyitem");
+        fish->reqKeyItem      = rset->get<xi::KeyItem>("required_keyitem");
 
         fish->reqFish = new std::vector<uint16>();
 
@@ -3032,6 +3355,20 @@ void LoadFishItems()
         fish->contest      = rset->get<bool>("contest");
 
         FishList[fish->fishID] = fish;
+    }
+}
+
+void LoadChests()
+{
+    const auto rset = db::preparedStmt("SELECT distinct "
+                                       "npcid, (npcid & 0xFFF000) >> 12 as zoneid "
+                                       "FROM npc_list "
+                                       "WHERE name = 'Jade_Etui'");
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        uint32 chestId = rset->get<uint32>("npcid");
+        auto   zoneId  = rset->get<xi::ZoneId>("zoneid");
+        ChestList[zoneId].emplace_back(chestId);
     }
 }
 
@@ -3065,7 +3402,7 @@ void LoadFishMobs()
         mob->reqKeyItem = rset->get<uint16>("required_keyitem");
         mob->reqBaitId  = rset->get<uint16>("required_baitid");
         mob->areaId     = rset->get<uint8>("areaid");
-        mob->zoneId     = rset->get<uint16>("zoneid");
+        mob->zoneId     = rset->get<xi::ZoneId>("zoneid");
         mob->questOnly  = rset->get<bool>("quest_only");
         mob->minLength  = rset->get<uint16>("min_length");
         mob->maxLength  = rset->get<uint16>("max_length");
@@ -3166,7 +3503,7 @@ void LoadFishingCatchLists()
                                        "FROM fishing_catch");
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
-        const auto zoneId = rset->get<uint16>("zoneid");
+        const auto zoneId = rset->get<xi::ZoneId>("zoneid");
         const auto areaId = rset->get<uint8>("areaid");
 
         FishingCatchLists[zoneId][areaId] = rset->get<uint16>("groupid");
@@ -3178,13 +3515,13 @@ void InitializeFishingSystem()
     LoadFishingMessages();
     LoadFishItems();
     LoadFishMobs();
+    LoadChests();
     LoadFishingRods();
     LoadFishingBaits();
     LoadFishingBaitAffinities();
     LoadFishingAreas();
     LoadFishGroups();
     LoadFishingCatchLists();
-    CreateFishingPools();
 }
 
 void CleanupFishing()
@@ -3228,12 +3565,6 @@ void CleanupFishing()
         fishArealist.second.clear();
     }
     FishingAreaList.clear();
-
-    for (auto fish : FishList)
-    {
-        destroy(fish.second);
-    }
-    FishList.clear();
 };
 
 } // namespace fishingutils

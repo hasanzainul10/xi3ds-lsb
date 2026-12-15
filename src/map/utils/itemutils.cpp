@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -23,28 +23,39 @@
 
 #include "map_engine.h"
 
-#include <array>
-#include <cstring>
-
 #include "common/database.h"
 #include "common/logging.h"
+#include "common/sjis.h"
 
-#include <bitset>
+#include <common/types/hash_map.h>
 
-#include "entities/battleentity.h"
+#include <algorithm>
+#include <array>
+#include <map>
+
+#include "entities/battle_entity.h"
 #include "enums/item_types.h"
+#include "items/item_flowerpot.h"
 #include "items/item_furnishing.h"
 #include "items/item_general.h"
 #include "items/item_linkshell.h"
 #include "items/item_puppet.h"
 #include "lua/luautils.h"
+#include "packets/c2s/0x02b_translate.h"
 
-std::array<CItem*, MAX_ITEMID>      g_pItemList; // global array of pointers to game items
+namespace
+{
+
+std::array<std::unique_ptr<CItem>, MAX_ITEMID> itemTemplates;
+std::unique_ptr<CItemWeapon>                   unarmedItem;
+std::unique_ptr<CItemWeapon>                   unarmedH2HItem;
+
 std::array<DropList_t*, MAX_DROPID> g_pDropList; // global array of monster droplist items
-std::array<LootList_t*, MAX_LOOTID> g_pLootList; // global array of BCNM lootlist items
 
-CItemWeapon* PUnarmedItem;
-CItemWeapon* PUnarmedH2HItem;
+// Translation lookup: language -> (name -> {item id, translated name})
+std::map<GP_CLI_COMMAND_TRANSLATE_INDEX, HashMap<std::string, std::pair<uint16, std::string>>> g_TranslateMap;
+
+} // namespace
 
 DropItem_t::DropItem_t(uint8 DropType, uint16 ItemID, uint16 DropRate)
 : DropType(DropType)
@@ -74,12 +85,12 @@ DropGroup_t::DropGroup_t(uint16 GroupRate, bool hasFixedRate)
 {
 }
 
-LootContainer::LootContainer(DropList_t* dropList)
+LootContainer::LootContainer(const DropList_t* dropList)
 : dropList(dropList)
 {
 }
 
-void LootContainer::ForEachGroup(const std::function<void(const DropGroup_t&)>& func)
+void LootContainer::ForEachGroup(FnRef<void(const DropGroup_t&)> func)
 {
     for (const auto& group : dropList->Groups)
     {
@@ -92,7 +103,7 @@ void LootContainer::ForEachGroup(const std::function<void(const DropGroup_t&)>& 
     }
 }
 
-void LootContainer::ForEachItem(const std::function<void(const DropItem_t&)>& func)
+void LootContainer::ForEachItem(FnRef<void(const DropItem_t&)> func)
 {
     for (const auto& item : dropList->Items)
     {
@@ -105,180 +116,135 @@ void LootContainer::ForEachItem(const std::function<void(const DropItem_t&)>& fu
     }
 }
 
-/************************************************************************
- *                                                                       *
- *  Actually methods of working with a global collection of items        *
- *                                                                       *
- ************************************************************************/
+namespace xi::items
+{
+
+// Built on first use from the loaded templates.
+auto lookupIdByName(const std::string_view name) -> Maybe<uint16>
+{
+    static const auto byName = []
+    {
+        HashMap<std::string, uint16> names;
+        for (const auto& item : itemTemplates)
+        {
+            if (!item)
+            {
+                continue;
+            }
+
+            const auto [entry, inserted] = names.try_emplace(item->getName(), item->getID());
+            if (!inserted)
+            {
+                // Some items have duplicate names (PUP attachments)
+                // This gets the lowest ID until the names get properly sorted
+                entry->second = std::min(entry->second, item->getID());
+            }
+        }
+        return names;
+    }();
+
+    const auto entry = byName.find(std::string{ name });
+    if (entry == byName.end())
+    {
+        return std::nullopt;
+    }
+
+    return entry->second;
+}
+
+auto lookup(const uint16 itemId) -> const CItem*
+{
+    if (itemId >= MAX_ITEMID)
+    {
+        ShowWarning("xi::items::lookup: itemId %u too big", itemId);
+        return nullptr;
+    }
+
+    return itemTemplates[itemId].get();
+}
+
+auto clone(const CItem& source) -> std::unique_ptr<CItem>
+{
+    if (source.isType(ITEM_WEAPON))
+    {
+        return std::make_unique<CItemWeapon>(static_cast<const CItemWeapon&>(source));
+    }
+
+    if (source.isType(ITEM_EQUIPMENT))
+    {
+        return std::make_unique<CItemEquipment>(static_cast<const CItemEquipment&>(source));
+    }
+
+    if (source.isType(ITEM_USABLE))
+    {
+        return std::make_unique<CItemUsable>(static_cast<const CItemUsable&>(source));
+    }
+
+    if (source.isType(ITEM_LINKSHELL))
+    {
+        return std::make_unique<CItemLinkshell>(static_cast<const CItemLinkshell&>(source));
+    }
+
+    // Flowerpot check has to go before Furnishing because isType is a bitwise check and flowerpots are a child class
+    if (source.isType(ITEM_FLOWERPOT))
+    {
+        return std::make_unique<CItemFlowerpot>(static_cast<const CItemFlowerpot&>(source));
+    }
+
+    if (source.isType(ITEM_FURNISHING))
+    {
+        return std::make_unique<CItemFurnishing>(static_cast<const CItemFurnishing&>(source));
+    }
+
+    if (source.isType(ITEM_PUPPET))
+    {
+        return std::make_unique<CItemPuppet>(static_cast<const CItemPuppet&>(source));
+    }
+
+    if (source.isType(ITEM_GENERAL))
+    {
+        return std::make_unique<CItemGeneral>(static_cast<const CItemGeneral&>(source));
+    }
+
+    if (source.isType(ITEM_CURRENCY))
+    {
+        return std::make_unique<CItemCurrency>(static_cast<const CItemCurrency&>(source));
+    }
+
+    return nullptr;
+}
+
+auto spawn(uint16 itemId) -> std::unique_ptr<CItem>
+{
+    if (itemId == 0xFFFF)
+    {
+        return std::make_unique<CItemCurrency>(itemId);
+    }
+
+    if (const CItem* tpl = lookup(itemId))
+    {
+        return clone(*tpl);
+    }
+
+    return nullptr;
+}
+
+auto unarmed() -> CItemWeapon*
+{
+    return unarmedItem.get();
+}
+
+auto unarmedH2H() -> CItemWeapon*
+{
+    return unarmedH2HItem.get();
+}
+
+} // namespace xi::items
 
 namespace itemutils
 {
 
-/************************************************************************
- *                                                                       *
- *  Create an empty instance of the item by ID (private method)          *
- *                                                                       *
- ************************************************************************/
-
-namespace
-{
-void ensureItem(uint16 itemId);
-} // namespace
-
-CItem* CreateItem(const uint16 itemId, const ItemType itemType)
-{
-    switch (itemType)
-    {
-        case ItemType::General:
-            return new CItemGeneral(itemId);
-        case ItemType::Linkshell:
-            return new CItemLinkshell(itemId);
-        case ItemType::Furnishing:
-            return new CItemFurnishing(itemId);
-        case ItemType::Puppet:
-            return new CItemPuppet(itemId);
-        case ItemType::Usable:
-            return new CItemUsable(itemId);
-        case ItemType::Equipment:
-            return new CItemEquipment(itemId);
-        case ItemType::Weapon:
-            return new CItemWeapon(itemId);
-        case ItemType::Currency:
-            return new CItemCurrency(itemId);
-        default:
-        {
-            ShowErrorFmt("CreateItem({}): Unknown item type {}", itemId, static_cast<uint8>(itemType));
-            return new CItemGeneral(itemId);
-        }
-    }
-}
-
-/************************************************************************
- *                                                                       *
- *  Create a new copy of the item ID                                     *
- *                                                                       *
- ************************************************************************/
-
-CItem* GetItem(const uint16 ItemID)
-{
-    if (ItemID == 0xFFFF)
-    {
-        return new CItemCurrency(ItemID);
-    }
-
-    ensureItem(ItemID);
-    if (ItemID < MAX_ITEMID && g_pItemList[ItemID] != nullptr)
-    {
-        return GetItem(g_pItemList[ItemID]);
-    }
-
-    return nullptr;
-}
-
-/************************************************************************
- *                                                                       *
- *  Create a copy of the item                                            *
- *                                                                       *
- ************************************************************************/
-
-CItem* GetItem(CItem* PItem)
-{
-    if (PItem == nullptr)
-    {
-        ShowWarning("CItem::GetItem() - PItem is null.");
-        return nullptr;
-    }
-
-    if (PItem->isType(ITEM_WEAPON))
-    {
-        return new CItemWeapon(*static_cast<CItemWeapon*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_EQUIPMENT))
-    {
-        return new CItemEquipment(*static_cast<CItemEquipment*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_USABLE))
-    {
-        return new CItemUsable(*static_cast<CItemUsable*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_LINKSHELL))
-    {
-        return new CItemLinkshell(*static_cast<CItemLinkshell*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_FURNISHING))
-    {
-        return new CItemFurnishing(*static_cast<CItemFurnishing*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_PUPPET))
-    {
-        return new CItemPuppet(*static_cast<CItemPuppet*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_GENERAL))
-    {
-        return new CItemGeneral(*static_cast<CItemGeneral*>(PItem));
-    }
-
-    if (PItem->isType(ITEM_CURRENCY))
-    {
-        return new CItemCurrency(*static_cast<CItemCurrency*>(PItem));
-    }
-
-    return nullptr;
-}
-
-/************************************************************************
- *                                                                       *
- *  Get a pointer to an item (read-only)                                 *
- *                                                                       *
- ************************************************************************/
-
-CItem* GetItemPointer(uint16 ItemID)
-{
-    if (ItemID < MAX_ITEMID)
-    {
-        ensureItem(ItemID);
-        // False positive: this is CItem*, so it's OK
-        // cppcheck-suppress CastIntegerToAddressAtReturn
-        return g_pItemList[ItemID];
-    }
-    ShowWarning("ItemID %u too big", ItemID);
-    return nullptr;
-}
-
-/************************************************************************
- *                                                                       *
- *  True if pointer points to a read-only g_pItemList array item         *
- *                                                                       *
- ************************************************************************/
-
-bool IsItemPointer(CItem* item)
-{
-    return g_pItemList[item->getID()] == item;
-}
-
-CItemWeapon* GetUnarmedItem()
-{
-    return PUnarmedItem;
-}
-
-CItemWeapon* GetUnarmedH2HItem()
-{
-    return PUnarmedH2HItem;
-}
-
-/************************************************************************
- *                                                                       *
- *  Get the monsters item drop list                                      *
- *                                                                       *
- ************************************************************************/
-
-DropList_t* GetDropList(uint16 DropID)
+auto GetDropList(uint16 DropID) -> DropList_t*
 {
     if (DropID < MAX_DROPID)
     {
@@ -290,17 +256,49 @@ DropList_t* GetDropList(uint16 DropID)
     return nullptr;
 }
 
+namespace
+{
+
 /************************************************************************
  *                                                                       *
  *  Load the items                                                       *
  *                                                                       *
  ************************************************************************/
 
-namespace
+void LoadItemList()
 {
+    // Bootstrap item templates from DB
+    auto buildFromType = [](uint16 itemId, ItemType itemType) -> std::unique_ptr<CItem>
+    {
+        switch (itemType)
+        {
+            case ItemType::General:
+            case ItemType::TrustEquipment:
+                return std::make_unique<CItemGeneral>(itemId);
+            case ItemType::Linkshell:
+                return std::make_unique<CItemLinkshell>(itemId);
+            case ItemType::Furnishing:
+                return std::make_unique<CItemFurnishing>(itemId);
+            case ItemType::Puppet:
+                return std::make_unique<CItemPuppet>(itemId);
+            case ItemType::Usable:
+                return std::make_unique<CItemUsable>(itemId);
+            case ItemType::Equipment:
+                return std::make_unique<CItemEquipment>(itemId);
+            case ItemType::Weapon:
+                return std::make_unique<CItemWeapon>(itemId);
+            case ItemType::Currency:
+                return std::make_unique<CItemCurrency>(itemId);
+            case ItemType::FlowerPot:
+                return std::make_unique<CItemFlowerpot>(itemId);
+            default:
+                ShowErrorFmt("LoadItemList({}): Unknown item type {}", itemId, static_cast<uint8>(itemType));
+                return std::make_unique<CItemGeneral>(itemId);
+        }
+    };
 
-const std::string itemQuery = "SELECT "
-                                 "b.itemId,b.name,b.type,b.stackSize,b.flags,"
+    auto rset = db::preparedStmt("SELECT "
+                                 "b.itemId,b.name,b.sortname,b.name_jp,b.type,b.stackSize,b.flags,"
                                  "b.aH,b.BaseSell,b.subid,"
                                  "u.validTargets,u.activation,u.animation,u.animationTime,"
                                  "u.maxCharges,u.useDelay,u.reuseDelay,u.aoe,"
@@ -310,26 +308,26 @@ const std::string itemQuery = "SELECT "
                                  "w.skill,w.subskill,w.ilvl_skill,w.ilvl_parry,"
                                  "w.ilvl_macc,w.delay,w.dmg,w.dmgType,"
                                  "w.hit,w.unlock_points,"
-                                 "f.storage,f.moghancement,f.element,f.aura,"
+                                 "f.storage,f.moghancement,f.element,f.aura,f.placement AS furn_placement,f.size_x,f.size_y,f.height AS furn_height,"
                                  "p.slot AS pup_slot,p.element AS pup_element "
                                  "FROM item_basic AS b "
                                  "LEFT JOIN item_usable AS u USING (itemId) "
                                  "LEFT JOIN item_equipment  AS a USING (itemId) "
                                  "LEFT JOIN item_weapon AS w USING (itemId) "
                                  "LEFT JOIN item_furnishing AS f USING (itemId) "
-                                 "LEFT JOIN item_puppet AS p USING (itemId) ";
-
-void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
-{
+                                 "LEFT JOIN item_puppet AS p USING (itemId) "
+                                 "WHERE itemId < ?",
+                                 MAX_ITEMID);
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
-        CItem* PItem = CreateItem(rset->get<uint16>("itemId"), rset->get<ItemType>("type"));
+        auto   tplOwn = buildFromType(rset->get<uint16>("itemId"), rset->get<ItemType>("type"));
+        CItem* PItem  = tplOwn.get();
 
         if (PItem != nullptr)
         {
             PItem->setName(rset->get<std::string>("name"));
             PItem->setStackSize(rset->get<uint32>("stackSize"));
-            PItem->setFlag(rset->get<uint16>("flags"));
+            PItem->setFlag(rset->get<xi::ItemFlag>("flags"));
             PItem->setAHCat(rset->get<uint8>("aH"));
             PItem->setBasePrice(rset->get<uint32>("BaseSell"));
             PItem->setSubID(rset->get<uint16>("subid"));
@@ -345,8 +343,8 @@ void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
             if (PItem->isType(ITEM_USABLE) &&
                 (!(PItem->isType(ITEM_EQUIPMENT) || PItem->isType(ITEM_WEAPON)) || !rset->isNull("validTargets")))
             {
-                static_cast<CItemUsable*>(PItem)->setValidTarget(rset->get<uint16>("validTargets"));
-                static_cast<CItemUsable*>(PItem)->setActivationTime(std::chrono::seconds(rset->get<uint32>("activation")));
+                static_cast<CItemUsable*>(PItem)->setValidTarget(rset->get<xi::TargetType>("validTargets"));
+                static_cast<CItemUsable*>(PItem)->setActivationTime(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::duration<float>(rset->get<float>("activation"))));
                 static_cast<CItemUsable*>(PItem)->setAnimationID(rset->get<uint16>("animation"));
                 static_cast<CItemUsable*>(PItem)->setAnimationTime(std::chrono::seconds(rset->get<uint32>("animationTime")));
                 static_cast<CItemUsable*>(PItem)->setMaxCharges(rset->get<uint8>("maxCharges"));
@@ -363,7 +361,7 @@ void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
 
                 // If this is a PUP attachment, load the appropriate script as well
                 auto attachmentFile = fmt::format("./scripts/actions/abilities/pets/attachments/{}.lua", PItem->getName());
-                luautils::CacheLuaObjectFromFile(attachmentFile);
+                luautils::LoadLuaObjectFromFile(attachmentFile);
             }
 
             if (PItem->isType(ITEM_EQUIPMENT))
@@ -379,7 +377,7 @@ void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
                 static_cast<CItemEquipment*>(PItem)->setRemoveSlotLookId(rset->get<uint16>("rslotlook"));
                 static_cast<CItemEquipment*>(PItem)->setSuperiorLevel(rset->get<uint8>("su_level"));
 
-                if (static_cast<CItemEquipment*>(PItem)->getValidTarget() != 0)
+                if (static_cast<CItemEquipment*>(PItem)->getValidTarget() != xi::TargetType::None)
                 {
                     PItem->setSubType(ITEM_CHARGED);
                 }
@@ -387,21 +385,21 @@ void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
 
             if (PItem->isType(ITEM_WEAPON))
             {
-                static_cast<CItemWeapon*>(PItem)->setSkillType(rset->get<uint8>("skill"));
+                static_cast<CItemWeapon*>(PItem)->setSkillType(rset->get<xi::SkillType>("skill"));
                 static_cast<CItemWeapon*>(PItem)->setSubSkillType(rset->get<uint8>("subskill"));
                 static_cast<CItemWeapon*>(PItem)->setILvlSkill(rset->get<uint16>("ilvl_skill"));
                 static_cast<CItemWeapon*>(PItem)->setILvlParry(rset->get<uint16>("ilvl_parry"));
                 static_cast<CItemWeapon*>(PItem)->setILvlMacc(rset->get<uint16>("ilvl_macc"));
                 static_cast<CItemWeapon*>(PItem)->setBaseDelay(rset->get<uint16>("delay"));
-                static_cast<CItemWeapon*>(PItem)->setDelay((rset->get<uint16>("delay") * 1000) / 60);
+                static_cast<CItemWeapon*>(PItem)->setDelay(rset->get<uint16>("delay"));
                 static_cast<CItemWeapon*>(PItem)->setDamage(rset->get<uint16>("dmg"));
-                static_cast<CItemWeapon*>(PItem)->setDmgType(rset->get<DAMAGE_TYPE>("dmgType"));
+                static_cast<CItemWeapon*>(PItem)->setDmgType(rset->get<xi::DamageType>("dmgType"));
                 static_cast<CItemWeapon*>(PItem)->setMaxHit(rset->get<uint8>("hit"));
                 static_cast<CItemWeapon*>(PItem)->setTotalUnlockPointsNeeded(rset->get<uint16>("unlock_points"));
 
                 int        dmg   = rset->get<uint16>("dmg");
                 int        delay = rset->get<uint16>("delay");
-                const bool isH2H = static_cast<CItemWeapon*>(PItem)->getSkillType() == SKILL_HAND_TO_HAND;
+                const bool isH2H = static_cast<CItemWeapon*>(PItem)->getSkillType() == xi::SkillType::HandToHand;
 
                 if ((dmg > 0 || isH2H) && delay > 0) // avoid division by zero for items not yet implemented. Zero dmg h2h weapons don't actually have zero dmg for the purposes of DPS.
                 {
@@ -427,128 +425,91 @@ void addItems(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
 
             if (PItem->isType(ITEM_FURNISHING))
             {
-                static_cast<CItemFurnishing*>(PItem)->setStorage(rset->get<uint8>("storage"));
-                static_cast<CItemFurnishing*>(PItem)->setMoghancement(rset->get<uint16>("moghancement"));
-                static_cast<CItemFurnishing*>(PItem)->setElement(rset->get<uint8>("element"));
-                static_cast<CItemFurnishing*>(PItem)->setAura(rset->get<uint8>("aura"));
+                auto* PFurnishing = static_cast<CItemFurnishing*>(PItem);
+                PFurnishing->setStorage(rset->get<uint8>("storage"));
+                PFurnishing->setMoghancement(rset->get<uint16>("moghancement"));
+                PFurnishing->setElement(rset->get<uint8>("element"));
+                PFurnishing->setAura(rset->get<uint8>("aura"));
+                PFurnishing->setSize(rset->get<uint8>("size_x"), rset->get<uint8>("size_y"));
+                PFurnishing->setHeight(rset->get<uint16>("furn_height"));
+                PFurnishing->setPlacement(rset->get<FurnishingPlacement>("furn_placement"));
             }
 
-            g_pItemList[PItem->getID()] = PItem;
+            itemTemplates[PItem->getID()] = std::move(tplOwn);
+
+            // Build translation maps. English uses sortname (the short display name) with spaces to match what the client sends.
+            // Apply lowercase and replace underscores with spaces.
+            auto sortname = rset->get<std::string>("sortname");
+            std::ranges::transform(sortname, sortname.begin(), ::tolower);
+            std::ranges::replace(sortname, '_', ' ');
+            auto       jpNameUtf8 = rset->get<std::string>("name_jp");
+            auto       jpNameSjis = encoding::utf8ToShiftJis(jpNameUtf8); // Pre-compute the Shift-JIS equivalent
+            const auto id         = PItem->getID();
+            if (!sortname.empty())
+            {
+                g_TranslateMap[GP_CLI_COMMAND_TRANSLATE_INDEX::English][sortname] = { id, jpNameSjis };
+            }
+
+            if (!jpNameSjis.empty())
+            {
+                g_TranslateMap[GP_CLI_COMMAND_TRANSLATE_INDEX::Japanese][jpNameSjis] = { id, sortname };
+            }
 
             auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
-            luautils::CacheLuaObjectFromFile(filename);
+            luautils::LoadLuaObjectFromFile(filename);
         }
     }
-}
-
-void addMods(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
-{
-    FOR_DB_MULTIPLE_RESULTS(rset)
-    {
-        const auto ItemID = rset->get<uint16>("itemId");
-        const auto modID  = rset->get<Mod>("modId");
-        const auto value  = rset->get<int16>("value");
-
-        if ((g_pItemList[ItemID] != nullptr) && g_pItemList[ItemID]->isType(ITEM_EQUIPMENT))
-        {
-            static_cast<CItemEquipment*>(g_pItemList[ItemID])->addModifier(CModifier(modID, value));
-        }
-    }
-}
-
-void addPetMods(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
-{
-    FOR_DB_MULTIPLE_RESULTS(rset)
-    {
-        const auto ItemID  = rset->get<uint16>("itemId");
-        const auto modID   = rset->get<Mod>("modId");
-        const auto value   = rset->get<int16>("value");
-        const auto petType = rset->get<PetModType>("petType");
-
-        if ((g_pItemList[ItemID]) && g_pItemList[ItemID]->isType(ITEM_EQUIPMENT))
-        {
-            static_cast<CItemEquipment*>(g_pItemList[ItemID])->addPetModifier(CPetModifier(modID, petType, value));
-        }
-    }
-}
-
-void addLatents(std::unique_ptr<db::detail::ResultSetWrapper>& rset)
-{
-    FOR_DB_MULTIPLE_RESULTS(rset)
-    {
-        const auto ItemID      = rset->get<uint16>("itemId");
-        const auto modID       = rset->get<Mod>("modId");
-        const auto value       = rset->get<int16>("value");
-        const auto latentId    = rset->get<LATENT>("latentId");
-        const auto latentParam = rset->get<uint16>("latentParam");
-
-        if ((g_pItemList[ItemID] != nullptr) && g_pItemList[ItemID]->isType(ITEM_EQUIPMENT))
-        {
-            static_cast<CItemEquipment*>(g_pItemList[ItemID])->addLatent(latentId, latentParam, modID, value);
-        }
-    }
-}
-
-#ifdef XI_LITE
-// Items whose rows have been asked for, found or not.
-std::bitset<MAX_ITEMID> itemAsked;
-
-void ensureItem(const uint16 itemId)
-{
-    if (itemId >= MAX_ITEMID || itemAsked[itemId])
-    {
-        return;
-    }
-    itemAsked[itemId] = true;
-
-    auto rset = db::preparedStmt(itemQuery + "WHERE itemId = ?", itemId);
-    addItems(rset);
-    if (g_pItemList[itemId] == nullptr || !g_pItemList[itemId]->isType(ITEM_EQUIPMENT))
-    {
-        return;
-    }
-
-    rset = db::preparedStmt("SELECT itemId, modId, value FROM item_mods WHERE itemId = ?", itemId);
-    addMods(rset);
-    rset = db::preparedStmt("SELECT itemId, modId, value, petType FROM item_mods_pet WHERE itemId = ?", itemId);
-    addPetMods(rset);
-    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam FROM item_latents WHERE itemId = ?", itemId);
-    addLatents(rset);
-}
-#else
-void ensureItem(const uint16 /* itemId */)
-{
-}
-#endif
-
-} // namespace
-
-void LoadItemList()
-{
-#ifdef XI_LITE
-    // Items load on first use, in ensureItem().
-    return;
-#endif
-    auto rset = db::preparedStmt(itemQuery + "WHERE itemId < ?", MAX_ITEMID);
-    addItems(rset);
 
     rset = db::preparedStmt("SELECT itemId, modId, value "
                             "FROM item_mods "
                             "WHERE itemId IN "
                             "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
-    addMods(rset);
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        const auto ItemID = rset->get<uint16>("itemId");
+        const auto modID  = rset->get<xi::Mod>("modId");
+        const auto value  = rset->get<int16>("value");
+
+        if (auto* tpl = itemTemplates[ItemID].get(); tpl != nullptr && tpl->isType(ITEM_EQUIPMENT))
+        {
+            static_cast<CItemEquipment*>(tpl)->addModifier(CModifier(modID, value));
+        }
+    }
 
     rset = db::preparedStmt("SELECT itemId, modId, value, petType "
                             "FROM item_mods_pet "
                             "WHERE itemId IN "
                             "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
-    addPetMods(rset);
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        const auto ItemID  = rset->get<uint16>("itemId");
+        const auto modID   = rset->get<xi::Mod>("modId");
+        const auto value   = rset->get<int16>("value");
+        const auto petType = rset->get<PetModType>("petType");
+
+        if (auto* tpl = itemTemplates[ItemID].get(); tpl != nullptr && tpl->isType(ITEM_EQUIPMENT))
+        {
+            static_cast<CItemEquipment*>(tpl)->addPetModifier(CPetModifier(modID, petType, value));
+        }
+    }
 
     rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam "
                             "FROM item_latents "
                             "WHERE itemId IN "
                             "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
-    addLatents(rset);
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        const auto ItemID      = rset->get<uint16>("itemId");
+        const auto modID       = rset->get<xi::Mod>("modId");
+        const auto value       = rset->get<int16>("value");
+        const auto latentId    = rset->get<xi::Latent>("latentId");
+        const auto latentParam = rset->get<uint16>("latentParam");
+
+        if (auto* tpl = itemTemplates[ItemID].get(); tpl != nullptr && tpl->isType(ITEM_EQUIPMENT))
+        {
+            static_cast<CItemEquipment*>(tpl)->addLatent(latentId, latentParam, modID, value);
+        }
+    }
 }
 
 /************************************************************************
@@ -598,16 +559,7 @@ void LoadDropList()
     g_pDropList[0] = new DropList_t;
 }
 
-/************************************************************************
- *                                                                       *
- *  Handles loot from NPCs that drop things into                         *
- *  the loot pool instead of adding them directly to the inventory       *
- *                                                                       *
- ************************************************************************/
-
-void LoadLootList()
-{
-}
+} // namespace
 
 /************************************************************************
  *                                                                       *
@@ -618,21 +570,19 @@ void LoadLootList()
 void Initialize()
 {
     TracyZoneScoped;
+
     LoadItemList();
     LoadDropList();
-    LoadLootList();
 
-    PUnarmedItem = new CItemWeapon(0);
+    unarmedItem = std::make_unique<CItemWeapon>(0);
+    unarmedItem->setDmgType(xi::DamageType::None);
+    unarmedItem->setSkillType(xi::SkillType::None);
+    unarmedItem->setDamage(3);
 
-    PUnarmedItem->setDmgType(DAMAGE_TYPE::NONE);
-    PUnarmedItem->setSkillType(SKILL_NONE);
-    PUnarmedItem->setDamage(3);
-
-    PUnarmedH2HItem = new CItemWeapon(0);
-
-    PUnarmedH2HItem->setDmgType(DAMAGE_TYPE::HTH);
-    PUnarmedH2HItem->setSkillType(SKILL_HAND_TO_HAND);
-    PUnarmedH2HItem->setDamage(0);
+    unarmedH2HItem = std::make_unique<CItemWeapon>(0);
+    unarmedH2HItem->setDmgType(xi::DamageType::HandToHand);
+    unarmedH2HItem->setSkillType(xi::SkillType::HandToHand);
+    unarmedH2HItem->setDamage(0);
 
     // load magian trial data AFTER items
     auto registerTrialListeners = lua["xi"]["magian"]["registerTrialListeners"];
@@ -653,17 +603,40 @@ void Initialize()
 
 void FreeItemList()
 {
-    for (int32 ItemID = 0; ItemID < MAX_ITEMID; ++ItemID)
+    for (auto& tpl : itemTemplates)
     {
-        destroy(g_pItemList[ItemID]);
-        g_pItemList[ItemID] = nullptr;
+        tpl.reset();
     }
+    unarmedItem.reset();
+    unarmedH2HItem.reset();
 
     for (int32 DropID = 0; DropID < MAX_DROPID; ++DropID)
     {
         destroy(g_pDropList[DropID]);
         g_pDropList[DropID] = nullptr;
     }
+}
+
+auto TranslateItemName(GP_CLI_COMMAND_TRANSLATE_INDEX fromLang, GP_CLI_COMMAND_TRANSLATE_INDEX toLang, const std::string& name)
+    -> Maybe<std::pair<uint16, std::string>>
+{
+    std::ignore = toLang; // With only EN/JP, the "from" map already stores the other language's translation.
+
+    // Lowercase english names to match any requested capitalization
+    std::string lookupName = name;
+    if (fromLang == GP_CLI_COMMAND_TRANSLATE_INDEX::English)
+    {
+        std::ranges::transform(lookupName, lookupName.begin(), ::tolower);
+    }
+
+    const auto& fromMap = g_TranslateMap[fromLang];
+    const auto  it      = fromMap.find(lookupName);
+    if (it == fromMap.end())
+    {
+        return std::nullopt;
+    }
+
+    return it->second;
 }
 
 }; // namespace itemutils

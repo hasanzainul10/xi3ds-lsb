@@ -6,13 +6,13 @@
 ---@type TItem
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     return 0
 end
 
 itemObject.onItemUse = function(target)
-    local amount = math.random(50, 99)
-    target:messageCombat(target, xi.item.SILT_POUCH, amount, xi.msg.combat.USE_OBTAIN_ESCHA_SILT)
+    local amount = math.randomInt(50, 99)
+    target:messageCombat(target, xi.item.SILT_POUCH, amount, xi.msg.basic.USE_OBTAIN_ESCHA_SILT)
     target:addCurrency('escha_silt', amount)
 end
 

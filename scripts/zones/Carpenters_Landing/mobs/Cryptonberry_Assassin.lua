@@ -10,9 +10,9 @@ local entity = {}
 
 local cryptonberrySpecials =
 {
-    [xi.job.SMN] = xi.jsa.ASTRAL_FLOW,
-    [xi.job.BLM] = xi.jsa.MANAFONT,
-    [xi.job.THF] = xi.jsa.PERFECT_DODGE,
+    [xi.job.SMN] = xi.mobSkill.ASTRAL_FLOW_1,
+    [xi.job.BLM] = xi.mobSkill.MANAFONT_1,
+    [xi.job.THF] = xi.mobSkill.PERFECT_DODGE_1,
 }
 
 entity.onMobInitialize = function(mob)
@@ -26,7 +26,7 @@ entity.onMobSpawn = function(mob)
     mob:setMod(xi.mod.SLEEP_MEVA, 90)
     mob:addImmunity(xi.immunity.SILENCE)
     -- assassins and executor have special 2hr logic thus use local vars to track
-    mob:setLocalVar('twoHourThreshold', math.random(20, 75))
+    mob:setLocalVar('twoHourThreshold', math.randomInt(20, 75))
 end
 
 entity.onMobFight = function(mob, target)

@@ -7,63 +7,45 @@ zones[xi.zone.ILRUSI_ATOLL] =
 {
     text =
     {
-        ITEM_CANNOT_BE_OBTAINED       = 6385, -- You cannot obtain the <item>. Come back after sorting your inventory.
-        ITEM_OBTAINED                 = 6391, -- Obtained: <item>.
-        GIL_OBTAINED                  = 6392, -- Obtained <number> gil.
-        KEYITEM_OBTAINED              = 6394, -- Obtained key item: <keyitem>.
-        CARRIED_OVER_POINTS           = 7002, -- You have carried over <number> login point[/s].
-        LOGIN_CAMPAIGN_UNDERWAY       = 7003, -- The [/January/February/March/April/May/June/July/August/September/October/November/December] <number> Login Campaign is currently underway!
-        LOGIN_NUMBER                  = 7004, -- In celebration of your most recent login (login no. <number>), we have provided you with <number> points! You currently have a total of <number> points.
-        MEMBERS_LEVELS_ARE_RESTRICTED = 7024, -- Your party is unable to participate because certain members' levels are restricted.
-        ASSAULT_41_START              = 7472, -- Commencing <assault>! Objective: Rescue the agent
-        ASSAULT_42_START              = 7473, -- Commencing <assault>! Objective: Destroy the assassins
-        ASSAULT_43_START              = 7474, -- Commencing <assault>! Objective: Defeat Sagelord Molaal Ja
-        ASSAULT_44_START              = 7475, -- Commencing <assault>! Objective: Steal the supplies
-        ASSAULT_45_START              = 7476, -- Commencing <assault>! Objective: Apprehend the spy
-        ASSAULT_46_START              = 7477, -- Commencing <assault>! Objective: Recover the treasure
-        ASSAULT_47_START              = 7478, -- Commencing <assault>! Objective: Annihilate the enemy
-        ASSAULT_48_START              = 7479, -- Commencing <assault>! Objective: Neutralize the marids
-        ASSAULT_49_START              = 7480, -- Commencing <assault>! Objective: Gather pathological data
-        ASSAULT_50_START              = 7481, -- Commencing <assault>! Objective: Defeat Orochi
-        TIME_TO_COMPLETE              = 7522, -- You have <number> [minute/minutes] (Earth time) to complete this mission.
-        MISSION_FAILED                = 7523, -- The mission has failed. Leaving area.
-        RUNE_UNLOCKED_POS             = 7524, -- ission objective completed. Unlocking Rune of Release ([A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z]-#).
-        RUNE_UNLOCKED                 = 7525, -- ission objective completed. Unlocking Rune of Release.
-        ASSAULT_POINTS_OBTAINED       = 7526, -- You gain <number> [Assault point/Assault points]!
-        TIME_REMAINING_MINUTES        = 7527, -- ime remaining: <number> [minute/minutes] (Earth time).
-        TIME_REMAINING_SECONDS        = 7528, -- ime remaining: <number> [second/seconds] (Earth time).
-        PARTY_FALLEN                  = 7530, -- ll party members have fallen in battle. Mission failure in <number> [minute/minutes].
-        CHEST                         = 7540, -- The chest contains...
-        GOLDEN                        = 7541, -- ...a golden figurehead!
+        ITEM_CANNOT_BE_OBTAINED       = 6387, -- You cannot obtain the <item>. Come back after sorting your inventory.
+        ITEM_OBTAINED                 = 6395, -- Obtained: <item>.
+        GIL_OBTAINED                  = 6396, -- Obtained <number> gil.
+        KEYITEM_OBTAINED              = 6398, -- Obtained key item: <keyitem>.
+        CARRIED_OVER_POINTS           = 7006, -- You have carried over <number> login point[/s].
+        LOGIN_CAMPAIGN_UNDERWAY       = 7007, -- The [/January/February/March/April/May/June/July/August/September/October/November/December] <number> Login Campaign is currently underway!
+        LOGIN_NUMBER                  = 7008, -- In celebration of your most recent login (login no. <number>), we have provided you with <number> points! You currently have a total of <number> points.
+        MEMBERS_LEVELS_ARE_RESTRICTED = 7028, -- Your party is unable to participate because certain members' levels are restricted.
+        PLAYER_OBTAINS_ITEM           = 7332, -- <name> obtains <item>!
+        ASSAULT_START_OFFSET          = 7467, -- Max MP Down removed for <name>.
+        ASSAULT_41_START              = 7478, -- Commencing <assault>! Objective: Rescue the agent
+        ASSAULT_42_START              = 7479, -- Commencing <assault>! Objective: Destroy the assassins
+        ASSAULT_43_START              = 7480, -- Commencing <assault>! Objective: Defeat Sagelord Molaal Ja
+        ASSAULT_44_START              = 7481, -- Commencing <assault>! Objective: Steal the supplies
+        ASSAULT_45_START              = 7482, -- Commencing <assault>! Objective: Apprehend the spy
+        ASSAULT_46_START              = 7483, -- Commencing <assault>! Objective: Recover the treasure
+        ASSAULT_47_START              = 7484, -- Commencing <assault>! Objective: Annihilate the enemy
+        ASSAULT_48_START              = 7485, -- Commencing <assault>! Objective: Neutralize the marids
+        ASSAULT_49_START              = 7486, -- Commencing <assault>! Objective: Gather pathological data
+        ASSAULT_50_START              = 7487, -- Commencing <assault>! Objective: Defeat Orochi
+        TIME_TO_COMPLETE              = 7528, -- You have <number> [minute/minutes] (Earth time) to complete this mission.
+        MISSION_FAILED                = 7529, -- The mission has failed. Leaving area.
+        RUNE_UNLOCKED_POS             = 7530, -- Mission objective completed. Unlocking Rune of Release ([A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z]-<number>).
+        RUNE_UNLOCKED                 = 7531, -- Mission objective completed. Unlocking Rune of Release.
+        ASSAULT_POINTS_OBTAINED       = 7532, -- You gain <number> [Assault point/Assault points]!
+        TIME_REMAINING_MINUTES        = 7533, -- Time remaining: <number> [minute/minutes] (Earth time).
+        TIME_REMAINING_SECONDS        = 7534, -- Time remaining: <number> [second/seconds] (Earth time).
+        PARTY_FALLEN                  = 7536, -- All party members have fallen in battle. Mission failure in <number> [minute/minutes].
+        MUST_BE_CLOSER_TO_OPEN_CHEST  = 7545, -- You must be closer to the chest to open it.
+        CHEST                         = 7546, -- The chest contains...
+        GOLDEN                        = 7547, -- ...a golden figurehead!
     },
     mob =
     {
-        [1] =
-        {
-            PERCIPIENT_FISH1 = 17002497,
-            PERCIPIENT_FISH2 = 17002498,
-            PERCIPIENT_FISH3 = 17002499,
-            PERCIPIENT_FISH4 = 17002500,
-            PERCIPIENT_FISH5 = 17002501,
-            PERCIPIENT_FISH6 = 17002502,
-            PERCIPIENT_FISH7 = 17002503,
-            PERCIPIENT_FISH8 = 17002504,
-        },
-        [2] =
-        {
-            CURSED_CHEST1  = 17002505,
-            CURSED_CHEST2  = 17002506,
-            CURSED_CHEST3  = 17002507,
-            CURSED_CHEST4  = 17002508,
-            CURSED_CHEST5  = 17002509,
-            CURSED_CHEST6  = 17002510,
-            CURSED_CHEST7  = 17002511,
-            CURSED_CHEST8  = 17002512,
-            CURSED_CHEST9  = 17002513,
-            CURSED_CHEST10 = 17002514,
-            CURSED_CHEST11 = 17002515,
-            CURSED_CHEST12 = 17002516,
-        },
+        -- Golden Salvage.
+        CURSED_CHEST    = GetFirstID('Cursed_Chest'),
+        PERCIPIENT_FISH = GetFirstID('Percipient_Fish'),
+
+        -- TODO: Convert and destroy tabled pattern.
         [43] =
         {
             CARRION_CRAB1   = 17002521,
@@ -92,30 +74,23 @@ zones[xi.zone.ILRUSI_ATOLL] =
             UNDEAD_TOAD     = 17002544,
         },
     },
+
     npc =
     {
-        ILRUSI_CURSED_CHEST_OFFSET = 17002505,
-        ANCIENT_LOCKBOX            = 17002654,
-        RUNE_OF_RELEASE            = 17002655,
-        CURSED_CHEST1              = 17002505,
-        CURSED_CHEST2              = 17002506,
-        CURSED_CHEST3              = 17002507,
-        CURSED_CHEST4              = 17002508,
-        CURSED_CHEST5              = 17002509,
-        CURSED_CHEST6              = 17002510,
-        CURSED_CHEST7              = 17002511,
-        CURSED_CHEST8              = 17002512,
-        CURSED_CHEST9              = 17002513,
-        CURSED_CHEST10             = 17002514,
-        CURSED_CHEST11             = 17002515,
-        CURSED_CHEST12             = 17002516,
-        _1jo                       = 17002731,
-        _1jp                       = 17002732,
-        _jj3                       = 17002746,
-        _jj5                       = 17002748,
-        _jja                       = 17002753,
-        _jjb                       = 17002754,
-        _jjc                       = 17002755,
+        _1ji                       = GetFirstID('_1ji'), -- Zone obstacle.
+        _1jj                       = GetFirstID('_1jj'), -- Zone obstacle.
+        _1jo                       = GetFirstID('_1jo'), -- Zone obstacle.
+        _1jp                       = GetFirstID('_1jp'), -- Zone obstacle.
+        _1jq                       = GetFirstID('_1jq'), -- Zone obstacle.
+        _jj3                       = GetFirstID('_jj3'), -- Zone obstacle.
+        _jj5                       = GetFirstID('_jj5'), -- Zone obstacle.
+        _jja                       = GetFirstID('_jja'), -- Zone obstacle.
+        _jjb                       = GetFirstID('_jjb'), -- Zone obstacle.
+        _jjc                       = GetFirstID('_jjc'), -- Zone obstacle.
+
+        ANCIENT_LOCKBOX            = GetFirstID('Ancient_Lockbox'),
+        CURSED_CHEST_OFFSET        = GetFirstID('Cursed_Chest'),
+        RUNE_OF_RELEASE            = GetFirstID('Rune_of_Release'),
     },
 }
 

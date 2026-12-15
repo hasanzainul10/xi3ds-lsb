@@ -41,7 +41,7 @@ entity.onMobSpawn = function(mob)
             for _, mobId in ipairs(ID.mob.ALEXANDER_IMAGE) do
                 local image = GetMobByID(mobId, mob:getInstance())
                 if image and not image:isSpawned() then
-                    image:setSpawn(mob:getXPos() + math.random(-2, 2), mob:getYPos() + math.random(-2, 2), mob:getZPos() + math.random(-2, 2), mob:getRotPos())
+                    image:setSpawn(mob:getXPos() + math.randomInt(-2, 2), mob:getYPos() + math.randomInt(-2, 2), mob:getZPos() + math.randomInt(-2, 2), mob:getRotPos())
                     image:spawn()
 
                     local target = mob:getTarget()
@@ -75,8 +75,8 @@ entity.onMobFight = function(mob, target)
     -- ffxiclopedia: 'In addition to this, it's possible he'll use it several times again at low (5%?) HP.'
     -- Per same wiki, may use Perfect Defense as a regular skill at 10%..Assuming same % for both skills.
     local skillList = mob:getMobMod(xi.mobMod.SKILL_LIST)
-    if mob:getHPP() <= 10 and skillList == 784 then
-        mob:setMobMod(xi.mobMod.SKILL_LIST, 785) -- Alexander_LowHP
+    if mob:getHPP() <= 10 and skillList == xi.mobSkillList.ALEXANDER then
+        mob:setMobMod(xi.mobMod.SKILL_LIST, xi.mobSkillList.ALEXANDER_LOW_HP)
     end
 
     local drawInTable =

@@ -10,12 +10,11 @@ local content = Battlefield:new({
     zoneId           = xi.zone.JADE_SEPULCHER,
     battlefieldId    = xi.battlefield.id.SHADOWS_OF_THE_MIND,
     maxPlayers       = 6,
-    levelCap         = 75,
     timeLimit        = utils.minutes(30),
     index            = 1,
     entryNpc         = '_1v0',
     exitNpcs         = { '_1v1', '_1v2', '_1v3' },
-    requiredKeyItems = { xi.ki.SECRET_IMPERIAL_ORDER, message = ID.text.IMPERIAL_ORDER_BREAKS },
+    requiredKeyItems = { xi.keyItem.SECRET_IMPERIAL_ORDER, onlyInitiator = true, message = ID.text.IMPERIAL_ORDER_BREAKS },
 })
 
 content.groups = {

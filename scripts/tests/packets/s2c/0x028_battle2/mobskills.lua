@@ -35,7 +35,7 @@ local packets =
                             info      = 0,
                             scale     = 0,
                             value     = xi.mobSkill.SONIC_BOOM_1,
-                            message   = xi.msg.basic.READIES_SKILL,
+                            message   = xi.msg.basic.READIES_WS,
                             bit       = 0,
                             has_proc  = false,
                             has_react = false,
@@ -54,7 +54,8 @@ local packets =
             local bats = player.entities:moveTo('Incubus_Bats') -- Incubus Bats
             bats:addTP(3000)
             bats:useMobAbility(xi.mobSkill.SONIC_BOOM_1, player, 0)
-            xi.test.world:tickEntity(bats) -- Tick the AI so the skill gets readied
+            xi.test.world:skipTime(4)
+            xi.test.world:tickEntity(bats) -- Tick the AI so the skill finishes
         end,
 
         expected =
@@ -93,8 +94,10 @@ local packets =
     {
         test = function(player, mob)
             player:gotoZone(xi.zone.DYNAMIS_SAN_DORIA)
-            local thfMob = player.entities:moveTo('Vanguard_Pillager')
-            thfMob:useMobAbility(xi.jsa.PERFECT_DODGE)
+            local thfMob = player.entities:get('Vanguard_Pillager')
+            thfMob:respawn()
+            player.entities:moveTo(thfMob)
+            thfMob:useMobAbility(xi.mobSkill.PERFECT_DODGE_1, thfMob)
             xi.test.world:tickEntity(thfMob)
         end,
 
@@ -104,7 +107,7 @@ local packets =
             trg_sum = 1,
             res_sum = 0,
             cmd_no  = xi.action.category.MOBABILITY_FINISH,
-            cmd_arg = xi.jobSpecialAbility.PERFECT_DODGE,
+            cmd_arg = xi.mobSkill.PERFECT_DODGE_1,
             info    = 0,
             target  =
             {
@@ -134,7 +137,9 @@ local packets =
     {
         test = function(player, mob)
             player:gotoZone(xi.zone.DYNAMIS_SAN_DORIA)
-            local thfMob = player.entities:moveTo('Vanguard_Pillager')
+            local thfMob = player.entities:get('Vanguard_Pillager')
+            thfMob:respawn()
+            player.entities:moveTo(thfMob)
             thfMob:useMobAbility(xi.mobSkill.HOWL, thfMob, 0)
             xi.test.world:tickEntity(thfMob)
             xi.test.world:skipTime(10)
@@ -230,7 +235,7 @@ local packets =
                                 info      = 0,
                                 scale     = 0,
                                 value     = xi.mobSkill.HYDRO_WAVE,
-                                message   = xi.msg.basic.READIES_SKILL,
+                                message   = xi.msg.basic.READIES_WS,
                                 bit       = 0,
                                 has_proc  = false,
                                 has_react = false,
@@ -313,7 +318,7 @@ local packets =
     {
         test = function(player, mob)
             player:gotoZone(xi.zone.DYNAMIS_WINDURST)
-            local yagudo = player.entities:moveTo('Vanguard_Chanter')
+            local yagudo = player.entities:moveTo('Vanguard_Sentinel')
             yagudo:updateEnmity(player)
             yagudo:addTP(3000)
             yagudo:useMobAbility(xi.mobSkill.SWEEP, player, 5, true)
@@ -346,7 +351,7 @@ local packets =
                                 info      = 0,
                                 scale     = 0,
                                 value     = xi.mobSkill.SWEEP,
-                                message   = xi.msg.basic.READIES_SKILL,
+                                message   = xi.msg.basic.READIES_WS,
                                 bit       = 0,
                                 has_proc  = false,
                                 has_react = false,
@@ -376,7 +381,7 @@ local packets =
                                 info      = 0,
                                 scale     = 0,
                                 value     = 0,
-                                message   = xi.msg.basic.NO_TARG_IN_AOE,
+                                message   = xi.msg.basic.NO_TARGET_IN_AREA_OF_EFFECT,
                                 bit       = 0,
                                 has_proc  = false,
                                 has_react = false,
@@ -389,9 +394,8 @@ local packets =
     },
     ['Mob dies mid-ready'] =
     {
-        test = function(player)
-            local mob = player.entities:moveTo('Clipper')
-            mob:useMobAbility(xi.mobSkill.BIG_SCISSORS, player, 10)
+        test = function(player, mob)
+            mob:useMobAbility(xi.mobSkill.BIG_SCISSORS_1, player, 10)
             xi.test.world:tickEntity(mob)
             mob:setHP(0)              -- Kill mob while in "ready" state
             xi.test.world:skipTime(3) -- Process death and interrupt

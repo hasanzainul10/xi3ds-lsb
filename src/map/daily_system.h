@@ -21,12 +21,12 @@
 
 #pragma once
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 
 namespace daily
 {
 
-uint16 SelectItem(CCharEntity* player, uint8 dial);
-void   LoadDailyItems();
+auto SelectItem(CCharEntity* player, uint8 dial) -> uint16;
+void LoadDailyItems();
 
 } // namespace daily

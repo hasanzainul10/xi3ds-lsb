@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -27,7 +27,7 @@
 #include "packets/s2c/0x0d3_trophy_solution.h"
 
 #include "item_container.h"
-#include "recast_container.h"
+#include "items/transactions/item_claim.h"
 #include "treasure_pool.h"
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
@@ -73,9 +73,9 @@ auto CTreasurePool::memberCount() const -> size_t
     return m_Members.size();
 }
 
-bool CTreasurePool::isMember(const CCharEntity* PChar)
+auto CTreasurePool::isMember(const CCharEntity* PChar) -> bool
 {
-    return std::find(m_Members.begin(), m_Members.end(), PChar) != m_Members.end();
+    return std::ranges::contains(m_Members, PChar);
 }
 
 void CTreasurePool::addMember(CCharEntity* PChar)
@@ -86,7 +86,7 @@ void CTreasurePool::addMember(CCharEntity* PChar)
         return;
     }
 
-    if (std::find(m_Members.begin(), m_Members.end(), PChar) != m_Members.end())
+    if (std::ranges::contains(m_Members, PChar))
     {
         ShowWarning("CTreasurePool::AddMember() - PChar was already in the members list!");
         return;
@@ -119,23 +119,14 @@ void CTreasurePool::delMember(CCharEntity* PChar)
     // ^ TODO: verify what happens when a winner leaves zone
     for (int i = 0; i < 10; i++)
     {
-        if (!m_PoolItems[i].Lotters.empty())
-        {
-            auto lotterIterator = m_PoolItems[i].Lotters.begin();
-            while (lotterIterator != m_PoolItems[i].Lotters.end())
-            {
-                // remove their lot info
-                if (LotInfo* info = &(*lotterIterator); PChar->id == info->member->id)
-                {
-                    lotterIterator = m_PoolItems[i].Lotters.erase(lotterIterator);
-                    continue;
-                }
-                ++lotterIterator;
-            }
-        }
+        std::erase_if(m_PoolItems[i].Lotters,
+                      [PChar](const LotInfo& info)
+                      {
+                          return PChar->id == info.member->id;
+                      });
     }
 
-    auto memberToDelete = std::find(m_Members.begin(), m_Members.end(), PChar);
+    auto memberToDelete = std::ranges::find(m_Members, PChar);
     if (memberToDelete != m_Members.end())
     {
         PChar->PTreasurePool = nullptr;
@@ -163,20 +154,22 @@ void CTreasurePool::delMember(CCharEntity* PChar)
  *                                                                       *
  ************************************************************************/
 
-uint8 CTreasurePool::addItem(uint16 ItemID, CBaseEntity* PEntity)
+auto CTreasurePool::addItem(uint16 ItemID, CBaseEntity* PEntity) -> uint8
 {
-    uint8             SlotID     = 0;
-    uint8             FreeSlotID = -1;
-    timer::time_point oldest     = timer::time_point::max();
-    CItem*            PNewItem   = itemutils::GetItemPointer(ItemID);
+    uint8                    SlotID     = 0;
+    uint8                    FreeSlotID = -1;
+    Maybe<timer::time_point> oldest     = timer::time_point::max();
+    const CItem*             PNewItem   = xi::items::lookup(ItemID);
 
     if (!PNewItem)
     {
         return m_count; // no change
     }
 
-    // Check if everyone in the treasure pool already has this tiem
-    if (PNewItem->getFlag() & ITEM_FLAG_RARE)
+    // Check if everyone in the treasure pool already has this item
+    // Some items do not honor this check and will be added to the party pool regardless
+    const bool skipRareCheck = m_TreasurePoolType != TreasurePoolType::Solo && PNewItem->hasFlag(xi::ItemFlag::NoRareCheck);
+    if (PNewItem->hasFlag(xi::ItemFlag::Rare) && !skipRareCheck)
     {
         bool doesNotHaveRareItem = false;
 
@@ -211,8 +204,8 @@ uint8 CTreasurePool::addItem(uint16 ItemID, CBaseEntity* PEntity)
         // find the oldest non-rare and non-ex item
         for (SlotID = 0; SlotID < 10; ++SlotID)
         {
-            CItem* PItem = itemutils::GetItemPointer(m_PoolItems[SlotID].ID);
-            if (PItem != nullptr && !(PItem->getFlag() & (ITEM_FLAG_RARE | ITEM_FLAG_EX)) && m_PoolItems[SlotID].TimeStamp < oldest)
+            const CItem* PItem = xi::items::lookup(m_PoolItems[SlotID].ID);
+            if (PItem != nullptr && !PItem->hasFlag(xi::ItemFlag::Rare | xi::ItemFlag::Exclusive) && m_PoolItems[SlotID].TimeStamp < oldest)
             {
                 FreeSlotID = SlotID;
                 oldest     = m_PoolItems[SlotID].TimeStamp;
@@ -223,8 +216,8 @@ uint8 CTreasurePool::addItem(uint16 ItemID, CBaseEntity* PEntity)
             // find the oldest non-ex item
             for (SlotID = 0; SlotID < 10; ++SlotID)
             {
-                CItem* PItem = itemutils::GetItemPointer(m_PoolItems[SlotID].ID);
-                if (PItem != nullptr && !(PItem->getFlag() & (ITEM_FLAG_EX)) && m_PoolItems[SlotID].TimeStamp < oldest)
+                const CItem* PItem = xi::items::lookup(m_PoolItems[SlotID].ID);
+                if (PItem != nullptr && !PItem->hasFlag(xi::ItemFlag::Exclusive) && m_PoolItems[SlotID].TimeStamp < oldest)
                 {
                     FreeSlotID = SlotID;
                     oldest     = m_PoolItems[SlotID].TimeStamp;
@@ -254,7 +247,7 @@ uint8 CTreasurePool::addItem(uint16 ItemID, CBaseEntity* PEntity)
 
     if (SlotID == 10)
     {
-        m_PoolItems[FreeSlotID].TimeStamp = timer::start_time;
+        m_PoolItems[FreeSlotID].TimeStamp = std::nullopt;
         checkTreasureItem(timer::now(), FreeSlotID);
     }
 
@@ -285,7 +278,7 @@ void CTreasurePool::updatePool(CCharEntity* PChar)
         return;
     }
 
-    if (PChar->status != STATUS_TYPE::DISAPPEAR)
+    if (PChar->status != xi::Status::Disappear)
     {
         for (auto& m_PoolItem : m_PoolItems)
         {
@@ -326,7 +319,7 @@ void CTreasurePool::lotItem(CCharEntity* PChar, uint8 SlotID, uint16 Lot)
         return;
     }
 
-    CItem* PItem = itemutils::GetItemPointer(m_PoolItems[SlotID].ID);
+    const CItem* PItem = xi::items::lookup(m_PoolItems[SlotID].ID);
     if (PItem == nullptr)
     {
         ShowWarning(fmt::format("Player {} is trying to lot on an item that doesn't exist (PItem was nullptr) (Packet injection?)!", PChar->getName()).c_str());
@@ -334,16 +327,14 @@ void CTreasurePool::lotItem(CCharEntity* PChar, uint8 SlotID, uint16 Lot)
     }
 
     // Cannot lot if player's inventory is full
-    if (PChar->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() == 0)
+    if (PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
     {
-        ShowError(fmt::format("Player {} is trying to lot on item {} while full inventory (Packet injection)!", PChar->getName(), m_PoolItems[SlotID].ID));
         return;
     }
 
     // Cannot lot if item is RARE and player already has it
-    if ((PItem->getFlag() & ITEM_FLAG_RARE) && charutils::HasItem(PChar, m_PoolItems[SlotID].ID))
+    if (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, m_PoolItems[SlotID].ID))
     {
-        ShowError(fmt::format("Player {} is trying to lot on item {} (Rare) while already holding one (Packet injection)! ", PChar->getName(), m_PoolItems[SlotID].ID));
         return;
     }
 
@@ -438,40 +429,36 @@ void CTreasurePool::passItem(CCharEntity* PChar, uint8 SlotID)
     }
 }
 
-bool CTreasurePool::hasLottedItem(CCharEntity* PChar, uint8 SlotID)
+auto CTreasurePool::hasLottedItem(CCharEntity* PChar, uint8 SlotID) -> bool
 {
     if (SlotID >= TREASUREPOOL_SIZE)
     {
         return false;
     }
 
-    for (const auto& lotter : m_PoolItems[SlotID].Lotters)
-    {
-        if (lotter.member->id == PChar->id)
-        {
-            return true;
-        }
-    }
-
-    return false;
+    return std::ranges::any_of(m_PoolItems[SlotID].Lotters,
+                               [&](const auto& lotter)
+                               {
+                                   return lotter.member->id == PChar->id;
+                               });
 }
 
-bool CTreasurePool::hasPassedItem(CCharEntity* PChar, uint8 SlotID)
+auto CTreasurePool::hasPassedItem(CCharEntity* PChar, uint8 SlotID) -> bool
 {
     if (SlotID >= TREASUREPOOL_SIZE)
     {
         return false;
     }
 
-    for (auto& lotter : m_PoolItems[SlotID].Lotters)
-    {
-        if (lotter.member->id == PChar->id)
-        {
-            return lotter.lot == 0;
-        }
-    }
+    const auto& lotters = m_PoolItems[SlotID].Lotters;
 
-    return false;
+    const auto it = std::ranges::find_if(lotters,
+                                         [&](const auto& lotter)
+                                         {
+                                             return lotter.member->id == PChar->id;
+                                         });
+
+    return it != lotters.end() && it->lot == 0;
 }
 
 void CTreasurePool::checkItems(timer::time_point tick)
@@ -496,8 +483,9 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
         return;
     }
 
-    if ((tick - m_PoolItems[SlotID].TimeStamp) > treasure_livetime ||
-        (memberCount() == 1 && m_Members[0]->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() != 0) ||
+    const auto& timeStamp = m_PoolItems[SlotID].TimeStamp;
+    if (!timeStamp.has_value() || (tick - *timeStamp) > treasure_livetime ||
+        (memberCount() == 1 && m_Members[0]->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0) ||
         m_PoolItems[SlotID].Lotters.size() == memberCount())
     {
         // Find item's highest lotter
@@ -514,10 +502,11 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
         // Check to see if we have any lotters (excluding anyone who passed)
         if (highestInfo.member != nullptr && highestInfo.lot != 0)
         {
-            if (highestInfo.member->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() != 0)
+            if (highestInfo.member->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0)
             {
                 // add item as they have room!
-                if (charutils::AddItem(highestInfo.member, LOC_INVENTORY, m_PoolItems[SlotID].ID, 1, true) != ERROR_SLOTID)
+                auto transaction = ItemClaimTransaction::start(highestInfo.member);
+                if (transaction && transaction->give(xi::Container::Inventory, m_PoolItems[SlotID].ID, 1, Silence::Yes) && transaction->commit())
                 {
                     treasureWon(highestInfo.member, SlotID);
                 }
@@ -538,12 +527,12 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
             std::vector<CCharEntity*> candidates;
             for (auto& member : m_Members)
             {
-                if (charutils::HasItem(member, m_PoolItems[SlotID].ID) && itemutils::GetItemPointer(m_PoolItems[SlotID].ID)->getFlag() & ITEM_FLAG_RARE)
+                if (charutils::HasItem(member, m_PoolItems[SlotID].ID) && xi::items::lookup(m_PoolItems[SlotID].ID)->hasFlag(xi::ItemFlag::Rare))
                 {
                     continue;
                 }
 
-                if (member->getStorage(LOC_INVENTORY)->GetFreeSlotsCount() != 0 && !hasPassedItem(member, SlotID))
+                if (member->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() != 0 && !hasPassedItem(member, SlotID))
                 {
                     candidates.emplace_back(member);
                 }
@@ -557,7 +546,9 @@ void CTreasurePool::checkTreasureItem(timer::time_point tick, uint8 SlotID)
             {
                 // select random member from this pool to give item to
                 CCharEntity* PChar = candidates.at(xirand::GetRandomNumber(candidates.size()));
-                if (charutils::AddItem(PChar, LOC_INVENTORY, m_PoolItems[SlotID].ID, 1, true) != ERROR_SLOTID)
+
+                auto transaction = ItemClaimTransaction::start(PChar);
+                if (transaction && transaction->give(xi::Container::Inventory, m_PoolItems[SlotID].ID, 1, Silence::Yes) && transaction->commit())
                 {
                     treasureWon(PChar, SlotID);
                 }
@@ -578,7 +569,7 @@ void CTreasurePool::treasureWon(CCharEntity* winner, uint8 SlotID)
         return;
     }
 
-    m_PoolItems[SlotID].TimeStamp = timer::start_time;
+    m_PoolItems[SlotID].TimeStamp = std::nullopt;
 
     for (const auto& member : m_Members)
     {
@@ -598,7 +589,7 @@ void CTreasurePool::treasureError(CCharEntity* winner, uint8 SlotID)
         return;
     }
 
-    m_PoolItems[SlotID].TimeStamp = timer::start_time;
+    m_PoolItems[SlotID].TimeStamp = std::nullopt;
 
     for (const auto& member : m_Members)
     {
@@ -618,7 +609,7 @@ void CTreasurePool::treasureLost(uint8 SlotID)
         return;
     }
 
-    m_PoolItems[SlotID].TimeStamp = timer::start_time;
+    m_PoolItems[SlotID].TimeStamp = std::nullopt;
 
     for (const auto& member : m_Members)
     {

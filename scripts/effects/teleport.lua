@@ -11,6 +11,16 @@ effectObject.onEffectTick = function(target, effect)
 end
 
 effectObject.onEffectLose = function(target, effect)
+    -- Prevents others from teleporting the target out of an event.
+    if target:isInEvent() and effect:getOriginID() ~= target:getID() then
+        return
+    end
+
+    if target:isDead() then
+        -- Retail doesn't port you if you are dead early into the animation.
+        return
+    end
+
     local destination = effect:getPower()
 
     if target:isMob() then

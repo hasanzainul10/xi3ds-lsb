@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,46 +19,34 @@
 ===========================================================================
 */
 
-#ifndef _CATTACK_STATE_H
-#define _CATTACK_STATE_H
+#pragma once
 
 #include "state.h"
 
 class CAttackState : public CState
 {
 public:
-    CAttackState(CBattleEntity* PEntity, uint16 targid);
+    CAttackState(xi::Badge<CState>, CBattleEntity* PEntity, const EntityId& target);
 
-    // state logic done per tick - returns whether to exit the state or not
-    virtual bool Update(timer::time_point tick) override;
+    auto init() -> StateErrorOr<void> override;
 
-    virtual void Cleanup(timer::time_point tick) override;
-    // whether the state can be changed by normal means
-    virtual bool CanChangeState() override
-    {
-        return true;
-    }
-    virtual bool CanFollowPath() override
-    {
-        return true;
-    }
-    virtual bool CanInterrupt() override
-    {
-        return false;
-    }
-
+    void Cleanup(timer::time_point tick) override;
+    auto CanChangeState() -> bool override;
+    auto CanFollowPath() -> bool override;
+    auto CanInterrupt() -> bool override;
     void ResetAttackTimer();
+    auto EngageLockout() const -> timer::duration;
 
 protected:
-    virtual void UpdateTarget(uint16 = 0) override;
-    virtual void UpdateTarget(CBaseEntity* target) override;
-    bool         CanAttack(CBattleEntity* PTarget);
-
-    bool AttackReady();
+    auto Update(timer::time_point tick) -> bool override;
+    void UpdateTarget(const EntityId& target = {}) override;
+    auto CanAttack(CBattleEntity* PTarget) -> bool;
+    auto AttackReady() const -> bool;
 
 private:
+    // Shadows CState::m_PEntity
     CBattleEntity* const m_PEntity;
-    timer::duration      m_attackTime{ 2s };
-};
 
-#endif
+    timer::duration m_attackTime;
+    timer::duration m_swingDelay{};
+};

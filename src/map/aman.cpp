@@ -21,14 +21,12 @@
 
 #include "aman.h"
 
-#include "common/database.h"
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "ipc_client.h"
 #include "lua/luautils.h"
 #include "packets/s2c/0x02a_talknumwork.h"
 #include "roe.h"
 #include "utils/charutils.h"
-#include "utils/zoneutils.h"
 
 namespace
 {
@@ -67,15 +65,16 @@ const auto calculateAssistExpiry = [](CCharEntity* PChar, const uint32 playtimeE
 CAMANContainer::CAMANContainer(CCharEntity* PChar)
 : m_player(PChar)
 {
-    const auto fmtQuery = "SELECT "
-                          "mentor, "
-                          "DATEDIFF(CURRENT_TIMESTAMP, last_logout) AS days_since_logout, "
-                          "muted "
-                          "FROM chars "
-                          "LEFT JOIN char_flags ON chars.charid = char_flags.charid "
-                          "WHERE chars.charid = ?";
+    constexpr auto query = db::Query(
+        "SELECT "
+        "mentor, "
+        "DATEDIFF(CURRENT_TIMESTAMP, last_logout) AS days_since_logout, "
+        "muted "
+        "FROM chars "
+        "LEFT JOIN char_flags ON chars.charid = char_flags.charid "
+        "WHERE chars.charid = ?");
 
-    if (const auto rset = db::preparedStmt(fmtQuery, m_player->id); rset && rset->rowsCount() && rset->next())
+    if (const auto rset = db::preparedStmt(query, m_player->id); rset && rset->rowsCount() && rset->next())
     {
         const auto logoutDiff = rset->get<uint32>("days_since_logout");
         m_mentorUnlocked      = rset->get<uint32>("mentor") > 0;
@@ -87,7 +86,7 @@ CAMANContainer::CAMANContainer(CCharEntity* PChar)
         }
 
         // If you're not in an Assist Channel zone, don't bother evaluating membership.
-        if (!m_player->loc.zone || !m_player->loc.zone->CanUseMisc(MISC_ASSIST))
+        if (!m_player->loc.zone || !m_player->loc.zone->CanUseMisc(xi::ZoneMisc::Assist))
         {
             return;
         }
@@ -157,7 +156,7 @@ auto CAMANContainer::isAssistChannelEligible() const -> bool
         return false;
     }
 
-    if (!m_player->loc.zone->CanUseMisc(MISC_ASSIST))
+    if (!m_player->loc.zone->CanUseMisc(xi::ZoneMisc::Assist))
     {
         return false;
     }

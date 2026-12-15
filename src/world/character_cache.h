@@ -21,11 +21,12 @@
 
 #pragma once
 
-#include "common/cbasetypes.h"
-#include "common/ipp.h"
+#include <common/cbasetypes.h>
+#include <common/ipp.h>
+#include <common/macros.h>
+#include <common/types/maybe.h>
 
-#include <optional>
-#include <unordered_map>
+#include <common/types/flat_hash_map.h>
 
 class CharacterCache
 {
@@ -33,12 +34,14 @@ public:
     CharacterCache()  = default;
     ~CharacterCache() = default;
 
+    DISALLOW_COPY_AND_MOVE(CharacterCache);
+
     void updateCharacter(uint32 charId, const IPP& ipp);
     void removeCharacter(uint32 charId);
 
     // TODO: Also handle lookup by name
-    auto getCharacterIPP(uint32 charId) -> std::optional<IPP>;
+    auto getCharacterIPP(uint32 charId) -> Maybe<IPP>;
 
 private:
-    std::unordered_map<uint32, IPP> charIdToIPP_;
+    FlatHashMap<uint32, IPP> charIdToIPP_;
 };

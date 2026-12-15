@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Teams
@@ -21,12 +21,13 @@
 
 #include "console_service.h"
 
+#include <fmt/ranges.h>
+
 #include "application.h"
 #include "database.h"
 #include "logging.h"
 #include "lua.h"
 #include "settings.h"
-#include "task_manager.h"
 #include "tracy.h"
 #include "utils.h"
 #include "version.h"
@@ -36,7 +37,6 @@
 #ifdef _WIN32
 #include <conio.h>
 #include <io.h>
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #define isatty  _isatty
 #define getchar _getch
@@ -46,8 +46,11 @@
 #include <unistd.h>
 #endif
 
+namespace
+{
+
 // https://stackoverflow.com/a/71992965
-bool stdinHasData()
+auto stdinHasData() -> bool
 {
 #if defined(_WIN32)
     // this works by harnessing Windows' black magic:
@@ -61,7 +64,7 @@ bool stdinHasData()
 #endif
 }
 
-bool getLine(std::string& line)
+auto getLine(std::string& line) -> bool
 {
     // If there is data on stdin we can call _getch() knowing that it won't block!
     // This makes this routine non-blocking.
@@ -86,7 +89,7 @@ bool getLine(std::string& line)
     if (keyCharacter == '\b')
     {
         fmt::print("\b \b"); // move cursor left, overwrite with space, move cursor left
-        if (line.size() > 0)
+        if (!line.empty())
         {
             line.pop_back(); // remove last char in buffer if any
         }
@@ -106,29 +109,24 @@ bool getLine(std::string& line)
 #endif
 }
 
+} // namespace
+
 ConsoleService::ConsoleService(Application& application)
 : application_(application)
-, m_consoleThreadRun(true)
 {
     registerDefaultCommands();
 
-    if (application_.isRunningInCI())
+    if (!application_.isRunningInCI())
     {
-        return;
+        run();
     }
-
-    run();
 }
 
-ConsoleService::~ConsoleService()
-{
-    m_consoleThreadRun = false;
-    m_consoleStopCondition.notify_all();
-}
+ConsoleService::~ConsoleService() = default;
 
 // NOTE: If you capture things in this function, make sure they're protected (locked or atomic)!
 // NOTE: If you're going to print, use fmt::print, rather than ShowInfo etc.
-void ConsoleService::registerCommand(const std::string& name, const std::string& description, std::function<void(std::vector<std::string>&)> func)
+void ConsoleService::registerCommand(const std::string& name, const std::string& description, Fn<void(std::vector<std::string>&)> func)
 {
     std::lock_guard<std::mutex> lock(m_consoleInputBottleneck);
 
@@ -151,12 +149,6 @@ void ConsoleService::registerDefaultCommands()
         "version", "Print the application version", [](std::vector<std::string>& inputs)
         {
             fmt::print("> Application branch: {}\n", version::GetVersionString());
-        });
-
-    registerCommand(
-        "tasks", "Show the current amount of tasks registered to the application task manager", [](std::vector<std::string>& inputs)
-        {
-            fmt::print("> tasks registered to the application task manager: {}\n", CTaskManager::getInstance()->getTaskList().size());
         });
 
     registerCommand(
@@ -192,23 +184,37 @@ void ConsoleService::registerDefaultCommands()
 
                 auto input = fmt::format("local var = {}; if type(var) ~= \"nil\" then print(var) end", fmt::join(inputs, " "));
 
-                // TODO: Make sure to execute on the main thread
                 lua.safe_script(input);
             }
         });
 
     registerCommand(
-        "crash", "Crash the process", [](std::vector<std::string>& inputs)
+        "crash", "Crash the process (main thread)", [](std::vector<std::string>& inputs)
         {
-            // TODO: Make sure to execute on the main thread
             crash();
+        });
+
+    registerCommand(
+        "crash_worker", "Crash the process (worker thread)", [&](std::vector<std::string>& inputs)
+        {
+            application_.scheduler().postToWorkerThread(
+                []
+                {
+                    crash();
+                });
         });
 
     registerCommand(
         "throw", "Throw an exception", [](std::vector<std::string>& inputs)
         {
-            // TODO: Make sure to execute on the main thread
-            throw std::runtime_error("Exception thrown from console command");
+            throw std::runtime_error("Exception thrown from console command (on main thread)");
+        });
+
+    registerCommand(
+        "hang", "Inject an infinite loop to force a hang (main thread)", [](std::vector<std::string>& inputs)
+        {
+            fmt::print("> Hanging...\n");
+            hang();
         });
 
     registerCommand(
@@ -221,62 +227,88 @@ void ConsoleService::registerDefaultCommands()
 
 void ConsoleService::run()
 {
-    bool attached = isatty(0);
-    if (attached)
+    if (isatty(0))
     {
-        m_consoleInputThread = std::jthread(
-            [&]()
+        application_.scheduler().postToWorkerThread(consoleLoop());
+    }
+}
+
+auto ConsoleService::consoleLoop() -> Task<void>
+{
+    auto& scheduler = application_.scheduler();
+
+    std::string line;
+
+    // Run "forever"
+    while (!scheduler.closeRequested())
+    {
+        // If there is data, process as much as possible before yielding.
+        // This removes the 50ms delay between every single keystroke.
+        bool hasLine = false;
+        while (stdinHasData())
+        {
+            if (getLine(line))
             {
-                std::string line;
+                hasLine = true;
+                break; // We have a full command to process
+            }
+        }
 
-                const auto predicate = [&]
+        if (hasLine)
+        {
+            std::istringstream       stream(line);
+            std::string              part;
+            std::vector<std::string> inputs;
+
+            while (stream >> part)
+            {
+                for (auto& s : split(part))
                 {
-                    return !m_consoleThreadRun;
-                };
-
-                while (!predicate())
-                {
-                    std::unique_lock<std::mutex> lock(m_consoleInputBottleneck);
-
-                    // https://en.cppreference.com/w/cpp/thread/condition_variable/wait_for
-                    if (!m_consoleStopCondition.wait_for(lock, 50ms, predicate))
-                    {
-                        if (!getLine(line))
-                        {
-                            continue;
-                        }
-
-                        std::istringstream stream(line);
-                        std::string        input;
-
-                        std::vector<std::string> inputs;
-                        while (stream >> input)
-                        {
-                            for (auto& part : split(input))
-                            {
-                                inputs.emplace_back(part);
-                            }
-                        }
-
-                        if (!inputs.empty())
-                        {
-                            TracyZoneScoped;
-
-                            auto entry = m_commands.find(inputs[0]);
-                            if (entry != m_commands.end())
-                            {
-                                // TODO: Execute this on the main thread, not the worker thread
-                                entry->second.func(inputs);
-                            }
-                            else
-                            {
-                                fmt::print(fmt::runtime("> Unknown command: {}\n"), inputs[0]);
-                            }
-                        }
-
-                        line = std::string();
-                    }
+                    inputs.emplace_back(s);
                 }
-            });
+            }
+
+            if (!inputs.empty())
+            {
+                // Dispatch to the main thread and look the command up there, where
+                // m_commands lives: the handler is invoked in place and never copied,
+                // and this worker thread never touches the map (registerCommand may
+                // add entries after the loop has started).
+                scheduler.postToMainThread(
+                    [this, args = std::move(inputs)]() mutable
+                    {
+                        TracyZoneScoped;
+
+                        const auto it = m_commands.find(args[0]);
+                        if (it == m_commands.end())
+                        {
+                            fmt::print("> Unknown command: {}\n", args[0]);
+                            return;
+                        }
+
+                        try
+                        {
+                            auto& command = it->second;
+
+                            // Try and populate trace buffer in case something goes wrong
+                            ShowTraceFmt("Handling console command: {}", command.name);
+
+                            command.func(args);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            fmt::print(stderr, "> Command error: {}\n", e.what());
+                        }
+                    });
+            }
+            line.clear();
+
+            // Immediately check for more input without yielding
+            // if we just processed a line.
+            continue;
+        }
+
+        // Yield only when there is no data to process.
+        co_await scheduler.yieldFor(100ms);
     }
 }

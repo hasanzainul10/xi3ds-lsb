@@ -1,72 +1,34 @@
-# add_subdirectory(lua) # Handled globally
-# add_subdirectory(mariadb) # Handled globally
-# add_subdirectory(mariadbcpp) # Handled globally
-# add_subdirectory(zmq) # Handled globally
-# add_subdirectory(openssl) # Handled globally
+# luajit, mariadb, zmq and openssl are prebuilt; cmake/find/Find*.cmake turns them into targets.
 add_subdirectory(concurrentqueue)
+add_subdirectory(SPSCQueue)
 add_subdirectory(sol)
 
-# CPM Modules
-if(TRACY_ENABLE)
-    # Tracy version tag, without the leading 'v'
-    set(TRACY_VERSION 0.12.2)
+CPMAddPackage(
+    NAME ZLIB
+    GITHUB_REPOSITORY madler/zlib
+    GIT_TAG v1.3.1
+    SYSTEM ON
+    OPTIONS "ZLIB_BUILD_EXAMPLES OFF"
+) # defines: zlibstatic, for the compressed ximesh files
 
-    # Download client library
-    CPMAddPackage(
-        NAME TracyClient
-        GITHUB_REPOSITORY wolfpld/tracy
-        GIT_TAG v${TRACY_VERSION}
-        SYSTEM ON
-        OPTIONS
-            "TRACY_ENABLE ON"
-            "TRACY_ON_DEMAND ON"
-            "TRACY_NO_BROADCAST ON"
-            "TRACY_NO_CONTEXT_SWITCH ON"
-            "TRACY_NO_EXIT ON"
-            "TRACY_NO_VSYNC_CAPTURE ON"
-            "TRACY_NO_FRAME_IMAGE ON"
-            # "TRACY_NO_SYSTEM_TRACING ON" # This is incredibly heavy, add this line back if you need to speed up profiling
-            # "TRACY_TIMER_FALLBACK OFF" # Maybe useful to set ON for Linux VMs?
-            "TRACY_LIBBACKTRACE_ELF_DYNLOAD_SUPPORT ON"
-    )
-
-    # Download Win32 server executables
-    if(MSVC)
-        message(STATUS "Downloading Tracy client")
-        file(DOWNLOAD
-            https://github.com/wolfpld/tracy/releases/download/v${TRACY_VERSION}/windows-${TRACY_VERSION}.zip
-            ${CMAKE_SOURCE_DIR}/tracy.tar.gz
-            TIMEOUT 60
-        )
-        execute_process(COMMAND "${CMAKE_COMMAND}" -E
-                tar xvf "${CMAKE_SOURCE_DIR}/tracy.tar.gz"
-                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/
-        )
-    else() # UNIX
-        # TODO: Auto-build Tracy and capture executables on Linux
-        # sudo apt-get -y install libglfw3-dev libdbus-1-dev libcapstone-dev libtbb-dev libdebuginfod-dev libfreetype-dev
-
-        # execute_process(COMMAND "make"
-        #     WORKING_DIRECTORY ${tracy_SOURCE_DIR}/profiler/build/unix
-        # )
-
-        # execute_process(COMMAND "make"
-        #     WORKING_DIRECTORY ${tracy_SOURCE_DIR}/capture/build/unix
-        # )
-    endif()
-endif(TRACY_ENABLE)
+CPMAddPackage(
+    NAME utfcpp
+    GITHUB_REPOSITORY nemtrif/utfcpp
+    GIT_TAG v4.0.8
+    SYSTEM ON
+) # defines: utf8cpp
 
 CPMAddPackage(
     NAME fmt
     GITHUB_REPOSITORY fmtlib/fmt
-    GIT_TAG 11.2.0
+    GIT_TAG 12.2.0
     SYSTEM ON
 ) # defines: fmt::fmt
 
 CPMAddPackage(
     NAME spdlog
     GITHUB_REPOSITORY gabime/spdlog
-    GIT_TAG v1.15.3
+    GIT_TAG v1.17.0
     SYSTEM ON
     OPTIONS
         "SPDLOG_ENABLE_PCH ON"
@@ -76,11 +38,9 @@ CPMAddPackage(
 CPMAddPackage(
     NAME recastnavigation
     GITHUB_REPOSITORY recastnavigation/recastnavigation
-    GIT_TAG bd98d84c274ee06842bf51a4088ca82ac71f8c2d
+    GIT_TAG 1078bfe346d9bb560faa748c8fde2e7aae73a3ab
     SYSTEM ON
     OPTIONS
-        # TODO: Remove this once recast is updated to use CMake 3.5+, it's currently set to what we use in the root CMakeLists.txt
-        "CMAKE_POLICY_VERSION_MINIMUM 3.20"
         "RECASTNAVIGATION_DEMO OFF"
         "RECASTNAVIGATION_TESTS OFF"
         "RECASTNAVIGATION_EXAMPLES OFF"
@@ -97,18 +57,41 @@ CPMAddPackage(
 ) # defines: fast_obj
 
 CPMAddPackage(
+    NAME earcut_hpp
+    GITHUB_REPOSITORY mapbox/earcut.hpp
+    GIT_TAG v2.2.4
+    DOWNLOAD_ONLY ON
+) # defines: earcut_hpp
+if(earcut_hpp_ADDED) # header-only
+    add_library(earcut_hpp INTERFACE)
+    target_include_directories(earcut_hpp SYSTEM INTERFACE ${earcut_hpp_SOURCE_DIR}/include/)
+endif()
+
+# Glaze's own CMake project wants CMake 3.31, so expose its headers without adding it.
+CPMAddPackage(
+    NAME glaze
+    GITHUB_REPOSITORY stephenberry/glaze
+    GIT_TAG v9.0.0
+    DOWNLOAD_ONLY ON
+)
+if(glaze_ADDED)
+    add_library(glaze_glaze INTERFACE)
+    add_library(glaze::glaze ALIAS glaze_glaze)
+    target_compile_features(glaze_glaze INTERFACE cxx_std_23)
+    target_include_directories(glaze_glaze SYSTEM INTERFACE ${glaze_SOURCE_DIR}/include/)
+endif()
+
+CPMAddPackage(
     NAME argparse
     GITHUB_REPOSITORY p-ranav/argparse
     GIT_TAG d924b84eba1f0f0adf38b20b7b4829f6f65b6570
     SYSTEM ON
 ) # defines: argparse
 
-# The 3DS build does not watch files.
-if(NOT XI_3DS)
 CPMAddPackage(
     NAME efsw
-    GITHUB_REPOSITORY zach2good/efsw
-    GIT_TAG c37c7e0fc6bbd63659edeba458273c35a51513da # master
+    GITHUB_REPOSITORY SpartanJ/efsw
+    GIT_TAG 22f17a0bcdf3a4edf61f8b14328391463389e548 # master
     SYSTEM ON
     OPTIONS
         "VERBOSE OFF"
@@ -117,7 +100,6 @@ CPMAddPackage(
         "BUILD_TEST_APP OFF"
         "EFSW_INSTALL OFF"
 ) # defines: efsw
-endif()
 
 # TODO: std::expected lands in C++23. Remove this once all compilers for all platforms implement.
 CPMAddPackage(
@@ -130,17 +112,18 @@ CPMAddPackage(
 CPMAddPackage(
     NAME cpp-httplib
     GITHUB_REPOSITORY yhirose/cpp-httplib
-    GIT_TAG v0.18.3
+    GIT_TAG v0.49.0
     SYSTEM ON
     OPTIONS
         "HTTPLIB_REQUIRE_ZLIB OFF"
         "HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF"
+        "HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF"
 ) # defines: httplib::httplib
 
 CPMAddPackage(
     NAME json
     GITHUB_REPOSITORY nlohmann/json
-    GIT_TAG 9f60e855576bb1e95f39ab23b3821982cccb0bab
+    GIT_TAG v3.12.0
     SYSTEM ON
 ) # defines: nlohmann_json::nlohmann_json
 
@@ -156,9 +139,9 @@ endif()
 
 CPMAddPackage(
     NAME asio
-    VERSION 1.32.0
+    VERSION 1.38.0
     GITHUB_REPOSITORY chriskohlhoff/asio
-    GIT_TAG asio-1-32-0 # asio uses non-standard version tag, we must specify GIT_TAG
+    GIT_TAG asio-1-38-0 # asio uses non-standard version tag, we must specify GIT_TAG
 ) #defines asio
 
 # ASIO doesn't use CMake, we have to configure it manually. Extra notes for using on Windows:
@@ -168,43 +151,17 @@ CPMAddPackage(
 if(asio_ADDED)
     add_library(asio INTERFACE)
 
-    target_include_directories(asio SYSTEM INTERFACE ${asio_SOURCE_DIR}/asio/include)
+    target_include_directories(asio SYSTEM INTERFACE ${asio_SOURCE_DIR}/include)
 
-    target_compile_definitions(asio INTERFACE ASIO_STANDALONE ASIO_NO_DEPRECATED)
+    # The frame free list defaults to 2 and the entity tick nests 5, so most frames miss the cache.
+    # Must stay INTERFACE: it changes sizeof(thread_info_base), so every TU has to agree on it.
+    target_compile_definitions(asio INTERFACE ASIO_STANDALONE ASIO_NO_DEPRECATED ASIO_RECYCLING_ALLOCATOR_CACHE_SIZE=8)
 
     target_link_libraries(asio INTERFACE Threads::Threads)
 
     if(WIN32)
-        # macro see @ https://stackoverflow.com/a/40217291/1746503
-        macro(get_win32_winnt version)
-            if(CMAKE_SYSTEM_VERSION)
-                set(ver ${CMAKE_SYSTEM_VERSION})
-                string(REGEX MATCH "^([0-9]+).([0-9])" ver ${ver})
-                string(REGEX MATCH "^([0-9]+)" verMajor ${ver})
-
-                # Check for Windows 10, b/c we'll need to convert to hex 'A'.
-                if("${verMajor}" MATCHES "10")
-                    set(verMajor "A")
-                    string(REGEX REPLACE "^([0-9]+)" ${verMajor} ver ${ver})
-                endif("${verMajor}" MATCHES "10")
-
-                # Remove all remaining '.' characters.
-                string(REPLACE "." "" ver ${ver})
-
-                # Prepend each digit with a zero.
-                string(REGEX REPLACE "([0-9A-Z])" "0\\1" ver ${ver})
-                set(${version} "0x${ver}")
-            endif()
-        endmacro()
-
-        if(NOT DEFINED _WIN32_WINNT)
-            get_win32_winnt(ver)
-            set(_WIN32_WINNT ${ver})
-        endif()
-
-        message(STATUS "Set _WIN32_WINNET=${_WIN32_WINNT}")
-
-        target_compile_definitions(asio INTERFACE _WIN32_WINNT=${_WIN32_WINNT})
+        # Without this asio targets Windows XP. Windows 10 is the oldest we run on.
+        target_compile_definitions(asio INTERFACE _WIN32_WINNT=0x0A00)
     endif()
 endif()
 
@@ -215,15 +172,12 @@ CPMAddPackage(
     DOWNLOAD_ONLY ON
 ) # defines: bcrypt
 if(bcrypt_ADDED) # bcrypt's cmake isn't suitable for us
-    # x86.S holds the 32-bit x86 Blowfish code; elsewhere it assembles to nothing.
-    enable_language(ASM)
     add_library(bcrypt
         STATIC
             ${bcrypt_SOURCE_DIR}/src/bcrypt.c
             ${bcrypt_SOURCE_DIR}/src/crypt_blowfish.c
             ${bcrypt_SOURCE_DIR}/src/crypt_gensalt.c
             ${bcrypt_SOURCE_DIR}/src/wrapper.c
-            ${bcrypt_SOURCE_DIR}/src/x86.S
     )
     target_include_directories(bcrypt
         SYSTEM INTERFACE
@@ -233,16 +187,9 @@ if(bcrypt_ADDED) # bcrypt's cmake isn't suitable for us
 endif()
 
 CPMAddPackage(
-    NAME alpaca
-    GITHUB_REPOSITORY p-ranav/alpaca
-    GIT_TAG 83a592f0c3807500f1aaf3b07fd48105a01e2780
-    SYSTEM ON
-) # defines: alpaca
-
-CPMAddPackage(
     NAME magic_enum
     GITHUB_REPOSITORY Neargye/magic_enum
-    GIT_TAG 1a1824df7ac798177a521eed952720681b0bf482
+    GIT_TAG v0.9.8
     SYSTEM ON
 ) # defines: magic_enum
 
@@ -253,103 +200,108 @@ CPMAddPackage(
     SYSTEM ON
 ) # defines: termcolor::termcolor
 
-set(SHARED_EXTERNAL_LIBS
+CPMAddPackage(
+    NAME unordered_dense
+    GITHUB_REPOSITORY martinus/unordered_dense
+    GIT_TAG v4.8.1
+    SYSTEM ON
+) # defines: unordered_dense::unordered_dense (aliased to FlatHashMap, see src/common/flat_hash_map.h)
+
+# TODO: std::move_only_function lands in C++23, but libc++ (macOS) has not implemented
+#     : it yet. Remove this once all compilers for all platforms implement.
+CPMAddPackage(
+    NAME function2
+    GITHUB_REPOSITORY Naios/function2
+    GIT_TAG 4.2.4
+    SYSTEM ON
+) # defines: function2 (aliased to Fn, see src/common/types/fn.h)
+
+# How cpptrace turns a crash address into function + file:line, per platform:
+set(CPPTRACE_SYMBOL_OPTIONS "")
+if(APPLE)
+    # macOS binaries carry a "debug map" pointing at the .o files rather than embedded DWARF;
+    # atos resolves against the staged .dSYM (see xi_stage_in_repo_root) and is fast.
+    list(APPEND CPPTRACE_SYMBOL_OPTIONS
+        "CPPTRACE_GET_SYMBOLS_WITH_LIBDWARF OFF"
+        "CPPTRACE_GET_SYMBOLS_WITH_ADDR2LINE ON"
+    )
+elseif(UNIX)
+    # Linux: resolve in-process with libdwarf.
+    list(APPEND CPPTRACE_SYMBOL_OPTIONS
+        "CPPTRACE_GET_SYMBOLS_WITH_ADDR2LINE OFF"
+        "CPPTRACE_GET_SYMBOLS_WITH_LIBDWARF ON"
+        "CPPTRACE_USE_EXTERNAL_LIBDWARF ON"
+        "CPPTRACE_FIND_LIBDWARF_WITH_PKGCONFIG ON"
+    )
+endif()
+
+CPMAddPackage(
+    NAME cpptrace
+    GITHUB_REPOSITORY jeremy-rifkin/cpptrace
+    GIT_TAG v1.0.4
+    SYSTEM ON
+    OPTIONS
+        ${CPPTRACE_SYMBOL_OPTIONS}
+        # We link cpptrace::cpptrace, never its module target, and that target is the
+        # only thing in the build requiring Ninja 1.11+ or barring Unix Makefiles.
+        "CPPTRACE_DISABLE_CXX_20_MODULES ON"
+) # defines: cpptrace::cpptrace
+
+# What each server links from the libraries above. Forks can add their own with
+# target_link_libraries(xi_ext_map INTERFACE <target>) instead of editing these lists.
+add_library(xi_ext_shared INTERFACE)
+target_link_libraries(xi_ext_shared INTERFACE
     fmt::fmt
     spdlog
     concurrentqueue
+    spscqueue
     mariadbclient
-    mariadbcpp
+    zeromq
+    luajit
+    libcrypto
+    libssl
     sol2_single
     argparse
     efsw
     expected-lite
     pcg-cpp
     asio
-    alpaca
+    glaze::glaze
     magic_enum
+    utf8cpp
+    unordered_dense::unordered_dense
+    function2
+    cpptrace::cpptrace
 )
 
-if(WIN32)
-    # add wepoll for epoll support on windows
-    add_subdirectory(wepoll)
-
-    list(APPEND SHARED_EXTERNAL_LIBS
-        wepoll
-    )
-
-# backwards needs these to add to linker
-elseif(APPLE)
-    # MacOS has bfd built in clang
-    list(APPEND SHARED_EXTERNAL_LIBS
-        dl
-    )
-elseif(UNIX)
-    # Linux needs bfd as it's not native like MacOS
-    list(APPEND SHARED_EXTERNAL_LIBS
-        bfd
-        dl
-    )
-endif()
-
-if(XI_3DS)
-    list(REMOVE_ITEM SHARED_EXTERNAL_LIBS efsw bfd dl)
-endif()
-
-set(CONNECT_ONLY_EXTERNAL_LIBS
+add_library(xi_ext_connect INTERFACE)
+target_link_libraries(xi_ext_connect INTERFACE
     bcrypt
     nlohmann_json::nlohmann_json
 )
 
-set(MAP_ONLY_EXTERNAL_LIBS
+add_library(xi_ext_map INTERFACE)
+target_link_libraries(xi_ext_map INTERFACE
     RecastNavigation::Recast
     RecastNavigation::Detour
     fast_obj
+    earcut_hpp
+    zlibstatic
 )
 
-set(SEARCH_ONLY_EXTERNAL_LIBS
+add_library(xi_ext_search INTERFACE)
+target_link_libraries(xi_ext_search INTERFACE
 )
 
-set(WORLD_ONLY_EXTERNAL_LIBS
+add_library(xi_ext_world INTERFACE)
+target_link_libraries(xi_ext_world INTERFACE
     httplib::httplib
     nlohmann_json::nlohmann_json
 )
 
-set(TEST_ONLY_EXTERNAL_LIBS
+add_library(xi_ext_test INTERFACE)
+target_link_libraries(xi_ext_test INTERFACE
     bcrypt
     termcolor::termcolor
     nlohmann_json::nlohmann_json
-)
-
-#
-# copy external lib lists to parent scope
-#
-
-set(SHARED_EXTERNAL_LIBS
-    ${SHARED_EXTERNAL_LIBS}
-    PARENT_SCOPE
-)
-
-set(CONNECT_ONLY_EXTERNAL_LIBS
-    ${CONNECT_ONLY_EXTERNAL_LIBS}
-    PARENT_SCOPE
-)
-
-set(MAP_ONLY_EXTERNAL_LIBS
-    ${MAP_ONLY_EXTERNAL_LIBS}
-    PARENT_SCOPE
-)
-
-set(SEARCH_ONLY_EXTERNAL_LIBS
-    ${SEARCH_ONLY_EXTERNAL_LIBS}
-    PARENT_SCOPE
-)
-
-set(WORLD_ONLY_EXTERNAL_LIBS
-    ${WORLD_ONLY_EXTERNAL_LIBS}
-    PARENT_SCOPE
-)
-
-set(TEST_ONLY_EXTERNAL_LIBS
-    ${TEST_ONLY_EXTERNAL_LIBS}
-    PARENT_SCOPE
 )

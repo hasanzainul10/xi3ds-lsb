@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,102 +21,102 @@
 
 #include "synthutils.h"
 
-#include "common/database.h"
+#include "charutils.h"
+#include "common/earth_time.h"
 #include "common/logging.h"
 #include "common/timer.h"
-#include "common/utils.h"
-#include "common/vana_time.h"
-
-#include "entities/battleentity.h"
-
-#include "packets/char_status.h"
-#include "packets/s2c/0x01d_item_same.h"
-#include "packets/s2c/0x01f_item_list.h"
-#include "packets/s2c/0x020_item_attr.h"
-#include "packets/s2c/0x062_clistatus2.h"
-
-#include "item_container.h"
-#include "items.h"
-#include "roe.h"
-#include "trade_container.h"
-
-#include "charutils.h"
-#include "enums/item_lockflg.h"
-#include "enums/key_items.h"
+#include "common/types/flat_hash_map.h"
+#include "data/enums/key_item.h"
+#include "data/enums/msg_basic.h"
+#include "entities/battle_entity.h"
 #include "enums/synthesis_effect.h"
 #include "enums/synthesis_result.h"
+#include "items.h"
+#include "items/transactions/synth.h"
 #include "itemutils.h"
+#include "lua/luautils.h"
+#include "map_session.h"
+#include "packets/char_status.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x030_effect.h"
+#include "packets/s2c/0x062_clistatus2.h"
 #include "packets/s2c/0x06f_combine_ans.h"
 #include "packets/s2c/0x070_combine_inf.h"
+#include "roe.h"
 #include "zone.h"
-#include "zoneutils.h"
 
-// TODO: This largely overlaps with SYNTHESIS_RESULT and could be simplified.
+#include <fmt/chrono.h>
+#include <magic_enum/magic_enum.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// TODO: This largely overlaps with SynthesisOutcome and could be simplified.
 #define RESULT_SUCCESS 0x00
 #define RESULT_FAIL    0x01
 #define RESULT_HQ      0x02
-#define RESULT_HQ2     0x03
-#define RESULT_HQ3     0x04
 
 namespace synthutils
 {
 
+namespace
+{
+
 struct SynthRecipe
 {
-    uint32  ID{};
-    uint8   Desynth{};
-    KeyItem RequiredKeyItem{};
-    uint8   Wood{};
-    uint8   Smith{};
-    uint8   Gold{};
-    uint8   Cloth{};
-    uint8   Leather{};
-    uint8   Bone{};
-    uint8   Alchemy{};
-    uint8   Cook{};
-    uint16  Crystal{};
-    uint16  HQCrystal{};
-    uint16  Ingredient1{};
-    uint16  Ingredient2{};
-    uint16  Ingredient3{};
-    uint16  Ingredient4{};
-    uint16  Ingredient5{};
-    uint16  Ingredient6{};
-    uint16  Ingredient7{};
-    uint16  Ingredient8{};
-    uint16  Result{};
-    uint16  ResultHQ1{};
-    uint16  ResultHQ2{};
-    uint16  ResultHQ3{};
-    uint8   ResultQty{};
-    uint8   ResultHQ1Qty{};
-    uint8   ResultHQ2Qty{};
-    uint8   ResultHQ3Qty{};
+    uint32      ID{};
+    uint8       Desynth{};
+    xi::KeyItem RequiredKeyItem{};
+    uint8       Wood{};
+    uint8       Smith{};
+    uint8       Gold{};
+    uint8       Cloth{};
+    uint8       Leather{};
+    uint8       Bone{};
+    uint8       Alchemy{};
+    uint8       Cook{};
+    uint16      Crystal{};
+    uint16      HQCrystal{};
+    uint16      Ingredient1{};
+    uint16      Ingredient2{};
+    uint16      Ingredient3{};
+    uint16      Ingredient4{};
+    uint16      Ingredient5{};
+    uint16      Ingredient6{};
+    uint16      Ingredient7{};
+    uint16      Ingredient8{};
+    uint16      Result{};
+    uint16      ResultHQ1{};
+    uint16      ResultHQ2{};
+    uint16      ResultHQ3{};
+    uint8       ResultQty{};
+    uint8       ResultHQ1Qty{};
+    uint8       ResultHQ2Qty{};
+    uint8       ResultHQ3Qty{};
 
     std::string ResultName;
     std::string ContentTag;
 
-    uint16 getSkillValue(SKILLTYPE type) const
+    auto getSkillValue(xi::SkillType type) const -> uint16
     {
         switch (type)
         {
-            case SKILL_WOODWORKING:
+            case xi::SkillType::Woodworking:
                 return Wood;
-            case SKILL_SMITHING:
+            case xi::SkillType::Smithing:
                 return Smith;
-            case SKILL_GOLDSMITHING:
+            case xi::SkillType::Goldsmithing:
                 return Gold;
-            case SKILL_CLOTHCRAFT:
+            case xi::SkillType::Clothcraft:
                 return Cloth;
-            case SKILL_LEATHERCRAFT:
+            case xi::SkillType::Leathercraft:
                 return Leather;
-            case SKILL_BONECRAFT:
+            case xi::SkillType::Bonecraft:
                 return Bone;
-            case SKILL_ALCHEMY:
+            case xi::SkillType::Alchemy:
                 return Alchemy;
-            case SKILL_COOKING:
+            case xi::SkillType::Cooking:
                 return Cook;
             default:
                 return 0;
@@ -181,27 +181,76 @@ struct SynthRecipe
         return out;
     }
 
-    static auto ingredientKey(uint16 crystal, uint16 ingredient1, uint16 ingredient2, uint16 ingredient3, uint16 ingredient4, uint16 ingredient5, uint16 ingredient6, uint16 ingredient7, uint16 ingredient8)
+    static auto ingredientKey(uint16 crystal, const std::array<uint16, 8>& ingredients) -> std::string
     {
         return fmt::format("{}-{}-{}-{}-{}-{}-{}-{}-{}",
                            crystalString(crystal),
-                           ingredient1,
-                           ingredient2,
-                           ingredient3,
-                           ingredient4,
-                           ingredient5,
-                           ingredient6,
-                           ingredient7,
-                           ingredient8);
+                           ingredients[0],
+                           ingredients[1],
+                           ingredients[2],
+                           ingredients[3],
+                           ingredients[4],
+                           ingredients[5],
+                           ingredients[6],
+                           ingredients[7]);
     }
 
     auto key() const
     {
-        return ingredientKey(Crystal, Ingredient1, Ingredient2, Ingredient3, Ingredient4, Ingredient5, Ingredient6, Ingredient7, Ingredient8);
+        return ingredientKey(Crystal,
+                             { Ingredient1, Ingredient2, Ingredient3, Ingredient4, Ingredient5, Ingredient6, Ingredient7, Ingredient8 });
     }
 };
 
-std::unordered_map<std::string, SynthRecipe> synthRecipes;
+FlatHashMap<std::string, SynthRecipe> synthRecipes;
+
+struct CrystalProps
+{
+    uint8           element;
+    SynthesisEffect effect;
+};
+
+auto crystalProps(uint16 itemId) -> CrystalProps
+{
+    switch (itemId)
+    {
+        case FIRE_CRYSTAL:
+        case INFERNO_CRYSTAL:
+        case PYRE_CRYSTAL:
+            return { ELEMENT_FIRE, SynthesisEffect::Fire };
+        case ICE_CRYSTAL:
+        case GLACIER_CRYSTAL:
+        case FROST_CRYSTAL:
+            return { ELEMENT_ICE, SynthesisEffect::Ice };
+        case WIND_CRYSTAL:
+        case CYCLONE_CRYSTAL:
+        case VORTEX_CRYSTAL:
+            return { ELEMENT_WIND, SynthesisEffect::Wind };
+        case EARTH_CRYSTAL:
+        case TERRA_CRYSTAL:
+        case GEO_CRYSTAL:
+            return { ELEMENT_EARTH, SynthesisEffect::Earth };
+        case LIGHTNING_CRYSTAL:
+        case PLASMA_CRYSTAL:
+        case BOLT_CRYSTAL:
+            return { ELEMENT_LIGHTNING, SynthesisEffect::Lightning };
+        case WATER_CRYSTAL:
+        case TORRENT_CRYSTAL:
+        case FLUID_CRYSTAL:
+            return { ELEMENT_WATER, SynthesisEffect::Water };
+        case LIGHT_CRYSTAL:
+        case AURORA_CRYSTAL:
+        case GLIMMER_CRYSTAL:
+            return { ELEMENT_LIGHT, SynthesisEffect::Light };
+        case DARK_CRYSTAL:
+        case TWILIGHT_CRYSTAL:
+        case SHADOW_CRYSTAL:
+            return { ELEMENT_DARK, SynthesisEffect::Dark };
+    }
+    return { 0, SynthesisEffect::None };
+}
+
+} // namespace
 
 void LoadSynthRecipes()
 {
@@ -258,7 +307,7 @@ void LoadSynthRecipes()
         const auto recipe = SynthRecipe{
             .ID              = rset->get<uint32>("ID"),
             .Desynth         = rset->get<uint8>("Desynth"),
-            .RequiredKeyItem = rset->get<KeyItem>("KeyItem"),
+            .RequiredKeyItem = rset->get<xi::KeyItem>("KeyItem"),
             .Wood            = rset->get<uint8>("Wood"),
             .Smith           = rset->get<uint8>("Smith"),
             .Gold            = rset->get<uint8>("Gold"),
@@ -293,6 +342,9 @@ void LoadSynthRecipes()
     }
 }
 
+namespace
+{
+
 /********************************************************************************************************************************
  * We check the availability of the recipe and the possibility of its synthesis.                                                 *
  * If its difficulty is 15 levels higher than character skill then recipe is considered too difficult and the synth is canceled. *
@@ -303,100 +355,120 @@ void LoadSynthRecipes()
  * In the fields itemID and slotID of 10-14 cells, we write the results of the synthesis                                         *
  ********************************************************************************************************************************/
 // Used in: startSynth
-auto isRightRecipe(CCharEntity* PChar) -> bool
+auto resolveRecipe(CCharEntity* PChar, const SynthOffer& offer) -> bool
 {
     TracyZoneScoped;
 
-    const auto crystal     = PChar->CraftContainer->getItemID(0);
-    const auto ingredient1 = PChar->CraftContainer->getItemID(1);
-    const auto ingredient2 = PChar->CraftContainer->getItemID(2);
-    const auto ingredient3 = PChar->CraftContainer->getItemID(3);
-    const auto ingredient4 = PChar->CraftContainer->getItemID(4);
-    const auto ingredient5 = PChar->CraftContainer->getItemID(5);
-    const auto ingredient6 = PChar->CraftContainer->getItemID(6);
-    const auto ingredient7 = PChar->CraftContainer->getItemID(7);
-    const auto ingredient8 = PChar->CraftContainer->getItemID(8);
-
-    const auto possibleRecipeKey = SynthRecipe::ingredientKey(crystal, ingredient1, ingredient2, ingredient3, ingredient4, ingredient5, ingredient6, ingredient7, ingredient8);
-
-    if (synthRecipes.find(possibleRecipeKey) != synthRecipes.end())
+    std::array<uint16, 8> ingredientIds{};
+    for (size_t i = 0; i < ingredientIds.size(); ++i)
     {
-        const auto& recipe = synthRecipes[possibleRecipeKey];
+        ingredientIds[i] = offer.ingredients[i].itemId;
+    }
 
-        if (!luautils::IsContentEnabled(recipe.ContentTag))
+    const auto possibleRecipeKey = SynthRecipe::ingredientKey(offer.crystal.itemId, ingredientIds);
+
+    auto it = synthRecipes.find(possibleRecipeKey);
+    if (it == synthRecipes.end())
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
+        return false;
+    }
+
+    const auto& recipe = it->second;
+
+    if (!luautils::IsContentEnabled(recipe.ContentTag))
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
+        return false;
+    }
+
+    const CItem* PItem = xi::items::lookup(recipe.Result);
+    if (PItem && PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, recipe.Result))
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelRareItem);
+        return false;
+    }
+
+    if (recipe.RequiredKeyItem != xi::KeyItem::None && !charutils::hasKeyItem(PChar, recipe.RequiredKeyItem))
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
+        return false;
+    }
+
+    CCraftState::Init data{
+        .recipeId      = recipe.ID,
+        .craftMode     = static_cast<CRAFT_TYPE>(recipe.Desynth),
+        .crystalItemId = offer.crystal.itemId,
+        .element       = crystalProps(offer.crystal.itemId).element,
+        .results       = { {
+            {},
+            { recipe.Result, recipe.ResultQty },
+            { recipe.ResultHQ1, recipe.ResultHQ1Qty },
+            { recipe.ResultHQ2, recipe.ResultHQ2Qty },
+            { recipe.ResultHQ3, recipe.ResultHQ3Qty },
+        } },
+    };
+
+    for (size_t i = 0; i < offer.ingredients.size(); ++i)
+    {
+        data.ingredientItemIds[i] = offer.ingredients[i].itemId;
+    }
+
+    for (uint8 skillID = static_cast<uint8>(xi::SkillType::Woodworking); skillID <= static_cast<uint8>(xi::SkillType::Cooking); ++skillID)
+    {
+        const uint16 skillValue   = recipe.getSkillValue(static_cast<xi::SkillType>(skillID));
+        const uint16 currentSkill = PChar->RealSkills.skill[skillID];
+
+        data.skillRequired[skillID - static_cast<uint8>(xi::SkillType::Woodworking)] = static_cast<uint8>(skillValue);
+
+        if (currentSkill < (skillValue * 10 - 150))
         {
-            PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
+            PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelSkillTooLow);
             return false;
-        }
-
-        if (recipe.RequiredKeyItem == KeyItem::NONE || charutils::hasKeyItem(PChar, recipe.RequiredKeyItem))
-        {
-            // in the ninth cell write the id of the recipe
-            PChar->CraftContainer->setItem(9, recipe.ID, 0xFF, 0);
-            PChar->CraftContainer->setItem(10 + 1, recipe.Result, recipe.ResultQty, 0);       // RESULT_SUCCESS
-            PChar->CraftContainer->setItem(10 + 2, recipe.ResultHQ1, recipe.ResultHQ1Qty, 0); // RESULT_HQ
-            PChar->CraftContainer->setItem(10 + 3, recipe.ResultHQ2, recipe.ResultHQ2Qty, 0); // RESULT_HQ2
-            PChar->CraftContainer->setItem(10 + 4, recipe.ResultHQ3, recipe.ResultHQ3Qty, 0); // RESULT_HQ3
-            PChar->CraftContainer->setCraftType(recipe.Desynth);                              // Store synth type (regular, desynth or "no material loss")
-
-            for (uint8 skillID = SKILL_WOODWORKING; skillID <= SKILL_COOKING; ++skillID) // range for all 8 synth skills
-            {
-                uint16 skillValue   = recipe.getSkillValue(static_cast<SKILLTYPE>(skillID));
-                uint16 currentSkill = PChar->RealSkills.skill[skillID];
-
-                // skill write in the quantity field of cells 9-16
-                PChar->CraftContainer->setQuantity(skillID - 40, skillValue);
-
-                if (currentSkill < (skillValue * 10 - 150)) // Check player skill against recipe level. Range must be 14 or less.
-                {
-                    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelSkillTooLow);
-                    return false;
-                }
-            }
-            return true;
         }
     }
 
-    // Otherwise, fall through to failure
-    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
-    return false;
+    PChar->craftState().populate(data);
+    return true;
 }
 
 // Used in: LOCAL handleSynthResult
 auto getSynthDifficulty(CCharEntity* PChar, uint8 skillID) -> int16
 {
-    Mod ModID = Mod::NONE;
+    xi::Mod ModID = xi::Mod::NONE;
 
-    switch (skillID)
+    switch (static_cast<xi::SkillType>(skillID))
     {
-        case SKILL_WOODWORKING:
-            ModID = Mod::WOOD;
+        case xi::SkillType::Woodworking:
+            ModID = xi::Mod::WOOD;
             break;
-        case SKILL_SMITHING:
-            ModID = Mod::SMITH;
+        case xi::SkillType::Smithing:
+            ModID = xi::Mod::SMITH;
             break;
-        case SKILL_GOLDSMITHING:
-            ModID = Mod::GOLDSMITH;
+        case xi::SkillType::Goldsmithing:
+            ModID = xi::Mod::GOLDSMITH;
             break;
-        case SKILL_CLOTHCRAFT:
-            ModID = Mod::CLOTH;
+        case xi::SkillType::Clothcraft:
+            ModID = xi::Mod::CLOTH;
             break;
-        case SKILL_LEATHERCRAFT:
-            ModID = Mod::LEATHER;
+        case xi::SkillType::Leathercraft:
+            ModID = xi::Mod::LEATHER;
             break;
-        case SKILL_BONECRAFT:
-            ModID = Mod::BONE;
+        case xi::SkillType::Bonecraft:
+            ModID = xi::Mod::BONE;
             break;
-        case SKILL_ALCHEMY:
-            ModID = Mod::ALCHEMY;
+        case xi::SkillType::Alchemy:
+            ModID = xi::Mod::ALCHEMY;
             break;
-        case SKILL_COOKING:
-            ModID = Mod::COOK;
+        case xi::SkillType::Cooking:
+            ModID = xi::Mod::COOK;
+            break;
+        default:
             break;
     }
 
-    uint8 charSkill  = PChar->RealSkills.skill[skillID] / 10; // Player skill level is truncated before synth difficulty is calculated
-    int16 difficulty = PChar->CraftContainer->getQuantity(skillID - 40) - charSkill - PChar->getMod(ModID);
+    const uint8 charSkill  = static_cast<uint8>(PChar->RealSkills.skill[skillID] / 10); // Player skill level is truncated before synth difficulty is calculated
+    const int16 difficulty = static_cast<int16>(PChar->craftState().skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking)) - charSkill - PChar->getMod(ModID));
 
     return difficulty;
 }
@@ -404,73 +476,75 @@ auto getSynthDifficulty(CCharEntity* PChar, uint8 skillID) -> int16
 // Used in: LOCAL handleSynthResult
 auto canSynthesizeHQ(CCharEntity* PChar, uint8 skillID) -> bool
 {
-    Mod ModID = Mod::NONE;
+    xi::Mod ModID = xi::Mod::NONE;
 
-    switch (skillID)
+    switch (static_cast<xi::SkillType>(skillID))
     {
-        case SKILL_WOODWORKING:
-            ModID = Mod::SYNTH_ANTI_HQ_WOODWORKING;
+        case xi::SkillType::Woodworking:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_WOODWORKING;
             break;
-        case SKILL_SMITHING:
-            ModID = Mod::SYNTH_ANTI_HQ_SMITHING;
+        case xi::SkillType::Smithing:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_SMITHING;
             break;
-        case SKILL_GOLDSMITHING:
-            ModID = Mod::SYNTH_ANTI_HQ_GOLDSMITHING;
+        case xi::SkillType::Goldsmithing:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_GOLDSMITHING;
             break;
-        case SKILL_CLOTHCRAFT:
-            ModID = Mod::SYNTH_ANTI_HQ_CLOTHCRAFT;
+        case xi::SkillType::Clothcraft:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_CLOTHCRAFT;
             break;
-        case SKILL_LEATHERCRAFT:
-            ModID = Mod::SYNTH_ANTI_HQ_LEATHERCRAFT;
+        case xi::SkillType::Leathercraft:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_LEATHERCRAFT;
             break;
-        case SKILL_BONECRAFT:
-            ModID = Mod::SYNTH_ANTI_HQ_BONECRAFT;
+        case xi::SkillType::Bonecraft:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_BONECRAFT;
             break;
-        case SKILL_ALCHEMY:
-            ModID = Mod::SYNTH_ANTI_HQ_ALCHEMY;
+        case xi::SkillType::Alchemy:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_ALCHEMY;
             break;
-        case SKILL_COOKING:
-            ModID = Mod::SYNTH_ANTI_HQ_COOKING;
+        case xi::SkillType::Cooking:
+            ModID = xi::Mod::SYNTH_ANTI_HQ_COOKING;
+            break;
+        default:
             break;
     }
 
     return (PChar->getMod(ModID) == 0);
 }
 
-auto calculateSynthResult(CCharEntity* PChar) -> uint8
+auto calculateSynthResult(CCharEntity* PChar) -> SynthesisOutcome
 {
-    uint8 synthResult     = SYNTHESIS_SUCCESS;
-    uint8 skillID         = 0;
-    uint8 finalHQTier     = 4;
-    uint8 currentHQTier   = 0;
-    int16 synthDifficulty = 0;
-    float successRate     = 0.0f;
-    bool  canHQ           = true;
+    auto   synthResult     = SynthesisOutcome::NQ;
+    uint8  skillID         = 0;
+    uint8  finalHQTier     = 4;
+    uint8  currentHQTier   = 0;
+    int16  synthDifficulty = 0;
+    double successRate     = 0.0;
+    bool   canHQ           = true;
 
     //------------------------------
     // Section 2: Break handling
     //------------------------------
-    for (skillID = SKILL_WOODWORKING; skillID <= SKILL_COOKING; ++skillID)
+    for (skillID = static_cast<uint8>(xi::SkillType::Woodworking); skillID <= static_cast<uint8>(xi::SkillType::Cooking); ++skillID)
     {
         // Skip current iteration if skill isn't involved.
-        if (PChar->CraftContainer->getQuantity(skillID - 40) == 0)
+        if (PChar->craftState().skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking)) == 0)
         {
             continue;
         }
 
         // Skill is involved. Get synth difficulty for current skill.
         synthDifficulty = getSynthDifficulty(PChar, skillID);
-        successRate     = 95.0f;
+        successRate     = 95.0;
         currentHQTier   = 0;
 
         if (synthDifficulty >= 4)
         {
-            successRate = 80.0f - 10.0f * (synthDifficulty - 3);
+            successRate = 80.0 - 10.0 * static_cast<double>(synthDifficulty - 3);
             canHQ       = false;
         }
         else if (synthDifficulty >= 1)
         {
-            successRate = 95.0f - 5.0f * synthDifficulty;
+            successRate = 95.0 - 5.0 * static_cast<double>(synthDifficulty);
             canHQ       = false;
         }
         else if (synthDifficulty >= -10) // 0-10 levels over recipe.
@@ -496,107 +570,111 @@ auto calculateSynthResult(CCharEntity* PChar) -> uint8
             finalHQTier = currentHQTier;
         }
 
-        successRate = successRate + PChar->getMod(Mod::SYNTH_SUCCESS_RATE);
+        successRate = successRate + static_cast<double>(PChar->getMod(xi::Mod::SYNTH_SUCCESS_RATE));
 
         // Crafting ring handling.
         if (!canSynthesizeHQ(PChar, skillID))
         {
-            canHQ       = false;           // Assuming here that if a crafting ring is used matching a recipe's subsynth, overall HQ will still be blocked
-            successRate = successRate + 1; // The crafting rings that block HQ synthesis all also increase their respective craft's success rate by 1%
+            canHQ       = false;             // Assuming here that if a crafting ring is used matching a recipe's subsynth, overall HQ will still be blocked
+            successRate = successRate + 1.0; // The crafting rings that block HQ synthesis all also increase their respective craft's success rate by 1%
         }
 
         // Clamp success rate to 99%
         // https://www.bluegartr.com/threads/120352-CraftyMath
         // http://www.ffxiah.com/item/5781/kitron-macaron
-        if (successRate > 99.0f)
-        {
-            successRate = 99.0f;
-        }
+        successRate = std::min(successRate, 99.0);
 
-        if (xirand::GetRandomNumber(0.0f, 100.f) > successRate) // Synthesis broke. This is not a mistake, the break check HAS to be done per craft skill involved.
+        if (xirand::GetRandomNumber(0.0, 100.0) > successRate) // Synthesis broke. This is not a mistake, the break check HAS to be done per craft skill involved.
         {
             // Keep the skill because of which the synthesis failed.
-            // Use the slotID of the crystal cell, because it was removed at the beginning of the synthesis.
-            PChar->CraftContainer->setInvSlotID(0, skillID);
-            synthResult = SYNTHESIS_FAIL;
+            PChar->craftState().setFailingSkill(skillID);
+            synthResult = SynthesisOutcome::Fail;
 
             break;
         }
     }
 
     // Early return: We broke the synth.
-    if (synthResult == SYNTHESIS_FAIL)
+    if (synthResult == SynthesisOutcome::Fail)
     {
-        return SYNTHESIS_FAIL;
+        return SynthesisOutcome::Fail;
     }
 
     // Early return: We cannot HQ.
     if (!canHQ)
     {
-        return SYNTHESIS_SUCCESS;
+        return SynthesisOutcome::NQ;
     }
 
-    float chanceHQ = 0.0f;
+    double chanceHQ = 0.0;
     switch (finalHQTier)
     {
         case 4: // 1 in 2
-            chanceHQ = 50.0f;
+            chanceHQ = 50.0;
             break;
         case 3: // 1 in 4
-            chanceHQ = 25.0f;
+            chanceHQ = 25.0;
             break;
         case 2: // 1 in 16
-            chanceHQ = 6.25f;
+            chanceHQ = 6.25;
             break;
         case 1: // 1 in 64
-            chanceHQ = 1.5625f;
+            chanceHQ = 1.5625;
             break;
         default: // No chance
-            chanceHQ = 0.0f;
+            chanceHQ = 0.0;
             break;
     }
 
     // See: https://www.bluegartr.com/threads/130586-CraftyMath-v2-Post-September-2017-Update page 3.
-    chanceHQ = (chanceHQ + 100.0f * PChar->getMod(Mod::SYNTH_HQ_RATE) / 512.0f) * settings::get<float>("map.CRAFT_HQ_CHANCE_MULTIPLIER");
+    chanceHQ = (chanceHQ + 100.0 * static_cast<double>(PChar->getMod(xi::Mod::SYNTH_HQ_RATE)) / 512.0) * settings::get<double>("map.CRAFT_HQ_CHANCE_MULTIPLIER");
 
-    // limit max hq chance
-    if (chanceHQ > 80.0f)
-    {
-        chanceHQ = 80.0f;
-    }
+    // Limit max hq chance
+    chanceHQ = std::min(chanceHQ, 80.0);
 
     // Early return: We fail HQ check.
-    if (xirand::GetRandomNumber(0.0f, 100.f) > chanceHQ)
+    if (xirand::GetRandomNumber(0.0, 100.0) > chanceHQ)
     {
-        return SYNTHESIS_SUCCESS;
+        return SynthesisOutcome::NQ;
+    }
+
+    // Early return: T0 cannot upgrade HQ.
+    if (finalHQTier <= 1)
+    {
+        return SynthesisOutcome::HQ1;
     }
 
     // Calculate HQ2 and HQ3 upgrades.
-    uint8 upgradeHQ = 0;
-    for (uint8 tries = 0; tries < 2; ++tries)
+    uint8 allowedUpgrades = (finalHQTier == 2 ? 1 : 2);
+    uint8 upgradeHQ       = 0;
+    for (uint8 tries = 0; tries < allowedUpgrades; ++tries)
     {
-        if (xirand::GetRandomNumber(0.0f, 100.f) <= 25.0f) // 25% Chance to upgrade HQ
+        if (xirand::GetRandomNumber(0.0, 100.0) <= 25.0) // 25% Chance to upgrade HQ
         {
             upgradeHQ = upgradeHQ + 1;
         }
+        else
+        {
+            break;
+        }
     }
 
-    return SYNTHESIS_HQ + upgradeHQ;
+    return static_cast<SynthesisOutcome>(static_cast<uint8>(SynthesisOutcome::HQ1) + upgradeHQ);
 }
 
-auto calculateDesynthResult(CCharEntity* PChar) -> uint8
+auto calculateDesynthResult(CCharEntity* PChar) -> SynthesisOutcome
 {
-    uint8 synthResult     = SYNTHESIS_SUCCESS;
-    uint8 skillID         = 0;
-    int16 synthDifficulty = 0;
-    float successRate     = 0.0f;
-    bool  canHQ           = true;
+    auto   synthResult     = SynthesisOutcome::NQ;
+    uint8  skillID         = 0;
+    int16  synthDifficulty = 0;
+    double successRate     = 0.0;
+    bool   canHQ           = true;
 
     // Calculate success or break.
-    for (skillID = SKILL_WOODWORKING; skillID <= SKILL_COOKING; ++skillID)
+    for (skillID = static_cast<uint8>(xi::SkillType::Woodworking); skillID <= static_cast<uint8>(xi::SkillType::Cooking); ++skillID)
     {
         // Skip current iteration if skill isn't involved.
-        if (PChar->CraftContainer->getQuantity(skillID - 40) == 0)
+        if (PChar->craftState().skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking)) == 0)
         {
             continue;
         }
@@ -606,62 +684,58 @@ auto calculateDesynthResult(CCharEntity* PChar) -> uint8
 
         if (synthDifficulty >= 8)
         {
-            successRate = 10.0f - 10.0f * (synthDifficulty - 7) / 3.0f;
+            successRate = 10.0 - 10.0 * static_cast<double>(synthDifficulty - 7) / 3.0;
         }
         else if (synthDifficulty >= 1)
         {
-            successRate = 40.0f - 5.0f * (synthDifficulty - 1);
+            successRate = 40.0 - 5.0 * static_cast<double>(synthDifficulty - 1);
         }
         else
         {
-            successRate = 40.0f;
+            successRate = 40.0;
         }
 
-        successRate = successRate + PChar->getMod(Mod::SYNTH_SUCCESS_RATE_DESYNTHESIS);
+        successRate = successRate + static_cast<double>(PChar->getMod(xi::Mod::SYNTH_SUCCESS_RATE_DESYNTHESIS));
 
         // Crafting ring handling.
         if (!canSynthesizeHQ(PChar, skillID))
         {
-            successRate = successRate + 1.0f; // The crafting rings that block HQ synthesis all also increase their respective craft's success rate by 1%
-            canHQ       = false;              // Assuming here that if a crafting ring is used matching a recipe's subsynth, overall HQ will still be blocked
+            successRate = successRate + 1.0; // The crafting rings that block HQ synthesis all also increase their respective craft's success rate by 1%
+            canHQ       = false;             // Assuming here that if a crafting ring is used matching a recipe's subsynth, overall HQ will still be blocked
         }
 
-        if (xirand::GetRandomNumber(0.0f, 100.f) > successRate) // Synthesis broke. This is not a mistake, the break check HAS to be done per craft skill involved.
+        if (xirand::GetRandomNumber(0.0, 100.0) > successRate) // Synthesis broke. This is not a mistake, the break check HAS to be done per craft skill involved.
         {
             // Keep the skill because of which the synthesis failed.
-            // Use the slotID of the crystal cell, because it was removed at the beginning of the synthesis.
-            PChar->CraftContainer->setInvSlotID(0, skillID);
-            synthResult = SYNTHESIS_FAIL;
+            PChar->craftState().setFailingSkill(skillID);
+            synthResult = SynthesisOutcome::Fail;
 
             break;
         }
     }
 
     // Early return: We broke the synth.
-    if (synthResult == SYNTHESIS_FAIL)
+    if (synthResult == SynthesisOutcome::Fail)
     {
-        return SYNTHESIS_FAIL;
+        return SynthesisOutcome::Fail;
     }
 
     // Early return: We cannot HQ.
     if (!canHQ)
     {
-        return SYNTHESIS_SUCCESS;
+        return SynthesisOutcome::NQ;
     }
 
     // See: https://www.bluegartr.com/threads/130586-CraftyMath-v2-Post-September-2017-Update page 3.
-    float chanceHQ = (60.0f + 100.0f * PChar->getMod(Mod::SYNTH_HQ_RATE) / 512.0f) * settings::get<float>("map.CRAFT_HQ_CHANCE_MULTIPLIER");
+    double chanceHQ = (60.0 + 100.0 * static_cast<double>(PChar->getMod(xi::Mod::SYNTH_HQ_RATE)) / 512.0) * settings::get<double>("map.CRAFT_HQ_CHANCE_MULTIPLIER");
 
     // Limit max hq chance
-    if (chanceHQ > 80.0f)
-    {
-        chanceHQ = 80.0f;
-    }
+    chanceHQ = std::min(chanceHQ, 80.0);
 
     // Early return: We fail HQ check.
-    if (xirand::GetRandomNumber(0.0f, 100.f) > chanceHQ)
+    if (xirand::GetRandomNumber(0.0, 100.0) > chanceHQ)
     {
-        return SYNTHESIS_SUCCESS;
+        return SynthesisOutcome::NQ;
     }
 
     // Calculate HQ2 and HQ3 upgrades.
@@ -673,131 +747,116 @@ auto calculateDesynthResult(CCharEntity* PChar) -> uint8
     // (NQ , HQ1, HQ2, HQ3)
     // (40%, 30%, 20%, 10%)
     // roll a 50% HQ2 rate, then a 33.33(...)% rate for HQ3
-    if (xirand::GetRandomNumber(0.0f, 100.f) < 50.0f)
+    if (xirand::GetRandomNumber(0.0, 100.0) < 50.0)
     {
         upgradeHQ = 1;
 
-        if (xirand::GetRandomNumber(0.0f, 100.f) < 100.f / 3.0f)
+        if (xirand::GetRandomNumber(0.0, 100.0) < (100.0 / 3.0))
         {
             upgradeHQ = 2;
         }
     }
 
-    return SYNTHESIS_HQ + upgradeHQ;
+    return static_cast<SynthesisOutcome>(static_cast<uint8>(SynthesisOutcome::HQ1) + upgradeHQ);
 }
 
 // Used in: startSynth
 auto handleSynthResult(CCharEntity* PChar) -> uint8
 {
     // Calculate synthesis result based on synthesis type.
-    uint8 synthResult = SYNTHESIS_FAIL;
-    if (PChar->CraftContainer->getCraftType() == CRAFT_DESYNTHESIS)
+    const auto outcome = [&]() -> SynthesisOutcome
     {
-        synthResult = calculateDesynthResult(PChar);
-    }
-    else
-    {
-        synthResult = calculateSynthResult(PChar);
-    }
+        if (PChar->craftState().craftMode() == CRAFT_DESYNTHESIS)
+        {
+            return calculateDesynthResult(PChar);
+        }
 
-    // Store result in the quantity field of the crystal cell.
-    PChar->CraftContainer->setQuantity(0, synthResult);
+        return calculateSynthResult(PChar);
+    }();
 
-    // Return result.
-    switch (synthResult)
+    PChar->craftState().setResult(outcome);
+
+    switch (outcome)
     {
-        case SYNTHESIS_FAIL:
-            synthResult = RESULT_FAIL;
-            break;
-        case SYNTHESIS_SUCCESS:
-            synthResult = RESULT_SUCCESS;
-            break;
-        case SYNTHESIS_HQ:
-            synthResult = RESULT_HQ;
-            break;
-        case SYNTHESIS_HQ2:
-            synthResult = RESULT_HQ;
-            break;
-        case SYNTHESIS_HQ3:
-            synthResult = RESULT_HQ;
-            break;
+        case SynthesisOutcome::Fail:
+            return RESULT_FAIL;
+        case SynthesisOutcome::NQ:
+            return RESULT_SUCCESS;
+        case SynthesisOutcome::HQ1:
+        case SynthesisOutcome::HQ2:
+        case SynthesisOutcome::HQ3:
+            return RESULT_HQ;
     }
 
-    return synthResult;
+    XI_UNREACHABLE();
+}
+
+// Base chance (percent) an ingredient is lost when a synth breaks, keyed by item id. Unlisted materials use 50% break rate
+// 0 means the material always survives
+const FlatHashMap<uint16, uint8> materialLossRates = {
+    { 489, 0 },    // Broken Lu Shang's Fishing Rod
+    { 722, 100 },  // Divine Log
+    { 860, 100 },  // Behemoth Hide
+    { 1288, 100 }, // Wooden Hakutaku Eye
+    { 1289, 100 }, // Burning Hakutaku Eye
+    { 1290, 100 }, // Earthen Hakutaku Eye
+    { 1291, 100 }, // Golden Hakutaku Eye
+    { 1292, 100 }, // Damp Hakutaku Eye
+    { 1409, 100 }, // Spool of Siren's Macrame
+    { 2169, 100 }, // Cerberus Hide
+    { 9091, 0 },   // Broken Lu Shang's Fishing Rod +1
+};
+
+auto materialLossRate(const uint16 itemId) -> uint8
+{
+    const auto entry = materialLossRates.find(itemId);
+    if (entry == materialLossRates.end())
+    {
+        return 50;
+    }
+
+    return entry->second;
 }
 
 // Used in: LOCAL handleSynthFail
 void handleMaterialLoss(CCharEntity* PChar)
 {
-    uint8 currentCraft = PChar->CraftContainer->getInvSlotID(0);
+    auto& craftState       = PChar->craftState();
+    auto& synthTransaction = *PChar->activeTransaction<SynthTransaction>();
 
-    // Loop variables
-    uint8 invSlotID  = PChar->CraftContainer->getInvSlotID(1);
-    uint8 nextSlotID = 0;
-    uint8 lostCount  = 0;
-    uint8 totalCount = 0;
-    uint8 random     = 0;
+    const uint8 currentCraft = craftState.failingSkill();
 
-    // Synth material loss modifiers. TODO: Audit usage of this modifiers.
-    int16 breakGlobalReduction    = PChar->getMod(Mod::SYNTH_MATERIAL_LOSS);
-    int16 breakElementalReduction = PChar->getMod((Mod)((int32)Mod::SYNTH_MATERIAL_LOSS_FIRE + PChar->CraftContainer->getType()));
-    int16 breakTypeReduction      = PChar->getMod((Mod)((int32)Mod::SYNTH_MATERIAL_LOSS_WOODWORKING + currentCraft - SKILL_WOODWORKING));
-    int16 synthDifficulty         = getSynthDifficulty(PChar, currentCraft);
+    const int16 breakGlobalReduction    = PChar->getMod(xi::Mod::SYNTH_MATERIAL_LOSS);
+    const int16 breakElementalReduction = PChar->getMod(static_cast<xi::Mod>(static_cast<int32>(xi::Mod::SYNTH_MATERIAL_LOSS_FIRE) + craftState.element()));
+    const int16 breakTypeReduction      = PChar->getMod(static_cast<xi::Mod>(static_cast<int32>(xi::Mod::SYNTH_MATERIAL_LOSS_WOODWORKING) + currentCraft - static_cast<uint8>(xi::SkillType::Woodworking)));
+    const int16 breakReduction          = breakGlobalReduction + breakElementalReduction + breakTypeReduction;
 
-    if (synthDifficulty < 0)
+    for (uint8 idx = 0; idx < SynthMaxIngredients; ++idx)
     {
-        synthDifficulty = 0;
-    }
-
-    // Break Chance.
-    // Clamp note: https://wiki-ffo-jp.translate.goog/html/36626.html?_x_tr_sl=ja&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=sc
-    int16 breakChance = std::clamp(50 - breakGlobalReduction - breakElementalReduction - breakTypeReduction + 5 * synthDifficulty, 20, 100);
-
-    // Loop through craft container items.
-    for (uint8 slotID = 1; slotID <= 8; ++slotID)
-    {
-        if (slotID != 8)
+        const uint16 itemId = craftState.ingredientItemId(idx);
+        if (itemId == 0)
         {
-            nextSlotID = PChar->CraftContainer->getInvSlotID(slotID + 1);
+            continue;
         }
 
-        random = 1 + xirand::GetRandomNumber(100);
+        const uint8 baseLossRate = materialLossRate(itemId);
+        if (baseLossRate == 0)
+        {
+            synthTransaction.markSaved(idx);
+            continue;
+        }
 
+        // Clamp note: https://wiki-ffo-jp.translate.goog/html/36626.html?_x_tr_sl=ja&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=sc
+        const int16 breakChance = static_cast<int16>(std::clamp(baseLossRate - breakReduction, 20, 100));
+
+        const uint8 random = static_cast<uint8>(1 + xirand::GetRandomNumber(100));
         if (random <= breakChance)
         {
-            PChar->CraftContainer->setQuantity(slotID, 0);
-            lostCount++;
+            craftState.markBroken(idx);
         }
-        totalCount++;
-
-        if (invSlotID != nextSlotID)
+        else
         {
-            CItem* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotID);
-
-            if (PItem != nullptr)
-            {
-                PItem->setSubType(ITEM_UNLOCKED);
-                PItem->setReserve(PItem->getReserve() - totalCount);
-                totalCount = 0;
-
-                if (lostCount > 0)
-                {
-                    charutils::UpdateItem(PChar, LOC_INVENTORY, invSlotID, -(int32)lostCount);
-                    lostCount = 0;
-                }
-                else
-                {
-                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PItem, ItemLockFlg::Normal);
-                }
-            }
-            invSlotID = nextSlotID;
-        }
-
-        nextSlotID = 0;
-
-        if (invSlotID == 0xFF)
-        {
-            break;
+            synthTransaction.markSaved(idx);
         }
     }
 }
@@ -805,76 +864,24 @@ void handleMaterialLoss(CCharEntity* PChar)
 // Used in: sendSynthDone
 void handleSynthSuccess(CCharEntity* PChar)
 {
-    uint8  m_synthResult = PChar->CraftContainer->getQuantity(0);
-    uint16 itemID        = PChar->CraftContainer->getItemID(10 + m_synthResult);
-    uint8  quantity      = PChar->CraftContainer->getInvSlotID(10 + m_synthResult); // unfortunately, the quantity field is taken
+    auto&       craftState       = PChar->craftState();
+    auto&       synthTransaction = *PChar->activeTransaction<SynthTransaction>();
+    const auto& result           = craftState.resultTier(craftState.result());
 
-    uint8 invSlotID   = 0;
-    uint8 nextSlotID  = 0;
-    uint8 removeCount = 0;
-
-    invSlotID = PChar->CraftContainer->getInvSlotID(1);
-
-    for (uint8 slotID = 1; slotID <= 8; ++slotID)
-    {
-        nextSlotID = (slotID != 8 ? PChar->CraftContainer->getInvSlotID(slotID + 1) : 0);
-        removeCount++;
-
-        if (invSlotID != nextSlotID)
-        {
-            if (invSlotID != 0xFF)
-            {
-                auto* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotID);
-                if (PItem != nullptr)
-                {
-                    PItem->setSubType(ITEM_UNLOCKED);
-                    PItem->setReserve(PItem->getReserve() - removeCount);
-                    charutils::UpdateItem(PChar, LOC_INVENTORY, invSlotID, -(int32)removeCount);
-                }
-            }
-            invSlotID   = nextSlotID;
-            nextSlotID  = 0;
-            removeCount = 0;
-        }
-    }
-
-    // TODO: switch to the new AddItem function so as not to update the signature
-
-    invSlotID = charutils::AddItem(PChar, LOC_INVENTORY, itemID, quantity);
-
-    CItem* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotID);
-
-    if (PItem != nullptr)
-    {
-        if ((PItem->getFlag() & ITEM_FLAG_INSCRIBABLE) && (PChar->CraftContainer->getItemID(0) > 0x1080))
-        {
-            char encodedSignature[SignatureStringLength];
-
-            std::memset(&encodedSignature, 0, sizeof(encodedSignature));
-            PItem->setSignature(EncodeStringSignature(PChar->name.c_str(), encodedSignature));
-
-            db::preparedStmt("UPDATE char_inventory SET signature = ? WHERE charid = ? AND location = 0 AND slot = ? LIMIT 1",
-                             PChar->name,
-                             PChar->id,
-                             invSlotID);
-        }
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, LOC_INVENTORY, invSlotID);
-    }
-
-    PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+    synthTransaction.setResultDelivery(result);
 
     // Use appropiate message (Regular or desynthesis)
-    const auto message = PChar->CraftContainer->getCraftType() == CRAFT_DESYNTHESIS ? SynthesisResult::SuccessDesynth : SynthesisResult::Success;
+    const auto message = craftState.craftMode() == CRAFT_DESYNTHESIS ? SynthesisResult::SuccessDesynth : SynthesisResult::Success;
 
-    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<GP_SERV_COMMAND_COMBINE_INF>(PChar, message, itemID, quantity));
-    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, message, itemID, quantity);
+    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<GP_SERV_COMMAND_COMBINE_INF>(PChar, message, result));
+    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, message, result);
 
     // Calculate what craft this recipe "belongs" to based on highest skill required
     uint32 skillType    = 0;
     uint32 highestSkill = 0;
-    for (uint8 skillID = SKILL_WOODWORKING; skillID <= SKILL_COOKING; ++skillID)
+    for (uint8 skillID = static_cast<uint8>(xi::SkillType::Woodworking); skillID <= static_cast<uint8>(xi::SkillType::Cooking); ++skillID)
     {
-        uint8 skillRequired = PChar->CraftContainer->getQuantity(skillID - 40);
+        uint8 skillRequired = craftState.skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking));
         if (skillRequired > highestSkill)
         {
             skillType    = skillID;
@@ -882,7 +889,7 @@ void handleSynthSuccess(CCharEntity* PChar)
         }
     }
 
-    RoeDatagram     roeItemId    = RoeDatagram("itemid", itemID);
+    RoeDatagram     roeItemId    = RoeDatagram("itemid", result.itemId);
     RoeDatagram     roeSkillType = RoeDatagram("skillType", skillType);
     RoeDatagramList roeSynthResult({ roeItemId, roeSkillType });
 
@@ -892,74 +899,52 @@ void handleSynthSuccess(CCharEntity* PChar)
 // Used in: sendSynthDone
 void handleSynthFail(CCharEntity* PChar)
 {
-    // Break material calculations.
-    if (PChar->CraftContainer->getCraftType() != CRAFT_SYNTHESIS_NO_LOSS) // If it's a synth where no materials can be lost, skip break calculations.
-    {
-        handleMaterialLoss(PChar);
-    }
-    else
-    {
-        // Recipe cannot lose ingredients, unlock everything.
-        uint8 invSlotID  = PChar->CraftContainer->getInvSlotID(1);
-        uint8 nextSlotID = 0;
-        uint8 totalCount = 0;
-
-        for (uint8 slotID = 1; slotID <= 8; ++slotID)
-        {
-            if (slotID != 8)
-            {
-                nextSlotID = PChar->CraftContainer->getInvSlotID(slotID + 1);
-            }
-
-            totalCount++;
-
-            if (invSlotID != nextSlotID)
-            {
-                if (auto* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotID))
-                {
-                    PItem->setSubType(ITEM_UNLOCKED);
-                    PItem->setReserve(PItem->getReserve() - totalCount);
-                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PItem, ItemLockFlg::Normal);
-                }
-
-                invSlotID  = nextSlotID;
-                totalCount = 0;
-            }
-
-            nextSlotID = 0;
-
-            if (invSlotID == 0xFF)
-            {
-                break;
-            }
-        }
-    }
+    handleMaterialLoss(PChar);
 
     // Push "Synthesis failed" messages.
-    uint16 currentZone = PChar->loc.zone->GetID();
+    const auto currentZone = PChar->loc.zone->GetID();
 
-    if (currentZone &&
-        currentZone != ZONE_MONORAIL_PRE_RELEASE &&
-        currentZone != ZONE_49 &&
-        currentZone < MAX_ZONEID)
+    if (currentZone != xi::ZoneId::Unknown &&
+        currentZone != xi::ZoneId::None &&
+        static_cast<uint16>(currentZone) < MAX_ZONEID)
     {
         PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<GP_SERV_COMMAND_COMBINE_INF>(PChar, SynthesisResult::Failed));
     }
 
-    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::Failed, 29695);
+    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::Failed, CCraftState::Result{ MANGLED_MESS, 0 });
 }
+
+// Percent chance of a +0.1 through +0.5 skill up given one occurred, indexed by floor distance (recipe level - charSkill / 10).
+// Derived from retail skill-up logs. Each row sums to 100.
+constexpr std::array<std::array<uint8, 5>, 15> skillUpAmountWeights = { {
+    { 85, 15, 0, 0, 0 },   // 0 (and over-cap)
+    { 85, 15, 0, 0, 0 },   // 1
+    { 85, 15, 0, 0, 0 },   // 2
+    { 80, 20, 0, 0, 0 },   // 3
+    { 80, 20, 0, 0, 0 },   // 4
+    { 70, 30, 0, 0, 0 },   // 5
+    { 70, 30, 0, 0, 0 },   // 6
+    { 60, 40, 0, 0, 0 },   // 7
+    { 60, 40, 0, 0, 0 },   // 8
+    { 50, 40, 10, 0, 0 },  // 9
+    { 40, 40, 20, 0, 0 },  // 10
+    { 40, 40, 20, 0, 0 },  // 11
+    { 15, 45, 30, 10, 0 }, // 12
+    { 10, 40, 25, 25, 0 }, // 13
+    { 0, 40, 30, 20, 10 }, // 14+
+} };
 
 // Used in: sendSynthDone
 void doSynthSkillUp(CCharEntity* PChar)
 {
-    for (uint8 skillID = SKILL_WOODWORKING; skillID <= SKILL_COOKING; ++skillID) // Check for all skills involved in a recipe, to check for skill up
+    for (uint8 skillID = static_cast<uint8>(xi::SkillType::Woodworking); skillID <= static_cast<uint8>(xi::SkillType::Cooking); ++skillID) // Check for all skills involved in a recipe, to check for skill up
     {
         //------------------------------
         // Section 1: Checks
         //------------------------------
 
         // We don't Skill Up if the recipe doesn't involve the currently checked skill.
-        if (PChar->CraftContainer->getQuantity(skillID - 40) == 0)
+        if (PChar->craftState().skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking)) == 0)
         {
             continue; // Break current loop iteration.
         }
@@ -973,16 +958,21 @@ void doSynthSkillUp(CCharEntity* PChar)
             continue; // Break current loop iteration.
         }
 
-        int16 baseDiff = PChar->CraftContainer->getQuantity(skillID - 40) - charSkill / 10; // the 5 lvl difference rule for breaks does NOT consider the effects of image support/gear
+        const bool modernSystem = settings::get<bool>("map.CRAFT_MODERN_SYSTEM");
+        const bool isDesynth    = PChar->craftState().craftMode() == CRAFT_DESYNTHESIS;
 
-        // We don't Skill Up if over 10 levels above synth skill. (Or at AND above synth skill in era)
-        if ((settings::get<bool>("map.CRAFT_MODERN_SYSTEM") && (baseDiff <= -11)) || (!settings::get<bool>("map.CRAFT_MODERN_SYSTEM") && baseDiff <= 0))
+        // We don't Skill Up if the recipe isn't difficult enough.
+        // Era -> Char lvl must be bellow recipe level. Retail -> Char level myst be bellow recipe level + 10.
+        // Char level does NOT count the effects of image support/gear.
+        const int16 baseDiff = static_cast<int16>(PChar->craftState().skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking)) - charSkill / 10);
+        const int8  minDiff  = modernSystem ? -11 : 0;
+        if (baseDiff <= minDiff)
         {
             continue; // Break current loop iteration.
         }
 
         // We don't Skill Up if the synth breaks outside the [-5, 0) interval
-        if (PChar->CraftContainer->getQuantity(0) == SYNTHESIS_FAIL && (baseDiff > 5 || baseDiff <= 0))
+        if (PChar->craftState().result() == SynthesisOutcome::Fail && (baseDiff > 5 || baseDiff <= 0))
         {
             continue; // Break current loop iteration.
         }
@@ -990,51 +980,62 @@ void doSynthSkillUp(CCharEntity* PChar)
         //------------------------------
         // Section 2: Skill up chance calculation
         //------------------------------
-        double skillUpChance = 0;
+        double skillUpChance = 0.0;
 
-        if (settings::get<bool>("map.CRAFT_MODERN_SYSTEM"))
+        if (isDesynth)
+        {
+            // Retail desynth logs (2833 synths, recipe 1-5 levels over skill 0-10): flat ~5%, identical on break and success.
+            skillUpChance = 0.05;
+        }
+        else if (modernSystem)
         {
             if (baseDiff > 1)
             {
-                skillUpChance = (double)baseDiff * (3 - log(1.2 + charSkill / 100)) / 5; // Original skill up equation with "x2 chance" applied.
+                skillUpChance = static_cast<double>(baseDiff) * (3.0 - std::log(1.2 + static_cast<double>(charSkill) / 100.0)) / 5.0; // Original skill up equation with "x2 chance" applied.
             }
             else
             {
-                skillUpChance = (3 - log(1.2 + charSkill / 100)) / (6 - baseDiff); // Equation used when over cap.
+                skillUpChance = (3.0 - std::log(1.2 + static_cast<double>(charSkill) / 100.0)) / static_cast<double>(6 - baseDiff); // Equation used when over cap.
             }
         }
         else
         {
-            skillUpChance = (double)baseDiff * (3 - log(1.2 + charSkill / 100)) / 10; // Original skill up equation.
+            // No data supports skill up chance scaling with the recipe level gap, so era rates are flat.
+            // This data has been taken mostly from this: https://www.bluegartr.com/threads/57123-Before-you-ask-a-stupid-crafting-question-read-this!
+            // Took the low of both ranges so 60% skillup below 50 and 25% skillup above 50.
+            // The data is not perfect but it is unfortunately the best we have for old rates.
+            if (charSkill < 500) // 0-49.9
+            {
+                skillUpChance = 0.6;
+            }
+            else // 50.0 and above
+            {
+                skillUpChance = 0.25;
+            }
         }
 
         // Apply synthesis skill gain rate modifier before synthesis fail modifier
-        double modSynthSkillGain = PChar->getMod(Mod::SYNTH_SKILL_GAIN) / 100.0f;
-        skillUpChance            = skillUpChance + modSynthSkillGain;
+        const double modSynthSkillGain = static_cast<double>(PChar->getMod(xi::Mod::SYNTH_SKILL_GAIN)) / 100.0;
+        skillUpChance                  = skillUpChance + modSynthSkillGain;
 
         // Apply setting multiplier.
-        double craftChanceMultiplier = settings::get<double>("map.CRAFT_CHANCE_MULTIPLIER");
-        skillUpChance                = skillUpChance * craftChanceMultiplier;
+        const double craftChanceMultiplier = settings::get<double>("map.CRAFT_CHANCE_MULTIPLIER");
+        skillUpChance                      = skillUpChance * craftChanceMultiplier;
 
-        // Chance penalties.
+        // Chance penalties. The retail desynth rate was measured with breaks included, so it takes none.
         uint8 penalty = 1;
 
-        if (PChar->CraftContainer->getCraftType() == CRAFT_DESYNTHESIS) // If it's a desynth, lower skill up rate
+        if (!isDesynth && PChar->craftState().result() == SynthesisOutcome::Fail) // If synth breaks, lower skill up rate
         {
             penalty += 1;
         }
 
-        if (PChar->CraftContainer->getQuantity(0) == SYNTHESIS_FAIL) // If synth breaks, lower skill up rate
-        {
-            penalty += 1;
-        }
-
-        skillUpChance = skillUpChance / penalty; // Lower skill up chance if synth breaks
+        skillUpChance = skillUpChance / static_cast<double>(penalty); // Lower skill up chance if synth breaks
 
         //------------------------------
         // Section 3: Skill Up or break loop
         //------------------------------
-        double random = xirand::GetRandomNumber(1.);
+        const double random = xirand::GetRandomNumber(1.0);
 
         if (random >= skillUpChance) // If character doesn't skill up
         {
@@ -1045,64 +1046,25 @@ void doSynthSkillUp(CCharEntity* PChar)
         // Section 4: Calculate Skill Up Amount
         //------------------------------
         uint8 skillUpAmount = 1;
-
         if (charSkill < 600) // No skill ups over 0.1 happen over level 60.
         {
-            uint8  satier = 0; // Maximum ammount of skill-up quantity value.
-            double chance = 0.0f;
+            const auto& weights          = skillUpAmountWeights[std::clamp<int16>(baseDiff, 0, 14)];
+            const auto  roll             = xirand::GetRandomNumber(100);
+            int32       cumulativeWeight = 0;
 
-            // Set satier initial rank
-            if (baseDiff >= 10)
+            for (size_t amount = 1; amount <= weights.size(); ++amount)
             {
-                satier = 5;
-            }
-            else if (baseDiff >= 8)
-            {
-                satier = 4;
-            }
-            else if (baseDiff >= 5)
-            {
-                satier = 3;
-            }
-            else if (baseDiff >= 3)
-            {
-                satier = 2;
-            }
-            else if (baseDiff >= 1)
-            {
-                satier = 1;
-            }
-
-            for (uint8 i = 0; i < 4; i++) // cicle up to 4 times until cap (0.5) or break. The lower the satier, the more likely it will break
-            {
-                chance = satier * 0.15f;
-                random = xirand::GetRandomNumber(1.);
-
-                if (chance < random)
+                cumulativeWeight += weights[amount - 1];
+                if (roll < cumulativeWeight)
                 {
+                    skillUpAmount = static_cast<uint8>(amount);
                     break;
                 }
-
-                skillUpAmount++;
-                satier--;
-            }
-        }
-
-        // Settings skill amount multiplier
-        if (settings::get<uint8>("map.CRAFT_AMOUNT_MULTIPLIER") > 1)
-        {
-            skillUpAmount += skillUpAmount * settings::get<uint8>("map.CRAFT_AMOUNT_MULTIPLIER");
-            if (skillUpAmount > 9)
-            {
-                skillUpAmount = 9;
             }
         }
 
         // Cap skill gain amount if character hits the current cap
-        if ((skillUpAmount + charSkill) > maxSkill)
-        {
-            skillUpAmount = maxSkill - charSkill;
-        }
+        skillUpAmount = static_cast<uint8>(std::min<uint16>(skillUpAmount, maxSkill - charSkill));
 
         //------------------------------
         // Section 5: Spezialization System (Craft delevel system over certain point)
@@ -1114,7 +1076,7 @@ void doSynthSkillUp(CCharEntity* PChar)
 
         if ((charSkill + skillUpAmount) > craftCommonCap) // If server is using the specialization system
         {
-            for (uint8 i = SKILL_WOODWORKING; i <= SKILL_COOKING; i++) // Cycle through all skills
+            for (uint8 i = static_cast<uint8>(xi::SkillType::Woodworking); i <= static_cast<uint8>(xi::SkillType::Cooking); i++) // Cycle through all skills
             {
                 if (PChar->RealSkills.skill[i] > craftCommonCap) // If the skill being checked is above the cap from wich spezialitation points start counting.
                 {
@@ -1135,7 +1097,7 @@ void doSynthSkillUp(CCharEntity* PChar)
 
         // Skill Up addition:
         PChar->RealSkills.skill[skillID] += skillUpAmount;
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillID, skillUpAmount, MsgBasic::SKILL_GAIN);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillID, skillUpAmount, xi::MsgBasic::SkillGain);
 
         if ((charSkill / 10) < (charSkill + skillUpAmount) / 10)
         {
@@ -1147,7 +1109,7 @@ void doSynthSkillUp(CCharEntity* PChar)
             }
 
             PChar->pushPacket<GP_SERV_COMMAND_CLISTATUS2>(PChar);
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillID, (charSkill + skillUpAmount) / 10, MsgBasic::SKILL_LEVEL_UP);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillID, (charSkill + skillUpAmount) / 10, xi::MsgBasic::SkillLevelUp);
         }
 
         charutils::SaveCharSkills(PChar, skillID);
@@ -1156,13 +1118,13 @@ void doSynthSkillUp(CCharEntity* PChar)
         if (skillCumulation > settings::get<uint16>("map.CRAFT_SPECIALIZATION_POINTS"))
         {
             PChar->RealSkills.skill[skillHighest] -= skillUpAmount;
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillHighest, skillUpAmount, MsgBasic::SKILL_DROP);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillHighest, skillUpAmount, xi::MsgBasic::SkillDrop);
 
             if ((PChar->RealSkills.skill[skillHighest] + skillUpAmount) / 10 > (PChar->RealSkills.skill[skillHighest]) / 10)
             {
                 PChar->WorkingSkills.skill[skillHighest] -= 0x20;
                 PChar->pushPacket<GP_SERV_COMMAND_CLISTATUS2>(PChar);
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillHighest, (PChar->RealSkills.skill[skillHighest] - skillUpAmount) / 10, MsgBasic::SKILL_LEVEL_UP);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, skillHighest, (PChar->RealSkills.skill[skillHighest] - skillUpAmount) / 10, xi::MsgBasic::SkillLevelUp);
             }
 
             charutils::SaveCharSkills(PChar, skillHighest);
@@ -1170,151 +1132,114 @@ void doSynthSkillUp(CCharEntity* PChar)
     }
 }
 
-/************************
- * Public functions     *
- ************************/
-void startSynth(CCharEntity* PChar)
+// DATETIME text in UTC, so the stored time never depends on the database's time zone
+auto toUtcDatetime(const earth_time::time_point timePoint) -> std::string
 {
-    PChar->m_LastSynthTime = timer::now();
+    const auto seconds = std::chrono::floor<std::chrono::seconds>(timePoint);
+    const auto millis  = std::chrono::duration_cast<std::chrono::milliseconds>(timePoint - seconds).count();
 
-    if (!isRightRecipe(PChar))
+    return fmt::format("{:%Y-%m-%d %H:%M:%S}.{:03}", earth_time::to_utc_tm(seconds), millis);
+}
+
+void auditSynth(CCharEntity* PChar, const std::string_view result)
+{
+    if (!settings::get<bool>("map.AUDIT_PLAYER_CRAFT") || !PChar->PSession || !PChar->PSession->scheduler)
     {
-        PChar->CraftContainer->Clean();
-
         return;
     }
 
-    // Set animation and element based on crystal element.
-    auto  effect  = SynthesisEffect::None;
-    uint8 element = 0;
-
-    switch (PChar->CraftContainer->getItemID(0))
-    {
-        case FIRE_CRYSTAL:
-        case INFERNO_CRYSTAL:
-        case PYRE_CRYSTAL:
-            effect  = SynthesisEffect::Fire;
-            element = ELEMENT_FIRE;
-            break;
-
-        case ICE_CRYSTAL:
-        case GLACIER_CRYSTAL:
-        case FROST_CRYSTAL:
-            effect  = SynthesisEffect::Ice;
-            element = ELEMENT_ICE;
-            break;
-
-        case WIND_CRYSTAL:
-        case CYCLONE_CRYSTAL:
-        case VORTEX_CRYSTAL:
-            effect  = SynthesisEffect::Wind;
-            element = ELEMENT_WIND;
-            break;
-
-        case EARTH_CRYSTAL:
-        case TERRA_CRYSTAL:
-        case GEO_CRYSTAL:
-            effect  = SynthesisEffect::Earth;
-            element = ELEMENT_EARTH;
-            break;
-
-        case LIGHTNING_CRYSTAL:
-        case PLASMA_CRYSTAL:
-        case BOLT_CRYSTAL:
-            effect  = SynthesisEffect::Lightning;
-            element = ELEMENT_LIGHTNING;
-            break;
-
-        case WATER_CRYSTAL:
-        case TORRENT_CRYSTAL:
-        case FLUID_CRYSTAL:
-            effect  = SynthesisEffect::Water;
-            element = ELEMENT_WATER;
-            break;
-
-        case LIGHT_CRYSTAL:
-        case AURORA_CRYSTAL:
-        case GLIMMER_CRYSTAL:
-            effect  = SynthesisEffect::Light;
-            element = ELEMENT_LIGHT;
-            break;
-
-        case DARK_CRYSTAL:
-        case TWILIGHT_CRYSTAL:
-        case SHADOW_CRYSTAL:
-            effect  = SynthesisEffect::Dark;
-            element = ELEMENT_DARK;
-            break;
-    }
-
-    PChar->CraftContainer->setType(element);
-
-    // Reserve the items after we know we have the right recipe
-    for (uint8 container_slotID = 0; container_slotID <= 8; ++container_slotID)
-    {
-        const auto slotid = PChar->CraftContainer->getInvSlotID(container_slotID);
-        if (slotid != 0xFF)
+    PChar->PSession->scheduler->postToWorkerThread(
+        [result    = std::string(result),
+         charId    = PChar->id,
+         charName  = PChar->getName(),
+         recipeId  = PChar->craftState().recipeId(),
+         startTime = toUtcDatetime(timer::to_utc(PChar->m_LastSynthTime)),
+         endTime   = toUtcDatetime(earth_time::now())]()
         {
-            if (CItem* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(slotid); PItem != nullptr)
+            if (!db::preparedStmt("INSERT INTO audit_craft(charid, char_name, recipeid, recipe_name, result, start_time, end_time) "
+                                  "VALUES (?, ?, ?, (SELECT ResultName FROM synth_recipes WHERE ID = ?), ?, ?, ?)",
+                                  charId,
+                                  charName,
+                                  recipeId,
+                                  recipeId,
+                                  result,
+                                  startTime,
+                                  endTime))
             {
-                PItem->setReserve(PItem->getReserve() + 1);
+                ShowErrorFmt("Failed to log craft (char: {}, recipe: {}, result: {})", charId, recipeId, result);
             }
-        }
-    }
+        });
+}
 
-    // remove crystal
-    if (auto* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(PChar->CraftContainer->getInvSlotID(0)); PItem != nullptr)
+} // namespace
+
+/************************
+ * Public functions     *
+ ************************/
+void startSynth(CCharEntity* PChar, const SynthOffer& offer)
+{
+    if (!resolveRecipe(PChar, offer))
     {
-        PItem->setReserve(PItem->getReserve() - 1);
+        return;
     }
 
-    charutils::UpdateItem(PChar, LOC_INVENTORY, PChar->CraftContainer->getInvSlotID(0), -1);
+    auto synthTransaction = SynthTransaction::start(PChar, offer);
+    if (!synthTransaction)
+    {
+        ShowWarningFmt("startSynth: failed to claim ingredients for {}", PChar->getName());
+        PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
+        return;
+    }
+
+    PChar->m_LastSynthTime = timer::now();
+
+    const auto effect = crystalProps(offer.crystal.itemId).effect;
+
+    auto* transaction = PChar->addTransaction(std::move(synthTransaction));
+    if (!transaction)
+    {
+        ShowWarningFmt("startSynth: {} could not start a synth", PChar->getName());
+        PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);
+        return;
+    }
+
+    transaction->consumeCrystal();
 
     uint8 result = handleSynthResult(PChar);
-
-    uint8 invSlotID  = 0;
-    uint8 tempSlotID = 0;
-
-    for (uint8 slotID = 1; slotID <= 8; ++slotID)
-    {
-        tempSlotID = PChar->CraftContainer->getInvSlotID(slotID);
-        if ((tempSlotID != 0xFF) && (tempSlotID != invSlotID))
-        {
-            invSlotID = tempSlotID;
-
-            if (CItem* PCraftItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotID); PCraftItem != nullptr)
-            {
-                PCraftItem->setSubType(ITEM_LOCKED);
-                PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PCraftItem, ItemLockFlg::NoSelect);
-            }
-        }
-    }
 
     // Calculate what craft this recipe "belongs" to based on highest skill required
     uint32 skillType    = 0;
     uint32 highestSkill = 0;
-    for (uint8 skillID = SKILL_WOODWORKING; skillID <= SKILL_COOKING; ++skillID)
+    for (uint8 skillID = static_cast<uint8>(xi::SkillType::Woodworking); skillID <= static_cast<uint8>(xi::SkillType::Cooking); ++skillID)
     {
-        if (const uint8 skillRequired = PChar->CraftContainer->getQuantity(skillID - 40); skillRequired > highestSkill)
+        if (const uint8 skillRequired = PChar->craftState().skillRequired(skillID - static_cast<uint8>(xi::SkillType::Woodworking)); skillRequired > highestSkill)
         {
             skillType    = skillID;
             highestSkill = skillRequired;
         }
     }
 
-    PChar->animation = ANIMATION_SYNTH;
+    PChar->animation = xi::Animation::Synth;
     PChar->updatemask |= UPDATE_HP;
     PChar->pushPacket<CCharStatusPacket>(PChar);
-    PChar->startSynth(static_cast<SKILLTYPE>(skillType));
+    PChar->startSynth(static_cast<xi::SkillType>(skillType));
 
     PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_EFFECT>(PChar, effect, result));
 }
 
 void sendSynthDone(CCharEntity* PChar)
 {
-    // Handle synthesis result.
-    uint8 m_synthResult = PChar->CraftContainer->getQuantity(0);
-    if (m_synthResult == SYNTHESIS_FAIL)
+    // forceSynthCritFail already ran, the transaction is gone -- clear the xi::Animation::Synth flag and bail.
+    auto* synthTransaction = PChar->activeTransaction<SynthTransaction>();
+    if (!synthTransaction)
+    {
+        PChar->animation = xi::Animation::None;
+        PChar->updatemask |= UPDATE_HP;
+        PChar->pushPacket<CCharStatusPacket>(PChar);
+        return;
+    }
+
+    if (PChar->craftState().result() == SynthesisOutcome::Fail)
     {
         handleSynthFail(PChar);
     }
@@ -1323,79 +1248,55 @@ void sendSynthDone(CCharEntity* PChar)
         handleSynthSuccess(PChar);
     }
 
-    // Handle skill up calculations.
     doSynthSkillUp(PChar);
 
-    // Handle craft container and others.
-    PChar->CraftContainer->Clean();
-    PChar->animation = ANIMATION_NONE;
+    std::ignore = synthTransaction->commit();
+    PChar->removeTransaction(synthTransaction);
+
+    auditSynth(PChar, magic_enum::enum_name(PChar->craftState().result()));
+
+    PChar->animation = xi::Animation::None;
     PChar->updatemask |= UPDATE_HP;
     PChar->pushPacket<CCharStatusPacket>(PChar);
 }
 
 void doSynthCriticalFail(CCharEntity* PChar)
 {
-    // Loop variables
-    uint8 invSlotID  = PChar->CraftContainer->getInvSlotID(1);
-    uint8 nextSlotID = 0;
-    uint8 lostCount  = 0;
-    uint8 totalCount = 0;
-
-    // Loop through craft container items.
-    for (uint8 slotID = 1; slotID <= 8; ++slotID)
+    auto* synthTransaction = PChar->activeTransaction<SynthTransaction>();
+    if (!synthTransaction)
     {
-        if (slotID != 8)
+        return;
+    }
+
+    auto& craftState = PChar->craftState();
+    for (uint8 idx = 0; idx < SynthMaxIngredients; ++idx)
+    {
+        if (craftState.ingredientItemId(idx) != 0)
         {
-            nextSlotID = PChar->CraftContainer->getInvSlotID(slotID + 1);
-        }
-
-        PChar->CraftContainer->setQuantity(slotID, 0);
-        lostCount++;
-        totalCount++;
-
-        if (invSlotID != nextSlotID)
-        {
-            CItem* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotID);
-
-            if (PItem != nullptr)
-            {
-                PItem->setSubType(ITEM_UNLOCKED);
-                PItem->setReserve(PItem->getReserve() - totalCount);
-                totalCount = 0;
-
-                if (lostCount > 0)
-                {
-                    charutils::UpdateItem(PChar, LOC_INVENTORY, invSlotID, -(int32)lostCount);
-                    lostCount = 0;
-                }
-                else
-                {
-                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PItem, ItemLockFlg::Normal);
-                }
-            }
-            invSlotID = nextSlotID;
-        }
-
-        nextSlotID = 0;
-
-        if (invSlotID == 0xFF)
-        {
-            break;
+            craftState.markBroken(idx);
         }
     }
 
     // Push "Synthesis failed" messages.
-    uint16 currentZone = PChar->loc.zone->GetID();
+    const auto currentZone = PChar->loc.zone->GetID();
 
-    if (currentZone &&
-        currentZone != ZONE_MONORAIL_PRE_RELEASE &&
-        currentZone != ZONE_49 &&
-        currentZone < MAX_ZONEID)
+    if (currentZone != xi::ZoneId::Unknown &&
+        currentZone != xi::ZoneId::None &&
+        static_cast<uint16>(currentZone) < MAX_ZONEID)
     {
         PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<GP_SERV_COMMAND_COMBINE_INF>(PChar, SynthesisResult::InterruptedCritical));
     }
 
-    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::InterruptedCritical, 29695);
+    PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::InterruptedCritical, CCraftState::Result{ MANGLED_MESS, 0 });
+
+    std::ignore = synthTransaction->commit();
+    PChar->removeTransaction(synthTransaction);
+
+    auditSynth(PChar, "Interrupted");
+
+    PChar->animation = xi::Animation::None;
+    PChar->updatemask |= UPDATE_HP;
+    PChar->pushPacket<CCharStatusPacket>(PChar);
 }
 
 } // namespace synthutils

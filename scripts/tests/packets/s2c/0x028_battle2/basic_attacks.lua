@@ -127,6 +127,7 @@ local packets =
     {
         test = function(player, mob)
             stub('xi.combat.physical.isParried', true)
+            player:addStatusEffect(xi.effect.DYNAMIS, { duration = 3600, origin = player, tick = 3, icon = 0 })
             player:gotoZone(xi.zone.DYNAMIS_SAN_DORIA)
             player:changeJob(xi.job.BRD)
             player:setLevel(99)
@@ -135,10 +136,14 @@ local packets =
             player:equipItem(xi.item.BRONZE_DAGGER, nil, xi.slot.MAIN)
             local warMob = player.entities:moveTo('Vanguard_Footsoldier')
             player.actions:engage(warMob)
+            warMob:updateEnmity(player)
+
             for i = 1, 20 do
                 xi.test.world:tickEntity(player)
                 xi.test.world:skipTime(10)
             end
+
+            warMob:disengage()
         end,
 
         expected =
@@ -163,7 +168,7 @@ local packets =
                             info      = 0,
                             scale     = 0,
                             value     = 0,
-                            message   = xi.msg.basic.PARRIED,
+                            message   = xi.msg.basic.TARGET_PARRIES,
                             bit       = 0,
                             has_proc  = false,
                             has_react = false,
@@ -176,6 +181,7 @@ local packets =
     ['Guarded hits'] =
     {
         test = function(player, mob)
+            player:addStatusEffect(xi.effect.DYNAMIS, { duration = 3600, origin = player, tick = 3, icon = 0 })
             player:gotoZone(xi.zone.DYNAMIS_SAN_DORIA)
             player:changeJob(xi.job.BRD)
             player:setLevel(99)
@@ -186,6 +192,7 @@ local packets =
             -- Not all paths use the lua function? Need the MOD for now.
             stub('xi.combat.physical.isGuarded', true)
             mnkMob:setMod(xi.mod.ADDITIVE_GUARD, 100)
+            mnkMob:updateEnmity(player)
 
             player.actions:engage(mnkMob)
             for i = 1, 20 do

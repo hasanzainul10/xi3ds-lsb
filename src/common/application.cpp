@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Teams
@@ -21,40 +21,93 @@
 
 #include "application.h"
 
+#include "common/database.h"
+
 #include "arguments.h"
 #include "console_service.h"
 #include "debug.h"
 #include "logging.h"
 #include "lua.h"
 #include "settings.h"
-#include "task_manager.h"
-#include "xirand.h"
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+
+#include <timeapi.h>
 #else // UNIX
 #include <sys/resource.h>
 #include <sys/time.h>
 #endif
 
 #include <csignal>
+#include <string_view>
+#include <thread>
 
 namespace
 {
 
-// Marked as true by markLoaded() when the
-// application is fully loaded and the main
-// loop has begun.
-bool gIsRunning = false;
+#ifdef _WIN32
+constexpr unsigned int kTimerResolutionMs = 1;
 
-void handleSignal(const std::error_code& error, int signal)
+unsigned long prevQuickEditMode;
+bool          timerResolutionRaised = false;
+#endif // _WIN32
+
+} // namespace
+
+Application::Application(const ApplicationConfig& appConfig, int argc, char** argv)
+: scheduler_()
+, signals_(scheduler_.mainContext())
+, serverName_(appConfig.serverName)
+, args_(std::make_unique<Arguments>(appConfig, argc, argv))
 {
-    if (error)
-    {
-        return;
-    }
+    // Common Application initialization
+    prepareLogging();
+    trySetConsoleTitle();
+    registerSignalHandlers();
+    tryDisableQuickEditMode();
+    usercheck();
+    tryIncreaseRLimits();
+    tryRaiseTimerResolution();
+    tryPreventBackgroundThrottling();
 
+    debug::init();
+
+    lua_init();
+    settings::init();
+
+    //
+    // It is safe to use the logging macros and settings from this point on
+    //
+
+    debug::setCoreDumpsEnabled(settings::get<bool>("main.GENERATE_CORE_DUMP"));
+
+    ShowInfoFmt("=======================================================================");
+    ShowInfoFmt("Begin {}-server init...", serverName_);
+
+    ShowInfoFmt("Build type: {}", XI_BUILD_TYPE);
+
+    consoleService_ = std::make_unique<ConsoleService>(*this);
+
+    statementUsageToken_.emplace(scheduler_.intervalOnMainThread(std::chrono::hours(1), db::checkStatementUsage));
+}
+
+Application::~Application()
+{
+    tryRestoreTimerResolution();
+    tryRestoreQuickEditMode();
+    logging::ShutDown();
+}
+
+void Application::trySetConsoleTitle()
+{
+#ifdef _WIN32
+    SetConsoleTitleA(fmt::format("{}-server", serverName_).c_str());
+#endif
+}
+
+void Application::handleSignal(const std::error_code& error, int signal)
+{
     switch (signal)
     {
 #ifdef _WIN32
@@ -62,8 +115,9 @@ void handleSignal(const std::error_code& error, int signal)
 #endif // _WIN32
         case SIGINT:
         case SIGTERM:
-            gIsRunning = false;
-            std::exit(0);
+            // Shut down gracefully so main() unwinds and the engine's destructor runs.
+            requestExit();
+            break;
 #ifndef _WIN32
         case SIGABRT:
         case SIGSEGV:
@@ -77,76 +131,6 @@ void handleSignal(const std::error_code& error, int signal)
     }
 }
 
-#ifdef _WIN32
-unsigned long prevQuickEditMode;
-#endif // _WIN32
-
-} // namespace
-
-Application::Application(const ApplicationConfig& appConfig, int argc, char** argv)
-: signals_(io_context_)
-, serverName_(appConfig.serverName)
-, args_(std::make_unique<Arguments>(appConfig, argc, argv))
-{
-#ifdef XI_3DS
-    // On the 3DS every server runs in one process: the first one made sets
-    // up the logs, Lua and settings that all of them share.
-    static bool processReady = false;
-    if (!processReady)
-    {
-        processReady = true;
-        prepareLogging();
-        lua_init();
-        settings::init();
-    }
-#else
-    // Common Application initialization
-    prepareLogging();
-    trySetConsoleTitle();
-    registerSignalHandlers();
-    tryDisableQuickEditMode();
-    usercheck();
-    tryIncreaseRLimits();
-
-    debug::init();
-
-    lua_init();
-    settings::init();
-#endif
-
-    //
-    // It is safe to use the logging macros and settings from this point on
-    //
-
-    ShowInfoFmt("=======================================================================");
-    ShowInfoFmt("Begin {}-server init...", serverName_);
-
-#ifdef ENV64BIT
-    ShowInfo("64-bit environment detected");
-#else
-    ShowInfo("32-bit environment detected");
-#endif
-
-    consoleService_ = std::make_unique<ConsoleService>(*this);
-}
-
-Application::~Application()
-{
-    signals_.cancel();
-#ifndef XI_3DS
-    // On the 3DS the logs are the process's, not one server's.
-    tryRestoreQuickEditMode();
-    logging::ShutDown();
-#endif
-}
-
-void Application::trySetConsoleTitle()
-{
-#ifdef _WIN32
-    SetConsoleTitleA(fmt::format("{}-server", serverName_).c_str());
-#endif
-}
-
 void Application::registerSignalHandlers()
 {
     signals_.add(SIGINT);
@@ -154,13 +138,17 @@ void Application::registerSignalHandlers()
 #ifdef _WIN32
     signals_.add(SIGBREAK);
     // Don't register crash signals with ASIO on Windows - they need to reach SEH
-    // for WheatyExceptionReport to generate crash dumps
+    // for our unhandled-exception filter to write the tombstone and minidump
 #endif
 #ifndef _WIN32
     signals_.add(SIGXFSZ);
     signals_.add(SIGPIPE);
 #endif
-    signals_.async_wait(&handleSignal);
+    signals_.async_wait(
+        [this](const std::error_code& error, int signal)
+        {
+            handleSignal(error, signal);
+        });
 }
 
 void Application::usercheck() const
@@ -182,19 +170,64 @@ void Application::tryIncreaseRLimits()
 #ifndef _WIN32
     rlimit limits{};
 
-    uint32 newRLimit = 10240;
-
-    // Get old limits
+    // Raise the soft limit to the hard limit.
     if (getrlimit(RLIMIT_NOFILE, &limits) == 0)
     {
-        // Increase open file limit, which includes sockets, to newRLimit. This only effects the current process and child processes
-        limits.rlim_cur = newRLimit;
+        limits.rlim_cur = limits.rlim_max;
         if (setrlimit(RLIMIT_NOFILE, &limits) == -1)
         {
-            std::cerr << fmt::format("Failed to increase rlim_cur to {}\n", newRLimit);
+            std::cerr << fmt::format("Failed to increase rlim_cur to {}\n", static_cast<uint64>(limits.rlim_max));
         }
     }
 #endif
+}
+
+void Application::tryRaiseTimerResolution()
+{
+#ifdef _WIN32
+    // Windows' default system timer resolution is ~15.6ms, which coarsely quantises every
+    // sleep and timed wait we make. Ask the OS for the finest resolution (1ms) so our
+    // scheduler ticks and network timing behave predictably.
+    // See: https://devblogs.microsoft.com/go/high-resolution-timers-windows/
+    if (timeBeginPeriod(kTimerResolutionMs) != TIMERR_NOERROR)
+    {
+        std::cerr << fmt::format("Failed to raise the system timer resolution to {}ms; timing may be coarse\n", kTimerResolutionMs);
+        return;
+    }
+
+    timerResolutionRaised = true;
+#endif // _WIN32
+}
+
+void Application::tryRestoreTimerResolution()
+{
+#ifdef _WIN32
+    // Balance timeBeginPeriod with a matching timeEndPeriod on the way out, but only if we
+    // actually raised the resolution.
+    if (timerResolutionRaised)
+    {
+        timeEndPeriod(kTimerResolutionMs);
+        timerResolutionRaised = false;
+    }
+#endif // _WIN32
+}
+
+void Application::tryPreventBackgroundThrottling() const
+{
+#ifdef _WIN32
+    // Since Windows 10, processes that aren't in the foreground can be throttled (EcoQoS),
+    // deprioritising their execution speed even when we've asked for high-resolution timers.
+    // Opt out so the server keeps running at full speed while backgrounded.
+    PROCESS_POWER_THROTTLING_STATE powerThrottling{};
+    powerThrottling.Version     = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    powerThrottling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    powerThrottling.StateMask   = 0; // 0 == throttling disabled for the masked controls
+
+    if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &powerThrottling, sizeof(powerThrottling)))
+    {
+        std::cerr << fmt::format("Failed to opt out of background execution-speed throttling (error {})\n", GetLastError());
+    }
+#endif // _WIN32
 }
 
 void Application::tryDisableQuickEditMode() const
@@ -202,7 +235,7 @@ void Application::tryDisableQuickEditMode() const
 #ifdef _WIN32
     // Disable Quick Edit Mode (Mark) in Windows Console to prevent users from accidentially
     // causing the server to freeze.
-    const HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
+    const auto hInput = GetStdHandle(STD_INPUT_HANDLE);
     GetConsoleMode(hInput, &prevQuickEditMode);
     SetConsoleMode(hInput, ENABLE_EXTENDED_FLAGS | (prevQuickEditMode & ~ENABLE_QUICK_EDIT_MODE));
 #endif // _WIN32
@@ -212,7 +245,7 @@ void Application::tryRestoreQuickEditMode() const
 {
 #ifdef _WIN32
     // Re-enable Quick Edit Mode upon Exiting if it is still disabled
-    const HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
+    const auto hInput = GetStdHandle(STD_INPUT_HANDLE);
     SetConsoleMode(hInput, prevQuickEditMode);
 #endif // _WIN32
 }
@@ -239,39 +272,41 @@ void Application::prepareLogging()
     logging::InitializeLog(serverName_, logFile, appendDate);
 }
 
-#ifdef XI_3DS
-// The program that runs the servers counts them ready (3ds/xilocal).
-extern "C" __attribute__((weak)) void xi3ds_server_ready(const char* name);
-#endif
-
 void Application::markLoaded()
 {
-    ShowInfoFmt("The {}-server is ready to work...", serverName_);
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime_).count();
+
+    ShowInfoFmt("The {}-server is ready to work after {:.2f} seconds...", serverName_, elapsed);
     ShowInfoFmt("Type 'help' for a list of available commands.");
     ShowInfoFmt("=======================================================================");
-    gIsRunning = true;
-#ifdef XI_3DS
-    if (xi3ds_server_ready)
-    {
-        xi3ds_server_ready(serverName_.c_str());
-    }
-#endif
 
     if (Application::isRunningInCI())
     {
         ShowInfo("CI mode enabled: exiting after successful initialization");
-        std::exit(0);
+
+        // Unwind through main() rather than std::exit() so that luautils::cleanup()
+        // is properly called.
+        requestExit();
     }
 }
 
 auto Application::isRunning() const -> bool
 {
-    return gIsRunning;
+    return !scheduler_.closeRequested();
 }
 
 void Application::requestExit()
 {
-    gIsRunning = false;
+    scheduler_.postToMainThread(
+        [this]()
+        {
+            scheduler_.stop();
+        });
+}
+
+auto Application::closeRequested() const -> bool
+{
+    return scheduler_.closeRequested();
 }
 
 auto Application::isRunningInCI() const -> bool
@@ -279,7 +314,7 @@ auto Application::isRunningInCI() const -> bool
     return args_->get<bool>("--ci");
 }
 
-void Application::run()
+auto Application::run() -> bool
 {
     ShowInfo("Creating engine");
     engine_ = createEngine();
@@ -295,41 +330,40 @@ void Application::run()
 
     markLoaded();
 
-    try
-    {
-        // NOTE: io_context_.run() takes over and blocks this thread. Anything after this point will only fire
-        // if io_context_ finishes!
-        //
-        // This busy loop looks nasty, however --
-        // https://think-async.com/Asio/asio-1.24.0/doc/asio/reference/io_service.html
-        //
-        // If an exception is thrown from a handler, the exception is allowed to propagate through the throwing thread's invocation of
-        // run(), run_one(), run_for(), run_until(), poll() or poll_one(). No other threads that are calling any of these functions are affected.
-        // It is then the responsibility of the application to catch the exception.
+    // NOTE: scheduler_.run() takes over and blocks this thread. Anything after this point will only fire
+    // if scheduler_ finishes!
+    //
+    // https://think-async.com/asio/asio-1.24.0/doc/asio/reference/io_service.html
+    //
+    // If an exception is thrown from a handler, the exception is allowed to propagate through the throwing thread's invocation of
+    // run(), run_one(), run_for(), run_until(), poll() or poll_one(). No other threads that are calling any of these functions are affected.
+    // It is then the responsibility of the application to catch the exception.
 
-        while (isRunning())
+    while (isRunning())
+    {
+        try
         {
-            try
-            {
-                io_context_.run();
-                break;
-            }
-            catch (std::exception& e)
-            {
-                // TODO: make a list of "allowed exceptions", the rest can/should cause shutdown.
-                ShowErrorFmt("Inner fatal: {}", e.what());
-            }
+            scheduler_.run();
+            break;
+        }
+        catch (std::exception& e)
+        {
+            ShowErrorFmt("Fatal exception: {}", e.what());
+            return false;
         }
     }
-    catch (std::exception& e)
-    {
-        ShowErrorFmt("Outer fatal: {}", e.what());
-    }
+
+    return true;
 }
 
-auto Application::ioContext() -> asio::io_context&
+auto Application::scheduler() -> Scheduler&
 {
-    return io_context_;
+    return scheduler_;
+}
+
+auto Application::zmqService() -> ZMQService&
+{
+    return zmqService_;
 }
 
 auto Application::args() const -> Arguments&

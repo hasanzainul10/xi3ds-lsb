@@ -23,10 +23,30 @@ mission.sections =
 
         [xi.zone.AHT_URHGAN_WHITEGATE] =
         {
+            ['Cacaroon'] =
+            {
+                onTrigger = function(player, npc)
+                    if player:getMissionStatus(mission.areaId) == 0 then
+                        return mission:event(3023, { text_table = 0 })
+                    end
+                end,
+            },
+
+            ['Nadeey'] =
+            {
+                onTrigger = function(player, npc)
+                    if player:getMissionStatus(mission.areaId) == 0 then
+                        return mission:event(3025, { text_table = 0 })
+                    end
+                end,
+            },
+
             ['Naja_Salaheem'] =
             {
                 onTrigger = function(player, npc)
-                    if player:getMissionStatus(mission.areaId) == 1 then
+                    if player:getMissionStatus(mission.areaId) == 0 then
+                        return mission:event(3021, xi.besieged.getMercenaryRank(player), 1, 0, 0, 0, 0, 0, 0, 0)
+                    else
                         return mission:progressEvent(3028, xi.besieged.getMercenaryRank(player), 1, 0, 0, 0, 0, 0, 0, 0)
                     end
                 end,
@@ -41,12 +61,20 @@ mission.sections =
                 end,
             },
 
+            onEventUpdate =
+            {
+                [3028] = function(player, csid, option, npc)
+                    local param1 = option == 2 and 0 or 2 -- Hides "It's a prince" option after selecting it.
+                    player:updateEvent(param1, 1, 0, 0, 0, 0, 0, 0, 0)
+                end,
+            },
+
             onEventFinish =
             {
                 [3027] = function(player, csid, option, npc)
                     -- Don't change order. In retail, Keyitem is gotten before item.
                     if player:getFreeSlotsCount() >= 1 then
-                        npcUtil.giveKeyItem(player, xi.ki.RAILLEFALS_NOTE)
+                        npcUtil.giveKeyItem(player, xi.keyItem.RAILLEFALS_NOTE)
                         npcUtil.giveItem(player, xi.item.IMPERIAL_SILVER_PIECE)
                         player:setTitle(xi.title.AGENT_OF_THE_ALLIED_FORCES)
                         player:setMissionStatus(mission.areaId, 1)
@@ -55,8 +83,8 @@ mission.sections =
 
                 [3028] = function(player, csid, option, npc)
                     if mission:complete(player) then
-                        player:delKeyItem(xi.ki.RAILLEFALS_NOTE)
-                        player:setLocalVar('Mission[4][7]mustZone', 1)
+                        player:delKeyItem(xi.keyItem.RAILLEFALS_NOTE)
+                        xi.mission.setMustZone(player, xi.mission.log_id.TOAU, xi.mission.id.toau.A_MERCENARY_LIFE)
                     end
                 end,
             },

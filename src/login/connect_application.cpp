@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -20,10 +20,9 @@
 */
 
 #include "connect_application.h"
+#include "login_helpers.h"
 
-#ifndef XI_3DS
-#include "cert_helpers.h"
-#endif
+#include "common/cert_helpers.h"
 #include "common/console_service.h"
 #include "connect_engine.h"
 
@@ -49,11 +48,9 @@ ConnectApplication::~ConnectApplication() = default;
 
 auto ConnectApplication::createEngine() -> std::unique_ptr<Engine>
 {
-#ifndef XI_3DS
-    // The 3DS's lobby runs without TLS (common/compat3ds/asio/ssl.hpp).
     certificateHelpers::generateSelfSignedCert();
-#endif
-    return std::make_unique<ConnectEngine>(ioContext());
+    loginHelpers::loadZoneLookups();
+    return std::make_unique<ConnectEngine>(scheduler_, zmqService_);
 }
 
 void ConnectApplication::registerCommands(ConsoleService& console)
@@ -73,10 +70,31 @@ void ConnectApplication::registerCommands(ConsoleService& console)
 
             ShowInfo("Serving %u IP addresses with %u accounts", uniqueIPs, uniqueAccounts);
         });
-}
 
-void ConnectApplication::requestExit()
-{
-    Application::requestExit();
-    io_context_.stop();
+    console.registerCommand(
+        "clear",
+        "Run periodic session cleanup routine",
+        [](std::vector<std::string>& inputs)
+        {
+            auto& sessions = loginHelpers::getAuthenticatedSessions();
+            for (auto& [_, ipSessions] : sessions)
+            {
+                // If it's been 15 minutes, erase it from the session list
+                std::erase_if(ipSessions,
+                              [](const auto& entry)
+                              {
+                                  const session_t& session = entry.second;
+                                  return !session.data_session &&
+                                         !session.view_session &&
+                                         timer::now() > session.authorizedTime;
+                              });
+            }
+
+            // If this map entry is empty, clean it up
+            std::erase_if(sessions,
+                          [](const auto& entry)
+                          {
+                              return entry.second.empty();
+                          });
+        });
 }

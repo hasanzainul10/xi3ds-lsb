@@ -21,21 +21,24 @@
 
 #include "ipc_client.h"
 
+#include "common/logging_context.h"
+
 #include "common/ipp.h"
 
 #include <concurrentqueue.h>
-#include <queue>
 
 #include "alliance.h"
 #include "aman.h"
 #include "conquest_system.h"
 #include "linkshell.h"
 #include "map_networking.h"
+#include "monstrosity.h"
 #include "party.h"
 #include "status_effect_container.h"
 #include "unitychat.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
 
 #include "lua/luautils.h"
 
@@ -44,7 +47,9 @@
 #include "packets/s2c/0x053_systemmes.h"
 #include "packets/s2c/0x0cc_linkshell_message.h"
 #include "packets/s2c/0x0dc_group_solicit_req.h"
+#include "packets/s2c/0x11d_partyreq.h"
 
+#include "gmcall_container.h"
 #include "items/item_linkshell.h"
 #include "packets/c2s/0x0b7_assist_channel.h"
 
@@ -53,33 +58,44 @@
 #include "utils/serverutils.h"
 #include "utils/zoneutils.h"
 
-// TODO: Don't do this
-std::unique_ptr<IPCClient> ipcClient_;
-
-void message::init(MapNetworking& networking)
+namespace
 {
-    TracyZoneScoped;
 
-    ipcClient_ = std::make_unique<IPCClient>(networking);
+IPCClient* sClient = nullptr;
+
+} // namespace
+
+void message::init(IPCClient& client)
+{
+    sClient = &client;
+}
+
+auto message::detail::client() -> IPCClient&
+{
+    return *sClient;
 }
 
 void message::handle_incoming()
 {
     TracyZoneScoped;
 
-    ipcClient_->handleIncomingMessages();
+    sClient->handleIncomingMessages();
 }
 
-IPCClient::IPCClient(MapNetworking& networking)
+IPCClient::IPCClient(MapNetworking& networking, ZMQService& zmqService)
 : networking_(networking)
-, zmqDealerWrapper_(getZMQEndpointString(), getZMQRoutingId())
+, channel_(zmqService.registerDealer(getZMQEndpointString(), getZMQRoutingId()))
 {
     TracyZoneScoped;
 }
 
 auto IPCClient::getZMQEndpointString() -> std::string
 {
-    return fmt::format("tcp://{}:{}", settings::get<std::string>("network.ZMQ_IP"), settings::get<uint16>("network.ZMQ_PORT"));
+    return fmt::format(
+        "{}://{}:{}",
+        settings::get<std::string>("network.ZMQ_TRANSPORT"),
+        settings::get<std::string>("network.ZMQ_IP"),
+        settings::get<uint16>("network.ZMQ_PORT"));
 }
 
 auto IPCClient::getZMQRoutingId() -> uint64
@@ -114,10 +130,12 @@ void IPCClient::handleIncomingMessages()
 
     // TODO: Can we stop more messages appearing on the queue while we're processing?
     zmq::message_t out;
-    while (zmqDealerWrapper_.incomingQueue_.try_dequeue(out))
+    while (channel_.tryReceive(out))
     {
         const auto firstByte = out.data<uint8>()[0];
         const auto msgType   = ipc::toString(static_cast<ipc::MessageType>(firstByte));
+
+        LogWith({ "ipc_msg", msgType });
 
         // TODO: Make an IPP for the world server, so we can use it here
         DebugIPCFmt("Incoming {} message", msgType);
@@ -139,6 +157,8 @@ void IPCClient::handleMessage_AccountLogin(const IPP& ipp, const ipc::AccountLog
 
     if (auto session = networking_.sessions().getSessionByAccountId(message.accountId))
     {
+        session->forceLinkDead = true; // Don't accept any more updates for last packet received time
+
         // Extreme overkill but...
         // Scramble key so server rejects input
         for (uint32_t& i : session->blowfish.key)
@@ -196,11 +216,12 @@ void IPCClient::handleMessage_CharZone(const IPP& ipp, const ipc::CharZone& mess
 
     if (session) // Update in case of edge case
     {
-        session->last_update = timer::now();
+        session->tapLastUpdate();
     }
     else
     {
-        networking_.sessions().createPendingSession(message.charId); // Create a pending session that the character might use ahead of time
+        // Create a pending session that the character might use ahead of time
+        networking_.sessions().createPendingSession(message.charId);
     }
 
 #ifdef XI_LITE
@@ -230,7 +251,7 @@ void IPCClient::handleMessage_ChatMessageTell(const IPP& ipp, const ipc::ChatMes
     TracyZoneScoped;
 
     CCharEntity* PChar = zoneutils::GetCharByName(message.recipientName);
-    if (PChar && PChar->status != STATUS_TYPE::DISAPPEAR && !jailutils::InPrison(PChar))
+    if (PChar && PChar->status != xi::Status::Disappear && !jailutils::InPrison(PChar))
     {
         const auto gmSent = message.gmLevel > 0;
 
@@ -290,7 +311,7 @@ void IPCClient::handleMessage_ChatMessageParty(const IPP& ipp, const ipc::ChatMe
     });
     if (PParty)
     {
-        PParty->PushPacket(message.senderId, 0, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(message.senderName, message.zoneId, message.messageType, message.message, message.gmLevel));
+        PParty->PushPacket(message.senderId, xi::ZoneId::Unknown, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(message.senderName, message.zoneId, message.messageType, message.message, message.gmLevel));
     }
     // clang-format on
 }
@@ -325,7 +346,7 @@ void IPCClient::handleMessage_ChatMessageAlliance(const IPP& ipp, const ipc::Cha
     {
         for (const auto& currentParty : PAlliance->partyList)
         {
-            currentParty->PushPacket(message.senderId, 0, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(message.senderName, message.zoneId, message.messageType, message.message, message.gmLevel));
+            currentParty->PushPacket(message.senderId, xi::ZoneId::Unknown, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(message.senderName, message.zoneId, message.messageType, message.message, message.gmLevel));
         }
     }
     // clang-format on
@@ -359,7 +380,7 @@ void IPCClient::handleMessage_ChatMessageYell(const IPP& ipp, const ipc::ChatMes
     // clang-format off
     zoneutils::ForEachZone([&](CZone* PZone)
     {
-        if (PZone->CanUseMisc(MISC_YELL))
+        if (PZone->CanUseMisc(xi::ZoneMisc::Yell))
         {
             PZone->ForEachChar([&](CCharEntity* PChar)
             {
@@ -381,7 +402,7 @@ void IPCClient::handleMessage_ChatMessageAssist(const IPP& ipp, const ipc::ChatM
     // clang-format off
     zoneutils::ForEachZone([&](CZone* PZone)
     {
-        if (PZone->CanUseMisc(MISC_ASSIST))
+        if (PZone->CanUseMisc(xi::ZoneMisc::Assist))
         {
             PZone->ForEachChar([&](CCharEntity* PChar)
             {
@@ -424,7 +445,7 @@ void IPCClient::handleMessage_ChatMessageCustom(const IPP& ipp, const ipc::ChatM
     TracyZoneScoped;
 
     CCharEntity* PChar = zoneutils::GetChar(message.recipientId);
-    if (PChar && PChar->status != STATUS_TYPE::DISAPPEAR && !jailutils::InPrison(PChar))
+    if (PChar && PChar->status != xi::Status::Disappear && !jailutils::InPrison(PChar))
     {
         PChar->pushPacket(std::make_unique<GP_SERV_COMMAND_CHAT_STD>(PChar, message.messageType, message.message, message.senderName));
     }
@@ -439,7 +460,8 @@ void IPCClient::handleMessage_PartyInvite(const IPP& ipp, const ipc::PartyInvite
         // make sure invitee isn't dead or in jail, they aren't a party member and don't already have an invite pending, and your party is not full
         if (PInvitee->isDead() ||
             jailutils::InPrison(PInvitee) ||
-            PInvitee->InvitePending.id != 0 ||
+            PInvitee->InvitePending.entity.UniqueNo != 0 ||
+            !monstrosity::CanParty(PInvitee) ||
             (PInvitee->PParty && message.inviteType == PartyKind::Party) ||
             (message.inviteType == PartyKind::Alliance && (!PInvitee->PParty || PInvitee->PParty->GetLeader() != PInvitee || (PInvitee->PParty && PInvitee->PParty->m_PAlliance))))
         {
@@ -471,7 +493,7 @@ void IPCClient::handleMessage_PartyInvite(const IPP& ipp, const ipc::PartyInvite
             return;
         }
 
-        if (PInvitee->StatusEffectContainer->HasStatusEffect(EFFECT_LEVEL_SYNC))
+        if (PInvitee->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync))
         {
             message::send(ipc::MessageStandard{
                 .recipientId = message.inviterId,
@@ -481,8 +503,9 @@ void IPCClient::handleMessage_PartyInvite(const IPP& ipp, const ipc::PartyInvite
             return;
         }
 
-        PInvitee->InvitePending.id     = message.inviterId;
-        PInvitee->InvitePending.targid = message.inviterTargId;
+        PInvitee->InvitePending.entity.UniqueNo = message.inviterId;
+        PInvitee->InvitePending.entity.ActIndex = message.inviterTargId;
+        PInvitee->InvitePending.kind            = message.inviteType;
 
         PInvitee->pushPacket(std::make_unique<GP_SERV_COMMAND_GROUP_SOLICIT_REQ>(message.inviterId, message.inviterTargId, message.inviterName, message.inviteType));
     }
@@ -498,6 +521,14 @@ void IPCClient::handleMessage_PartyInviteResponse(const IPP& ipp, const ipc::Par
         if (message.inviteAnswer == 0)
         {
             PInviter->pushPacket<GP_SERV_COMMAND_MESSAGE>(PInviter, 0, 0, MsgStd::InvitationDeclined);
+        }
+        else if (!monstrosity::CanParty(PInviter))
+        {
+            // The inviter became a Monipulator while the invite was pending.
+            message::send(ipc::MessageStandard{
+                .recipientId = message.inviteeId,
+                .message     = MsgStd::CannotBeProcessed,
+            });
         }
         else
         {
@@ -517,7 +548,8 @@ void IPCClient::handleMessage_PartyInviteResponse(const IPP& ipp, const ipc::Par
                                                             "allianceid = (SELECT allianceid FROM accounts_parties where "
                                                             "charid = ?) GROUP BY partyid",
                                                             message.inviterId);
-                        if (rset2 && rset2->rowsCount() > 0 && rset2->rowsCount() < 3)
+
+                        if (rset2 && rset2->rowsCount() > 0 && rset2->rowsCount() < 3 && PInviter->PParty->m_PAlliance->getMainParty() == PInviter->PParty && !PInviter->PParty->HasTrusts())
                         {
                             PInviter->PParty->m_PAlliance->addParty(message.inviteeId);
                         }
@@ -529,7 +561,14 @@ void IPCClient::handleMessage_PartyInviteResponse(const IPP& ipp, const ipc::Par
                             });
                         }
                     }
-                    else if (PInviter->PParty)
+                    else if (PInviter->PParty->HasTrusts())
+                    {
+                        message::send(ipc::MessageStandard{
+                            .recipientId = message.inviteeId,
+                            .message     = MsgStd::TrustCannotJoinAlliance,
+                        });
+                    }
+                    else
                     {
                         // make new alliance
                         CAlliance* PAlliance = new CAlliance(PInviter);
@@ -561,6 +600,22 @@ void IPCClient::handleMessage_PartyInviteResponse(const IPP& ipp, const ipc::Par
                 }
             }
         }
+    }
+}
+
+void IPCClient::handleMessage_PartyRequest(const IPP& ipp, const ipc::PartyRequest& message)
+{
+    TracyZoneScoped;
+
+    if (CCharEntity* PRecipient = zoneutils::GetChar(message.recipientId))
+    {
+        uint16 targid = 0;
+        if (PRecipient->getZone() == message.requesterZoneId)
+        {
+            targid = message.requesterTargId;
+        }
+
+        PRecipient->pushPacket<GP_SERV_COMMAND_PARTYREQ>(message.requesterId, targid, message.requesterName, message.requesterRace, static_cast<GP_SERV_COMMAND_PARTYREQ_STATUS>(message.kind));
     }
 }
 
@@ -685,7 +740,7 @@ void IPCClient::handleMessage_MessageStandard(const IPP& ipp, const ipc::Message
     {
         // TODO: Exchange the packet struct over IPC to avoid having to match one-offs.
         // This matches messages with just a string parameter.
-        if (message.string2.size() > 0 && message.param0 == 0 && message.param1 == 0)
+        if (!message.string2.empty() && message.param0 == 0 && message.param1 == 0)
         {
             PChar->pushPacket(std::make_unique<GP_SERV_COMMAND_MESSAGE>(message.string2, message.message));
         }
@@ -724,7 +779,7 @@ void IPCClient::handleMessage_LinkshellRemove(const IPP& ipp, const ipc::Linkshe
 
     if (PChar && PChar->PLinkshell1 && PChar->PLinkshell1->getID() == message.linkshellId)
     {
-        CItemLinkshell* targetLS = (CItemLinkshell*)PChar->getEquip(SLOT_LINK1);
+        CItemLinkshell* targetLS = PChar->getLinkshell(SLOT_LINK1);
         if (targetLS && (message.requesterRank == LSTYPE_LINKSHELL || (message.requesterRank == LSTYPE_PEARLSACK && targetLS->GetLSType() == LSTYPE_LINKPEARL)))
         {
             PChar->PLinkshell1->RemoveMemberByName(message.victimName, message.requesterRank);
@@ -732,7 +787,7 @@ void IPCClient::handleMessage_LinkshellRemove(const IPP& ipp, const ipc::Linkshe
     }
     else if (PChar && PChar->PLinkshell2 && PChar->PLinkshell2->getID() == message.linkshellId)
     {
-        CItemLinkshell* targetLS = (CItemLinkshell*)PChar->getEquip(SLOT_LINK2);
+        CItemLinkshell* targetLS = PChar->getLinkshell(SLOT_LINK2);
         if (targetLS && (message.requesterRank == LSTYPE_LINKSHELL || (message.requesterRank == LSTYPE_PEARLSACK && targetLS->GetLSType() == LSTYPE_LINKPEARL)))
         {
             PChar->PLinkshell2->RemoveMemberByName(message.victimName, message.requesterRank);
@@ -746,7 +801,7 @@ void IPCClient::handleMessage_LinkshellSetMessage(const IPP& ipp, const ipc::Lin
 
     if (CLinkshell* PLinkshell = linkshell::GetLinkshell(message.linkshellId))
     {
-        PLinkshell->PushPacket(0, std::make_unique<GP_SERV_COMMAND_LINKSHELL_MESSAGE>(message.poster, message.message, message.linkshellName, message.postTime, LinkshellSlot::LS1));
+        PLinkshell->PushPacket(0, std::make_unique<GP_SERV_COMMAND_LINKSHELL_MESSAGE>(message.poster, message.message, message.linkshellName, message.postTime, LinkshellSlot::LS1, PLinkshell->getPostRights(), GP_SERV_COMMAND_LINKSHELL_MESSAGE::MessageOp::Post));
     }
 }
 
@@ -768,31 +823,7 @@ void IPCClient::handleMessage_KillSession(const IPP& ipp, const ipc::KillSession
 {
     TracyZoneScoped;
 
-    if (auto sessionToDelete = networking_.sessions().getSessionByCharId(message.victimId))
-    {
-        if (sessionToDelete->blowfish.status == BLOWFISH_PENDING_ZONE)
-        {
-            ShowDebugFmt("Closing session of charid {} on request of other process", message.victimId);
-            networking_.sessions().destroySession(sessionToDelete);
-        }
-        else
-        {
-            ShowDebugFmt("KillSession for charid {} not needed", message.victimId);
-        }
-    }
-
-    if (auto sessionToDelete = networking_.sessions().getPendingSessionByCharId(message.victimId))
-    {
-        if (sessionToDelete->blowfish.status == BLOWFISH_PENDING_ZONE)
-        {
-            ShowDebugFmt("Closing pending session of charid {} on request of other process", message.victimId);
-            networking_.sessions().destroySession(sessionToDelete);
-        }
-        else
-        {
-            // ShowDebugFmt("KillSession for charid {} not needed", message.victimId); // noisy
-        }
-    }
+    networking_.sessions().releaseCharacter(message.victimId);
 }
 
 void IPCClient::handleMessage_ConquestEvent(const IPP& ipp, const ipc::ConquestEvent& message)
@@ -835,25 +866,18 @@ void IPCClient::handleMessage_EntityInformationRequest(const IPP& ipp, const ipc
 
     if (PEntity && PEntity->loc.zone)
     {
-        const bool isSpawned = PEntity->status != STATUS_TYPE::DISAPPEAR;
+        const bool isSpawned = PEntity->status != xi::Status::Disappear;
 
         float x = 0.0f;
         float y = 0.0f;
         float z = 0.0f;
 
-        if ((message.entityType & TYPE_MOB) && !isSpawned)
+        if (const auto* PMob = dynamic_cast<CMobEntity*>(PEntity); PMob && (message.entityType & TYPE_MOB) && !isSpawned)
         {
-            // If entity not spawned, go to default location as listed in database
-            const auto rset = db::preparedStmt("SELECT pos_x, pos_y, pos_z FROM mob_spawn_points WHERE mobid = ?", PEntity->id);
-            if (rset && rset->rowsCount())
-            {
-                while (rset->next())
-                {
-                    x = rset->get<float>("pos_x");
-                    y = rset->get<float>("pos_y");
-                    z = rset->get<float>("pos_z");
-                }
-            }
+            // Not spawned, so it has no live position: report where it spawns instead.
+            x = PMob->m_SpawnPoint.x;
+            y = PMob->m_SpawnPoint.y;
+            z = PMob->m_SpawnPoint.z;
         }
         else
         {
@@ -865,7 +889,8 @@ void IPCClient::handleMessage_EntityInformationRequest(const IPP& ipp, const ipc
 
         const bool shouldWarp = message.warp && isSpawned;
 
-        const auto moghouseId = PEntity->objtype == TYPE_PC ? static_cast<CCharEntity*>(PEntity)->m_moghouseID : 0;
+        const auto* PChar      = dynamic_cast<const CCharEntity*>(PEntity);
+        const auto  moghouseId = PChar ? PChar->m_moghouseID : 0;
 
         message::send(ipc::EntityInformationResponse{
             .requesterId = message.requesterId,
@@ -905,8 +930,8 @@ void IPCClient::handleMessage_EntityInformationResponse(const IPP& ipp, const ip
             PChar->loc.boundary = 0;
             PChar->updatemask   = 0;
 
-            PChar->status    = STATUS_TYPE::DISAPPEAR;
-            PChar->animation = ANIMATION_NONE;
+            PChar->status    = xi::Status::Disappear;
+            PChar->animation = xi::Animation::None;
 
             PChar->clearPacketList();
 
@@ -938,12 +963,12 @@ void IPCClient::handleMessage_SendPlayerToLocation(const IPP& ipp, const ipc::Se
         PChar->loc.boundary = 0;
         PChar->updatemask   = 0;
 
-        PChar->status    = STATUS_TYPE::DISAPPEAR;
-        PChar->animation = ANIMATION_NONE;
+        PChar->status    = xi::Status::Disappear;
+        PChar->animation = xi::Animation::None;
 
         PChar->clearPacketList();
 
-        PChar->requestedWarp = true;
+        PChar->requestedZoneChange = true;
 
         // Save pet if any
         if (PChar->shouldPetPersistThroughZoning())
@@ -977,6 +1002,21 @@ void IPCClient::handleMessage_AssistChannelEvent(const IPP& ipp, const ipc::Assi
         case GP_CLI_COMMAND_ASSIST_CHANNEL_KIND::IssueWarning:
             PChar->aman().addThumbsDown(message.senderId);
             break;
+    }
+}
+
+void IPCClient::handleMessage_GMCallRequest(const IPP& ipp, const ipc::GMCallRequest& message)
+{
+    TracyZoneScoped;
+}
+
+void IPCClient::handleMessage_GMCallResponse(const IPP& ipp, const ipc::GMCallResponse& message)
+{
+    TracyZoneScoped;
+
+    if (CCharEntity* PChar = zoneutils::GetChar(message.charId))
+    {
+        PChar->gmCallContainer().sendPendingResponse(PChar);
     }
 }
 

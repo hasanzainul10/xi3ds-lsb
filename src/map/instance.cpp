@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,27 +19,33 @@
 ===========================================================================
 */
 
+#include <algorithm>
+#include <atomic>
+#include <filesystem>
 #include <thread>
 
 #include "instance.h"
 
 #include "ai/ai_container.h"
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "lua/luautils.h"
 #include "zone.h"
 
 #include "common/timer.h"
 
-CInstance::CInstance(CZone* zone, uint32 instanceid)
-: CZoneEntities(zone)
+CInstance::CInstance(Scheduler& scheduler, MapConfig config, CZone* zone, uint32 instanceid)
+: CZoneEntities(scheduler, config, zone)
 , m_instanceid(instanceid)
 , m_zone(zone)
 , m_startTime(timer::now())
+, m_lastTimeCheck(m_startTime)
+, m_wipeTimer(m_startTime)
 {
     TracyZoneScoped;
 
-    m_wipeTimer     = m_startTime;
-    m_lastTimeCheck = m_startTime;
+    static std::atomic<uint32> nextRunId{ 1 };
+
+    runId_ = nextRunId.fetch_add(1, std::memory_order_relaxed);
 
     LoadInstance();
 }
@@ -49,17 +55,22 @@ CInstance::~CInstance()
     TracyZoneScoped;
 }
 
-uint16 CInstance::GetID() const
+auto CInstance::GetID() const -> uint16
 {
     return m_instanceid;
 }
 
-uint32 CInstance::GetProgress() const
+auto CInstance::runId() const -> uint32
+{
+    return runId_;
+}
+
+auto CInstance::GetProgress() const -> uint32
 {
     return m_progress;
 }
 
-uint32 CInstance::GetStage() const
+auto CInstance::GetStage() const -> uint32
 {
     return m_stage;
 }
@@ -78,6 +89,7 @@ void CInstance::LoadInstance()
                                        "instance_name, "
                                        "time_limit, "
                                        "entrance_zone, "
+                                       "overlay_id, "
                                        "start_x, "
                                        "start_y, "
                                        "start_z, "
@@ -97,21 +109,29 @@ void CInstance::LoadInstance()
 
         m_timeLimit                       = std::chrono::minutes(rset->get<uint32>("time_limit"));
         m_entrance                        = rset->get<uint16>("entrance_zone");
+        overlayId_                        = rset->getOrDefault("overlay_id", 0);
         m_entryloc.x                      = rset->get<float>("start_x");
         m_entryloc.y                      = rset->get<float>("start_y");
         m_entryloc.z                      = rset->get<float>("start_z");
         m_entryloc.rotation               = rset->get<uint8>("start_rot");
-        m_zone_music_override.m_songDay   = !rset->isNull("music_day") ? xi::optional(rset->get<uint16>("music_day")) : std::nullopt;
-        m_zone_music_override.m_songNight = !rset->isNull("music_night") ? xi::optional(rset->get<uint16>("music_night")) : std::nullopt;
-        m_zone_music_override.m_bSongS    = !rset->isNull("battlesolo") ? xi::optional(rset->get<uint16>("battlesolo")) : std::nullopt;
-        m_zone_music_override.m_bSongM    = !rset->isNull("battlemulti") ? xi::optional(rset->get<uint16>("battlemulti")) : std::nullopt;
+        m_zone_music_override.m_songDay   = !rset->isNull("music_day") ? Maybe<uint16>(rset->get<uint16>("music_day")) : std::nullopt;
+        m_zone_music_override.m_songNight = !rset->isNull("music_night") ? Maybe<uint16>(rset->get<uint16>("music_night")) : std::nullopt;
+        m_zone_music_override.m_bSongS    = !rset->isNull("battlesolo") ? Maybe<uint16>(rset->get<uint16>("battlesolo")) : std::nullopt;
+        m_zone_music_override.m_bSongM    = !rset->isNull("battlemulti") ? Maybe<uint16>(rset->get<uint16>("battlemulti")) : std::nullopt;
 
         // Add to Lua cache
         // TODO: This will happen more often than needed, but not so often that it's a performance concern
-        const auto zone     = m_zone->getName();
-        const auto name     = m_instanceName;
-        const auto filename = fmt::format("./scripts/zones/{}/instances/{}.lua", zone, name);
-        luautils::CacheLuaObjectFromFile(filename);
+        const auto zone        = m_zone->getName();
+        const auto name        = m_instanceName;
+        const auto assaultPath = fmt::format("./scripts/assaults/{}/{}.lua", zone, name);
+        if (std::filesystem::exists(assaultPath))
+        {
+            luautils::LoadLuaObjectFromFile(assaultPath, true);
+        }
+        else
+        {
+            luautils::LoadLuaObjectFromFile(fmt::format("./scripts/zones/{}/instances/{}.lua", zone, name));
+        }
     }
     else
     {
@@ -135,22 +155,22 @@ void CInstance::RegisterChar(CCharEntity* PChar)
     m_registeredChars.emplace_back(PChar->id);
 }
 
-uint8 CInstance::GetLevelCap() const
+auto CInstance::GetLevelCap() const -> uint8
 {
     return m_levelcap;
 }
 
-const std::string& CInstance::GetName()
+auto CInstance::GetName() -> const std::string&
 {
     return m_instanceName;
 }
 
-position_t CInstance::GetEntryLoc()
+auto CInstance::GetEntryLoc() -> position_t
 {
     return m_entryloc;
 }
 
-timer::duration CInstance::GetTimeLimit()
+auto CInstance::GetTimeLimit() -> timer::duration
 {
     return m_timeLimit;
 }
@@ -160,26 +180,26 @@ void CInstance::SetTimeLimit(timer::duration time)
     m_timeLimit = time;
 }
 
-timer::duration CInstance::GetLastTimeUpdate()
+auto CInstance::GetLastTimeUpdate() -> timer::duration
 {
     return m_lastTimeUpdate;
 }
 
-timer::duration CInstance::GetWipeTime()
+auto CInstance::GetWipeTime() -> timer::duration
 {
     return m_wipeTimer - m_startTime;
 }
 
-timer::duration CInstance::GetElapsedTime(timer::time_point tick)
+auto CInstance::GetElapsedTime(timer::time_point tick) -> timer::duration
 {
     // no reason to allow returning a negative elapsed time, can happen if map server is delayed and processing a previous tick
     return std::max(timer::duration(0s), tick - m_startTime);
 }
 
-uint64_t CInstance::GetLocalVar(const std::string& name) const
+auto CInstance::GetLocalVar(const std::string& name) const -> uint64_t
 {
-    auto var = m_LocalVars.find(name);
-    return var != m_LocalVars.end() ? var->second : 0;
+    auto var = localVars_.find(name);
+    return var != localVars_.end() ? var->second : 0;
 }
 
 void CInstance::SetLevelCap(uint8 cap)
@@ -218,7 +238,7 @@ void CInstance::SetWipeTime(timer::duration time)
 
 void CInstance::SetLocalVar(const std::string& name, uint64_t value)
 {
-    m_LocalVars[name] = value;
+    localVars_[name] = value;
 }
 
 /************************************************************************
@@ -239,21 +259,14 @@ void CInstance::CheckTime(timer::time_point tick)
     }
     if (m_lastTimeCheck + checkFrequency <= tick && !Failed())
     {
-        luautils::OnInstanceTimeUpdate(GetZone(), this, static_cast<uint32>(timer::count_milliseconds(GetElapsedTime(tick))));
+        luautils::OnInstanceTimeUpdate(GetZone(), this, static_cast<uint32>(timer::count_seconds(GetElapsedTime(tick))));
         m_lastTimeCheck = tick;
     }
 }
 
-bool CInstance::CharRegistered(CCharEntity* PChar)
+auto CInstance::CharRegistered(CCharEntity* PChar) -> bool
 {
-    for (auto id : m_registeredChars)
-    {
-        if (PChar->id == id)
-        {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::contains(m_registeredChars, PChar->id);
 }
 
 void CInstance::ClearEntities()
@@ -300,7 +313,7 @@ void CInstance::Fail()
     luautils::OnInstanceFailure(this);
 }
 
-bool CInstance::Failed()
+auto CInstance::Failed() -> bool
 {
     return m_status == INSTANCE_FAILED;
 }
@@ -314,7 +327,7 @@ void CInstance::Complete()
     luautils::OnInstanceComplete(this);
 }
 
-bool CInstance::Completed()
+auto CInstance::Completed() -> bool
 {
     return m_status == INSTANCE_COMPLETE;
 }
@@ -324,28 +337,35 @@ void CInstance::Cancel()
     m_status = INSTANCE_FAILED;
 }
 
-bool CInstance::CheckFirstEntry(uint32 id)
+auto CInstance::CheckFirstEntry(uint32 id) -> bool
 {
     // insert returns a pair (iterator,inserted)
     return m_enteredChars.insert(id).second;
 }
 
-uint16 CInstance::GetSoloBattleMusic()
+auto CInstance::GetSoloBattleMusic() -> uint16
 {
     return m_zone_music_override.m_bSongS ? *m_zone_music_override.m_bSongS : GetZone()->GetSoloBattleMusic();
 }
 
-uint16 CInstance::GetPartyBattleMusic()
+auto CInstance::GetPartyBattleMusic() -> uint16
 {
     return m_zone_music_override.m_bSongM ? *m_zone_music_override.m_bSongM : GetZone()->GetPartyBattleMusic();
 }
 
-uint16 CInstance::GetBackgroundMusicDay()
+auto CInstance::GetBackgroundMusicDay() -> uint16
 {
     return m_zone_music_override.m_songDay ? *m_zone_music_override.m_songDay : GetZone()->GetBackgroundMusicDay();
 }
 
-uint16 CInstance::GetBackgroundMusicNight()
+auto CInstance::GetBackgroundMusicNight() -> uint16
 {
     return m_zone_music_override.m_songNight ? *m_zone_music_override.m_songNight : GetZone()->GetBackgroundMusicNight();
+}
+
+// Certain instances with multiple sub-maps use alternative entity lists replacing the base list
+// The client needs it to know which DATs to load.
+auto CInstance::overlayId() const -> uint32
+{
+    return overlayId_;
 }

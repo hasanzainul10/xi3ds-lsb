@@ -6,7 +6,7 @@
 ---@type TItem
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     local result = 0
     if not target:hasVisitedZone(xi.zone.RIVERNE_SITE_B01) then
         result = xi.msg.basic.ITEM_UNABLE_TO_USE_2
@@ -15,8 +15,8 @@ itemObject.onItemCheck = function(target, item, param, caster)
     return result
 end
 
-itemObject.onItemUse = function(target)
-    target:addStatusEffectEx(xi.effect.TELEPORT, 0, xi.teleport.id.WYRMKING_SUIT, 0, 3)
+itemObject.onItemUse = function(target, user)
+    target:addStatusEffect(xi.effect.TELEPORT, { power = xi.teleport.id.WYRMKING_SUIT, duration = 3, origin = user, icon = 0 })
 end
 
 return itemObject

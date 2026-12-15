@@ -21,36 +21,36 @@
 
 #include "0x0b6_chat_name.h"
 
-#include "common/async.h"
-#include "common/database.h"
 #include "common/ipc_structs.h"
 #include "common/settings.h"
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
 #include "ipc_client.h"
 #include "lua/luautils.h"
+#include "map_session.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "utils/jailutils.h"
 
 namespace
 {
 
-const auto auditTell = [](CCharEntity* PChar, const std::string& recipientName, const std::string& rawMessage)
+const auto auditTell = [](Scheduler& scheduler, CCharEntity* PChar, const std::string& recipientName, const std::string& rawMessage)
 {
     if (settings::get<bool>("map.AUDIT_CHAT") && settings::get<bool>("map.AUDIT_TELL"))
     {
         const auto& name   = PChar->getName();
         const auto  zoneId = PChar->getZone();
 
-        // clang-format off
-            Async::getInstance()->submit([name, zoneId, recipientName, rawMessage]()
+        scheduler.postToWorkerThread(
+            [name, zoneId, recipientName, rawMessage]()
             {
-                const auto query = "INSERT INTO audit_chat (speaker, type, zoneid, recipient, message, datetime) VALUES(?, 'TELL', ?, ?, ?, current_timestamp())";
+                constexpr auto query = db::Query("INSERT INTO audit_chat (speaker, type, zoneid, recipient, message, datetime) VALUES(?, 'TELL', ?, ?, ?, current_timestamp())");
                 if (!db::preparedStmt(query, name, zoneId, recipientName, rawMessage))
                 {
                     ShowError("Failed to insert TELL audit_chat record for player '%s'", name);
                 }
             });
-        // clang-format on
     }
 };
 
@@ -58,27 +58,27 @@ const auto auditTell = [](CCharEntity* PChar, const std::string& recipientName, 
 
 auto GP_CLI_COMMAND_CHAT_NAME::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustEqual(unknown00, 3, "unknown00 not 3")
-        .mustEqual(unknown01, 0, "unknown01 not 0");
+    return PacketValidator(PChar)
+        .mustEqual(this->unknown04, 3, "unknown04 not 3")
+        .mustEqual(this->unknown05, 0, "unknown05 not 0");
 }
 
 void GP_CLI_COMMAND_CHAT_NAME::process(MapSession* PSession, CCharEntity* PChar) const
 {
     if (jailutils::InPrison(PChar))
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
         return;
     }
 
     // Extremely important to figure out the message length here.
     // Depending on alignment, the message may not be NULL-terminated.
     // Start with reported size and skip the first 21 bytes (4x header + 2x unknown + 15x name).
-    const auto messageLength = std::min<std::size_t>((header.size * 4) - 0x15, sizeof(Mes));
-    const auto recipientName = db::escapeString(asStringFromUntrustedSource(sName, sizeof(sName)));
-    const auto rawMessage    = asStringFromUntrustedSource(Mes, messageLength);
+    const auto messageLength = std::min<std::size_t>((header.size * 4) - 0x15, sizeof(this->Mes));
+    const auto recipientName = asStringFromUntrustedSource(this->sName, sizeof(this->sName));
+    const auto rawMessage    = asStringFromUntrustedSource(this->Mes, messageLength);
 
-    if (strcmp(recipientName.c_str(), "_CUSTOM_MENU") == 0 &&
+    if (recipientName == "_CUSTOM_MENU" &&
         luautils::HasCustomMenuContext(PChar))
     {
         luautils::HandleCustomMenu(PChar, rawMessage);
@@ -94,5 +94,6 @@ void GP_CLI_COMMAND_CHAT_NAME::process(MapSession* PSession, CCharEntity* PChar)
         .gmLevel       = PChar->m_GMlevel,
     });
 
-    auditTell(PChar, recipientName, rawMessage);
+    // TODO: Don't pass around Scheduler& through PSession
+    auditTell(*PSession->scheduler, PChar, recipientName, rawMessage);
 }

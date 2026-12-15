@@ -10,10 +10,10 @@ local quest = Quest:new(xi.questLog.SANDORIA, xi.quest.id.sandoria.THE_COMPETITI
 
 quest.reward =
 {
-    fame     = 30,
+    fame     = 10,
     fameArea = xi.fameArea.SANDORIA,
     item     = xi.item.LU_SHANGS_FISHING_ROD,
-    keyitem  = xi.ki.TESTIMONIAL,
+    keyItem  = xi.keyItem.TESTIMONIAL,
     title    = xi.title.CARP_DIEM,
 }
 
@@ -87,7 +87,7 @@ quest.sections =
                     -- NPC cycles dialogue
                     if cycle == 0 then
                         player:setLocalVar('Cycle', 1)
-                        return quest:event(309, 0, 0, fishCount)
+                        return quest:event(309, 1, 0, fishCount)
                     elseif cycle == 1 then
                         player:setLocalVar('Cycle', 0)
                         return quest:event(310)
@@ -101,7 +101,7 @@ quest.sections =
                     player:tradeComplete()
                     player:setCharVar('carpsTraded', player:getLocalVar('FishTraded')) -- As per captures this char var persists for the life of the character
                     npcUtil.giveCurrency(player, 'gil', player:getLocalVar('GilToReward'))
-                    player:addFame(xi.fameArea.SANDORIA, 30)
+                    player:addFame(xi.fameArea.SANDORIA, 10)
                 end,
 
                 [307] = function(player, csid, option, npc)
@@ -156,7 +156,7 @@ quest.sections =
                     -- NPC cycles dialogue
                     if cycle == 0 then
                         player:setLocalVar('Cycle', 1)
-                        return quest:event(309, 0, 0, fishCount)
+                        return quest:event(309, 1, 0, fishCount)
                     elseif cycle == 1 then
                         player:setLocalVar('Cycle', 0)
                         return quest:event(310)
@@ -170,7 +170,7 @@ quest.sections =
                     player:tradeComplete()
                     player:setCharVar('carpsTraded', player:getLocalVar('FishTraded'))  -- As per captures this char var persists for the life of the character
                     npcUtil.giveCurrency(player, 'gil', player:getLocalVar('GilToReward'))
-                    player:addFame(xi.fameArea.SANDORIA, 30)
+                    player:addFame(xi.fameArea.SANDORIA, 10)
                 end,
             },
         },

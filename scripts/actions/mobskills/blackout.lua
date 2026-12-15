@@ -11,9 +11,9 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local power = math.random(10, 20)
-    local duration = math.random(60, 180)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local power = math.randomInt(10, 20)
+    local duration = math.randomInt(60, 180)
 
     xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.PARALYSIS, power, 0, duration)
     xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.SILENCE, 1, 0, duration)

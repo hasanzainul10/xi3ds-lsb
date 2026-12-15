@@ -21,13 +21,15 @@
 
 #include "0x078_group_checkid.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x0e1_group_checkid.h"
 
 auto GP_CLI_COMMAND_GROUP_CHECKID::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
     // No parameter to validate.
-    return PacketValidator();
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent });
 }
 
 void GP_CLI_COMMAND_GROUP_CHECKID::process(MapSession* PSession, CCharEntity* PChar) const

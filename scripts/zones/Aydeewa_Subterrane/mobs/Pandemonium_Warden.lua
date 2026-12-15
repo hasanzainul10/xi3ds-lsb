@@ -181,13 +181,13 @@ entity.onMobInitialize = function(mob)
 
         -- Update pet parameters for PW dverger phases
         local lampModel  = 1839
-        local skillList  = 361
-        local spellList  = 560
+        local skillList  = xi.mobSkillList.DYNAMIS_LORD
+        local spellList  = xi.mobSpellList.PANDEMONIUMX_BLM
         local petsNeeded = 8
         if mobArg:getLocalVar('phase') <= 10 then
             lampModel  = 1841
-            skillList  = 0
-            spellList  = 0
+            skillList  = xi.mobSkillList.NONE
+            spellList  = xi.mobSpellList.NONE
             petsNeeded = 6
         else
             -- final phase
@@ -209,7 +209,7 @@ entity.onMobInitialize = function(mob)
                 -- skill/spell list has to be set after spawn
                 pet:addListener('SPAWN', 'SET_PET_PROPERTIES', function(petArg)
                     petArg:setModelId(lampModel)
-                    if skillList > 0 then
+                    if skillList ~= xi.mobSkillList.NONE then
                         petArg:setMobMod(xi.mobMod.SKILL_LIST, skillList)
                         petArg:setMobAbilityEnabled(true)
                         petArg:setAutoAttackEnabled(true)
@@ -219,7 +219,7 @@ entity.onMobInitialize = function(mob)
                         petArg:setAutoAttackEnabled(false)
                     end
 
-                    if spellList == 0 then
+                    if spellList == xi.mobSpellList.NONE then
                         petArg:setMagicCastingEnabled(false)
                     else
                         petArg:setSpellList(spellList)
@@ -388,10 +388,6 @@ entity.onMobFight = function(mob, target)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.PANDEMONIUM_QUELLER)
-    end
-
     if optParams.isKiller or optParams.noKiller then
         mob:showText(mob, ID.text.PW_WHO_DARES + 1)
     end

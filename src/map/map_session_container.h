@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -24,14 +24,19 @@
 #include "common/ipp.h"
 #include <map>
 
+class CZone;
 class CCharEntity;
+class Scheduler;
 struct MapSession;
 
 class MapSessionContainer
 {
 public:
+    explicit MapSessionContainer(Scheduler& scheduler);
+
     auto createSession(IPP ipp) -> MapSession*;
     auto createPendingSession(uint32 charId) -> MapSession*;
+    void moveSession(MapSession* map_session_data, IPP ipp);
 
     auto getSessionByIPP(IPP ipp) -> MapSession*;
     auto getSessionByIPP(uint64 ipp) -> MapSession*;
@@ -42,13 +47,18 @@ public:
     auto getSessionByCharName(const std::string& name) -> MapSession*;
 
     void cleanupSessions(IPP mapIPP);
+    void shutdown();
 
     void destroySession(IPP ipp);
     void destroySession(MapSession* map_session_data);
     void destroyPendingSession(MapSession* map_session_data);
     void destroyPendingSession(uint32 charId);
 
+    // Another process took the char, so drop what this one still holds for it
+    void releaseCharacter(uint32 charId);
+
 private:
+    Scheduler&                                    scheduler_;
     std::map<IPP, std::unique_ptr<MapSession>>    sessions_;         // Confirmed sessions mapped by IP
     std::map<uint32, std::unique_ptr<MapSession>> pending_sessions_; // Pending sessions notified via IPC that a character may be arriving
 };

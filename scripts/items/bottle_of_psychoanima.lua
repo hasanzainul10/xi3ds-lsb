@@ -6,7 +6,7 @@
 ---@type TItem
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     local result = 0
     if target:getEcosystem() ~= xi.ecosystem.EMPTY then -- Empty
         result = xi.msg.basic.ITEM_UNABLE_TO_USE
@@ -19,7 +19,7 @@ end
 
 itemObject.onItemUse = function(target, player)
     target:delStatusEffectSilent(xi.effect.INTIMIDATE)
-    target:addStatusEffect(xi.effect.INTIMIDATE, 100, 0, math.random(25, 32))
+    target:addStatusEffect(xi.effect.INTIMIDATE, { power = 100, duration = math.randomInt(25, 32), origin = player })
 end
 
 return itemObject

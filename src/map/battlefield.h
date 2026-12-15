@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,19 +19,21 @@
 ===========================================================================
 */
 
-#ifndef _CBATTLEFIELD_H
-#define _CBATTLEFIELD_H
+#pragma once
 
-#include <functional>
+#include "common/macros.h"
 #include <memory>
 #include <set>
-#include <vector>
 
 #include "common/cbasetypes.h"
-#include "common/mmo.h"
 #include "common/timer.h"
+
+#include "data/enums/zone.h"
+
+#include <common/types/fn.h>
+#include <common/types/hash_map.h>
+
 #include "sol/sol.hpp"
-#include <unordered_map>
 
 enum BCRULES : uint8
 {
@@ -77,8 +79,6 @@ class CNpcEntity;
 class CMobEntity;
 class CCharEntity;
 class CBaseEntity;
-class CBattleEntity;
-class CBattlefieldHandler;
 class CZone;
 
 struct BattlefieldMob_t
@@ -87,9 +87,9 @@ struct BattlefieldMob_t
     BATTLEFIELDMOBCONDITION condition; // whether it has died or not
 
     BattlefieldMob_t()
-    : condition(CONDITION_NONE)
+    : PMob(nullptr)
+    , condition(CONDITION_NONE)
     {
-        PMob = nullptr;
     }
 };
 
@@ -133,39 +133,40 @@ public:
     CBattlefield(uint16 id, CZone* PZone, uint8 area, CCharEntity* PInitiator);
     ~CBattlefield();
 
-    uint16                        GetID() const;
-    CZone*                        GetZone() const;
-    uint16                        GetZoneID() const;
-    const std::string&            GetName() const;
-    const BattlefieldInitiator_t& GetInitiator() const;
-    uint8                         GetArea() const;
-    const BattlefieldRecord_t&    GetRecord() const;
-    uint8                         GetStatus() const;
-    uint16                        GetRuleMask() const;
-    timer::time_point             GetStartTime() const;
-    timer::duration               GetTimeInside() const;
-    timer::time_point             GetFightTime() const;
-    timer::duration               GetTimeLimit() const;
-    timer::time_point             GetWipeTime() const;
-    size_t                        GetMaxParticipants() const;
-    size_t                        GetPlayerCount() const;
-    uint8                         GetLevelCap() const;
-    timer::duration               GetFinishTime() const;
-    timer::duration               GetRemainingTime() const;
-    timer::duration               GetLastTimeUpdate() const;
-    uint64_t                      GetLocalVar(const std::string& name) const;
-    uint32                        GetArmouryCrate() const;
+    DISALLOW_COPY_AND_MOVE(CBattlefield);
 
-    bool CheckInProgress();
-    bool IsOccupied() const;
-    bool isEntered(CCharEntity* PChar) const;
+    auto GetID() const -> uint16;
+    auto GetZone() const -> CZone*;
+    auto GetZoneID() const -> xi::ZoneId;
+    auto GetName() const -> const std::string&;
+    auto GetInitiator() const -> const BattlefieldInitiator_t&;
+    auto GetArea() const -> uint8;
+    auto GetRecord() const -> const BattlefieldRecord_t&;
+    auto GetStatus() const -> uint8;
+    auto GetRuleMask() const -> uint16;
+    auto GetStartTime() const -> timer::time_point;
+    auto GetTimeInside() const -> timer::duration;
+    auto GetTimeLimit() const -> timer::duration;
+    auto GetWipeTime() const -> timer::time_point;
+    auto GetMaxParticipants() const -> size_t;
+    auto GetPlayerCount() const -> size_t;
+    auto GetLevelCap() const -> uint8;
+    auto GetFinishTime() const -> timer::duration;
+    auto GetRemainingTime() const -> timer::duration;
+    auto GetLastTimeUpdate() const -> timer::duration;
+    auto GetLocalVar(const std::string& name) const -> uint64_t;
+    auto GetArmouryCrate() const -> uint32;
 
-    void ForEachPlayer(const std::function<void(CCharEntity*)>& func);
-    void ForEachEnemy(const std::function<void(CMobEntity*)>& func);
-    void ForEachRequiredEnemy(const std::function<void(CMobEntity*)>& func);
-    void ForEachAdditionalEnemy(const std::function<void(CMobEntity*)>& func);
-    void ForEachNpc(const std::function<void(CNpcEntity*)>& func);
-    void ForEachAlly(const std::function<void(CMobEntity*)>& func);
+    auto CheckInProgress() -> bool;
+    auto IsOccupied() const -> bool;
+    auto isEntered(CCharEntity* PChar) const -> bool;
+
+    void ForEachPlayer(FnRef<void(CCharEntity*)> func);
+    void ForEachEnemy(FnRef<void(CMobEntity*)> func);
+    void ForEachRequiredEnemy(FnRef<void(CMobEntity*)> func);
+    void ForEachAdditionalEnemy(FnRef<void(CMobEntity*)> func);
+    void ForEachNpc(FnRef<void(CNpcEntity*)> func);
+    void ForEachAlly(FnRef<void(CMobEntity*)> func);
 
     void SetName(const std::string& name);
     void SetInitiator(const std::string& name);
@@ -181,23 +182,26 @@ public:
     void SetLastTimeUpdate(timer::duration time);
     void setArmouryCrate(uint32 entityId);
 
-    void         ApplyLevelRestrictions(CCharEntity* PChar) const;
-    bool         InsertEntity(CBaseEntity* PEntity, bool inBattlefield = false, BATTLEFIELDMOBCONDITION conditions = CONDITION_NONE, bool ally = false);
-    CBaseEntity* GetEntity(CBaseEntity* PEntity);
-    bool         IsRegistered(CCharEntity* PChar);
-    bool         RemoveEntity(CBaseEntity* PEntity, uint8 leavecode = 0);
-    void         onTick(timer::time_point time);
-    bool         CanCleanup(bool cleanup = false);
-    bool         Cleanup(timer::time_point time, bool force);
+    void ApplyLevelRestrictions(CCharEntity* PChar) const;
+    auto InsertEntity(CBaseEntity* PEntity, bool inBattlefield = false, BATTLEFIELDMOBCONDITION conditions = CONDITION_NONE, bool ally = false) -> bool;
+    auto GetEntity(CBaseEntity* PEntity) -> CBaseEntity*;
+    auto IsRegistered(CCharEntity* PChar) const -> bool;
+    auto HasClearance(CCharEntity* PChar) const -> bool;
+    void RemoveRegistration(CCharEntity* PChar);
+    void GrantClearance(CCharEntity* PChar);
+    auto RemoveEntity(CBaseEntity* PEntity, uint8 leavecode = 0) -> bool;
+    void onTick(timer::time_point time);
+    auto CanCleanup(bool cleanup = false) -> bool;
+    auto Cleanup(timer::time_point time, bool force) -> bool;
 
     // Groups
     void addGroup(BattlefieldGroup group);
     void handleDeath(CBaseEntity* PEntity);
 
     static void setPlayerEntered(CCharEntity* PChar, bool entered);
-    static bool hasPlayerEntered(CCharEntity* PChar);
+    static auto hasPlayerEntered(CCharEntity* PChar) -> bool;
 
-    static uint16 getBattlefieldArea(CCharEntity* PChar);
+    static auto getBattlefieldArea(CCharEntity* PChar) -> uint16;
 
     uint8 m_isMission;
     bool  m_showTimer = true;
@@ -235,8 +239,6 @@ private:
     bool              m_Cleanup        = false;
     bool              m_Attacked       = false;
 
-    std::unordered_map<std::string, uint64_t> m_LocalVars;
-    std::vector<BattlefieldGroup>             m_groups;
+    HashMap<std::string, uint64_t> localVars_;
+    std::vector<BattlefieldGroup>  m_groups;
 };
-
-#endif

@@ -93,10 +93,6 @@ entity.onAdditionalEffect = function(mob, target, damage)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.DEITY_DEBUNKER)
-    end
-
     if optParams.isKiller or optParams.noKiller then
         mob:showText(mob, ID.text.YAGUDO_KING_DEATH)
     end
@@ -110,7 +106,7 @@ entity.onMobDespawn = function(mob)
     DisallowRespawn(mob:getID(), true)
     DisallowRespawn(nqId, false)
     xi.mob.updateNMSpawnPoint(nqId)
-    GetMobByID(nqId):setRespawnTime(math.random(75600, 86400))
+    GetMobByID(nqId):setRespawnTime(math.randomInt(75600, 86400))
 end
 
 return entity

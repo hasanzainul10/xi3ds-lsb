@@ -1,7 +1,6 @@
 -----------------------------------
 -- Contains all common weaponskill calculations including but not limited to:
 -- fSTR
--- Alpha
 -- Ratio -> cRatio
 -- min/max cRatio
 -- applications of fTP
@@ -10,10 +9,9 @@
 -- applications of damage mods ('Damage varies with TP.')
 -- performance of the actual WS (rand numbers, etc)
 -----------------------------------
-require('scripts/globals/magicburst')
 require('scripts/globals/ability')
 require('scripts/globals/magic')
-require('scripts/globals/combat/physical_utilities')
+require('scripts/globals/spells/damage_spell')
 -----------------------------------
 xi = xi or {}
 xi.weaponskills = xi.weaponskills or {}
@@ -23,7 +21,7 @@ local function shadowAbsorb(target)
     local shadowType    = xi.mod.UTSUSEMI
 
     if targetShadows == 0 then
-        if math.random(1, 100) <= 80 then
+        if math.randomInt(1, 100) <= 80 then
             targetShadows = target:getMod(xi.mod.BLINK)
             shadowType    = xi.mod.BLINK
         end
@@ -75,15 +73,15 @@ local function getMultiAttacks(attacker, target, wsParams, firstHit, offHand)
     -- The logic here wasnt actually checking for the augment.
     -- Also, it was in a completely different scale, making triple attack trigger always.
 
-    if math.random(1, 100) <= quadRate then
+    if math.randomInt(1, 100) <= quadRate then
         bonusHits = bonusHits + 3
-    elseif math.random(1, 100) <= tripleRate then
+    elseif math.randomInt(1, 100) <= tripleRate then
         bonusHits = bonusHits + 2
-    elseif math.random(1, 100) <= doubleRate then
+    elseif math.randomInt(1, 100) <= doubleRate then
         bonusHits = bonusHits + 1
-    elseif firstHit and math.random(1, 100) <= oaThriceRate then -- Can only proc on first hit
+    elseif firstHit and math.randomInt(1, 100) <= oaThriceRate then -- Can only proc on first hit
         bonusHits = bonusHits + 2
-    elseif firstHit and math.random(1, 100) <= oaTwiceRate then  -- Can only proc on first hit
+    elseif firstHit and math.randomInt(1, 100) <= oaTwiceRate then  -- Can only proc on first hit
         bonusHits = bonusHits + 1
     end
 
@@ -129,7 +127,7 @@ local function getSingleHitDamage(attacker, target, dmg, ftp, wsParams, calcPara
     -- evade > parry > shadow/blink > guard/block
 
     -- check evasion
-    local missChance = math.random()
+    local missChance = math.randomFloat(0, 1)
     if
         (missChance > calcParams.hitRate and
         not calcParams.guaranteedHit) or
@@ -152,6 +150,7 @@ local function getSingleHitDamage(attacker, target, dmg, ftp, wsParams, calcPara
     -- check shadows
     if
         not calcParams.guaranteedHit and
+        not wsParams.ignoreShadows and
         shadowAbsorb(target)
     then
         -- shadow absorb logic
@@ -159,7 +158,7 @@ local function getSingleHitDamage(attacker, target, dmg, ftp, wsParams, calcPara
         return hitDamage, calcParams
     end
 
-    local critChance = math.random() -- See if we land a critical hit
+    local critChance = math.randomFloat(0, 1) -- See if we land a critical hit
     criticalHit = (wsParams.critVaries and critChance <= calcParams.critRate) or
         calcParams.forcedFirstCrit or
         calcParams.mightyStrikesApplicable
@@ -225,7 +224,7 @@ local function modifyMeleeHitDamage(attacker, target, attackTbl, wsParams, rawDa
     adjustedDamage = adjustedDamage + xi.combat.damage.souleaterAddition(attacker)
 
     adjustedDamage = utils.handlePhalanx(target, adjustedDamage)
-    adjustedDamage = utils.handleStoneskin(target, adjustedDamage)
+    adjustedDamage = utils.handleStoneskin(target, adjustedDamage, xi.attackType.PHYSICAL)
 
     return adjustedDamage
 end
@@ -243,22 +242,29 @@ local function calculateHybridMagicDamage(tp, physicaldmg, attacker, target, wsP
         wsd = wsd + attacker:getMod(xi.mod.WEAPONSKILL_DAMAGE_BASE + wsID)
     end
 
+    local maccParams =
+    {
+        magicalElement = wsParams.ele,
+        skillType      = wsParams.skill,
+        bonusMacc      = calcParams.bonusAcc,
+    }
+
     magicdmg = math.floor(magicdmg * (100 + wsd) / 100)
     magicdmg = math.floor(addBonusesAbility(attacker, wsParams.ele, target, magicdmg, wsParams))
     magicdmg = math.floor(magicdmg + calcParams.bonusfTP * physicaldmg)
-    magicdmg = math.floor(magicdmg * xi.combat.magicHitRate.calculateResistRate(attacker, target, 0, wsParams.skill, 0, wsParams.ele, 0, 0, calcParams.bonusAcc))
+    magicdmg = math.floor(magicdmg * xi.combat.magicHitRate.calculateResistRate(attacker, target, maccParams))
     magicdmg = math.floor(magicdmg * xi.combat.damage.calculateDamageAdjustment(target, false, true, false, false))
     magicdmg = math.floor(target:handleSevereDamage(magicdmg, false))
 
     if magicdmg > 0 then
-        magicdmg = math.floor(magicdmg * xi.spells.damage.calculateAbsorption(target, wsParams.ele, true))
-        magicdmg = math.floor(magicdmg * xi.spells.damage.calculateNullification(target, wsParams.ele, true, false))
+        magicdmg = math.floor(magicdmg * xi.spells.damage.calculateAbsorption(target, wsParams.ele, false, true, false, false))
+        magicdmg = math.floor(magicdmg * xi.spells.damage.calculateNullification(target, wsParams.ele, false, true, false, false))
     end
 
     if magicdmg > 0 then -- handle nonzero damage if previous function does not absorb or nullify
         magicdmg = utils.handlePhalanx(target, magicdmg)
         magicdmg = utils.handleOneForAll(target, magicdmg)
-        magicdmg = utils.handleStoneskin(target, magicdmg)
+        magicdmg = utils.handleStoneskin(target, magicdmg, xi.attackType.MAGICAL)
     end
 
     return math.floor(magicdmg)
@@ -287,23 +293,14 @@ end
 -- luacheck: ignore 561
 xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action, wsParams, calcParams)
     local targetLvl = target:getMainLvl()
-    local targetHp  = target:getHP() + target:getMod(xi.mod.STONESKIN)
-
-    -- Obtains alpha, used for working out WSC on legacy servers. Retail has no alpha anymore as of 2014 Weaponskill functions
-    local alpha = 1
-    if not xi.settings.main.USE_ADOULIN_WEAPON_SKILL_CHANGES then
-        local level = attacker:getMainLvl()
-        if level > 75 then
-            alpha = 0.85
-        elseif level > 59 then
-            alpha = 0.9 - math.floor((level - 60) / 2) / 100
-        elseif level > 5 then
-            alpha = 1 - math.floor(level / 6) / 100
-        end
+    local targetHp  = target:getHP()
+    local stoneskin = target:getStatusEffect(xi.effect.STONESKIN)
+    if stoneskin then
+        targetHp = targetHp + stoneskin:getPower()
     end
 
     local wsc      = xi.combat.physical.calculateWSC(attacker, wsParams.str_wsc, wsParams.dex_wsc, wsParams.vit_wsc, wsParams.agi_wsc, wsParams.int_wsc, wsParams.mnd_wsc, wsParams.chr_wsc)
-    local mainBase = math.floor(calcParams.weaponDamage[1] + calcParams.fSTR + calcParams.bonusWSmods + wsc * alpha)
+    local mainBase = math.floor(calcParams.weaponDamage[1] + calcParams.fSTR + calcParams.bonusWSmods + wsc)
 
     -- Calculate fTP multiplier
     local ftp = xi.weaponskills.fTP(tp, wsParams.ftpMod) + calcParams.bonusfTP
@@ -365,6 +362,23 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
         calcParams.hitRate = calcParams.origHitRate
     end
 
+    -- Have to calculate added bonus for SA/TA here since it is done outside of the fTP multiplier
+    if
+        calcParams.hitsLanded > 0 and
+        attacker:getMainJob() == xi.job.THF
+    then
+        -- Add DEX/AGI bonus to base damage of first hit if THF main and valid Sneak/Trick Attack
+        if calcParams.sneakApplicable then
+            local dexFactor = math.floor(attacker:getStat(xi.mod.DEX) * (1 + attacker:getMod(xi.mod.SNEAK_ATK_DEX) / 100))
+            hitdmg = math.floor(hitdmg + calcParams.pdif * dexFactor)
+        end
+
+        if calcParams.trickApplicable then
+            local agiFactor = math.floor(attacker:getStat(xi.mod.AGI) * (1 + attacker:getMod(xi.mod.TRICK_ATK_AGI) / 100))
+            hitdmg = math.floor(hitdmg + calcParams.pdif * agiFactor)
+        end
+    end
+
     if calcParams.melee then
         hitdmg = modifyMeleeHitDamage(attacker, target, calcParams.attackInfo, wsParams, hitdmg)
     end
@@ -387,20 +401,6 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
     local numMainHandMultis = isRanged and 0 or getMultiAttacks(attacker, target, wsParams, true, false)
     local numOffhandMultis  = 0
     local numMultiProcs     = numMainHandMultis > 0 and 1 or 0
-
-    -- Have to calculate added bonus for SA/TA here since it is done outside of the fTP multiplier
-    if attacker:getMainJob() == xi.job.THF then
-        -- Add DEX/AGI bonus to base damage of first hit if THF main and valid Sneak/Trick Attack
-        if calcParams.sneakApplicable then
-            local dexFactor = math.floor(attacker:getStat(xi.mod.DEX) * (1 + attacker:getMod(xi.mod.SNEAK_ATK_DEX) / 100))
-            finaldmg = math.floor(finaldmg + calcParams.pdif * dexFactor)
-        end
-
-        if calcParams.trickApplicable then
-            local agiFactor = math.floor(attacker:getStat(xi.mod.AGI) * (1 + attacker:getMod(xi.mod.TRICK_ATK_AGI) / 100))
-            finaldmg = math.floor(finaldmg + calcParams.pdif * agiFactor)
-        end
-    end
 
     -- these are deliberately left outside of the "If main job is THF" if-statement
     if calcParams.sneakApplicable then
@@ -439,6 +439,11 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
     -- First mainhand hit is already accounted for
     local mainhandHits     = wsParams.numHits - 1
     local mainhandHitsDone = 0
+
+    if not isRanged then
+        attacker:delStatusEffectSilent(xi.effect.SNEAK_ATTACK)
+        attacker:delStatusEffectSilent(xi.effect.TRICK_ATTACK)
+    end
 
     if isRanged and ammoCount ~= -1 then
         ammoUsed = ammoUsed + useAmmo(attacker)
@@ -553,8 +558,7 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
 
     -- Do the extra hit for our offhand if applicable
     if calcParams.extraOffhandHit and hitsDone < 8 and finaldmg < targetHp then
-        calcParams.hitsLanded = 0
-        local offhandDmg      = calcParams.weaponDamage[2] + calcParams.fSTR + wsc * alpha
+        local offhandDmg      = calcParams.weaponDamage[2] + calcParams.fSTR + wsc
         hitdmg, calcParams    = getSingleHitDamage(attacker, target, offhandDmg, ftp, wsParams, calcParams)
 
         if calcParams.melee then
@@ -588,8 +592,7 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
     local offhandMultiHitsDone = 0
 
     while hitsDone < 8 and offhandMultiHitsDone < numOffhandMultis and finaldmg < targetHp do
-        local offhandDmg      = calcParams.weaponDamage[2] + calcParams.fSTR + wsc * alpha
-        calcParams.hitsLanded = 0
+        local offhandDmg      = calcParams.weaponDamage[2] + calcParams.fSTR + wsc
         hitdmg, calcParams    = getSingleHitDamage(attacker, target, offhandDmg, ftp, wsParams, calcParams)
 
         if calcParams.melee then
@@ -634,6 +637,9 @@ xi.weaponskills.calculateRawWSDmg = function(attacker, target, wsID, tp, action,
         finaldmg = finaldmg * (100 + bonusdmg) / 100 -- Apply our "all hits" WS dmg bonuses
         finaldmg = finaldmg + firstHitBonus -- Finally add in our "first hit" WS dmg bonus from before
     end
+
+    -- Remove boost after all hits
+    attacker:delStatusEffectSilent(xi.effect.BOOST)
 
     -- Return our raw damage to then be modified by enemy reductions based off of melee/ranged
     calcParams.finalDmg = finaldmg
@@ -778,6 +784,8 @@ xi.weaponskills.doRangedWeaponskill = function(attacker, target, wsID, wsParams,
 
     -- Delete statuses that may have been spent by the WS
     attacker:delStatusEffectsByFlag(xi.effectFlag.DETECTABLE)
+    attacker:delStatusEffect(xi.effect.FLASHY_SHOT)
+    attacker:delStatusEffect(xi.effect.STEALTH_SHOT)
 
     -- Calculate reductions
     finaldmg = target:rangedDmgTaken(finaldmg)
@@ -819,17 +827,21 @@ xi.weaponskills.doMagicWeaponskill = function(attacker, target, wsID, wsParams, 
     local calcParams =
     {
         ['shadowsAbsorbed'] = 0,
+        ['hitsLanded']      = 1,
         ['tpHitsLanded']    = 1,
         ['extraHitsLanded'] = 0,
         ['bonusTP']         = wsParams.bonusTP or 0,
         ['wsID']            = wsID,
     }
 
+    local ammoUsed = 0
+
     if
         wsParams.skill == xi.skill.MARKSMANSHIP or
         wsParams.skill == xi.skill.ARCHERY
     then
         attack.slot = xi.slot.RANGED
+        ammoUsed    = useAmmo(attacker)
     end
 
     local dStat   = wsParams.dStat and wsParams.dStat or xi.mod.INT
@@ -872,13 +884,20 @@ xi.weaponskills.doMagicWeaponskill = function(attacker, target, wsID, wsParams, 
             bonusdmg = bonusdmg + attacker:getMod(xi.mod.WEAPONSKILL_DAMAGE_BASE + wsID)
         end
 
+        local maccParams =
+        {
+            magicalElement = wsParams.ele,
+            skillType      = wsParams.skill,
+            bonusMacc      = gearAcc,
+        }
+
         -- Add in bonusdmg
         dmg = dmg * (100 + bonusdmg) / 100 -- Apply our "all hits" WS dmg bonuses
         dmg = dmg + dmg * attacker:getMod(xi.mod.ALL_WSDMG_FIRST_HIT) / 100 -- Add in our "first hit" WS dmg bonus
 
         -- Calculate magical bonuses and reductions
         dmg = math.floor(addBonusesAbility(attacker, wsParams.ele, target, dmg, wsParams))
-        dmg = math.floor(dmg * xi.combat.magicHitRate.calculateResistRate(attacker, target, 0, wsParams.skill, 0, wsParams.ele, 0, 0, gearAcc))
+        dmg = math.floor(dmg * xi.combat.magicHitRate.calculateResistRate(attacker, target, maccParams))
         dmg = math.floor(dmg * xi.combat.damage.calculateDamageAdjustment(target, false, true, false, false))
         dmg = math.floor(target:handleSevereDamage(dmg, false))
 
@@ -886,15 +905,20 @@ xi.weaponskills.doMagicWeaponskill = function(attacker, target, wsID, wsParams, 
             calcParams.finalDmg = dmg
 
             dmg = xi.weaponskills.takeWeaponskillDamage(target, attacker, wsParams, primaryMsg, attack, calcParams, action)
+
+            if ammoUsed > 0 then
+                attacker:removeAmmo(ammoUsed)
+            end
+
             return dmg
         end
 
-        dmg = dmg * xi.spells.damage.calculateAbsorption(target, wsParams.ele, true)
-        dmg = dmg * xi.spells.damage.calculateNullification(target, wsParams.ele, true, false)
+        dmg = dmg * xi.spells.damage.calculateAbsorption(target, wsParams.ele, false, true, false, false)
+        dmg = dmg * xi.spells.damage.calculateNullification(target, wsParams.ele, false, true, false, false)
 
         dmg = utils.handlePhalanx(target, dmg)
         dmg = utils.handleOneForAll(target, dmg)
-        dmg = utils.handleStoneskin(target, dmg)
+        dmg = utils.handleStoneskin(target, dmg, xi.attackType.MAGICAL)
 
         dmg = dmg * xi.settings.main.WEAPON_SKILL_POWER -- Add server bonus
     else
@@ -909,6 +933,10 @@ xi.weaponskills.doMagicWeaponskill = function(attacker, target, wsID, wsParams, 
 
     dmg = xi.weaponskills.takeWeaponskillDamage(target, attacker, wsParams, primaryMsg, attack, calcParams, action)
 
+    if ammoUsed > 0 then
+        attacker:removeAmmo(ammoUsed)
+    end
+
     return dmg, calcParams.criticalHit, calcParams.tpHitsLanded, calcParams.extraHitsLanded, calcParams.shadowsAbsorbed
 end
 
@@ -917,12 +945,12 @@ end
 xi.weaponskills.takeWeaponskillDamage = function(defender, attacker, wsParams, primaryMsg, attack, wsResults, action)
     local finaldmg = wsResults.finalDmg
 
-    if wsResults.tpHitsLanded + wsResults.extraHitsLanded > 0 then
+    if wsResults.hitsLanded > 0 then
         if finaldmg >= 0 then
             if primaryMsg then
                 action:messageID(defender:getID(), xi.msg.basic.DAMAGE)
             else
-                action:messageID(defender:getID(), xi.msg.basic.DAMAGE_SECONDARY)
+                action:messageID(defender:getID(), xi.msg.basic.TARGET_TAKES_DAMAGE)
             end
 
             if finaldmg > 0 then
@@ -934,7 +962,7 @@ xi.weaponskills.takeWeaponskillDamage = function(defender, attacker, wsParams, p
             end
         else
             if primaryMsg then
-                action:messageID(defender:getID(), xi.msg.basic.SELF_HEAL)
+                action:messageID(defender:getID(), xi.msg.basic.USES_SKILL_RECOVERS_HP_AREA_OF_EFFECT)
             else
                 action:messageID(defender:getID(), xi.msg.basic.SELF_HEAL_SECONDARY)
             end
@@ -947,7 +975,7 @@ xi.weaponskills.takeWeaponskillDamage = function(defender, attacker, wsParams, p
         if primaryMsg then
             action:messageID(defender:getID(), xi.msg.basic.SKILL_MISS)
         else
-            action:messageID(defender:getID(), xi.msg.basic.EVADES)
+            action:messageID(defender:getID(), xi.msg.basic.TARGET_EVADES)
         end
 
         action:resolution(defender:getID(), xi.action.resolution.MISS)
@@ -965,9 +993,15 @@ xi.weaponskills.takeWeaponskillDamage = function(defender, attacker, wsParams, p
     end
 
     -- Core does not modify the TP for the 10 TP/hit like it should, so we're doing it here
-    local storeTPModifier = 1 + attacker:getMod(xi.mod.STORETP) / 100 -- TODO, make a global function to get this (inhibit TP is not accounted for properly in core)
+    local storeTPModifier = 1 + (attacker:getMod(xi.mod.STORETP) + attacker:getMerit(xi.merit.STORE_TP_EFFECT)) / 100 -- TODO, make a global function to get this (inhibit TP is not accounted for properly in core)
+    local extraHitsTP     = (wsResults.extraHitsLanded * 10 * storeTPModifier) + wsResults.bonusTP
 
-    finaldmg = defender:takeWeaponskillDamage(attacker, finaldmg, attack.type, attack.damageType, attack.slot, primaryMsg, wsResults.tpHitsLanded * attackerTPMult, (wsResults.extraHitsLanded * 10 * storeTPModifier) + wsResults.bonusTP, targetTPMult)
+    -- Extra hits return 0 TP while under the effect of Meikyo Shisui
+    if attacker:hasStatusEffect(xi.effect.MEIKYO_SHISUI) then
+        extraHitsTP = 0
+    end
+
+    finaldmg = defender:takeWeaponskillDamage(attacker, finaldmg, attack.type, attack.damageType, attack.slot, primaryMsg, wsResults.tpHitsLanded * attackerTPMult, extraHitsTP, targetTPMult)
     if wsResults.tpHitsLanded + wsResults.extraHitsLanded > 0 then
         action:recordDamage(defender, attack.type, math.abs(finaldmg), wsResults.criticalHit)
     end
@@ -1079,6 +1113,6 @@ xi.weaponskills.handleWeaponskillEffect = function(actor, target, effectId, acti
         not xi.data.statusEffect.isTargetResistant(actor, target, effectId) and
         not xi.data.statusEffect.isEffectNullified(target, effectId, 0)
     then
-        target:addStatusEffect(effectId, power, 0, duration)
+        target:addStatusEffect(effectId, { power = power, duration = duration, origin = actor })
     end
 end

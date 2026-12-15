@@ -20,7 +20,6 @@ entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.MAGIC_COOL, 20)
     mob:setMod(xi.mod.LIGHT_SLEEP_RES_RANK, 4)
     mob:setMod(xi.mod.DARK_SLEEP_RES_RANK, 4)
-    mob:setMobMod(xi.mobMod.SUPERLINK, 1)
 end
 
 entity.onMobSpellChoose = function(mob, target, spellId)
@@ -41,7 +40,7 @@ entity.onMobSpellChoose = function(mob, target, spellId)
     end
 
     -- Pick a random spell from the compiled list
-    return spellList[math.random(1, #spellList)]
+    return spellList[math.randomInt(1, #spellList)]
 end
 
 return entity

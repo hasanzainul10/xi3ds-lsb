@@ -1,5 +1,7 @@
 -----------------------------------
 -- Perfect Defense
+-- Family: Avatar (Alexander)
+-- Notes: Astral Flow
 -----------------------------------
 ---@type TAbilityPet
 local abilityObject = {}
@@ -12,6 +14,8 @@ abilityObject.onPetAbility = function(target, pet, skill, master, action)
     if master == nil then
         return 0
     end
+
+    -- TODO: Audit this whole skill
 
     local power    = master:getLocalVar('perfectDefPower')
 
@@ -31,7 +35,7 @@ abilityObject.onPetAbility = function(target, pet, skill, master, action)
     local subPower = math.floor(98 * power / 9000)
 
     target:delStatusEffect(xi.effect.PERFECT_DEFENSE)
-    target:addStatusEffect(xi.effect.PERFECT_DEFENSE, power, 3, duration, 0, subPower)
+    target:addStatusEffect(xi.effect.PERFECT_DEFENSE, { power = power, duration = duration, origin = pet, tick = 3, subPower = subPower })
 
     -- Despawn Alexander after 6 seconds.
     pet:timer(6000, function()
@@ -42,7 +46,7 @@ abilityObject.onPetAbility = function(target, pet, skill, master, action)
     end)
 
     if target:getID() == action:getPrimaryTargetID() then
-        skill:setMsg(xi.msg.basic.SKILL_GAIN_EFFECT_2)
+        skill:setMsg(xi.msg.basic.USES_ABILITY_GAINS_EFFECT)
     else
         skill:setMsg(xi.msg.basic.JA_GAIN_EFFECT)
     end

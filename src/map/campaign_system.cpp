@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,15 +19,17 @@
 ===========================================================================
 */
 
-#include <tuple>
-
 #include "campaign_system.h"
-#include "common/database.h"
 #include "map/utils/zoneutils.h"
 #include "packets/s2c/0x071_influence_campaign.h"
 #include "utils/charutils.h"
 
-CampaignState CState;
+namespace
+{
+
+CampaignState campaignState;
+
+} // namespace
 
 namespace campaign
 {
@@ -43,7 +45,7 @@ void LoadNations()
             nation.reconnaissance = rset->get<uint8>("reconnaissance");
             nation.morale         = rset->get<uint8>("morale");
             nation.prosperity     = rset->get<uint8>("prosperity");
-            CState.nations.emplace_back(nation);
+            campaignState.nations.emplace_back(nation);
         }
     }
 }
@@ -52,22 +54,24 @@ void LoadState()
 {
     CampaignState state;
 
-    if (CState.regions.empty() == false)
+    if (campaignState.regions.empty() == false)
     {
-        CState.regions.clear();
-        CState.controlSandoria = 0;
-        CState.controlBastok   = 0;
-        CState.controlBeastman = 0;
-        CState.controlWindurst = 0;
-        state                  = CState;
+        campaignState.regions.clear();
+        campaignState.controlSandoria = 0;
+        campaignState.controlBastok   = 0;
+        campaignState.controlBeastman = 0;
+        campaignState.controlWindurst = 0;
+        state                         = campaignState;
     }
 
     zoneutils::ForEachZone(
         [&state](CZone* PZone)
         {
-            if (PZone->m_CampaignHandler != nullptr)
+            if (PZone->campaignHandler() != nullptr)
             {
-                uint8 nation = (uint8)(PZone->m_CampaignHandler->GetZoneControl() + 1) * 2;
+                auto* handler = PZone->campaignHandler();
+
+                uint8 nation = (uint8)(handler->GetZoneControl() + 1) * 2;
                 switch (nation)
                 {
                     case CampaignControl::SandoriaMask:
@@ -86,70 +90,56 @@ void LoadState()
                 }
 
                 CampaignRegion region;
-                region.campaignId            = PZone->m_CampaignHandler->GetCampaignId();
-                region.status                = PZone->m_CampaignHandler->GetBattleStatus();
-                region.heroism               = PZone->m_CampaignHandler->GetHeroism();
-                region.influenceSandoria     = PZone->m_CampaignHandler->GetInfluence(CampaignArmy::Sandoria);
-                region.influenceBastok       = PZone->m_CampaignHandler->GetInfluence(CampaignArmy::Bastok);
-                region.influenceWindurst     = PZone->m_CampaignHandler->GetInfluence(CampaignArmy::Windurst);
-                region.influenceBeastman     = PZone->m_CampaignHandler->GetInfluence(CampaignArmy::Orcish);
-                region.currentFortifications = PZone->m_CampaignHandler->GetFortification();
-                region.currentResources      = PZone->m_CampaignHandler->GetResource();
-                region.maxFortifications     = PZone->m_CampaignHandler->GetMaxFortification();
-                region.maxResources          = PZone->m_CampaignHandler->GetMaxResource();
+                region.campaignId            = handler->GetCampaignId();
+                region.status                = handler->GetBattleStatus();
+                region.heroism               = handler->GetHeroism();
+                region.influenceSandoria     = handler->GetInfluence(CampaignArmy::Sandoria);
+                region.influenceBastok       = handler->GetInfluence(CampaignArmy::Bastok);
+                region.influenceWindurst     = handler->GetInfluence(CampaignArmy::Windurst);
+                region.influenceBeastman     = handler->GetInfluence(CampaignArmy::Orcish);
+                region.currentFortifications = handler->GetFortification();
+                region.currentResources      = handler->GetResource();
+                region.maxFortifications     = handler->GetMaxFortification();
+                region.maxResources          = handler->GetMaxResource();
                 region.nationControl         = nation;
                 state.regions.emplace_back(region);
             }
         });
 
-    std::sort(
-        state.regions.begin(),
-        state.regions.end(),
-        [](const CampaignRegion& a, const CampaignRegion& b) -> bool
-        {
-            if (a.campaignId < b.campaignId)
-            {
-                return true;
-            }
-            if (a.campaignId > b.campaignId)
-            {
-                return false;
-            }
-            return false;
-        });
+    std::ranges::sort(state.regions, {}, &CampaignRegion::campaignId);
 
-    CState = state;
+    campaignState = state;
 }
 
-CampaignState GetCampaignState()
+auto GetCampaignState() -> CampaignState
 {
     LoadState();
-    return CState;
+    return campaignState;
 }
 
-uint8 GetReconnaissance(CampaignArmy army)
+auto GetReconnaissance(CampaignArmy army) -> uint8
 {
-    return CState.nations[army].reconnaissance;
+    return campaignState.nations[army].reconnaissance;
 }
 
-uint8 GetMorale(CampaignArmy army)
+auto GetMorale(CampaignArmy army) -> uint8
 {
-    return CState.nations[army].morale;
+    return campaignState.nations[army].morale;
 }
 
-uint8 GetProsperity(CampaignArmy army)
+auto GetProsperity(CampaignArmy army) -> uint8
 {
-    return CState.nations[army].prosperity;
+    return campaignState.nations[army].prosperity;
 }
 
-int32 GetAlliedNotes(CCharEntity* chr)
+auto GetAlliedNotes(CCharEntity* chr) -> int32
 {
     return charutils::GetPoints(chr, "allied_notes");
 }
 
 void SetReconnaissance(CampaignArmy army, int8 amount)
 {
-    const auto current = std::min(std::max((int32)amount, 0), 10);
+    const auto current = std::clamp((int32)amount, 0, 10);
 
     const auto rset = db::preparedStmt("UPDATE `campaign_nation` SET `reconnaissance` = ? WHERE `id` = ?", current, (int32)army);
     if (!rset)
@@ -157,12 +147,12 @@ void SetReconnaissance(CampaignArmy army, int8 amount)
         ShowError("Unable to update nation reconnaissance.");
         return;
     }
-    CState.nations[army].reconnaissance = current;
+    campaignState.nations[army].reconnaissance = current;
 }
 
 void SetMorale(CampaignArmy army, int8 amount)
 {
-    const auto current = std::min(std::max((int32)amount, 0), 100);
+    const auto current = std::clamp((int32)amount, 0, 100);
 
     const auto rset = db::preparedStmt("UPDATE `campaign_nation` SET `morale` = ? WHERE `id` = ?", current, (int32)army);
     if (!rset)
@@ -170,12 +160,12 @@ void SetMorale(CampaignArmy army, int8 amount)
         ShowError("Unable to update nation morale.");
         return;
     }
-    CState.nations[army].morale = current;
+    campaignState.nations[army].morale = current;
 }
 
 void SetProsperity(CampaignArmy army, int8 amount)
 {
-    const auto current = std::min(std::max((int32)amount, 0), 100);
+    const auto current = std::clamp((int32)amount, 0, 100);
 
     const auto rset = db::preparedStmt("UPDATE `campaign_nation` SET `prosperity` = ? WHERE `id` = ?", current, (int32)army);
     if (!rset)
@@ -183,7 +173,7 @@ void SetProsperity(CampaignArmy army, int8 amount)
         ShowError("Unable to update nation prosperity.");
         return;
     }
-    CState.nations[army].prosperity = current;
+    campaignState.nations[army].prosperity = current;
 }
 
 void SetAlliedNotes(CCharEntity* chr, int32 amount)
@@ -193,8 +183,8 @@ void SetAlliedNotes(CCharEntity* chr, int32 amount)
 
 void SendUpdate(CCharEntity* PChar)
 {
-    PChar->pushPacket<GP_SERV_COMMAND_INFLUENCE::CAMPAIGN>(PChar, CState, 0);
-    PChar->pushPacket<GP_SERV_COMMAND_INFLUENCE::CAMPAIGN>(PChar, CState, 1);
+    PChar->pushPacket<GP_SERV_COMMAND_INFLUENCE::CAMPAIGN>(PChar, campaignState, 0);
+    PChar->pushPacket<GP_SERV_COMMAND_INFLUENCE::CAMPAIGN>(PChar, campaignState, 1);
 }
 
 }; // namespace campaign

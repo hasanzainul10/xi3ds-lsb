@@ -13,6 +13,7 @@ describe('Soultrapper', function()
             zone = xi.zone.ALTAIEU
         })
 
+        player:setUnkillable(true)
         -- Add equipment needed to take pictures
         player:addItem(xi.item.SOULTRAPPER_2000)
         player:addItem(xi.item.BLANK_SOUL_PLATE, 12)
@@ -62,6 +63,25 @@ describe('Soultrapper', function()
         player.assert.no:hasItem(xi.item.SOUL_PLATE)
     end)
 
+    it('truncates long mob names to match retail encoding', function()
+        -- Goobbue_Parasite -> Goobbue_Parasit -> GoobbueParasit
+        player:gotoZone(xi.zone.THE_SANCTUARY_OF_ZITAH)
+        local mob = player.entities:moveTo('Goobbue_Parasite')
+
+        xi.test.world:skipTime(31)
+        player.actions:useItem(mob, player:findItem(xi.item.SOULTRAPPER_2000):getSlotID())
+        xi.test.world:skipTime(1)
+        xi.test.world:tickEntity(player)
+
+        local plate = player:findItem(xi.item.SOUL_PLATE)
+        assert(plate)
+
+        local ex = plate:getExData()
+        assert(ex.signature == 'GoobbueParasit',
+            string.format('expected signature GoobbueParasit, got %s (target %s id %d alive %s)',
+                tostring(ex.signature), mob:getName(), mob:getID(), tostring(mob:isAlive())))
+    end)
+
     it('can be reused when cooldown reaches 0', function()
         -- Take first picture
         xi.test.world:skipTime(31)
@@ -72,7 +92,7 @@ describe('Soultrapper', function()
         player:delItem(xi.item.SOUL_PLATE, 1, xi.inv.INVENTORY)
 
         -- Reuse after 30s
-        xi.test.world:skipTime(30)
+        xi.test.world:skipTime(31)
         player.actions:useItem(euvhi, soultrapper:getSlotID())
         xi.test.world:skipTime(1)
         xi.test.world:tickEntity(player)

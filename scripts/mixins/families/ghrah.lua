@@ -59,7 +59,7 @@ end
 
 local skinConfig = {
     [1161] = { -- Fire
-        spellList = 484,
+        spellList = xi.mobSpellList.GHRAH_FIRE,
         mods = {
             { xi.mod.FIRE_RES_RANK,     11 },
             { xi.mod.ICE_RES_RANK,      11 },
@@ -70,7 +70,7 @@ local skinConfig = {
         }
     },
     [1162] = { -- Ice
-        spellList = 479,
+        spellList = xi.mobSpellList.GHRAH_ICE,
         mods = {
             { xi.mod.ICE_RES_RANK,      11 },
             { xi.mod.WIND_RES_RANK,     11 },
@@ -81,7 +81,7 @@ local skinConfig = {
         }
     },
     [1163] = { -- Wind
-        spellList = 480,
+        spellList = xi.mobSpellList.GHRAH_WIND,
         mods = {
             { xi.mod.WIND_RES_RANK,     11 },
             { xi.mod.EARTH_RES_RANK,    11 },
@@ -93,7 +93,7 @@ local skinConfig = {
         }
     },
     [1164] = { -- Earth
-        spellList = 481,
+        spellList = xi.mobSpellList.GHRAH_EARTH,
         mods = {
             { xi.mod.EARTH_RES_RANK,   11 },
             { xi.mod.THUNDER_RES_RANK, 11 },
@@ -103,7 +103,7 @@ local skinConfig = {
         }
     },
     [1165] = { -- Lightning
-        spellList = 482,
+        spellList = xi.mobSpellList.GHRAH_LIGHTNING,
         mods = {
             { xi.mod.THUNDER_RES_RANK, 11 },
             { xi.mod.WATER_RES_RANK,   11 },
@@ -113,7 +113,7 @@ local skinConfig = {
         }
     },
     [1166] = { -- Water
-        spellList = 483,
+        spellList = xi.mobSpellList.GHRAH_WATER,
         mods = {
             { xi.mod.WATER_RES_RANK,   11 },
             { xi.mod.FIRE_RES_RANK,    11 },
@@ -122,7 +122,7 @@ local skinConfig = {
         }
     },
     [1167] = { -- Light
-        spellList = 478,
+        spellList = xi.mobSpellList.GHRAH_LIGHT,
         mods = {
             { xi.mod.LIGHT_RES_RANK,       11 },
             { xi.mod.DARK_RES_RANK,        -3 },
@@ -132,7 +132,7 @@ local skinConfig = {
         }
     },
     [1168] = { -- Dark
-        spellList = 477,
+        spellList = xi.mobSpellList.GHRAH_DARK,
         mods = {
             { xi.mod.DARK_RES_RANK,        11 },
             { xi.mod.LIGHT_RES_RANK,       -3 },
@@ -142,6 +142,23 @@ local skinConfig = {
         }
     }
 }
+
+-- two rest bands, {20..26} 44% of the time and {27..40} otherwise
+local roamBands =
+{
+    short = { cool = 26, rate = 40, chance = 44 },
+    long  = { cool = 40, rate = 30 },
+}
+
+local function rollRoamBand(mob)
+    if not mob:isFollowingPath() then
+        return
+    end
+
+    local band = math.randomInt(1, 100) <= roamBands.short.chance and roamBands.short or roamBands.long
+    mob:setMobMod(xi.mobMod.ROAM_COOL, band.cool)
+    mob:setMobMod(xi.mobMod.ROAM_RATE, band.rate)
+end
 
 -- Ghrah form determination using lookup table
 -- Ball form (0) is default, Human (1), Spider (2), Bird (3)
@@ -163,7 +180,7 @@ local function switchMobForm(mob, form, aggressive)
     local originalEva = mob:getLocalVar('originalEVA')
 
     -- Reset to base stats first
-    mob:setMobMod(xi.mobMod.WEAPON_BONUS, 0)
+    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MODIFIER, 0)
     mob:setMod(xi.mod.ATT, originalAtt)
     mob:setMod(xi.mod.DEF, originalDef)
     mob:setMod(xi.mod.EVA, originalEva)
@@ -177,7 +194,7 @@ local function switchMobForm(mob, form, aggressive)
     elseif form == 2 then
         -- Spider form
         -- ATT and DEF traits equivalent to 75 WAR
-        mob:setMobMod(xi.mobMod.WEAPON_BONUS, mob:getMainLvl() + 2)
+        mob:setMobMod(xi.mobMod.BASE_DAMAGE_MODIFIER, mob:getMainLvl() + 2)
         mob:setMod(xi.mod.ATT, originalAtt + 11)
         mob:setMod(xi.mod.DEF, originalDef + 11)
     elseif form == 3 then
@@ -213,11 +230,12 @@ g_mixins.families.ghrah = function(ghrahMob)
     initializeLookupTables() -- Initialize lookup tables once
 
     ghrahMob:addListener('SPAWN', 'GHRAH_SPAWN', function(mob)
-        local skin = math.random(1161, 1168)
+        local skin = math.randomInt(1161, 1168)
         mob:setModelId(skin)
         mob:setAnimationSub(0)
+        mob:setMagicCastingEnabled(false)
         mob:setAggressive(false)
-        mob:setLocalVar('changeTime', GetSystemTime() + math.random(40, 60)) -- Stagger first change
+        mob:setLocalVar('changeTime', GetSystemTime() + math.randomInt(40, 60)) -- Stagger first change
         mob:setLocalVar('targetForm', getTargetForm(mob))
         mob:addMod(xi.mod.MATT, 20) -- Ghrah have innate +20 MATT on top of BLM bonuses
         mob:addMod(xi.mod.DMGMAGIC, -1250)
@@ -235,12 +253,21 @@ g_mixins.families.ghrah = function(ghrahMob)
 
     ghrahMob:addListener('ROAM_TICK', 'GHRAH_TICK', function(mob)
         handleFormChange(mob)
+        rollRoamBand(mob)
+    end)
+
+    ghrahMob:addListener('ENGAGE', 'GHRAH_ENGAGE', function(mob)
+        mob:setMagicCastingEnabled(true) -- Enable casting when engaging
     end)
 
     ghrahMob:addListener('COMBAT_TICK', 'GHRAH_COMBAT', function(mob)
         if not xi.combat.behavior.isEntityBusy(mob) then
             handleFormChange(mob)
         end
+    end)
+
+    ghrahMob:addListener('DISENGAGE', 'GHRAH_DISENGAGE', function(mob)
+        mob:setMagicCastingEnabled(false) -- Disable casting when idle
     end)
 end
 

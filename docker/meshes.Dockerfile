@@ -1,6 +1,6 @@
-FROM --platform=$BUILDPLATFORM busybox:latest
+FROM --platform=$BUILDPLATFORM busybox:1
 
-COPY ./losmeshes/*.obj /losmeshes/
 COPY ./navmeshes/*.nav /navmeshes/
+COPY ./ximeshes/*.ximesh /ximeshes/
 
-VOLUME /navmeshes /losmeshes
+VOLUME /navmeshes /ximeshes

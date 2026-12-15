@@ -4,7 +4,7 @@
 -- Warp NPC
 -- !pos 62.768 -1.98 -51.299 48
 -----------------------------------
-local ID = zones[xi.zone.AHT_URHGAN_WHITEGATE]
+local ID = zones[xi.zone.AL_ZAHBI]
 -----------------------------------
 ---@type TNpcEntity
 local entity = {}
@@ -28,7 +28,7 @@ entity.onEventFinish = function(player, csid, option, npc)
         -- Random TP positions
         -- Coordinates marked (R) have been obtained by packet capture from retail. Don't change them.
         -- TODO: if we have astral candesence, then
-        local warp = math.random(1, 5)
+        local warp = math.randomInt(1, 5)
         if warp == 1 then
             player:setPos(-1.015, 8.999, -52.962, 192, 243)   -- Ru Lude Gardens (H-9)     (R)
         elseif warp == 2 then

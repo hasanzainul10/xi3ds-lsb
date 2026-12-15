@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,25 +22,15 @@
 #include <algorithm>
 #include <cstring>
 
-#include "ai/states/death_state.h"
-
-#include "alliance.h"
-
 #include "battlefield.h"
 #include "battlefield_handler.h"
 
-#include "entities/battleentity.h"
-#include "entities/charentity.h"
+#include "entities/battle_entity.h"
+#include "entities/char_entity.h"
 
 #include "lua/luautils.h"
 
-#include "packets/s2c/0x119_abil_recast.h"
-
-#include "status_effect.h"
 #include "status_effect_container.h"
-
-#include "utils/charutils.h"
-#include "utils/zoneutils.h"
 
 #include "zone.h"
 
@@ -55,6 +45,7 @@ CBattlefieldHandler::~CBattlefieldHandler() = default;
 void CBattlefieldHandler::HandleBattlefields(timer::time_point tick)
 {
     TracyZoneScoped;
+
     for (auto& [area, PBattlefield] : m_Battlefields)
     {
         if (!PBattlefield->CanCleanup())
@@ -91,16 +82,17 @@ void CBattlefieldHandler::HandleBattlefields(timer::time_point tick)
         if (PChar)
         {
             luautils::OnBattlefieldKick(PChar);
-            PChar->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_CONFRONTATION, EffectNotice::Silent);
+            PChar->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Confrontation, EffectNotice::Silent);
             m_PZone->updateCharLevelRestriction(PChar);
         }
         iter = m_orphanedPlayers.erase(iter);
     }
 }
 
-uint8 CBattlefieldHandler::LoadBattlefield(CCharEntity* PChar, const BattlefieldRegistration& registration)
+auto CBattlefieldHandler::LoadBattlefield(CCharEntity* PChar, const BattlefieldRegistration& registration) -> uint8
 {
     TracyZoneScoped;
+
     if (PChar->PBattlefield != nullptr || m_Battlefields.size() >= m_MaxBattlefields)
     {
         return BATTLEFIELD_RETURN_CODE_WAIT;
@@ -136,7 +128,7 @@ uint8 CBattlefieldHandler::LoadBattlefield(CCharEntity* PChar, const Battlefield
     const auto name            = rset->get<std::string>("name");
     const auto recordholder    = rset->get<std::string>("fastestName");
     const auto recordtime      = std::chrono::seconds(rset->get<uint32>("fastestTime"));
-    const auto recordPartySize = rset->get<size_t>("fastestPartySize");
+    const auto recordPartySize = rset->get<uint8>("fastestPartySize");
 
     battlefield->SetName(name);
     battlefield->SetRecord(recordholder, recordtime, recordPartySize);
@@ -151,10 +143,10 @@ uint8 CBattlefieldHandler::LoadBattlefield(CCharEntity* PChar, const Battlefield
     m_Battlefields.insert(std::make_pair(area, std::move(battlefield)));
     auto* PBattlefield = m_Battlefields[area].get();
 
-    if (!PChar->StatusEffectContainer->GetStatusEffect(EFFECT_BATTLEFIELD))
+    if (!PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield))
     {
-        PChar->StatusEffectContainer->AddStatusEffect(
-            new CStatusEffect(EFFECT_BATTLEFIELD, EFFECT_BATTLEFIELD, PBattlefield->GetID(), 0s, 0s, PChar->id, PBattlefield->GetArea()), EffectNotice::Silent);
+        PChar->StatusEffectContainer->AddStatusEffectSilent(
+            xi::StatusEffect::Battlefield, static_cast<uint16>(xi::StatusEffect::Battlefield), PBattlefield->GetID(), 0s, 0s, PChar->id, PBattlefield->GetArea());
     }
 
     luautils::OnBattlefieldRegister(PChar, PBattlefield);
@@ -164,51 +156,67 @@ uint8 CBattlefieldHandler::LoadBattlefield(CCharEntity* PChar, const Battlefield
     return BATTLEFIELD_RETURN_CODE_CUTSCENE;
 }
 
-CBattlefield* CBattlefieldHandler::GetBattlefield(CBaseEntity* PEntity, bool checkRegistered)
+auto CBattlefieldHandler::GetBattlefield(CBaseEntity* PEntity, bool checkRegistered) -> CBattlefield*
 {
     auto* entity = dynamic_cast<CBattleEntity*>(PEntity);
 
-    if (checkRegistered && entity && entity->objtype == TYPE_PC)
+    if (auto* PChar = dynamic_cast<CCharEntity*>(entity); checkRegistered && PChar)
     {
-        for (auto& [area, battlefield] : m_Battlefields)
-        {
-            if (battlefield->IsRegistered(static_cast<CCharEntity*>(entity)))
-            {
-                return battlefield.get();
-            }
-        }
-        return nullptr;
+        const auto it = std::ranges::find_if(m_Battlefields,
+                                             [&](const auto& entry)
+                                             {
+                                                 return entry.second->IsRegistered(PChar) && entry.second->HasClearance(PChar);
+                                             });
+        return it != m_Battlefields.end() ? it->second.get() : nullptr;
     }
 
-    for (auto& [area, battlefield] : m_Battlefields)
-    {
-        if (battlefield->GetEntity(entity))
-        {
-            return battlefield.get();
-        }
-    }
-    return nullptr;
+    const auto it = std::ranges::find_if(m_Battlefields,
+                                         [&](const auto& entry)
+                                         {
+                                             return entry.second->GetEntity(entity);
+                                         });
+    return it != m_Battlefields.end() ? it->second.get() : nullptr;
 }
 
-CBattlefield* CBattlefieldHandler::GetBattlefieldByArea(uint8 area) const
+auto CBattlefieldHandler::GetBattlefieldByArea(uint8 area) const -> CBattlefield*
 {
     const auto it = m_Battlefields.find(area);
     return it != m_Battlefields.end() ? it->second.get() : nullptr;
 }
 
-CBattlefield* CBattlefieldHandler::GetBattlefieldByInitiator(uint32 charID)
+auto CBattlefieldHandler::GetBattlefieldByInitiator(uint32 charID) -> CBattlefield*
+{
+    const auto it = std::ranges::find_if(m_Battlefields,
+                                         [&](const auto& entry)
+                                         {
+                                             return entry.second->GetInitiator().id == charID;
+                                         });
+    return it != m_Battlefields.end() ? it->second.get() : nullptr;
+}
+
+auto CBattlefieldHandler::GetRegisteredBattlefield(CCharEntity* PChar) -> CBattlefield*
+{
+    const auto it = std::ranges::find_if(m_Battlefields,
+                                         [&](const auto& entry)
+                                         {
+                                             return entry.second->IsRegistered(PChar);
+                                         });
+    return it != m_Battlefields.end() ? it->second.get() : nullptr;
+}
+
+// A registration the clearance effect does not name is left over from an earlier party
+void CBattlefieldHandler::RemoveOtherRegistrations(CCharEntity* PChar, const CBattlefield* PKeep)
 {
     for (auto& [area, battlefield] : m_Battlefields)
     {
-        if (battlefield->GetInitiator().id == charID)
+        if (battlefield.get() != PKeep)
         {
-            return battlefield.get();
+            battlefield->RemoveRegistration(PChar);
         }
     }
-    return nullptr;
 }
 
-uint8 CBattlefieldHandler::RegisterBattlefield(CCharEntity* PChar, const BattlefieldRegistration& registration)
+auto CBattlefieldHandler::RegisterBattlefield(CCharEntity* PChar, const BattlefieldRegistration& registration) -> uint8
 {
     if (PChar->PBattlefield)
     {
@@ -218,12 +226,13 @@ uint8 CBattlefieldHandler::RegisterBattlefield(CCharEntity* PChar, const Battlef
     // attempt to add to an existing battlefield
     auto* PBattlefield = GetBattlefield(PChar, true);
 
-    // Could not find this character registered, try find by id and initiator
+    // Could not find this character registered, try find by id and initiator. This is how party
+    // members get registered, after the initiator copied their clearance effect onto them.
     if (!PBattlefield)
     {
         for (const auto& [area, battlefield] : m_Battlefields)
         {
-            if (battlefield->GetInitiator().id == registration.initiator && battlefield->GetID() == registration.id)
+            if (battlefield->GetInitiator().id == registration.initiator && battlefield->GetID() == registration.id && battlefield->HasClearance(PChar))
             {
                 PBattlefield = battlefield.get();
                 break;
@@ -233,23 +242,35 @@ uint8 CBattlefieldHandler::RegisterBattlefield(CCharEntity* PChar, const Battlef
         if (!PBattlefield)
         {
             // ...but they do have the BCNM Status Effect somehow (This should not happen, but keeping to be safe)
-            if (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_BATTLEFIELD))
+            if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Battlefield))
             {
                 // Do not allow them to attain a new registration
                 return BATTLEFIELD_RETURN_CODE_REQS_NOT_MET;
             }
-            // ...but they did have the flag to enter an existing one
+            // ...but they opened the menu with clearance that the fight then took away. Retail answers
+            // WAIT for the other arenas and LOCKED for the party's own.
             if (PChar->GetLocalVar("[BCNM]EnterExisting") == 1)
             {
-                // Reset the flag, and do not allow them to attain a new registration
+                auto* PLocked = GetRegisteredBattlefield(PChar);
+                if (PLocked && registration.area != PLocked->GetArea())
+                {
+                    return BATTLEFIELD_RETURN_CODE_WAIT;
+                }
+
                 PChar->SetLocalVar("[BCNM]EnterExisting", 0);
+                if (PLocked)
+                {
+                    return BATTLEFIELD_RETURN_CODE_LOCKED;
+                }
                 return BATTLEFIELD_RETURN_CODE_REQS_NOT_MET;
             }
         }
     }
-    // If they have a Registered Battlefield -AND- they have the Battlefield Status Effect
-    if (PBattlefield && PChar->StatusEffectContainer->HasStatusEffect(EFFECT_BATTLEFIELD))
+    // Registered battlefields are only found through the Battlefield Status Effect that names them
+    if (PBattlefield)
     {
+        RemoveOtherRegistrations(PChar, PBattlefield);
+
         // Reset their progress var to 0 and proceed to attempt to enter them into the BCNM
         PChar->SetLocalVar("[BCNM]EnterExisting", 0);
         if (!PBattlefield->CheckInProgress())
@@ -269,28 +290,27 @@ uint8 CBattlefieldHandler::RegisterBattlefield(CCharEntity* PChar, const Battlef
             return BATTLEFIELD_RETURN_CODE_LOCKED;
         }
     }
+
+    RemoveOtherRegistrations(PChar, nullptr);
     return LoadBattlefield(PChar, registration);
 }
 
-bool CBattlefieldHandler::RemoveFromBattlefield(CBaseEntity* PEntity, CBattlefield* PBattlefield, uint8 leavecode)
+auto CBattlefieldHandler::RemoveFromBattlefield(CBaseEntity* PEntity, CBattlefield* PBattlefield, uint8 leavecode) -> bool
 {
     PBattlefield = PBattlefield ? PBattlefield : GetBattlefield(PEntity);
     return PBattlefield ? PBattlefield->RemoveEntity(PEntity, leavecode) : false;
 }
 
-bool CBattlefieldHandler::IsRegistered(CCharEntity* PChar)
+auto CBattlefieldHandler::IsRegistered(CCharEntity* PChar) -> bool
 {
-    for (const auto& [area, battlefield] : m_Battlefields)
-    {
-        if (battlefield->IsRegistered(PChar))
-        {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(m_Battlefields,
+                               [&](const auto& entry)
+                               {
+                                   return entry.second->IsRegistered(PChar);
+                               });
 }
 
-bool CBattlefieldHandler::ReachedMaxCapacity(int battlefieldId) const
+auto CBattlefieldHandler::ReachedMaxCapacity(int battlefieldId) const -> bool
 {
     // area all areas full
     if (m_Battlefields.size() >= (size_t)m_MaxBattlefields)
@@ -306,7 +326,7 @@ bool CBattlefieldHandler::ReachedMaxCapacity(int battlefieldId) const
     return false;
 }
 
-uint8 CBattlefieldHandler::MaxBattlefieldAreas() const
+auto CBattlefieldHandler::MaxBattlefieldAreas() const -> uint8
 {
     return m_MaxBattlefields;
 }
@@ -315,4 +335,21 @@ void CBattlefieldHandler::addOrphanedPlayer(CCharEntity* PChar)
 {
     auto orphan = std::make_pair(PChar->id, timer::now() + 5s);
     m_orphanedPlayers.emplace_back(orphan);
+}
+
+void CBattlefieldHandler::RestoreClearance(CCharEntity* PChar)
+{
+    if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Battlefield))
+    {
+        return;
+    }
+
+    for (auto& [area, battlefield] : m_Battlefields)
+    {
+        if (battlefield->IsRegistered(PChar) && !battlefield->CheckInProgress())
+        {
+            battlefield->GrantClearance(PChar);
+            return;
+        }
+    }
 }

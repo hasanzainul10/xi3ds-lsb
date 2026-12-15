@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,16 +21,17 @@
 
 #include <algorithm>
 
-#include "mob_modifier.h"
+#include "entities/pet_entity.h"
+
+#include "data/enums/mob_mod.h"
 #include "mob_spell_container.h"
 #include "recast_container.h"
 #include "status_effect_container.h"
 #include "utils/battleutils.h"
 
 CMobSpellContainer::CMobSpellContainer(CMobEntity* PMob)
+: m_PMob(PMob)
 {
-    m_PMob      = PMob;
-    m_hasSpells = false;
 }
 
 void CMobSpellContainer::ClearSpells()
@@ -46,14 +47,14 @@ void CMobSpellContainer::ClearSpells()
     m_hasSpells = false;
 }
 
-void CMobSpellContainer::AddSpell(SpellID spellId)
+void CMobSpellContainer::AddSpell(xi::Spell spellId)
 {
     // get spell
     CSpell* spell = spell::GetSpell(spellId);
 
     if (spell == nullptr)
     {
-        ShowDebug("Missing spellID = %d, given to mob. Check spell_list.sql", static_cast<uint16>(spellId));
+        ShowDebug("Missing spellID = %d, given to mob. Check data/spells.yaml", static_cast<uint16>(spellId));
         return;
     }
 
@@ -61,8 +62,7 @@ void CMobSpellContainer::AddSpell(SpellID spellId)
 
     // add spell to correct vector
     // try to add it to ga list first
-    const uint8 aoe = spell->getAOE();
-    if (aoe > 0 && spell->canTargetEnemy())
+    if (spell->getAOE() != xi::SpellAoe::None && spell->canTargetEnemy())
     {
         m_gaList.emplace_back(spellId);
     }
@@ -106,11 +106,11 @@ void CMobSpellContainer::AddSpell(SpellID spellId)
     }
 }
 
-void CMobSpellContainer::RemoveSpell(SpellID spellId)
+void CMobSpellContainer::RemoveSpell(xi::Spell spellId)
 {
-    auto findAndRemove = [](std::vector<SpellID>& list, SpellID id)
+    auto findAndRemove = [](std::vector<xi::Spell>& list, xi::Spell id)
     {
-        list.erase(std::remove(list.begin(), list.end(), id), list.end());
+        std::erase(list, id);
     };
 
     findAndRemove(m_gaList, spellId);
@@ -126,39 +126,44 @@ void CMobSpellContainer::RemoveSpell(SpellID spellId)
 
 // Used in Gambits to see if the Trust can cast the spell
 // Used in mob/automaton AI to see if the spell is castable
-std::optional<SpellID> CMobSpellContainer::GetAvailable(SpellID spellId)
+auto CMobSpellContainer::GetAvailable(xi::Spell spellId) -> Maybe<xi::Spell>
 {
     auto* spell    = spell::GetSpell(spellId);
     bool  enoughMP = spell->getMPCost() <= m_PMob->health.mp ||
-                    spell->getSkillType() == SKILL_NINJUTSU ||
-                    spell->getSkillType() == SKILL_SINGING ||
-                    spell->getSkillType() == SKILL_WIND_INSTRUMENT ||
-                    spell->getSkillType() == SKILL_STRING_INSTRUMENT ||
-                    spell->getSkillType() == SKILL_GEOMANCY ||
-                    m_PMob->StatusEffectContainer->HasStatusEffect(EFFECT_MANAFONT);
+                     spell->getSkillType() == xi::SkillType::Ninjutsu ||
+                     spell->getSkillType() == xi::SkillType::Singing ||
+                     spell->getSkillType() == xi::SkillType::WindInstrument ||
+                     spell->getSkillType() == xi::SkillType::StringInstrument ||
+                     spell->getSkillType() == xi::SkillType::Geomancy ||
+                     m_PMob->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Manafont);
 
-    bool isNotInRecast = !m_PMob->PRecastContainer->Has(RECAST_MAGIC, static_cast<Recast>(spellId));
+    bool isNotInRecast = !m_PMob->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(spellId));
 
-    return (isNotInRecast && enoughMP) ? std::optional<SpellID>(spellId) : std::nullopt;
+    if (!isNotInRecast || !enoughMP)
+    {
+        return std::nullopt;
+    }
+
+    return spellId;
 }
 
 // Used in Gambits to see if the Trust can cast the spell
-std::optional<SpellID> CMobSpellContainer::GetBestAvailable(SPELLFAMILY family)
+auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family) -> Maybe<xi::Spell>
 {
-    std::vector<SpellID> matches;
-    auto                 searchInList = [&](std::vector<SpellID>& list)
+    std::vector<xi::Spell> matches;
+    auto                   searchInList = [&](std::vector<xi::Spell>& list)
     {
         for (auto id : list)
         {
-            auto* spell      = spell::GetSpell(id);
-            bool  sameFamily = (family == SPELLFAMILY_NONE) ? true : spell->getSpellFamily() == family;
-            bool  enoughMP   = spell->getMPCost() <= m_PMob->health.mp ||
-                            spell->getSkillType() == SKILL_NINJUTSU ||
-                            spell->getSkillType() == SKILL_SINGING ||
-                            spell->getSkillType() == SKILL_WIND_INSTRUMENT ||
-                            spell->getSkillType() == SKILL_STRING_INSTRUMENT ||
-                            spell->getSkillType() == SKILL_GEOMANCY;
-            bool isNotInRecast = !m_PMob->PRecastContainer->Has(RECAST_MAGIC, static_cast<Recast>(id));
+            auto*      spell         = spell::GetSpell(id);
+            const bool sameFamily    = family == xi::SpellFamily::None || spell->getSpellFamily() == family;
+            bool       enoughMP      = spell->getMPCost() <= m_PMob->health.mp ||
+                                       spell->getSkillType() == xi::SkillType::Ninjutsu ||
+                                       spell->getSkillType() == xi::SkillType::Singing ||
+                                       spell->getSkillType() == xi::SkillType::WindInstrument ||
+                                       spell->getSkillType() == xi::SkillType::StringInstrument ||
+                                       spell->getSkillType() == xi::SkillType::Geomancy;
+            bool       isNotInRecast = !m_PMob->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(id));
             if (sameFamily && enoughMP && isNotInRecast)
             {
                 matches.emplace_back(id);
@@ -167,7 +172,7 @@ std::optional<SpellID> CMobSpellContainer::GetBestAvailable(SPELLFAMILY family)
     };
 
     // TODO: After a good refactoring, this sort of hack won't be needed...
-    if (family == SPELLFAMILY_NONE)
+    if (family == xi::SpellFamily::None)
     {
         searchInList(m_damageList);
     }
@@ -184,21 +189,26 @@ std::optional<SpellID> CMobSpellContainer::GetBestAvailable(SPELLFAMILY family)
 
     // Assume the highest ID is the best (back of the vector)
     // TODO: These will need to be organised by family, then merged
-    return (!matches.empty()) ? std::optional<SpellID>{ matches.back() } : std::nullopt;
+    if (matches.empty())
+    {
+        return std::nullopt;
+    }
+
+    return matches.back();
 }
 
-std::optional<SpellID> CMobSpellContainer::GetBestIndiSpell(CBattleEntity* PTarget)
+auto CMobSpellContainer::GetBestIndiSpell(CBattleEntity* PTarget) -> Maybe<xi::Spell>
 {
     auto mJob          = PTarget->GetMJob();
     auto mTarget       = PTarget->GetBattleTarget();
     auto hitrate       = battleutils::GetHitRate(PTarget, mTarget);
     bool accBuffNeeded = hitrate < 65 ? true : false;
-    auto mInt          = PTarget->getMod(Mod::INT);
-    auto tInt          = mTarget->getMod(Mod::INT);
+    auto mInt          = PTarget->getMod(xi::Mod::INT);
+    auto tInt          = mTarget->getMod(xi::Mod::INT);
     auto intDiff       = mInt - tInt + 10;
-    auto macc          = PTarget->getMod(Mod::MACC);
-    auto tMaeva        = mTarget->getMod(Mod::MEVA);
-    auto mSkill        = PTarget->GetSkill(SKILL_ELEMENTAL_MAGIC);
+    auto macc          = PTarget->getMod(xi::Mod::MACC);
+    auto tMaeva        = mTarget->getMod(xi::Mod::MEVA);
+    auto mSkill        = PTarget->GetSkill(xi::SkillType::ElementalMagic);
     auto maccFromInt   = mInt;
 
     if (mInt > tInt + 10)
@@ -210,65 +220,65 @@ std::optional<SpellID> CMobSpellContainer::GetBestIndiSpell(CBattleEntity* PTarg
     auto magicHitRate   = float(totalMacc - tMaeva) / 10;
     bool mAccBuffNeeded = magicHitRate < 10 ? true : false;
 
-    std::optional<SpellID> choice    = std::nullopt;
-    std::optional<SpellID> subChoice = SpellID::Indi_Regen;
+    Maybe<xi::Spell> choice    = std::nullopt;
+    Maybe<xi::Spell> subChoice = xi::Spell::IndiRegen;
 
     switch (mJob)
     {
-        case JOB_WAR:
-        case JOB_MNK:
-        case JOB_THF:
-        case JOB_DRK:
-        case JOB_BST:
-        case JOB_RNG:
-        case JOB_SAM:
-        case JOB_DRG:
-        case JOB_BLU:
-        case JOB_COR:
-        case JOB_PUP:
-        case JOB_DNC:
+        case xi::Job::WAR:
+        case xi::Job::MNK:
+        case xi::Job::THF:
+        case xi::Job::DRK:
+        case xi::Job::BST:
+        case xi::Job::RNG:
+        case xi::Job::SAM:
+        case xi::Job::DRG:
+        case xi::Job::BLU:
+        case xi::Job::COR:
+        case xi::Job::PUP:
+        case xi::Job::DNC:
         {
             if (accBuffNeeded)
             {
-                choice = SpellID::Indi_Precision;
+                choice = xi::Spell::IndiPrecision;
             }
             else
             {
-                choice = SpellID::Indi_Fury;
+                choice = xi::Spell::IndiFury;
             }
-            subChoice = SpellID::Indi_Regen;
+            subChoice = xi::Spell::IndiRegen;
             break;
         }
-        case JOB_WHM:
-        case JOB_BRD:
-        case JOB_SMN:
-        case JOB_GEO:
+        case xi::Job::WHM:
+        case xi::Job::BRD:
+        case xi::Job::SMN:
+        case xi::Job::GEO:
         {
-            choice    = SpellID::Indi_Refresh;
-            subChoice = SpellID::Indi_Refresh;
+            choice    = xi::Spell::IndiRefresh;
+            subChoice = xi::Spell::IndiRefresh;
             break;
         }
-        case JOB_BLM:
-        case JOB_RDM:
-        case JOB_SCH:
+        case xi::Job::BLM:
+        case xi::Job::RDM:
+        case xi::Job::SCH:
         {
             if (mAccBuffNeeded)
             {
-                choice = SpellID::Indi_Focus;
+                choice = xi::Spell::IndiFocus;
             }
             else
             {
-                choice = SpellID::Indi_Acumen;
+                choice = xi::Spell::IndiAcumen;
             }
-            subChoice = SpellID::Indi_Refresh;
+            subChoice = xi::Spell::IndiRefresh;
             break;
         }
-        case JOB_PLD:
-        case JOB_RUN:
-        case JOB_NIN:
+        case xi::Job::PLD:
+        case xi::Job::RUN:
+        case xi::Job::NIN:
         {
-            choice    = SpellID::Indi_Haste;
-            subChoice = SpellID::Indi_Regen;
+            choice    = xi::Spell::IndiHaste;
+            subChoice = xi::Spell::IndiRegen;
             break;
         }
         default:
@@ -282,53 +292,52 @@ std::optional<SpellID> CMobSpellContainer::GetBestIndiSpell(CBattleEntity* PTarg
     else if (PTarget->GetMLevel() < 93)
     {
         choice = subChoice;
-        if (subChoice == SpellID::Indi_Refresh && PTarget->GetMLevel() < 30)
+        if (subChoice == xi::Spell::IndiRefresh && PTarget->GetMLevel() < 30)
         {
-            choice = SpellID::Indi_Regen;
+            choice = xi::Spell::IndiRegen;
         }
     }
 
     return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::GetBestEntrustedSpell(CBattleEntity* PTarget)
+auto CMobSpellContainer::GetBestEntrustedSpell(CBattleEntity* PTarget) -> Maybe<xi::Spell>
 {
-    auto                   mastersJob = PTarget->GetMJob();
-    std::optional<SpellID> choice     = std::nullopt;
+    auto             mastersJob = PTarget->GetMJob();
+    Maybe<xi::Spell> choice     = std::nullopt;
 
     switch (mastersJob)
     {
-        case JOB_WAR:
-        case JOB_MNK:
-        case JOB_THF:
-        case JOB_DRK:
-        case JOB_BST:
-        case JOB_RNG:
-        case JOB_SAM:
-        case JOB_DRG:
-        case JOB_BLU:
-        case JOB_COR:
-        case JOB_PUP:
-        case JOB_DNC:
-            choice = SpellID::Indi_Frailty;
+        case xi::Job::WAR:
+        case xi::Job::MNK:
+        case xi::Job::THF:
+        case xi::Job::DRK:
+        case xi::Job::BST:
+        case xi::Job::RNG:
+        case xi::Job::SAM:
+        case xi::Job::DRG:
+        case xi::Job::BLU:
+        case xi::Job::COR:
+        case xi::Job::PUP:
+        case xi::Job::DNC:
+            choice = xi::Spell::IndiFrailty;
             break;
-        case JOB_WHM:
-        case JOB_BRD:
-        case JOB_SMN:
-            choice = SpellID::Indi_Acumen;
+        case xi::Job::WHM:
+        case xi::Job::BRD:
+        case xi::Job::SMN:
+            choice = xi::Spell::IndiAcumen;
             break;
-        case JOB_BLM:
-        case JOB_RDM:
-        case JOB_SCH:
-        case JOB_PLD:
-        case JOB_RUN:
-            choice = SpellID::Indi_Refresh;
+        case xi::Job::BLM:
+        case xi::Job::RDM:
+        case xi::Job::SCH:
+        case xi::Job::PLD:
+        case xi::Job::RUN:
+            choice = xi::Spell::IndiRefresh;
             break;
-        case JOB_NIN:
-            choice = SpellID::Indi_Regen;
+        case xi::Job::NIN:
+            choice = xi::Spell::IndiRegen;
             break;
-        case JOB_GEO:
-            break;
+        case xi::Job::GEO:
         default:
             break;
     }
@@ -336,402 +345,415 @@ std::optional<SpellID> CMobSpellContainer::GetBestEntrustedSpell(CBattleEntity* 
     return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, SpellID spellId)
+auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi::Spell spellId) -> Maybe<xi::Spell>
 {
     // Look up what the target has the _least resistance to_:
     // clang-format off
     std::vector<int16> resistances
     {
-        PTarget->getMod(Mod::FIRE_RES_RANK),
-        PTarget->getMod(Mod::ICE_RES_RANK),
-        PTarget->getMod(Mod::WIND_RES_RANK),
-        PTarget->getMod(Mod::EARTH_RES_RANK),
-        PTarget->getMod(Mod::THUNDER_RES_RANK),
-        PTarget->getMod(Mod::WATER_RES_RANK),
-        PTarget->getMod(Mod::LIGHT_RES_RANK),
-        PTarget->getMod(Mod::DARK_RES_RANK),
+        PTarget->getMod(xi::Mod::FIRE_RES_RANK),
+        PTarget->getMod(xi::Mod::ICE_RES_RANK),
+        PTarget->getMod(xi::Mod::WIND_RES_RANK),
+        PTarget->getMod(xi::Mod::EARTH_RES_RANK),
+        PTarget->getMod(xi::Mod::THUNDER_RES_RANK),
+        PTarget->getMod(xi::Mod::WATER_RES_RANK),
+        PTarget->getMod(xi::Mod::LIGHT_RES_RANK),
+        PTarget->getMod(xi::Mod::DARK_RES_RANK),
     };
     // clang-format on
 
-    std::size_t            weakestIndex     = std::distance(resistances.begin(), std::min_element(resistances.begin(), resistances.end()));
-    std::optional<SpellID> choice           = std::nullopt;
-    auto                   Weakness_Element = weakestIndex + 1;
-    if (spell::GetSpell(spellId) != nullptr)
+    const std::size_t weakestIndex    = std::ranges::distance(resistances.begin(), std::ranges::min_element(resistances));
+    Maybe<xi::Spell>  choice          = std::nullopt;
+    const auto        weaknessElement = static_cast<xi::Element>(weakestIndex + 1);
+    if (spell::GetSpell(spellId) != nullptr && spell::GetSpell(spellId)->getElement() == weaknessElement)
     {
-        auto Spell_Element = spell::GetSpell(spellId)->getElement();
-        if (Spell_Element == Weakness_Element)
-        {
-            return spellId;
-        }
+        return spellId;
     }
-    switch (Weakness_Element) // Adjust to ignore ELEMENT_NONE
+
+    switch (weaknessElement)
     {
-        case ELEMENT_FIRE:
+        case xi::Element::Fire:
         {
-            choice = GetBestAvailable(SPELLFAMILY_FIRE);
+            choice = GetBestAvailable(xi::SpellFamily::Fire);
             break;
         }
-        case ELEMENT_ICE:
+        case xi::Element::Ice:
         {
-            choice = GetBestAvailable(SPELLFAMILY_BLIZZARD);
+            choice = GetBestAvailable(xi::SpellFamily::Blizzard);
             break;
         }
-        case ELEMENT_WIND:
+        case xi::Element::Wind:
         {
-            choice = GetBestAvailable(SPELLFAMILY_AERO);
+            choice = GetBestAvailable(xi::SpellFamily::Aero);
             break;
         }
-        case ELEMENT_EARTH:
+        case xi::Element::Earth:
         {
-            choice = GetBestAvailable(SPELLFAMILY_STONE);
+            choice = GetBestAvailable(xi::SpellFamily::Stone);
             break;
         }
-        case ELEMENT_THUNDER:
+        case xi::Element::Thunder:
         {
-            choice = GetBestAvailable(SPELLFAMILY_THUNDER);
+            choice = GetBestAvailable(xi::SpellFamily::Thunder);
             break;
         }
-        case ELEMENT_WATER:
+        case xi::Element::Water:
         {
-            choice = GetBestAvailable(SPELLFAMILY_WATER);
+            choice = GetBestAvailable(xi::SpellFamily::Water);
             break;
         }
-        case ELEMENT_LIGHT:
+        case xi::Element::Light:
         {
-            choice = GetBestAvailable(SPELLFAMILY_BANISH);
+            choice = GetBestAvailable(xi::SpellFamily::Banish);
             break;
         }
-        case ELEMENT_DARK:
+        case xi::Element::Dark:
         {
-            choice = GetBestAvailable(SPELLFAMILY_DRAIN);
+            choice = GetBestAvailable(xi::SpellFamily::Drain);
+            break;
+        }
+        default:
+        {
             break;
         }
     }
     // If all else fails, just cast the best you have!
-    return !choice ? GetBestAvailable(SPELLFAMILY_NONE) : choice;
+    if (!choice)
+    {
+        return GetBestAvailable(xi::SpellFamily::None);
+    }
+
+    return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::EnSpellAgainstTargetWeakness(CBattleEntity* PTarget)
+auto CMobSpellContainer::EnSpellAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<xi::Spell>
 {
     // Look up what the target has the _least resistance to_:
     // clang-format off
     std::vector<int16> resistances
     {
-        PTarget->getMod(Mod::FIRE_RES_RANK),
-        PTarget->getMod(Mod::ICE_RES_RANK),
-        PTarget->getMod(Mod::WIND_RES_RANK),
-        PTarget->getMod(Mod::EARTH_RES_RANK),
-        PTarget->getMod(Mod::THUNDER_RES_RANK),
-        PTarget->getMod(Mod::WATER_RES_RANK),
-        PTarget->getMod(Mod::LIGHT_RES_RANK),
-        PTarget->getMod(Mod::DARK_RES_RANK),
+        PTarget->getMod(xi::Mod::FIRE_RES_RANK),
+        PTarget->getMod(xi::Mod::ICE_RES_RANK),
+        PTarget->getMod(xi::Mod::WIND_RES_RANK),
+        PTarget->getMod(xi::Mod::EARTH_RES_RANK),
+        PTarget->getMod(xi::Mod::THUNDER_RES_RANK),
+        PTarget->getMod(xi::Mod::WATER_RES_RANK),
+        PTarget->getMod(xi::Mod::LIGHT_RES_RANK),
+        PTarget->getMod(xi::Mod::DARK_RES_RANK),
     };
     // clang-format on
 
-    std::size_t weakestIndex = std::distance(resistances.begin(), std::min_element(resistances.begin(), resistances.end()));
+    std::size_t weakestIndex = std::ranges::distance(resistances.begin(), std::ranges::min_element(resistances));
 
     // TODO: Figure this out properly:
-    std::optional<SpellID> choice = std::nullopt;
-    switch (weakestIndex + 1) // Adjust to ignore ELEMENT_NONE
+    Maybe<xi::Spell> choice = std::nullopt;
+    switch (static_cast<xi::Element>(weakestIndex + 1))
     {
-        case ELEMENT_FIRE:
+        case xi::Element::Fire:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ENFIRE);
+            choice = GetBestAvailable(xi::SpellFamily::Enfire);
             break;
         }
-        case ELEMENT_ICE:
+        case xi::Element::Ice:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ENBLIZZARD);
+            choice = GetBestAvailable(xi::SpellFamily::Enblizzard);
             break;
         }
-        case ELEMENT_WIND:
+        case xi::Element::Wind:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ENAERO);
+            choice = GetBestAvailable(xi::SpellFamily::Enaero);
             break;
         }
-        case ELEMENT_EARTH:
+        case xi::Element::Earth:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ENSTONE);
+            choice = GetBestAvailable(xi::SpellFamily::Enstone);
             break;
         }
-        case ELEMENT_THUNDER:
+        case xi::Element::Thunder:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ENTHUNDER);
+            choice = GetBestAvailable(xi::SpellFamily::Enthunder);
             break;
         }
-        case ELEMENT_WATER:
+        case xi::Element::Water:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ENWATER);
+            choice = GetBestAvailable(xi::SpellFamily::Enwater);
+            break;
+        }
+        default:
+        {
             break;
         }
     }
     return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::StormDayAgainstTargetWeakness(CBattleEntity* PTarget)
+auto CMobSpellContainer::StormDayAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<xi::Spell>
 {
     // Look up what the target has the _least resistance to_:
     // clang-format off
     std::vector<int16> resistances
     {
-        PTarget->getMod(Mod::FIRE_RES_RANK),
-        PTarget->getMod(Mod::ICE_RES_RANK),
-        PTarget->getMod(Mod::WIND_RES_RANK),
-        PTarget->getMod(Mod::EARTH_RES_RANK),
-        PTarget->getMod(Mod::THUNDER_RES_RANK),
-        PTarget->getMod(Mod::WATER_RES_RANK),
-        PTarget->getMod(Mod::LIGHT_RES_RANK),
-        PTarget->getMod(Mod::DARK_RES_RANK),
+        PTarget->getMod(xi::Mod::FIRE_RES_RANK),
+        PTarget->getMod(xi::Mod::ICE_RES_RANK),
+        PTarget->getMod(xi::Mod::WIND_RES_RANK),
+        PTarget->getMod(xi::Mod::EARTH_RES_RANK),
+        PTarget->getMod(xi::Mod::THUNDER_RES_RANK),
+        PTarget->getMod(xi::Mod::WATER_RES_RANK),
+        PTarget->getMod(xi::Mod::LIGHT_RES_RANK),
+        PTarget->getMod(xi::Mod::DARK_RES_RANK),
     };
     // clang-format on
 
-    std::size_t weakestIndex = std::distance(resistances.begin(), std::min_element(resistances.begin(), resistances.end()));
+    std::size_t weakestIndex = std::ranges::distance(resistances.begin(), std::ranges::min_element(resistances));
 
     // TODO: Figure this out properly:
-    std::optional<SpellID> choice = std::nullopt;
-    switch (weakestIndex + 1) // Adjust to ignore ELEMENT_NONE
+    Maybe<xi::Spell> choice = std::nullopt;
+    switch (static_cast<xi::Element>(weakestIndex + 1))
     {
-        case ELEMENT_FIRE:
+        case xi::Element::Fire:
         {
-            choice = GetBestAvailable(SPELLFAMILY_FIRESTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Firestorm);
             break;
         }
-        case ELEMENT_ICE:
+        case xi::Element::Ice:
         {
-            choice = GetBestAvailable(SPELLFAMILY_HAILSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Hailstorm);
             break;
         }
-        case ELEMENT_WIND:
+        case xi::Element::Wind:
         {
-            choice = GetBestAvailable(SPELLFAMILY_WINDSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Windstorm);
             break;
         }
-        case ELEMENT_EARTH:
+        case xi::Element::Earth:
         {
-            choice = GetBestAvailable(SPELLFAMILY_SANDSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Sandstorm);
             break;
         }
-        case ELEMENT_THUNDER:
+        case xi::Element::Thunder:
         {
-            choice = GetBestAvailable(SPELLFAMILY_THUNDERSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Thunderstorm);
             break;
         }
-        case ELEMENT_WATER:
+        case xi::Element::Water:
         {
-            choice = GetBestAvailable(SPELLFAMILY_RAINSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Rainstorm);
             break;
         }
-        case ELEMENT_LIGHT:
+        case xi::Element::Light:
         {
-            choice = GetBestAvailable(SPELLFAMILY_AURORASTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Aurorastorm);
             break;
         }
-        case ELEMENT_DARK:
+        case xi::Element::Dark:
         {
-            choice = GetBestAvailable(SPELLFAMILY_VOIDSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Voidstorm);
+            break;
+        }
+        default:
+        {
             break;
         }
     }
     return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::HelixAgainstTargetWeakness(CBattleEntity* PTarget)
+auto CMobSpellContainer::HelixAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<xi::Spell>
 {
     // Look up what the target has the _least resistance to_:
     // clang-format off
     std::vector<int16> resistances
     {
-        PTarget->getMod(Mod::FIRE_RES_RANK),
-        PTarget->getMod(Mod::ICE_RES_RANK),
-        PTarget->getMod(Mod::WIND_RES_RANK),
-        PTarget->getMod(Mod::EARTH_RES_RANK),
-        PTarget->getMod(Mod::THUNDER_RES_RANK),
-        PTarget->getMod(Mod::WATER_RES_RANK),
-        PTarget->getMod(Mod::LIGHT_RES_RANK),
-        PTarget->getMod(Mod::DARK_RES_RANK),
+        PTarget->getMod(xi::Mod::FIRE_RES_RANK),
+        PTarget->getMod(xi::Mod::ICE_RES_RANK),
+        PTarget->getMod(xi::Mod::WIND_RES_RANK),
+        PTarget->getMod(xi::Mod::EARTH_RES_RANK),
+        PTarget->getMod(xi::Mod::THUNDER_RES_RANK),
+        PTarget->getMod(xi::Mod::WATER_RES_RANK),
+        PTarget->getMod(xi::Mod::LIGHT_RES_RANK),
+        PTarget->getMod(xi::Mod::DARK_RES_RANK),
     };
     // clang-format on
 
-    std::size_t weakestIndex = std::distance(resistances.begin(), std::min_element(resistances.begin(), resistances.end()));
+    std::size_t weakestIndex = std::ranges::distance(resistances.begin(), std::ranges::min_element(resistances));
 
     // TODO: Figure this out properly:
-    std::optional<SpellID> choice = std::nullopt;
-    switch (weakestIndex + 1) // Adjust to ignore ELEMENT_NONE
+    Maybe<xi::Spell> choice = std::nullopt;
+    switch (static_cast<xi::Element>(weakestIndex + 1))
     {
-        case ELEMENT_FIRE:
+        case xi::Element::Fire:
         {
-            choice = GetBestAvailable(SPELLFAMILY_PYROHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Pyrohelix);
             break;
         }
-        case ELEMENT_ICE:
+        case xi::Element::Ice:
         {
-            choice = GetBestAvailable(SPELLFAMILY_CRYOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Cryohelix);
             break;
         }
-        case ELEMENT_WIND:
+        case xi::Element::Wind:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ANEMOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Anemohelix);
             break;
         }
-        case ELEMENT_EARTH:
+        case xi::Element::Earth:
         {
-            choice = GetBestAvailable(SPELLFAMILY_GEOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Geohelix);
             break;
         }
-        case ELEMENT_THUNDER:
+        case xi::Element::Thunder:
         {
-            choice = GetBestAvailable(SPELLFAMILY_IONOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Ionohelix);
             break;
         }
-        case ELEMENT_WATER:
+        case xi::Element::Water:
         {
-            choice = GetBestAvailable(SPELLFAMILY_HYDROHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Hydrohelix);
             break;
         }
-        case ELEMENT_LIGHT:
+        case xi::Element::Light:
         {
-            choice = GetBestAvailable(SPELLFAMILY_LUMINOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Luminohelix);
             break;
         }
-        case ELEMENT_DARK:
+        case xi::Element::Dark:
         {
-            choice = GetBestAvailable(SPELLFAMILY_NOCTOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Noctohelix);
+            break;
+        }
+        default:
+        {
             break;
         }
     }
     return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::GetStormDay()
+auto CMobSpellContainer::GetStormDay() -> Maybe<xi::Spell>
 {
-    std::optional<SpellID> choice    = std::nullopt;
-    std::size_t            dotwIndex = battleutils::GetDayElement();
-    switch (dotwIndex)
+    Maybe<xi::Spell> choice = std::nullopt;
+    switch (battleutils::GetDayElement())
     {
-        case ELEMENT_FIRE:
+        case xi::Element::Fire:
         {
-            choice = GetBestAvailable(SPELLFAMILY_FIRESTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Firestorm);
             break;
         }
-        case ELEMENT_ICE:
+        case xi::Element::Ice:
         {
-            choice = GetBestAvailable(SPELLFAMILY_HAILSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Hailstorm);
             break;
         }
-        case ELEMENT_WIND:
+        case xi::Element::Wind:
         {
-            choice = GetBestAvailable(SPELLFAMILY_WINDSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Windstorm);
             break;
         }
-        case ELEMENT_EARTH:
+        case xi::Element::Earth:
         {
-            choice = GetBestAvailable(SPELLFAMILY_SANDSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Sandstorm);
             break;
         }
-        case ELEMENT_THUNDER:
+        case xi::Element::Thunder:
         {
-            choice = GetBestAvailable(SPELLFAMILY_THUNDERSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Thunderstorm);
             break;
         }
-        case ELEMENT_WATER:
+        case xi::Element::Water:
         {
-            choice = GetBestAvailable(SPELLFAMILY_RAINSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Rainstorm);
             break;
         }
-        case ELEMENT_LIGHT:
+        case xi::Element::Light:
         {
-            choice = GetBestAvailable(SPELLFAMILY_AURORASTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Aurorastorm);
             break;
         }
-        case ELEMENT_DARK:
+        case xi::Element::Dark:
         {
-            choice = GetBestAvailable(SPELLFAMILY_VOIDSTORM);
+            choice = GetBestAvailable(xi::SpellFamily::Voidstorm);
+            break;
+        }
+        default:
+        {
             break;
         }
     }
     return choice;
 }
 
-std::optional<SpellID> CMobSpellContainer::GetHelixDay()
+auto CMobSpellContainer::GetHelixDay() -> Maybe<xi::Spell>
 {
-    std::optional<SpellID> choice    = std::nullopt;
-    std::size_t            dotwIndex = battleutils::GetDayElement();
-    switch (dotwIndex)
+    Maybe<xi::Spell> choice = std::nullopt;
+    switch (battleutils::GetDayElement())
     {
-        case ELEMENT_FIRE:
+        case xi::Element::Fire:
         {
-            choice = GetBestAvailable(SPELLFAMILY_PYROHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Pyrohelix);
             break;
         }
-        case ELEMENT_ICE:
+        case xi::Element::Ice:
         {
-            choice = GetBestAvailable(SPELLFAMILY_CRYOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Cryohelix);
             break;
         }
-        case ELEMENT_WIND:
+        case xi::Element::Wind:
         {
-            choice = GetBestAvailable(SPELLFAMILY_ANEMOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Anemohelix);
             break;
         }
-        case ELEMENT_EARTH:
+        case xi::Element::Earth:
         {
-            choice = GetBestAvailable(SPELLFAMILY_GEOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Geohelix);
             break;
         }
-        case ELEMENT_THUNDER:
+        case xi::Element::Thunder:
         {
-            choice = GetBestAvailable(SPELLFAMILY_IONOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Ionohelix);
             break;
         }
-        case ELEMENT_WATER:
+        case xi::Element::Water:
         {
-            choice = GetBestAvailable(SPELLFAMILY_HYDROHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Hydrohelix);
             break;
         }
-        case ELEMENT_LIGHT:
+        case xi::Element::Light:
         {
-            choice = GetBestAvailable(SPELLFAMILY_LUMINOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Luminohelix);
             break;
         }
-        case ELEMENT_DARK:
+        case xi::Element::Dark:
         {
-            choice = GetBestAvailable(SPELLFAMILY_NOCTOHELIX);
+            choice = GetBestAvailable(xi::SpellFamily::Noctohelix);
+            break;
+        }
+        default:
+        {
             break;
         }
     }
     return choice;
 }
 
-bool CMobSpellContainer::HasSpells() const
+auto CMobSpellContainer::HasSpells() const -> bool
 {
     return m_hasSpells;
 }
 
-bool CMobSpellContainer::HasMPSpells() const
+auto CMobSpellContainer::HasMPSpells() const -> bool
 {
-    for (auto spell : m_damageList)
+    const auto hasMPCost = [](xi::Spell spell)
     {
-        if (spell::GetSpell(spell)->hasMPCost())
-        {
-            return true;
-        }
-    }
+        return spell::GetSpell(spell)->hasMPCost();
+    };
 
-    for (auto spell : m_buffList)
-    {
-        if (spell::GetSpell(spell)->hasMPCost())
-        {
-            return true;
-        }
-    }
-
-    return false;
+    return std::ranges::any_of(m_damageList, hasMPCost) || std::ranges::any_of(m_buffList, hasMPCost);
 }
 
-std::optional<SpellID> CMobSpellContainer::GetAggroSpell()
+auto CMobSpellContainer::GetAggroSpell() -> Maybe<xi::Spell>
 {
     // high chance to return ga spell
-    if (HasGaSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(MOBMOD_GA_CHANCE))
+    if (HasGaSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(xi::MobMod::GaChance))
     {
         return GetGaSpell();
     }
@@ -740,41 +762,44 @@ std::optional<SpellID> CMobSpellContainer::GetAggroSpell()
     return GetDamageSpell();
 }
 
-std::optional<SpellID> CMobSpellContainer::GetSpell()
+auto CMobSpellContainer::GetSpell() -> Maybe<xi::Spell>
 {
     // prioritize curing if health low enough
-    if (HasHealSpells() && m_PMob->GetHPP() <= m_PMob->getMobMod(MOBMOD_HP_HEAL_CHANCE) &&
-        xirand::GetRandomNumber(100) < m_PMob->getMobMod(MOBMOD_HEAL_CHANCE))
+    if (HasHealSpells() && m_PMob->GetHPP() <= m_PMob->getMobMod(xi::MobMod::HpHealChance) &&
+        xirand::GetRandomNumber(100) < m_PMob->getMobMod(xi::MobMod::HealChance))
     {
         return GetHealSpell();
     }
 
     // almost always use na if I can
-    if (HasNaSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(MOBMOD_NA_CHANCE))
+    if (HasNaSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(xi::MobMod::NaChance))
     {
         // will return -1 if no proper na spell exists
         auto naSpell = GetNaSpell();
         if (naSpell)
         {
-            return naSpell.value();
+            return naSpell;
         }
     }
 
     // try something really destructive
-    if (HasSevereSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(MOBMOD_SEVERE_SPELL_CHANCE))
+    if (HasSevereSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(xi::MobMod::SevereSpellChance))
     {
         return GetSevereSpell();
     }
 
     // try ga spell
-    if (HasGaSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(MOBMOD_GA_CHANCE))
+    if (HasGaSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(xi::MobMod::GaChance))
     {
         return GetGaSpell();
     }
 
-    if (HasBuffSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(MOBMOD_BUFF_CHANCE))
+    if (HasBuffSpells() && xirand::GetRandomNumber(100) < m_PMob->getMobMod(xi::MobMod::BuffChance))
     {
-        return GetBuffSpell();
+        if (const auto maybeBuffSpell = GetBuffSpell(); maybeBuffSpell.has_value())
+        {
+            return maybeBuffSpell;
+        }
     }
 
     // Grab whatever spell can be found
@@ -792,7 +817,10 @@ std::optional<SpellID> CMobSpellContainer::GetSpell()
 
     if (HasBuffSpells())
     {
-        return GetBuffSpell();
+        if (const auto maybeBuffSpell = GetBuffSpell(); maybeBuffSpell.has_value())
+        {
+            return maybeBuffSpell;
+        }
     }
 
     if (HasGaSpells())
@@ -809,14 +837,14 @@ std::optional<SpellID> CMobSpellContainer::GetSpell()
     return {};
 }
 
-bool CMobSpellContainer::IsAnySpellAvailable()
+auto CMobSpellContainer::IsAnySpellAvailable() -> bool
 {
     const auto isSpellAvailable = [&](auto spell) -> bool
     {
         return GetAvailable(spell).has_value();
     };
 
-    const auto hasAvailableSpell = [&](const std::vector<SpellID>& list) -> bool
+    const auto hasAvailableSpell = [&](const std::vector<xi::Spell>& list) -> bool
     {
         return std::ranges::any_of(list, isSpellAvailable);
     };
@@ -835,7 +863,7 @@ bool CMobSpellContainer::IsAnySpellAvailable()
     return std::ranges::any_of(allLists, hasAvailableSpell);
 }
 
-std::optional<SpellID> CMobSpellContainer::GetGaSpell()
+auto CMobSpellContainer::GetGaSpell() -> Maybe<xi::Spell>
 {
     if (m_gaList.empty())
     {
@@ -845,7 +873,7 @@ std::optional<SpellID> CMobSpellContainer::GetGaSpell()
     return m_gaList[xirand::GetRandomNumber(m_gaList.size())];
 }
 
-std::optional<SpellID> CMobSpellContainer::GetDamageSpell()
+auto CMobSpellContainer::GetDamageSpell() -> Maybe<xi::Spell>
 {
     if (m_damageList.empty())
     {
@@ -855,17 +883,79 @@ std::optional<SpellID> CMobSpellContainer::GetDamageSpell()
     return m_damageList[xirand::GetRandomNumber(m_damageList.size())];
 }
 
-std::optional<SpellID> CMobSpellContainer::GetBuffSpell()
+namespace
 {
-    if (m_buffList.empty())
+
+auto targetLacksBuff(CBattleEntity* PTarget, const CSpell& spell) -> bool
+{
+    const auto statusEffect = spell.statusEffect();
+    if (!statusEffect.has_value())
+    {
+        return true;
+    }
+
+    const auto* const PEffect = PTarget->StatusEffectContainer->GetStatusEffect(statusEffect.value());
+    if (PEffect == nullptr)
+    {
+        return true;
+    }
+
+    // A tier of 0 on either side means the buff is considered already present.
+    return spell.statusEffectTier() != 0 && PEffect->GetTier() != 0 && PEffect->GetTier() < spell.statusEffectTier();
+}
+
+} // namespace
+
+// What buffs does the target have on them?
+auto CMobSpellContainer::GetBuffSpellsFor(CBattleEntity* PTarget) -> std::vector<xi::Spell>
+{
+    std::vector<xi::Spell> missingBuffs;
+    missingBuffs.reserve(m_buffList.size());
+    for (const auto spellId : m_buffList)
+    {
+        const auto* const PSpell = spell::GetSpell(spellId);
+        if (PSpell == nullptr || !GetAvailable(spellId).has_value())
+        {
+            continue;
+        }
+
+        if (PTarget != m_PMob && !PTarget->ValidTarget(m_PMob, PSpell->getValidTarget()))
+        {
+            continue;
+        }
+
+        if (targetLacksBuff(PTarget, *PSpell))
+        {
+            missingBuffs.emplace_back(spellId);
+        }
+    }
+
+    return missingBuffs;
+}
+
+auto CMobSpellContainer::GetBuffSpell() -> Maybe<xi::Spell>
+{
+    // Buffs still active on the mob are skipped
+    std::vector<xi::Spell> missingBuffs;
+    missingBuffs.reserve(m_buffList.size());
+    for (const auto spellId : m_buffList)
+    {
+        const auto statusEffect = spell::GetSpell(spellId)->statusEffect();
+        if (!statusEffect.has_value() || !m_PMob->StatusEffectContainer->HasStatusEffect(statusEffect.value()))
+        {
+            missingBuffs.emplace_back(spellId);
+        }
+    }
+
+    if (missingBuffs.empty())
     {
         return {};
     }
 
-    return m_buffList[xirand::GetRandomNumber(m_buffList.size())];
+    return missingBuffs[xirand::GetRandomNumber(missingBuffs.size())];
 }
 
-std::optional<SpellID> CMobSpellContainer::GetDebuffSpell()
+auto CMobSpellContainer::GetDebuffSpell() -> Maybe<xi::Spell>
 {
     if (m_debuffList.empty())
     {
@@ -875,7 +965,7 @@ std::optional<SpellID> CMobSpellContainer::GetDebuffSpell()
     return m_debuffList[xirand::GetRandomNumber(m_debuffList.size())];
 }
 
-std::optional<SpellID> CMobSpellContainer::GetHealSpell()
+auto CMobSpellContainer::GetHealSpell() -> Maybe<xi::Spell>
 {
     if (m_healList.empty())
     {
@@ -885,7 +975,7 @@ std::optional<SpellID> CMobSpellContainer::GetHealSpell()
     return m_healList[xirand::GetRandomNumber(m_healList.size())];
 }
 
-std::optional<SpellID> CMobSpellContainer::GetNaSpell()
+auto CMobSpellContainer::GetNaSpell() -> Maybe<xi::Spell>
 {
     if (m_naList.empty())
     {
@@ -893,33 +983,33 @@ std::optional<SpellID> CMobSpellContainer::GetNaSpell()
     }
 
     // paralyna
-    if (HasNaSpell(SpellID::Paralyna) && m_PMob->StatusEffectContainer->HasStatusEffect(EFFECT_PARALYSIS))
+    if (HasNaSpell(xi::Spell::Paralyna) && m_PMob->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Paralysis))
     {
-        return SpellID::Paralyna;
+        return xi::Spell::Paralyna;
     }
 
     // cursna
-    if (HasNaSpell(SpellID::Cursna) && m_PMob->StatusEffectContainer->HasStatusEffect({ EFFECT_CURSE, EFFECT_CURSE_II }))
+    if (HasNaSpell(xi::Spell::Cursna) && m_PMob->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::CurseI, xi::StatusEffect::CurseIi }))
     {
-        return SpellID::Cursna;
+        return xi::Spell::Cursna;
     }
 
     // erase
-    if (HasNaSpell(SpellID::Erase) && m_PMob->StatusEffectContainer->HasStatusEffectByFlag(EFFECTFLAG_ERASABLE))
+    if (HasNaSpell(xi::Spell::Erase) && m_PMob->StatusEffectContainer->HasStatusEffectByFlag(xi::StatusEffectFlag::Erasable))
     {
-        return SpellID::Erase;
+        return xi::Spell::Erase;
     }
 
     // blindna
-    if (HasNaSpell(SpellID::Blindna) && m_PMob->StatusEffectContainer->HasStatusEffect(EFFECT_BLINDNESS))
+    if (HasNaSpell(xi::Spell::Blindna) && m_PMob->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Blindness))
     {
-        return SpellID::Blindna;
+        return xi::Spell::Blindna;
     }
 
     // poisona
-    if (HasNaSpell(SpellID::Poisona) && m_PMob->StatusEffectContainer->HasStatusEffect(EFFECT_POISON))
+    if (HasNaSpell(xi::Spell::Poisona) && m_PMob->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Poison))
     {
-        return SpellID::Poisona;
+        return xi::Spell::Poisona;
     }
 
     // viruna? whatever ignore
@@ -929,7 +1019,7 @@ std::optional<SpellID> CMobSpellContainer::GetNaSpell()
     return {};
 }
 
-std::optional<SpellID> CMobSpellContainer::GetSevereSpell()
+auto CMobSpellContainer::GetSevereSpell() -> Maybe<xi::Spell>
 {
     if (m_severeList.empty())
     {
@@ -939,54 +1029,47 @@ std::optional<SpellID> CMobSpellContainer::GetSevereSpell()
     return m_severeList[xirand::GetRandomNumber(m_severeList.size())];
 }
 
-bool CMobSpellContainer::HasGaSpells() const
+auto CMobSpellContainer::HasGaSpells() const -> bool
 {
     return !m_gaList.empty();
 }
 
-bool CMobSpellContainer::HasDamageSpells() const
+auto CMobSpellContainer::HasDamageSpells() const -> bool
 {
     return !m_damageList.empty();
 }
 
-bool CMobSpellContainer::HasBuffSpells() const
+auto CMobSpellContainer::HasBuffSpells() const -> bool
 {
     return !m_buffList.empty();
 }
 
-bool CMobSpellContainer::HasHealSpells() const
+auto CMobSpellContainer::HasHealSpells() const -> bool
 {
     return !m_healList.empty();
 }
 
-bool CMobSpellContainer::HasNaSpells() const
+auto CMobSpellContainer::HasNaSpells() const -> bool
 {
     return !m_naList.empty();
 }
 
-bool CMobSpellContainer::HasRaiseSpells() const
+auto CMobSpellContainer::HasRaiseSpells() const -> bool
 {
     return !m_raiseList.empty();
 }
 
-bool CMobSpellContainer::HasDebuffSpells() const
+auto CMobSpellContainer::HasDebuffSpells() const -> bool
 {
     return !m_debuffList.empty();
 }
 
-bool CMobSpellContainer::HasSevereSpells() const
+auto CMobSpellContainer::HasSevereSpells() const -> bool
 {
     return !m_severeList.empty();
 }
 
-bool CMobSpellContainer::HasNaSpell(SpellID spellId) const
+auto CMobSpellContainer::HasNaSpell(xi::Spell spellId) const -> bool
 {
-    for (auto spell : m_naList)
-    {
-        if (spell == spellId)
-        {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::contains(m_naList, spellId);
 }

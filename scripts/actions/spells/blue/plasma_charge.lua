@@ -20,11 +20,11 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
-    local power = 5 -- 5 dmg
+spellObject.onSpellCast = function(caster, target, spell, action)
+    local power    = 5 -- 5 dmg
     local duration = xi.spells.blue.calculateDurationWithDiffusion(caster, 60)
 
-    if not target:addStatusEffect(xi.effect.SHOCK_SPIKES, power, 0, duration) then
+    if not target:addStatusEffect(xi.effect.SHOCK_SPIKES, { power = power, duration = duration, origin = caster }) then
         spell:setMsg(xi.msg.basic.MAGIC_NO_EFFECT)
     end
 

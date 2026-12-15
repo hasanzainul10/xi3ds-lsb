@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,14 +19,12 @@
 ===========================================================================
 */
 
-#ifndef _CATTACK_H
-#define _CATTACK_H
+#pragma once
 
 #include "common/cbasetypes.h"
-#include "entities/battleentity.h"
+#include "entities/battle_entity.h"
 #include "utils/attackutils.h"
 #include "utils/battleutils.h"
-#include <vector>
 
 enum class PHYSICAL_ATTACK_TYPE
 {
@@ -91,7 +89,7 @@ public:
     auto SetEvaded(bool e) -> void;
     auto IsBlocked() const -> bool;
     auto IsParried() const -> bool;
-    bool IsGuarded() const;
+    auto IsGuarded() const -> bool;
     auto CheckGuarded() -> bool;
     auto CheckParried() -> bool;
     auto IsAnticipated() const -> bool;
@@ -129,5 +127,3 @@ private:
     int32                     m_naturalH2hDamage{ 0 };
     int32                     m_baseDamage{ 0 };
 };
-
-#endif

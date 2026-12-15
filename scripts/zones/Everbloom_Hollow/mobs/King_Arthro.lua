@@ -38,10 +38,10 @@ entity.onMobSpellChoose = function(mob, target, spellId)
         xi.magic.spell.POISONGA_II,
     }
 
-    return spellList[math.random(1, #spellList)]
+    return spellList[math.randomInt(1, #spellList)]
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     -- TODO: Spawns a Knight Crab (up to 12) on Bubble Shower
 end
 

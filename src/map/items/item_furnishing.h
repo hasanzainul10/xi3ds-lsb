@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,12 +19,12 @@
 ===========================================================================
 */
 
-#ifndef _CITEMFURNISHING_H
-#define _CITEMFURNISHING_H
+#pragma once
 
 #include "common/cbasetypes.h"
 
 #include "item.h"
+#include "map/enums/furnishing_placement.h"
 
 // List of Moghancements
 
@@ -104,47 +104,59 @@ class CItemFurnishing : public CItem
 {
 public:
     CItemFurnishing(uint16);
-    virtual ~CItemFurnishing();
+    CItemFurnishing(const CItemFurnishing& other);
+    auto operator=(const CItemFurnishing&) -> CItemFurnishing& = delete;
+    CItemFurnishing(CItemFurnishing&&)                         = delete;
+    auto operator=(CItemFurnishing&&) -> CItemFurnishing&      = delete;
+    ~CItemFurnishing() override;
 
-    uint8  getStorage() const;
-    uint16 getMoghancement() const;
-    uint8  getElement() const;
-    uint8  getAura() const;
+    auto getStorage() const -> uint8;
+    auto getMoghancement() const -> uint16;
+    auto getElement() const -> uint8;
+    auto getAura() const -> uint8;
+    auto size() const -> std::pair<uint8, uint8>;
+    auto height() const -> uint16;
+    auto placement() const -> FurnishingPlacement;
 
-    bool  isInstalled();
-    uint8 getCol();
-    uint8 getRow();
-    uint8 getLevel();
-    uint8 getRotation();
-    uint8 getOrder(); // Gets Placement order with 0 being the most recently placed furniture
+    auto isInstalled() const -> bool;
+    auto getCol() -> uint8;
+    auto getRow() -> uint8;
+    auto getLevel() -> uint8;
+    auto getRotation() -> uint8;
 
     void setInstalled(bool installed);
     void setStorage(uint8 storage);
     void setMoghancement(uint16 moghancement);
     void setElement(uint8 element);
     void setAura(uint8 aura);
+    void setSize(uint8 size_x, uint8 size_y);
+    void setHeight(uint16 height);
+    void setPlacement(FurnishingPlacement placement);
 
     void setCol(uint8 col);
     void setRow(uint8 row);
     void setLevel(uint8 level);
     void setRotation(uint8 rotation);
-    void setOrder(uint8 order);
 
-    void  setMannequinRace(uint8 race);
-    uint8 getMannequinRace();
-    void  setMannequinPose(uint8 pose);
-    uint8 getMannequinPose();
+    void setMannequinRace(uint8 race);
+    auto getMannequinRace() -> uint8;
+    void setMannequinPose(uint8 pose);
+    auto getMannequinPose() -> uint8;
 
     void setOn2ndFloor(bool on2ndFloor);
-    bool getOn2ndFloor();
+    auto getOn2ndFloor() -> bool;
 
-    bool isGardeningPot();
+    auto getSignature() const -> std::string override;
+    void setSignature(const std::string& signature) override;
+
+    auto isGardeningPot() const -> bool;
 
 private:
-    uint8  m_storage;
-    uint16 m_moghancement;
-    uint8  m_element;
-    uint8  m_aura;
+    uint8                   m_storage;
+    uint16                  m_moghancement;
+    uint8                   m_element;
+    uint8                   m_aura;
+    std::pair<uint8, uint8> size_{ 1, 1 };
+    uint16                  height_{};
+    FurnishingPlacement     placement_{ FurnishingPlacement::Floor };
 };
-
-#endif

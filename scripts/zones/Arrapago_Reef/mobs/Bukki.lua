@@ -15,16 +15,16 @@ entity.onMobSpawn = function(mob)
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.MANAFONT, hpp = math.random(10, 50) },
+            { id = xi.mobSkill.MANAFONT_1, hpp = math.randomInt(10, 50) },
         },
     })
 
     mob:setTP(3000)
-    mob:setMobSkillAttack(0)
+    mob:setMobSkillAttack(xi.mobSkillList.NONE)
     mob:setMagicCastingEnabled(true)
     mob:setMobMod(xi.mobMod.IDLE_DESPAWN, 300)
     mob:setMobMod(xi.mobMod.GIL_MAX, -1)
-    mob:setLocalVar('tp_spam', math.random(5, 15))
+    mob:setLocalVar('tp_spam', math.randomInt(5, 15))
     mob:addListener('COMBAT_TICK', 'BUKKI_TICK', function(mobArg)
         if
             mobArg:getHPP() <= mobArg:getLocalVar('tp_spam') and
@@ -32,12 +32,9 @@ entity.onMobSpawn = function(mob)
         then
             mobArg:setLocalVar('tp_spam', 0)
             mobArg:setMagicCastingEnabled(false)
-            mobArg:setMobSkillAttack(788)
+            mobArg:setMobSkillAttack(xi.mobSkillList.BAKKA_LOW_HP)
         end
     end)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

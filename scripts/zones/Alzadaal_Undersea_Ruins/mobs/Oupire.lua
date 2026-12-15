@@ -15,13 +15,12 @@ end
 
 entity.onMobDeath = function(mob, player, optParams)
     if player then
-        player:addTitle(xi.title.OUPIRE_IMPALER)
         xi.hunts.checkHunt(mob, player, 478)
     end
 end
 
 entity.onMobDespawn = function(mob)
-    mob:setRespawnTime(math.random(14400, 18000)) -- 4 to 5 hours
+    mob:setRespawnTime(math.randomInt(14400, 18000)) -- 4 to 5 hours
 end
 
 return entity

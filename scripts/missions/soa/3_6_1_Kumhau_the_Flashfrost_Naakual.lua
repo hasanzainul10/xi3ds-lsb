@@ -10,7 +10,7 @@ local mission = Mission:new(xi.mission.log_id.SOA, xi.mission.id.soa.KUMHAU_THE_
 
 mission.reward =
 {
-    keyItem     = xi.ki.AUREATE_BALL_OF_FUR,
+    keyItem     = xi.keyItem.AUREATE_BALL_OF_FUR,
     nextMission = { xi.mission.log_id.SOA, xi.mission.id.soa.SOUL_SIPHON },
 }
 
@@ -87,7 +87,7 @@ mission.sections =
             {
                 [27] = function(player, csid, option, npc)
                     mission:setVar(player, 'Status', 2)
-                    player:setPos(344.003, 40.676, -381.140, 12, xi.zone.KAMIHR_DRIFTS)
+                    player:setPos(-344.003, 40.676, -381.140, 12, xi.zone.KAMIHR_DRIFTS)
                 end,
             },
         },

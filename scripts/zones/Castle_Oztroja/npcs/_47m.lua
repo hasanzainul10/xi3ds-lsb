@@ -16,16 +16,16 @@ entity.onTrigger = function(player, npc)
         return
     end
 
-    if brassDoor:getAnimation() == xi.anim.OPEN_DOOR then -- Door is already open
+    if brassDoor:getAnimation() == xi.animation.OPEN_DOOR then -- Door is already open
         return
     end
 
-    if npc:getAnimation() == xi.anim.OPEN_DOOR then -- Torch is already lit
+    if npc:getAnimation() == xi.animation.OPEN_DOOR then -- Torch is already lit
         return
     end
 
-    if player:hasKeyItem(xi.ki.YAGUDO_TORCH) then
-        player:startEvent(10)
+    if player:hasKeyItem(xi.keyItem.YAGUDO_TORCH) then
+        player:startEvent(10, { canSkip = true })
     else
         player:messageSpecial(ID.text.UNLIT_TORCH)
     end

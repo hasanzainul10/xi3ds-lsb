@@ -9,12 +9,15 @@ local entity = {}
 
 entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.BIND)
+    mob:addImmunity(xi.immunity.GRAVITY)
+    mob:addImmunity(xi.immunity.TERROR)
+    mob:addImmunity(xi.immunity.PLAGUE)
     mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
     mob:setMobMod(xi.mobMod.MAGIC_COOL, 25)
 end
 
 entity.onMobSpawn = function(mob)
-    xi.mix.jobSpecial.config(mob, { specials = { { id = xi.jsa.SOUL_VOICE, hpp = 99, cooldown = 300 } } })
+    xi.mix.jobSpecial.config(mob, { specials = { { id = xi.mobSkill.SOUL_VOICE_1, hpp = 99, cooldown = 300 } } })
 end
 
 entity.onMobFight = function(mob, target)
@@ -39,7 +42,7 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
         xi.mobSkill.FANTOD_1,
     }
 
-    return tpList[math.random(1, #tpList)]
+    return tpList[math.randomInt(1, #tpList)]
 end
 
 entity.onMobSpellChoose = function(mob, target, spellId)
@@ -57,7 +60,7 @@ entity.onMobSpellChoose = function(mob, target, spellId)
         [10] = { xi.magic.spell.DEXTROUS_ETUDE,     5 },
     }
 
-    local roll = math.random(1, 100)
+    local roll = math.randomInt(1, 100)
     local sum  = 0
 
     for i = 1, #spellList do
@@ -69,18 +72,14 @@ entity.onMobSpellChoose = function(mob, target, spellId)
 end
 
 -- Follows up every weapon skill with Hoof Volley
-entity.onMobWeaponSkill = function(mob, target, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     if skill:getID() ~= xi.mobSkill.HOOF_VOLLEY then
         mob:setLocalVar('hoofVolley', 1)
     end
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.BOROKA_BELEAGUERER)
-    end
-
-    mob:setRespawnTime(math.random(75600, 86400)) -- 21-24 hour respawn
+    mob:setRespawnTime(math.randomInt(75600, 86400)) -- 21-24 hour respawn
 end
 
 return entity

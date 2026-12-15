@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -21,117 +21,231 @@
 
 #include "0x05e_maprect.h"
 
-#include "entities/charentity.h"
+#include <optional>
+#include <string_view>
+
+#include "common/settings.h"
+#include "common/utils.h"
+#include "entities/char_entity.h"
 #include "enums/msg_std.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x053_systemmes.h"
 #include "packets/s2c/0x065_wpos2.h"
+#include "status_effect.h"
+#include "status_effect_container.h"
 #include "utils/charutils.h"
 #include "utils/zoneutils.h"
 
 namespace
 {
 
-constexpr auto mogHouseZoneLine = 1903324538;
-
-const auto denyZone = [](CCharEntity* PChar)
+const auto denyZone = [](CCharEntity* PChar, MsgStd message = MsgStd::CouldNotEnter)
 {
+    // TODO: Retail handling:
+    // - Tripped poshack check: Placed somewhere on the corresponding 'exit' zoneline
+    // - Failed distance check: No movement
+    // - Invalid zoneline (observed in Kamihr): Placed on a different zoneline
     PChar->loc.p.rotation += 128;
 
-    PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(0, 0, MsgStd::CouldNotEnter);
+    PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(0, 0, message);
     PChar->pushPacket<GP_SERV_COMMAND_WPOS2>(PChar, PChar->loc.p, POSMODE::RESET);
 
-    PChar->status = STATUS_TYPE::NORMAL;
+    PChar->status = xi::Status::Normal;
+};
+
+const auto isRidingRentalChocobo = [](const CCharEntity* PChar) -> bool
+{
+    const auto* effect = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
+    return effect != nullptr && effect->GetPower() == static_cast<uint8>(xi::Mount::Chocobo) && effect->GetSubPower() == 0;
 };
 
 } // namespace
 
 auto GP_CLI_COMMAND_MAPRECT::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .oneOf<GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT>(MyRoomExitBit)
-        .oneOf<GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE>(MyRoomExitMode);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .oneOf<GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT>(this->MyRoomExitBit)
+        .oneOf<GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE>(this->MyRoomExitMode);
 }
+
+// Mog House exits index forward from the first zone of a city, e.g. Southern -> Northern -> Port San d'Oria.
+namespace
+{
+
+auto moghouseCityExit(const GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT exitBit, const uint8 mode) -> std::optional<xi::ZoneId>
+{
+    switch (exitBit)
+    {
+        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::SandOria:
+            switch (mode)
+            {
+                case 1:
+                    return xi::ZoneId::SouthernSanDoria;
+                case 2:
+                    return xi::ZoneId::NorthernSanDoria;
+                case 3:
+                    return xi::ZoneId::PortSanDoria;
+            }
+            break;
+        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Bastok:
+            switch (mode)
+            {
+                case 1:
+                    return xi::ZoneId::BastokMines;
+                case 2:
+                    return xi::ZoneId::BastokMarkets;
+                case 3:
+                    return xi::ZoneId::PortBastok;
+            }
+            break;
+        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Windurst:
+            switch (mode)
+            {
+                case 1:
+                    return xi::ZoneId::WindurstWaters;
+                case 2:
+                    return xi::ZoneId::WindurstWalls;
+                case 3:
+                    return xi::ZoneId::PortWindurst;
+                case 4:
+                    return xi::ZoneId::WindurstWoods;
+            }
+            break;
+        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Jeuno:
+            switch (mode)
+            {
+                case 1:
+                    return xi::ZoneId::RuludeGardens;
+                case 2:
+                    return xi::ZoneId::UpperJeuno;
+                case 3:
+                    return xi::ZoneId::LowerJeuno;
+                case 4:
+                    return xi::ZoneId::PortJeuno;
+            }
+            break;
+        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Whitegate:
+            switch (mode)
+            {
+                case 1:
+                    return xi::ZoneId::AlZahbi;
+                case 2:
+                    return xi::ZoneId::AhtUrhganWhitegate;
+            }
+            break;
+        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Adoulin:
+            switch (mode)
+            {
+                case 1:
+                    return xi::ZoneId::WesternAdoulin;
+                case 2:
+                    return xi::ZoneId::EasternAdoulin;
+            }
+            break;
+        default:
+            break;
+    }
+
+    return std::nullopt;
+}
+
+} // namespace
 
 void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    uint16_t startingZone = PChar->getZone();
-    auto     startingPos  = PChar->loc.p;
+    const auto startingZone = PChar->getZone();
+    auto       startingPos  = PChar->loc.p;
 
     PChar->ClearTrusts();
 
-    if (PChar->status == STATUS_TYPE::NORMAL)
+    // RectID is a uint32_t holding a 4-character zoneline tag (fourcc); reinterpret as exactly 4 bytes (no trailing NUL).
+    const std::string_view rectView(reinterpret_cast<const char*>(&this->RectID), 4);
+
+    const auto isMogHouseExit = rectView == "zmrq"; // universal Mog House exit zoneline
+
+    const std::string_view mogEntrancePrefix  = rectView.substr(0, 3);
+    const auto             isMogHouseEntrance = mogEntrancePrefix == "zmr" || mogEntrancePrefix == "zms"; // zmr* classic cities; zms* WoTG [S] + Adoulin
+
+    if (PChar->status == xi::Status::Normal)
     {
-        PChar->status       = STATUS_TYPE::DISAPPEAR;
+        PChar->status       = xi::Status::Disappear;
         PChar->loc.boundary = 0;
 
         // Exiting Mog House
-        if (RectID == mogHouseZoneLine)
+        if (isMogHouseExit)
         {
-            uint16_t destinationZone = PChar->getZone();
+            auto destinationZone = PChar->getZone();
 
-            switch (static_cast<GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE>(MyRoomExitMode))
+            auto exitDestination = static_cast<GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE>(this->MyRoomExitMode);
+
+            if (!settings::get<bool>("main.ENABLE_MOG_GARDEN"))
+            {
+                // If Mog Garden is disabled, send the request as a regular mog house exit.
+                if (exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::MogGarden)
+                {
+                    exitDestination = GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::AreaEnteredFrom;
+                }
+            }
+
+            // Visitors can't change floors or head to the Mog Garden
+            if (PChar->inMogHouse(xi::MogHouse::Visiting) &&
+                (exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog1F ||
+                 exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog2F ||
+                 exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::MogGarden))
+            {
+                PChar->status = xi::Status::Normal;
+                ShowWarning("GP_CLI_COMMAND_MAPRECT: Mog House visitor %s requested exit mode %u", PChar->getName(), this->MyRoomExitMode);
+                return;
+            }
+
+            switch (exitDestination)
             {
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::AreaEnteredFrom:
-                    // Return to current zone
+                    // Return to current zone, visitors go back to the NPC they came from
+                    if (PChar->inMogHouse(xi::MogHouse::Visiting))
+                    {
+                        destinationZone = PChar->moghouse().returnZone();
+                    }
                     break;
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Option1:
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Option2:
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Option3:
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Option4:
-                    switch (static_cast<GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT>(MyRoomExitBit))
+                {
+                    const auto cityExit = moghouseCityExit(static_cast<GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT>(this->MyRoomExitBit), this->MyRoomExitMode);
+                    if (!cityExit)
                     {
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::SandOria:
-                            destinationZone = MyRoomExitMode + ZONE_SOUTHERN_SANDORIA - 1;
-                            break;
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Bastok:
-                            destinationZone = MyRoomExitMode + ZONE_BASTOK_MINES - 1;
-                            break;
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Windurst:
-                            destinationZone = MyRoomExitMode + ZONE_WINDURST_WATERS - 1;
-                            break;
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Jeuno:
-                            destinationZone = MyRoomExitMode + ZONE_RULUDE_GARDENS - 1;
-                            break;
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Whitegate:
-                            destinationZone = MyRoomExitMode + (MyRoomExitMode == 1 ? ZONE_AL_ZAHBI - 1 : ZONE_AHT_URHGAN_WHITEGATE - 2);
-                            break;
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Adoulin:
-                            destinationZone = MyRoomExitMode == 2 ? ZONE_EASTERN_ADOULIN : ZONE_WESTERN_ADOULIN;
-                            break;
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::RonfaureFront:
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::GustabergFront:
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::SarutaFront:
-                        case GP_CLI_COMMAND_MAPRECT_MYROOMEXITBIT::Default:
-                            // Impossible to get here without a crafted packet
-                            // TODO: Verify retail handling of the case
-                            return;
+                        PChar->status = xi::Status::Normal;
+                        return;
                     }
-                    break;
+
+                    destinationZone = *cityExit;
+                }
+                break;
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog1F:
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog2F:
                     destinationZone = PChar->getZone();
                     break;
                 case GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::MogGarden:
-                    destinationZone = ZONE_MOG_GARDEN;
+                    destinationZone = xi::ZoneId::MogGarden;
                     break;
             }
 
-            bool moghouseExitRegular          = MyRoomExitMode == static_cast<uint8>(GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::AreaEnteredFrom) && PChar->inMogHouse();
-            bool requestedMoghouseFloorChange = startingZone == destinationZone && (MyRoomExitMode == static_cast<uint8>(GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog1F) || MyRoomExitMode == static_cast<uint8>(GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog2F));
-            bool moghouse2FUnlocked           = PChar->profile.mhflag & 0x20;
+            bool moghouseExitRegular          = exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::AreaEnteredFrom && PChar->inMogHouse();
+            bool requestedMoghouseFloorChange = PChar->inMogHouse() && startingZone == destinationZone && (exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog1F || exitDestination == GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::Mog2F);
+            bool moghouse2FUnlocked           = (PChar->profile.mhflag & 0x20) && settings::get<bool>("main.ENABLE_MOG_HOUSE_2F");
             auto startingRegion               = zoneutils::GetCurrentRegion(startingZone);
             auto destinationRegion            = zoneutils::GetCurrentRegion(destinationZone);
-            auto moghouseExitRegions          = { REGION_TYPE::SANDORIA, REGION_TYPE::BASTOK, REGION_TYPE::WINDURST, REGION_TYPE::JEUNO, REGION_TYPE::WEST_AHT_URHGAN, REGION_TYPE::ADOULIN_ISLANDS };
-            auto moghouseSameRegion           = std::any_of(
-                moghouseExitRegions.begin(),
-                moghouseExitRegions.end(),
-                [&destinationRegion](const REGION_TYPE acceptedReg)
-                {
-                    return destinationRegion == acceptedReg;
-                });
-            auto moghouseQuestComplete = PChar->profile.mhflag & (MyRoomExitBit ? 0x01 << (MyRoomExitBit - 1) : 0);
+            auto moghouseExitRegions          = { xi::Region::Sandoria, xi::Region::Bastok, xi::Region::Windurst, xi::Region::Jeuno, xi::Region::WestAhtUrhgan, xi::Region::AdoulinIslands };
+            auto moghouseSameRegion           = std::ranges::any_of(moghouseExitRegions,
+                                                                    [&destinationRegion](const xi::Region acceptedReg)
+                                                                    {
+                                                              return destinationRegion == acceptedReg;
+                                                                    });
+            auto moghouseQuestComplete        = PChar->profile.mhflag & (this->MyRoomExitBit ? 0x01 << (this->MyRoomExitBit - 1) : 0);
 
-            if (startingRegion == REGION_TYPE::ADOULIN_ISLANDS)
+            if (startingRegion == xi::Region::AdoulinIslands)
             {
                 // Adoulin back-alley exits are always available.
                 moghouseQuestComplete = true;
@@ -143,11 +257,16 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                                              moghouseSameRegion &&
                                              !requestedMoghouseFloorChange;
 
-            bool moghouseExitMogGardenZoneline = destinationZone == ZONE_MOG_GARDEN && PChar->inMogHouse();
+            bool moghouseExitMogGardenZoneline = destinationZone == xi::ZoneId::MogGarden && PChar->inMogHouse();
 
             // Validate travel
             if (moghouseExitRegular || moghouseExitQuestZoneline || moghouseExitMogGardenZoneline)
             {
+                if (PChar->inMogHouse(xi::MogHouse::Visiting) && exitDestination != GP_CLI_COMMAND_MAPRECT_MYROOMEXITMODE::AreaEnteredFrom)
+                {
+                    PChar->setCharVar("mh-visit-npc", 0);
+                }
+
                 PChar->m_moghouseID    = 0;
                 PChar->loc.destination = destinationZone;
                 PChar->loc.p           = {};
@@ -167,14 +286,14 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                 }
                 else
                 {
-                    PChar->status = STATUS_TYPE::NORMAL;
+                    PChar->status = xi::Status::Normal;
                     ShowWarning("GP_CLI_COMMAND_MAPRECT: Moghouse 2F requested without it being unlocked: %s", PChar->getName());
                     return;
                 }
             }
             else
             {
-                PChar->status = STATUS_TYPE::NORMAL;
+                PChar->status = xi::Status::Normal;
                 ShowWarning("GP_CLI_COMMAND_MAPRECT: Moghouse zoneline abuse by %s", PChar->getName());
                 return;
             }
@@ -182,9 +301,9 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
         else
         {
             // Ensure the zone line exists
-            if (zoneLine_t* PZoneLine = PChar->loc.zone->GetZoneLine(RectID); !PZoneLine)
+            if (zoneLine_t* PZoneLine = PChar->loc.zone->GetZoneLine(this->RectID); !PZoneLine)
             {
-                ShowError("GP_CLI_COMMAND_MAPRECT: Zone line %u not found", RectID);
+                ShowError("GP_CLI_COMMAND_MAPRECT: Zone line %u not found", this->RectID);
 
                 denyZone(PChar);
                 return;
@@ -196,31 +315,57 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
             }
             else
             {
-                // Ensure the destination exists
-                CZone* PDestination = zoneutils::GetZone(PZoneLine->m_toZone);
-                if (PDestination && (PDestination->GetIP() == 0 || PDestination->GetPort() == 0))
+                // 38-42y distance limit observed
+                if (distance(PChar->loc.p, PZoneLine->originPos, true) > 40.0f)
                 {
-                    ShowDebug("GP_CLI_COMMAND_MAPRECT: Zone %u closed to chars", PZoneLine->m_toZone);
+                    ShowWarning("GP_CLI_COMMAND_MAPRECT: %s too far from zoneline %u (%.1fy)",
+                                PChar->getName(),
+                                this->RectID,
+                                distance(PChar->loc.p, PZoneLine->originPos, true));
 
                     denyZone(PChar);
                     return;
                 }
 
-                if (PZoneLine->m_toZone == 0)
+                // Ensure the destination exists
+                CZone* PDestination = zoneutils::GetZone(PZoneLine->destinationZoneId);
+                if (PDestination && (PDestination->GetIP() == 0 || PDestination->GetPort() == 0))
+                {
+                    ShowDebug("GP_CLI_COMMAND_MAPRECT: Zone %u closed to chars", PZoneLine->destinationZoneId);
+
+                    denyZone(PChar);
+                    return;
+                }
+
+                if (!isMogHouseEntrance && zoneutils::IsZoneAtPlayerCap(PZoneLine->destinationZoneId, PChar->m_GMlevel > 0))
+                {
+                    denyZone(PChar);
+                    return;
+                }
+
+                // A rental chocobo cannot be taken into a zone that does not permit riding.
+                if (isRidingRentalChocobo(PChar) && !zoneutils::CanZoneUseMisc(PZoneLine->destinationZoneId, xi::ZoneMisc::Mount))
+                {
+                    denyZone(PChar, MsgStd::CannotEnterAreaWhileMounted);
+                    return;
+                }
+
+                if (isMogHouseEntrance)
                 {
                     // TODO: for entering another persons mog house, it must be set here
                     PChar->m_moghouseID    = PChar->id;
-                    PChar->loc.p           = PZoneLine->m_toPos;
+                    PChar->loc.p           = PZoneLine->destinationPos;
                     PChar->loc.destination = PChar->getZone();
+                    PChar->loc.prevzone    = PChar->getZone();
 
-                    charutils::SavePrevZoneLineID(PChar, PZoneLine->m_zoneLineID);
+                    charutils::SavePrevZoneLineID(PChar, PZoneLine->zoneLineId);
                 }
                 else
                 {
-                    PChar->loc.destination = PZoneLine->m_toZone;
-                    PChar->loc.p           = PZoneLine->m_toPos;
+                    PChar->loc.destination = PZoneLine->destinationZoneId;
+                    PChar->loc.p           = PZoneLine->nextSpawnPosition();
 
-                    charutils::SavePrevZoneLineID(PChar, PZoneLine->m_zoneLineID);
+                    charutils::SavePrevZoneLineID(PChar, PZoneLine->zoneLineId);
                 }
             }
         }
@@ -230,14 +375,14 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
 
     PChar->clearPacketList();
 
-    if (PChar->loc.destination >= MAX_ZONEID)
+    if (static_cast<uint16>(PChar->loc.destination) >= MAX_ZONEID)
     {
         ShowWarning("GP_CLI_COMMAND_MAPRECT: Invalid destination passed to packet %u by %s", PChar->loc.destination, PChar->getName());
         PChar->loc.destination = startingZone;
         return;
     }
 
-    auto destination = PChar->loc.destination == 0 ? PChar->getZone() : PChar->loc.destination;
+    auto destination = PChar->loc.destination == xi::ZoneId::Unknown ? PChar->getZone() : PChar->loc.destination;
     if (uint64_t ipp = zoneutils::GetZoneIPP(destination); ipp == 0)
     {
         ShowWarning(fmt::format("Char {} requested zone ({}) returned IPP of 0", PChar->name, destination));

@@ -21,34 +21,36 @@
 
 #include "0x051_equipset_set.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "lua/luautils.h"
+#include "monstrosity.h"
+#include "packets/c2s/validation.h"
 #include "utils/charutils.h"
 
 namespace
 {
 
-const auto validContainers = [](const CCharEntity* PChar) -> std::set<CONTAINER_ID>
+const auto validContainers = [](const CCharEntity* PChar) -> std::set<xi::Container>
 {
     // These are always available in both LSB and retail.
     std::set allowedContainers = {
-        LOC_INVENTORY,
-        LOC_WARDROBE,
-        LOC_WARDROBE2,
+        xi::Container::Inventory,
+        xi::Container::Wardrobe,
+        xi::Container::Wardrobe2,
     };
 
     // Global containers optionally unlockable
     const std::set unlockableContainers = {
-        LOC_WARDROBE3, // Always available in LSB but paid feature on retail.
-        LOC_WARDROBE4,
-        LOC_WARDROBE5,
-        LOC_WARDROBE6,
-        LOC_WARDROBE7,
-        LOC_WARDROBE8,
+        xi::Container::Wardrobe3, // Always available in LSB but paid feature on retail.
+        xi::Container::Wardrobe4,
+        xi::Container::Wardrobe5,
+        xi::Container::Wardrobe6,
+        xi::Container::Wardrobe7,
+        xi::Container::Wardrobe8,
     };
 
     const std::set additionalContainers = {
-        LOC_MOGSATCHEL, LOC_MOGSACK, LOC_MOGCASE
+        xi::Container::MogSatchel, xi::Container::MogSack, xi::Container::MogCase
     };
 
     for (const auto containerId : unlockableContainers)
@@ -79,18 +81,19 @@ auto GP_CLI_COMMAND_EQUIPSET_SET::validate(MapSession* PSession, const CCharEnti
 {
     const auto allowedContainers = validContainers(PChar);
 
-    auto pv = PacketValidator()
-                  .isNormalStatus(PChar)
-                  .range("Count", Count, 1, 16);
+    // JP wiki: a Monipulator cannot use /equipset.
+    auto pv = PacketValidator(PChar)
+                  .blockedBy({ BlockedState::InEvent, BlockedState::AbnormalStatus, BlockedState::Fishing, BlockedState::Monstrosity })
+                  .range("Count", this->Count, 1, 16);
 
-    if (Count <= 16)
+    if (this->Count <= 16)
     {
-        for (uint8 i = 0; i < Count; i++)
+        for (uint8 i = 0; i < this->Count; i++)
         {
-            const auto& equipment = Equipment[i];
+            const auto& equipment = this->Equipment[i];
             pv
                 .oneOf<SLOTTYPE>(equipment.EquipKind)
-                .oneOf("equipment.Category", static_cast<CONTAINER_ID>(equipment.Category), allowedContainers);
+                .oneOf("equipment.Category", static_cast<xi::Container>(equipment.Category), allowedContainers);
         }
     }
 
@@ -99,12 +102,26 @@ auto GP_CLI_COMMAND_EQUIPSET_SET::validate(MapSession* PSession, const CCharEnti
 
 void GP_CLI_COMMAND_EQUIPSET_SET::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    for (uint8 i = 0; i < Count; i++)
+    auto changed = false;
+    for (uint8 i = 0; i < this->Count; i++)
     {
-        charutils::EquipItem(PChar, Equipment[i].ItemIndex, Equipment[i].EquipKind, Equipment[i].Category);
+        // Encumbrance locks the slot against unequipping too, which EquipItem allows for scripts.
+        if (PChar->m_EquipBlock & (1 << this->Equipment[i].EquipKind))
+        {
+            continue;
+        }
+
+        const auto  slot    = static_cast<SLOTTYPE>(this->Equipment[i].EquipKind);
+        const auto* PBefore = PChar->getEquip(slot);
+        charutils::EquipItem(PChar, this->Equipment[i].ItemIndex, this->Equipment[i].EquipKind, static_cast<xi::Container>(this->Equipment[i].Category));
+        changed = changed || PChar->getEquip(slot) != PBefore;
     }
 
-    PChar->RequestPersist(CHAR_PERSIST::EQUIP);
+    if (changed)
+    {
+        monstrosity::HandleGladiatorGearChange(PChar);
+    }
+
     luautils::CheckForGearSet(PChar); // check for gear set on gear change
     PChar->UpdateHealth();
     PChar->retriggerLatents = true; // retrigger all latents later because our gear has changed

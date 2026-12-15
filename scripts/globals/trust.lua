@@ -18,6 +18,7 @@ xi.trust.movementType =
     --     : Will set the combat distance the trust tries to stick to to 20'
     -- NOTE: If a Trust doesn't immediately sprint to a certain distance at the start of battle, it's probably NO_MOVE or MELEE.
     NO_MOVE    = -1, -- Will stand still providing they're within casting distance of their master and target when the fight starts. Otherwise will reposition to be within 9.0' of both
+    NON_COMBAT = -2, -- Will follow the master if first trust in party and will follow the trust in front if lower in the list.
     MELEE      = 0,  -- Default: will continually reposition to stay within melee range of the target
     MID_RANGE  = 6,  -- Will path at the start of battle to 6' away from the target, and try to stay at that distance
     LONG_RANGE = 12, -- Will path at the start of battle to 12' away from the target, and try to stay at that distance
@@ -172,6 +173,8 @@ local poolIDToMessagePageOffset =
     [5997] = 110, -- Iroha
     [5998] = 118, -- Ygnas
     [5999] = 120, -- Monberaux
+    [6002] = 119, -- Cornelia
+    [6003] = 121, -- Matsui-P
     [6004] = 52,  -- Excenmille [S]
     [6005] = 63,  -- Ayame UC
     [6006] = 64,  -- Maat UC
@@ -205,7 +208,7 @@ xi.trust.checkBattlefieldTrustCount = function(caster)
 
         if
             rovKIBattlefieldIDs[battlefield:getID()] and
-            caster:hasKeyItem(xi.ki.RHAPSODY_IN_UMBER)
+            caster:hasKeyItem(xi.keyItem.RHAPSODY_IN_UMBER)
         then
             maxParticipants = 6
         end
@@ -225,9 +228,9 @@ xi.trust.checkBattlefieldTrustCount = function(caster)
 end
 
 xi.trust.hasPermit = function(player)
-    return player:hasKeyItem(xi.ki.WINDURST_TRUST_PERMIT) or
-        player:hasKeyItem(xi.ki.BASTOK_TRUST_PERMIT) or
-        player:hasKeyItem(xi.ki.SAN_DORIA_TRUST_PERMIT)
+    return player:hasKeyItem(xi.keyItem.WINDURST_TRUST_PERMIT) or
+        player:hasKeyItem(xi.keyItem.BASTOK_TRUST_PERMIT) or
+        player:hasKeyItem(xi.keyItem.SAN_DORIA_TRUST_PERMIT)
 end
 
 xi.trust.onTradeCipher = function(player, trade, csid, rovCs, arkAngelCs)
@@ -288,8 +291,11 @@ xi.trust.canCast = function(caster, spell, notAllowedTrustIds)
         return 0
     end
 
-    -- Trusts not allowed in an alliance
-    if caster:checkSoloPartyAlliance() == 2 then
+    -- Trusts not allowed in an alliance, or for a gladiator holding the writ
+    if
+        caster:checkSoloPartyAlliance() == 2 or
+        caster:hasKeyItem(xi.keyItem.GLADIATORIAL_WRIT_OF_SUMMONS)
+    then
         return xi.msg.basic.TRUST_NO_CAST_TRUST
     end
 
@@ -343,11 +349,9 @@ xi.trust.canCast = function(caster, spell, notAllowedTrustIds)
                 end
             elseif type(notAllowedTrustIds) == 'table' then
                 for _, v in pairs(notAllowedTrustIds) do
-                    if type(v) == 'number' then
-                        if member:getTrustID() == v then
-                            caster:messageSystem(xi.msg.system.TRUST_ALREADY_CALLED)
-                            return -1
-                        end
+                    if member:getTrustID() == v then
+                        caster:messageSystem(xi.msg.system.TRUST_ALREADY_CALLED)
+                        return -1
                     end
                 end
             end
@@ -369,7 +373,7 @@ xi.trust.canCast = function(caster, spell, notAllowedTrustIds)
     -- to checking the battlefield's definitions.
     local casterBattlefieldID = caster:getBattlefieldID()
     if rovKIBattlefieldIDs[casterBattlefieldID] then
-        if not caster:hasKeyItem(xi.ki.RHAPSODY_IN_UMBER) then
+        if not caster:hasKeyItem(xi.keyItem.RHAPSODY_IN_UMBER) then
             return xi.msg.basic.TRUST_NO_CAST_TRUST
         end
     elseif
@@ -380,10 +384,10 @@ xi.trust.canCast = function(caster, spell, notAllowedTrustIds)
     end
 
     -- Limits set by ROV Key Items
-    if numTrusts >= 3 and not caster:hasKeyItem(xi.ki.RHAPSODY_IN_WHITE) then
+    if numTrusts >= 3 and not caster:hasKeyItem(xi.keyItem.RHAPSODY_IN_WHITE) then
         caster:messageSystem(xi.msg.system.TRUST_MAXIMUM_NUMBER)
         return -1
-    elseif numTrusts >= 4 and not caster:hasKeyItem(xi.ki.RHAPSODY_IN_CRIMSON) then
+    elseif numTrusts >= 4 and not caster:hasKeyItem(xi.keyItem.RHAPSODY_IN_CRIMSON) then
         caster:messageSystem(xi.msg.system.TRUST_MAXIMUM_NUMBER)
         return -1
     end
@@ -404,6 +408,41 @@ xi.trust.spawn = function(caster, spell)
     end
 
     return 0
+end
+
+-- Exponent curves for xi.trust.modGrowthValMax
+-- Curve | lvl for val > 0 | lvl for 1/2 full value | lvl for full value
+-- 2.0     30                71                       99
+-- 1.5     20                63                       99
+-- 1.2     13                56                       99
+-- 1.0     10                50                       99
+-- NOTE: This does take into account iLevel, iLevel is different and trust get much more of an aggressive curve.
+xi.trust.modGrowthValMax = function(mob, maxVal, optionalCurve)
+    local lvl   = math.max(mob:getMainLvl(), 1) -- Ensure lvl is at least 1
+    local curve = optionalCurve or 1.5  -- Gentle curve: starts increasing around lvl 20, this needs testing more, but seems to work well at this value.
+    local progress = (lvl - 1) / 98 -- Normalize level to 0.0 - 1.0 range (98 is the span between 1 and 99)
+    local exponentGrowth = math.pow(progress, curve)
+    local val = math.floor(maxVal * exponentGrowth)
+
+    return math.max(val, 1)
+end
+
+-- Work out the value of aura power for passive trust, default is 1.0 (linear curve)
+xi.trust.auraValue = function(lvl, maxVal, optionalCurve)
+    local bonus = 0
+    local trustLevel = math.max(lvl, 1) -- Ensure lvl is at least 1
+
+    if trustLevel > 99 then
+        bonus = trustLevel - 99
+        trustLevel = 99
+    end
+
+    local curve = optionalCurve or 1.0  -- linear curve
+    local progress = (trustLevel - 1) / 98 -- Normalize level to 0.0 - 1.0 range (98 is the span between 1 and 99)
+    local exponentGrowth = math.pow(progress, curve)
+    local val = math.floor(maxVal * exponentGrowth)
+
+    return math.max(val + bonus, 1)
 end
 
 -- pageOffset is: (summon_message_id - 1) / 100
@@ -444,7 +483,7 @@ xi.trust.teamworkMessage = function(mob, teamwork_messages)
     end
 
     if #messages > 0 then
-        xi.trust.message(mob, messages[math.random(1, #messages)])
+        xi.trust.message(mob, messages[math.randomInt(1, #messages)])
     else
         -- Defaults to regular spawn message
         xi.trust.message(mob, xi.trust.messageOffset.SPAWN)

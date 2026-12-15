@@ -4,13 +4,31 @@
 -- https://www.bg-wiki.com/bg/Category:Chocobo_Digging
 -----------------------------------
 require('scripts/globals/hobbies/chocobo_digging/data')
+require('scripts/globals/hobbies/chocobo_raising/whistle')
 require('scripts/globals/roe')
 require('scripts/missions/amk/helpers')
 -----------------------------------
 xi = xi or {}
 xi.chocoboDig = xi.chocoboDig or {}
 
--- This contais all digging zones with the ones without loot tables defined commented out.
+-----------------------------------
+-- Tables
+-----------------------------------
+-- Registered chocobo effects.
+xi.chocoboDig.personal =
+{
+    endurancePerExtraDig = 2,
+    maxExtraDigs         = 100,
+    rareRateBelow        = 100,
+    receptivityPerRank   = 0.05,
+    keepGreensPerRank    = 5,
+}
+
+-- TODO: Whether the weather preference changes finds, and by how much.
+-- TODO: STR adds conquest points to beastman supplies once that layer exists.
+-- TODO: [S], Adoulin, Uleguerand, Attohwa, Lufaise and Misareaux need a personal chocobo; enable them once their regular tables exist.
+
+-- This contains all digging zones with the ones without loot tables defined commented out.
 local diggingZoneList =
 set{
     xi.zone.CARPENTERS_LANDING,
@@ -121,13 +139,57 @@ local diggingDayTable =
     [xi.day.DARKSDAY    ] = { xi.item.BLACK_ROCK,       xi.item.CHUNK_OF_DARK_ORE      },
 }
 
+-----------------------------------
+-- Specs
+-----------------------------------
+---@class ChocoboDigChocobo : ChocoboRegisteredStats
+---@field abilities xi.chocoboRaising.ability[]
+
+-----------------------------------
+-- Helpers
+-----------------------------------
+local function hasAbility(chocobo, ability)
+    return chocobo ~= nil and (chocobo.abilities[1] == ability or chocobo.abilities[2] == ability)
+end
+
+local function statRank(chocobo, stat)
+    if not chocobo then
+        return 0
+    end
+
+    return xi.chocoboRaising.numberToRank(chocobo[stat])
+end
+
+-----------------------------------
+-- Private Functions
+-----------------------------------
+-- A rental has no registered stats or abilities.
+---@param player CBaseEntity
+---@return ChocoboDigChocobo?
+local function chocoboFor(player)
+    local mount = player:getStatusEffect(xi.effect.MOUNTED)
+    if
+        not mount or
+        mount:getPower() ~= xi.mount.CHOCOBO or
+        bit.band(mount:getSubPower(), xi.chocoboRaising.personalChocoboFlag) == 0 or
+        not player:getFieldChocobo()
+    then
+        return nil
+    end
+
+    local stats = xi.chocoboRaising.whistle.registeredStats(player)
+    stats.abilities = xi.chocoboRaising.whistle.registeredAbilities(player)
+
+    return stats
+end
+
 -- This function handles zone and cooldown checks before digging can be attempted, before any animation is sent.
 local function checkDiggingCooldowns(player)
     -- Check if current zone has digging enabled.
     local isAllowedZone = diggingZoneList[player:getZoneID()] or false
 
     if not isAllowedZone then
-        player:messageBasic(xi.msg.basic.WAIT_LONGER, 0, 0)
+        player:messageSystem(xi.msg.system.WAIT_LONGER)
 
         return false
     end
@@ -137,12 +199,10 @@ local function checkDiggingCooldowns(player)
     local skillRank    = player:getSkillRank(xi.skill.DIG)
     local zoneCooldown = player:getLocalVar('ZoneInTime') + utils.clamp(60 - skillRank * 5, 10, 60)
     local digCooldown  = player:getLocalVar('[DIG]LastDigTime') + utils.clamp(15 - skillRank * 5, 3, 16)
+    local cooldown     = math.max(zoneCooldown, digCooldown)
 
-    if
-        currentTime < zoneCooldown or
-        currentTime < digCooldown
-    then
-        player:messageBasic(xi.msg.basic.WAIT_LONGER, 0, 0)
+    if currentTime < cooldown then
+        player:messageSystem(xi.msg.system.WAIT_LONGER, math.max(cooldown - currentTime, 0), 0) -- Yes, SE sends the cooldown in this packet as of 2026.
 
         return false
     end
@@ -150,14 +210,15 @@ local function checkDiggingCooldowns(player)
     return true
 end
 
-local function calculateSkillUp(player)
+local function calculateSkillUp(player, text)
     local skillRank = player:getSkillRank(xi.skill.DIG)
     local maxSkill  = utils.clamp((skillRank + 1) * 100, 0, 1000)
     local realSkill = player:getCharSkillLevel(xi.skill.DIG)
     local increment = 1
 
     -- this probably needs correcting
-    local roll = math.random(1, 100)
+    -- it seems skilling up gets harder as your rank goes up
+    local roll = math.randomInt(1, 100)
 
     -- make sure our skill isn't capped
     if realSkill < maxSkill then
@@ -170,16 +231,26 @@ local function calculateSkillUp(player)
             -- skill up!
             player:setSkillLevel(xi.skill.DIG, realSkill + increment)
 
+            local newSkill = realSkill + increment
             -- update the skill rank
             -- Digging does not have test items, so increment rank once player hits 10.0, 20.0, .. 100.0
-            if (realSkill + increment) >= (skillRank * 100) + 100 then
+            if newSkill >= (skillRank * 100) + 100 then
                 player:setSkillRank(xi.skill.DIG, skillRank + 1)
+            end
+
+            if newSkill % 10 == 0 then
+                if text and text.BEASTMEN_CACHE_OFFSET then
+                    -- Conquest Cache + 5 = "Your wing skill improved to X"
+                    player:messageSpecial(text.BEASTMEN_CACHE_OFFSET + 5, math.floor(newSkill / 10), 1) -- TODO: what is the "1" in the params?
+                else
+                    print(string.format('warning: Zone %s (%d) is missing ID.text.BEASTMEN_CACHE_OFFSET', player:getZoneName(), player:getZoneID()))
+                end
             end
         end
     end
 end
 
-local function handleDiggingLayer(player, zoneId, currentLayer)
+local function handleDiggingLayer(player, zoneId, currentLayer, chocobo)
     local digTable = xi.chocoboDig.digInfo[zoneId][currentLayer]
 
     -- Early return.
@@ -194,19 +265,20 @@ local function handleDiggingLayer(player, zoneId, currentLayer)
     local rewardItem    = 0
 
     -- Determine moon multiplier.
+    -- Moon phase 0 and 100: multiplier = 0.5
+    -- Moon phase 50:        multiplier = 1.5
+    -- Moon phase 25 and 75: multiplier = 1
     local moon           = VanadielMoonPhase()
     local rollMultiplier = 1.5 - math.abs(moon - 50) / 50 -- The lower the multiplier, the better for the player.
-    -- Moon phase 0 and 100 -> multiplier = 0.5
-    -- Moon phase 50        -> multiplier = 1.5
-    -- Moon phase 25 and 75 -> multiplier = 1
 
     -- Add valid items to dynamic table
-    local playerRank = player:getSkillRank(xi.skill.DIG)
-    local randomRoll = 1000
-    local digRate    = 0
+    local playerRank     = player:getSkillRank(xi.skill.DIG)
+    local randomRoll     = 1000
+    local digRate        = 0
+    local rareMultiplier = 1 + statRank(chocobo, 'receptivity') * xi.chocoboDig.personal.receptivityPerRank
 
     for i = 1, #digTable do
-        randomRoll = utils.clamp(math.floor(math.random(1, 1000) * rollMultiplier), 1, 1000)
+        randomRoll = utils.clamp(math.floor(math.randomInt(1, 1000) * rollMultiplier), 1, 1000)
         digRate    = digTable[i][2]
 
         -- Denim Pants +1 and Black Chocobo Suit
@@ -216,6 +288,10 @@ local function handleDiggingLayer(player, zoneId, currentLayer)
             else
                 digRate = digRate * 2
             end
+        end
+
+        if digTable[i][2] < xi.chocoboDig.personal.rareRateBelow then
+            digRate = math.floor(digRate * rareMultiplier)
         end
 
         if
@@ -228,12 +304,12 @@ local function handleDiggingLayer(player, zoneId, currentLayer)
 
     -- Add weather crystals and ores to regular layer only.
     if currentLayer == xi.chocoboDig.layer.REGULAR then
-        local weather            = player:getWeather()
+        local weather            = player:getWeather(true)
         local currentDay         = VanadielDayOfTheWeek()
         local isElementalOreZone = elementalOreZoneTable[player:getZoneID()] or false
 
         -- Crystals and Clusters.
-        randomRoll = utils.clamp(math.floor(math.random(1, 1000) * rollMultiplier), 1, 1000)
+        randomRoll = utils.clamp(math.floor(math.randomInt(1, 1000) * rollMultiplier), 1, 1000)
         if
             diggingWeatherTable[weather] and
             randomRoll <= 100
@@ -242,7 +318,7 @@ local function handleDiggingLayer(player, zoneId, currentLayer)
         end
 
         -- Geodes / Colored Rocks.
-        randomRoll = utils.clamp(math.floor(math.random(1, 1000) * rollMultiplier), 1, 1000)
+        randomRoll = utils.clamp(math.floor(math.randomInt(1, 1000) * rollMultiplier), 1, 1000)
         if
             playerRank >= xi.craftRank.NOVICE and
             randomRoll <= 50
@@ -250,12 +326,12 @@ local function handleDiggingLayer(player, zoneId, currentLayer)
             table.insert(dTableItemIds, #dTableItemIds + 1, diggingDayTable[currentDay][1]) -- Insert item ID to table.
         end
 
-        -- Elemenal Ores.
-        randomRoll = utils.clamp(math.floor(math.random(1, 1000) * rollMultiplier), 1, 1000)
+        -- Elemental Ores.
+        randomRoll = utils.clamp(math.floor(math.randomInt(1, 1000) * rollMultiplier), 1, 1000)
         if
             isElementalOreZone and                                              -- Zone can drop ore.
             playerRank >= xi.craftRank.CRAFTSMAN and                            -- Digging level must be 60+
-            xi.data.element.getWeatherElement(weather) ~= xi.element.NONE and -- Weather must be elemental.
+            xi.data.element.getWeatherElement(weather) ~= xi.element.NONE and   -- Weather must be elemental.
             moon >= 7 and moon <= 21 and                                        -- Moon must be between those values.
             randomRoll <= 100
         then
@@ -265,7 +341,7 @@ local function handleDiggingLayer(player, zoneId, currentLayer)
 
     -- Choose a random entry from the valid item table.
     if #dTableItemIds > 0 then
-        local chosenItem = math.random(1, #dTableItemIds)
+        local chosenItem = math.randomInt(1, #dTableItemIds)
 
         rewardItem = dTableItemIds[chosenItem]
     end
@@ -275,6 +351,8 @@ end
 
 local function handleItemObtained(player, text, itemId)
     if itemId > 0 then
+        calculateSkillUp(player, text)
+
         -- Make sure we have enough room for the item.
         if player:addItem(itemId) then
             player:messageSpecial(text.ITEM_OBTAINED, itemId)
@@ -284,22 +362,46 @@ local function handleItemObtained(player, text, itemId)
     end
 end
 
+-- Guess: the knowledge message is one more skill-up roll.
+local function rollExtraSkillUp(player, text)
+    if
+        player:getCharSkillLevel(xi.skill.DIG) < 1000 and
+        math.randomInt(1, 100) <= player:getMod(xi.mod.DIG_SKILL_UP)
+    then
+        -- Your chocobo appears to have gained valuable knowledge from this discovery.
+        player:messageSpecial(text.FOUND_ITEM_WITH_EASE + 1)
+        calculateSkillUp(player, text)
+    end
+end
+
 local function handleFatigue(player, text, todayDigCount)
-    if math.random(1, 100) <= player:getMod(xi.mod.DIG_BYPASS_FATIGUE) then
+    if math.randomInt(1, 100) <= player:getMod(xi.mod.DIG_BYPASS_FATIGUE) then
         player:messageSpecial(text.FOUND_ITEM_WITH_EASE)
     else
         xi.chocoboDig.updateFatigue(player, todayDigCount + 1)
     end
 end
 
+-----------------------------------
+-- Global Functions
+-----------------------------------
+---@param player CBaseEntity
+---@return integer
 xi.chocoboDig.fetchFatigue = function(player)
     return player:getCharVar('[DIG]DigCount')
 end
 
+---@param player CBaseEntity
+---@param newValue integer
+---@return nil
 xi.chocoboDig.updateFatigue = function(player, newValue)
     player:setVar('[DIG]DigCount', newValue, NextJstDay())
 end
 
+-- Returns whether the dig went ahead, then whether the chocobo left the Gysahl Greens.
+---@param player CBaseEntity
+---@return boolean
+---@return boolean?
 xi.chocoboDig.start = function(player)
     local zoneId        = player:getZoneID()
     local text          = zones[zoneId].text
@@ -332,10 +434,17 @@ xi.chocoboDig.start = function(player)
         return true
     end
 
+    local chocobo  = chocoboFor(player)
+    local digLimit = xi.settings.main.DIG_FATIGUE
+    if chocobo then
+        local personal = xi.chocoboDig.personal
+        digLimit = digLimit + math.min(math.floor(chocobo.endurance / personal.endurancePerExtraDig), personal.maxExtraDigs)
+    end
+
     -- Handle auto-fail from fatigue.
     if
         xi.settings.main.DIG_FATIGUE > 0 and
-        xi.settings.main.DIG_FATIGUE <= todayDigCount
+        digLimit <= todayDigCount
     then
         player:messageText(player, text.FIND_NOTHING)
         player:setLocalVar('[DIG]LastDigTime', GetSystemTime())
@@ -368,46 +477,59 @@ xi.chocoboDig.start = function(player)
     player:setLocalVar('[DIG]LastZPosSign', currentZSign)
     player:setLocalVar('[DIG]LastDigTime', GetSystemTime())
 
-    -- Handle trasure layer. Incompatible with the other 3 layers. "Early" return.
-    local trasureItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.TREASURE)
+    -- Rank E keeps none; each rank above it adds keepGreensPerRank percent.
+    local keepGreens = math.randomInt(1, 100) <= (statRank(chocobo, 'discernment') - 1) * xi.chocoboDig.personal.keepGreensPerRank
+    if keepGreens and text.BEASTMEN_CACHE_OFFSET then
+        -- Your chocobo refuses to partake of the <item>.
+        player:messageSpecial(text.BEASTMEN_CACHE_OFFSET + 4, xi.item.BUNCH_OF_GYSAHL_GREENS)
+    end
+
+    -- Handle treasure layer. Incompatible with the other 3 layers. "Early" return.
+    local trasureItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.TREASURE, chocobo)
 
     if trasureItemId > 0 then
         handleItemObtained(player, text, trasureItemId)
+        rollExtraSkillUp(player, text)
         handleFatigue(player, text, todayDigCount)
-        calculateSkillUp(player)
         player:triggerRoeEvent(xi.roeTrigger.CHOCOBO_DIG_SUCCESS)
 
-        return true
+        return true, keepGreens
     end
 
     -- Handle regional currency here. Incompatible with the other 3 layers. "Early" return.
     -- TODO: Implement logic and message to zones.
 
     -- Handle regular layer. This also contains, elemental ores, weather crystals and day-element geodes.
-    local regularItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.REGULAR)
+    local regularItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.REGULAR, chocobo)
 
     handleItemObtained(player, text, regularItemId)
 
-    -- Handle Burrow layer. Requires Burrow skill.
     local burrowItemId = 0
 
-    if xi.settings.main.DIG_GRANT_BURROW > 0 then -- TODO: Implement Chocobo Raising and Burrow chocobo skill. Good luck
-        burrowItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.BURROW)
+    if hasAbility(chocobo, xi.chocoboRaising.ability.BURROW) then
+        burrowItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.BURROW, chocobo)
 
         handleItemObtained(player, text, burrowItemId)
     end
 
-    -- Handle Bore layer. Requires Bore skill.
     local boreItemId = 0
 
-    if xi.settings.main.DIG_GRANT_BORE > 0 then -- TODO: Implement Chocobo Raising and Bore chocobo skill. Good luck
-        boreItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.BORE)
+    if hasAbility(chocobo, xi.chocoboRaising.ability.BORE) then
+        boreItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.BORE, chocobo)
 
         handleItemObtained(player, text, boreItemId)
     end
 
-    -- Handle skill-up
-    calculateSkillUp(player)
+    if
+        regularItemId == 0 and
+        burrowItemId == 0 and
+        boreItemId == 0 and
+        hasAbility(chocobo, xi.chocoboRaising.ability.TREASURE_FINDER)
+    then
+        regularItemId = handleDiggingLayer(player, zoneId, xi.chocoboDig.layer.REGULAR, chocobo)
+
+        handleItemObtained(player, text, regularItemId)
+    end
 
     -- Handle no item OR record of eminence.
     if
@@ -417,10 +539,11 @@ xi.chocoboDig.start = function(player)
     then
         player:messageText(player, text.FIND_NOTHING)
     else
+        rollExtraSkillUp(player, text)
         handleFatigue(player, text, todayDigCount)
         player:triggerRoeEvent(xi.roeTrigger.CHOCOBO_DIG_SUCCESS)
     end
 
     -- Dig ended. Send digging animation to players.
-    return true
+    return true, keepGreens
 end

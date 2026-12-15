@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,14 +19,15 @@
 ===========================================================================
 */
 
-#ifndef _AUTOMATONCONTROLLER_H
-#define _AUTOMATONCONTROLLER_H
+#pragma once
 
-#include "entities/automatonentity.h"
+#include <common/types/maybe.h>
+
+#include "entities/automaton_entity.h"
+
 #include "pet_controller.h"
 #include "spell.h"
 #include "status_effect.h"
-#include <optional>
 
 struct CurrentManeuvers
 {
@@ -48,11 +49,11 @@ struct AutomatonAbility
 
 struct AutomatonSpell
 {
-    uint16              skilllevel{ 0 };
-    uint8               heads{ 0 };
-    EFFECT              enfeeble{ EFFECT_KO };
-    IMMUNITY            immunity{ IMMUNITY_NONE };
-    std::vector<EFFECT> removes;
+    uint16                        skilllevel{ 0 };
+    uint8                         heads{ 0 };
+    xi::StatusEffect              enfeeble{ xi::StatusEffect::Ko };
+    xi::Immunity                  immunity{ xi::Immunity::None };
+    std::vector<xi::StatusEffect> removes;
 };
 
 class CAutomatonEntity;
@@ -62,47 +63,44 @@ class CAutomatonController : public CPetController
 public:
     CAutomatonController(CAutomatonEntity* PPet);
 
-    virtual bool Disengage() override;
+    auto Disengage() -> bool override;
+    auto Cast(EntityId target, xi::Spell spellid) -> bool override;
+    auto MobSkill(EntityId target, xi::MobSkill wsid, Maybe<timer::duration> castTimeOverride) -> bool override;
 
 protected:
-    virtual void DoCombatTick(timer::time_point tick) override;
-    virtual void Move() override;
-
-    void         setCooldowns();
-    void         setMagicCooldowns();
-    virtual bool CanCastSpells(IgnoreRecastsAndCosts ignoreRecastsAndCosts) override;
-    virtual bool Cast(uint16 targid, SpellID spellid) override;
-    virtual bool MobSkill(uint16 targid, uint16 wsid, std::optional<timer::duration> castTimeOverride) override;
+    auto DoCombatTick(timer::time_point tick) -> Task<void> override;
+    void Move() override;
+    void setCooldowns();
+    void setMagicCooldowns();
+    auto CanCastSpells(IgnoreRecastsAndCosts ignoreRecastsAndCosts) -> bool override;
 
 private:
-    bool TryAction();
-    bool TryShieldBash();
-    bool TrySpellcast(const CurrentManeuvers& maneuvers);
-    bool TryHeal(const CurrentManeuvers& maneuvers);
-    bool TryElemental(const CurrentManeuvers& maneuvers);
-    bool TryEnfeeble(const CurrentManeuvers& maneuvers);
-    bool TryStatusRemoval(const CurrentManeuvers& maneuvers);
-    bool TryEnhance();
-    bool TryTPMove();
-    bool TryRangedAttack();
-    bool TryAttachment();
-    bool shouldStandBack();
+    auto TryAction() -> bool;
+    auto TryShieldBash() -> bool;
+    auto TrySpellcast(const CurrentManeuvers& maneuvers) -> bool;
+    auto TryHeal(const CurrentManeuvers& maneuvers) -> bool;
+    auto TryElemental(const CurrentManeuvers& maneuvers) -> bool;
+    auto TryEnfeeble(const CurrentManeuvers& maneuvers) -> bool;
+    auto TryStatusRemoval(const CurrentManeuvers& maneuvers) -> bool;
+    auto TryEnhance() -> bool;
+    auto TryTPMove() -> bool;
+    auto TryRangedAttack() -> bool;
+    auto TryAttachment() -> bool;
+    auto shouldStandBack() const -> bool;
 
-    CurrentManeuvers GetCurrentManeuvers() const;
+    auto GetCurrentManeuvers() const -> CurrentManeuvers;
 
     CAutomatonEntity* PAutomaton;
 
-    timer::duration      m_actionCooldown{ 3s };
-    timer::duration      m_rangedCooldown{};
-    static constexpr int m_RangedAbility{ 1949 };
-    timer::duration      m_magicCooldown{};
-    timer::duration      m_enfeebleCooldown{};
-    timer::duration      m_elementalCooldown{};
-    timer::duration      m_healCooldown{};
-    timer::duration      m_enhanceCooldown{};
-    timer::duration      m_statusCooldown{};
-    timer::duration      m_shieldbashCooldown{};
-    static constexpr int m_ShieldBashAbility{ 1944 };
+    timer::duration m_actionCooldown{ 3s };
+    timer::duration m_rangedCooldown{};
+    timer::duration m_magicCooldown{};
+    timer::duration m_enfeebleCooldown{};
+    timer::duration m_elementalCooldown{};
+    timer::duration m_healCooldown{};
+    timer::duration m_enhanceCooldown{};
+    timer::duration m_statusCooldown{};
+    timer::duration m_shieldbashCooldown{};
 
     timer::time_point m_LastActionTime;
     timer::time_point m_LastMagicTime;
@@ -118,12 +116,10 @@ private:
 namespace automaton
 {
 
-void                   LoadAutomatonSpellList();
-bool                   CanUseSpell(CAutomatonEntity* PCaster, SpellID spellid);
-bool                   CanUseEnfeeble(CBattleEntity* PTarget, SpellID spell);
-std::optional<SpellID> FindNaSpell(CStatusEffect* PStatus);
-void                   LoadAutomatonAbilities();
+void LoadAutomatonSpellList();
+auto CanUseSpell(CAutomatonEntity* PCaster, xi::Spell spellid) -> bool;
+auto CanUseEnfeeble(CBattleEntity* PTarget, xi::Spell spell) -> bool;
+auto FindNaSpell(const CStatusEffect* PStatus) -> Maybe<xi::Spell>;
+void LoadAutomatonAbilities();
 
 }; // namespace automaton
-
-#endif

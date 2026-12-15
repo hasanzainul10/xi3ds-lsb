@@ -26,15 +26,15 @@ mission.sections =
             {
                 onTrade = function(player, npc, trade)
                     if
-                        not player:hasKeyItem(xi.ki.BOTTLED_PUNCH_BUG) and
-                        npcUtil.tradeHasExactly(trade, xi.item.PUNCH_BUG)
+                        not player:hasKeyItem(xi.keyItem.BOTTLED_PUNCH_BUG) and
+                        npcUtil.tradeMatches(trade, { { xi.item.PUNCH_BUG, 1 } }) -- NOTE: No associated trade completion?
                     then
                         return mission:progressEvent(42, 76, 0, 1267351, 120, 0, 8323092, 0, 0)
                     end
                 end,
 
                 onTrigger = function(player, npc)
-                    if player:hasKeyItem(xi.ki.BOTTLED_PUNCH_BUG) then
+                    if player:hasKeyItem(xi.keyItem.BOTTLED_PUNCH_BUG) then
                         return mission:event(29, 89, 6)
                     else
                         return mission:event(41, 89, 23, 1756)
@@ -51,7 +51,7 @@ mission.sections =
                 end,
 
                 [42] = function(player, csid, option, npc)
-                    npcUtil.giveKeyItem(player, xi.ki.BOTTLED_PUNCH_BUG)
+                    npcUtil.giveKeyItem(player, xi.keyItem.BOTTLED_PUNCH_BUG)
                 end,
             },
         },
@@ -81,13 +81,15 @@ mission.sections =
             {
                 [1] = function(player, csid, option, npc)
                     if option == 5 then
-                        player:updateEvent(12, 10, 305, 196, 320, 847, 450, 1)
+                        local equip = player:getEquipmentModelIds()
+                        player:updateEvent(119, player:getFace(), equip.head, equip.body, equip.hands, equip.main, equip.sub, 1)
                     end
                 end,
 
                 [2] = function(player, csid, option, npc)
                     if option == 5 then
-                        player:updateEvent(119, 10, 305, 196, 320, 847, 450, 0)
+                        local equip = player:getEquipmentModelIds()
+                        player:updateEvent(182, player:getFace(), equip.head, equip.body, equip.hands, equip.main, equip.sub, 0)
                     end
                 end,
             },

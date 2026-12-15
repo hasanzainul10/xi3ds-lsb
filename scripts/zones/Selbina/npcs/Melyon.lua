@@ -10,10 +10,10 @@ local entity = {}
 
 entity.onTrade = function(player, npc, trade)
     if player:getQuestStatus(xi.questLog.OTHER_AREAS, xi.quest.id.otherAreas.ONLY_THE_BEST) ~= xi.questStatus.QUEST_AVAILABLE then
-        if npcUtil.tradeHas(trade, { { 4366, 5 } }) then -- La Theine Cabbage x5
-            player:startEvent(62, 0, 4366)
-        elseif npcUtil.tradeHas(trade, { { 629, 3 } }) then -- Millioncorn x3
-            player:startEvent(63, 0, 629)
+        if npcUtil.tradeHas(trade, { { xi.item.LA_THEINE_CABBAGE, 5 } }) then -- La Theine Cabbage x5
+            player:startEvent(62, 0, xi.item.LA_THEINE_CABBAGE)
+        elseif npcUtil.tradeHas(trade, { { xi.item.EAR_OF_MILLIONCORN, 3 } }) then -- Millioncorn x3
+            player:startEvent(63, 0, xi.item.EAR_OF_MILLIONCORN)
         elseif npcUtil.tradeHas(trade, xi.item.CLUMP_OF_BOYAHDA_MOSS) then -- Boyahda Moss x1
             player:startEvent(64, 0, xi.item.CLUMP_OF_BOYAHDA_MOSS)
         end
@@ -33,23 +33,20 @@ entity.onEventFinish = function(player, csid, option, npc)
         player:addQuest(xi.questLog.OTHER_AREAS, xi.quest.id.otherAreas.ONLY_THE_BEST)
     elseif csid == 62 and option == 11 then
         npcUtil.giveCurrency(player, 'gil', 100)
-        player:addFame(xi.fameArea.BASTOK, 10)
-        player:addFame(xi.fameArea.SANDORIA, 10)
-        player:addFame(xi.fameArea.JEUNO, 10)
+        player:addFame(xi.fameArea.BASTOK, 4)
+        player:addFame(xi.fameArea.SANDORIA, 4)
         player:completeQuest(xi.questLog.OTHER_AREAS, xi.quest.id.otherAreas.ONLY_THE_BEST)
         player:confirmTrade()
     elseif csid == 63 and option == 12 then
         npcUtil.giveCurrency(player, 'gil', 120)
-        player:addFame(xi.fameArea.BASTOK, 20)
-        player:addFame(xi.fameArea.SANDORIA, 20)
-        player:addFame(xi.fameArea.JEUNO, 20)
+        player:addFame(xi.fameArea.BASTOK, 6)
+        player:addFame(xi.fameArea.SANDORIA, 6)
         player:completeQuest(xi.questLog.OTHER_AREAS, xi.quest.id.otherAreas.ONLY_THE_BEST)
         player:confirmTrade()
     elseif csid == 64 and option == 13 then
         npcUtil.giveCurrency(player, 'gil', 600)
-        player:addFame(xi.fameArea.BASTOK, 30)
-        player:addFame(xi.fameArea.SANDORIA, 30)
-        player:addFame(xi.fameArea.JEUNO, 30)
+        player:addFame(xi.fameArea.BASTOK, 8)
+        player:addFame(xi.fameArea.SANDORIA, 8)
         player:completeQuest(xi.questLog.OTHER_AREAS, xi.quest.id.otherAreas.ONLY_THE_BEST)
         player:confirmTrade()
     end

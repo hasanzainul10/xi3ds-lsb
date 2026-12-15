@@ -4,7 +4,7 @@
 -- Food Effect: 30Min, All Races
 -----------------------------------
 -- Dexterity 3
--- Mind -3
+-- Mind -1
 -- Attack % 14
 -- Attack Cap 75
 -- Ranged ATT % 14
@@ -13,17 +13,17 @@
 ---@type TItemFood
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     return xi.itemUtils.foodOnItemCheck(target, xi.foodType.BASIC)
 end
 
 itemObject.onItemUse = function(target, user, item, action)
-    target:addStatusEffect(xi.effect.FOOD, 0, 0, 1800, 0, 0, 0, xi.effectSourceType.FOOD, item:getID(), user:getID())
+    target:addStatusEffect(xi.effect.FOOD, { duration = 1800, origin = user, sourceType = xi.effectSourceType.FOOD, sourceTypeParam = item:getID() })
 end
 
 itemObject.onEffectGain = function(target, effect)
     effect:addMod(xi.mod.DEX, 3)
-    effect:addMod(xi.mod.MND, -3)
+    effect:addMod(xi.mod.MND, -1)
     effect:addMod(xi.mod.FOOD_ATTP, 14)
     effect:addMod(xi.mod.FOOD_ATT_CAP, 75)
     effect:addMod(xi.mod.FOOD_RATTP, 14)

@@ -4,6 +4,13 @@
 ---@type TZone
 local zoneObject = {}
 
+-- Dock spot for each boat boarding area.
+local docks =
+{
+    [569] = { -11.692, 1.999, -142.151, 80 }, -- Mhaura boat
+    [570] = {  11.944, 1.999,  141.769, 62 }, -- Nashmau boat
+}
+
 zoneObject.onInitialize = function(zone)
     zone:registerCuboidTriggerArea(1,   57, -1.0,  -70,   62,  1.0,  -65) -- Sets Mark for 'Got It All' Quest cutscene.
     zone:registerCuboidTriggerArea(2,  -96, -7.0,  121,  -64, -5.0,  137) -- Sets Mark for 'Vanishing Act' Quest cutscene.
@@ -18,6 +25,8 @@ zoneObject.onInitialize = function(zone)
     zone:registerCuboidTriggerArea(11,  22,  1.0, -100, 24.5,  3.0,  -98) -- The Prankster
     zone:registerCuboidTriggerArea(12,  25, -7.0, -127,   30, -5.0, -123) -- The Prankster
     zone:registerCuboidTriggerArea(13,  30, -7.0,  -51,   39, -5.0,  -40) -- Waking the Colossus/Divine Interference
+    zone:registerCuboidTriggerArea(569, -32.9, -3.2, -162.2, -10.4, 3.5, -144.0) -- Mhaura boat boarding area
+    zone:registerCuboidTriggerArea(570,  10.4, -3.2,  144.0,  32.9, 3.5,  162.2) -- Nashmau boat boarding area
 end
 
 zoneObject.onZoneIn = function(player, prevZone)
@@ -28,13 +37,24 @@ zoneObject.onZoneIn = function(player, prevZone)
     then
         if prevZone == xi.zone.OPEN_SEA_ROUTE_TO_AL_ZAHBI then
             player:setPos(-11, 2, -142, 192)
-            return 201
+            return { 201, -1, bit.bor(xi.cutsceneFlag.RESET_CAMERA, xi.cutsceneFlag.NO_PCS) }
         elseif
             prevZone == xi.zone.SILVER_SEA_ROUTE_TO_AL_ZAHBI or
             prevZone == xi.zone.SILVER_SEA_ROUTE_TO_NASHMAU
         then
             player:setPos(11, 2, 142, 64)
-            return 204
+            return { 204, -1, bit.bor(xi.cutsceneFlag.RESET_CAMERA, xi.cutsceneFlag.NO_PCS) }
+        end
+    end
+
+    -- Logged out on a docked boat. Move them to the dock.
+    -- Capture needed. Assumed the same as the Mhaura capture.
+    local zone = player:getZone()
+    local pos  = player:getPos()
+    for area, dock in pairs(docks) do
+        if zone and zone:isPointInTriggerArea(area, pos) then
+            player:setPos(dock[1], dock[2], dock[3], dock[4])
+            break
         end
     end
 
@@ -60,30 +80,23 @@ zoneObject.onTriggerAreaEnter = function(player, triggerArea)
             end
         end,
 
-        [5] = function() -- AH mission
-            if
-                player:getQuestStatus(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.NAVIGATING_THE_UNFRIENDLY_SEAS) == xi.questStatus.QUEST_COMPLETED and
-                player:getQuestStatus(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS) == xi.questStatus.QUEST_AVAILABLE and
-                player:getMainJob() == xi.job.COR and
-                player:getMainLvl() >= xi.settings.main.AF3_QUEST_LEVEL
-            then
-                player:startEvent(797)
-            end
-        end,
     }
 end
 
 zoneObject.onTriggerAreaLeave = function(player, triggerArea)
 end
 
-zoneObject.onTransportEvent = function(player, prevZoneId, transportId)
+zoneObject.onTransportEvent = function(player, prevZoneId, transportName)
     -- Boat to Mhaura.
     if
         prevZoneId == xi.zone.OPEN_SEA_ROUTE_TO_AL_ZAHBI or
         prevZoneId == xi.zone.OPEN_SEA_ROUTE_TO_MHAURA
     then
-        if player:hasKeyItem(xi.ki.FERRY_TICKET) then
-            player:startEvent(200)
+        if player:hasKeyItem(xi.keyItem.FERRY_TICKET) then
+            player:startEvent(200, {
+                isHidden = true,
+                flags    = bit.bor(xi.cutsceneFlag.RESET_CAMERA, xi.cutsceneFlag.NO_IDLE_WAIT),
+            })
         else
             player:setPos(-11, 2, -142, 192)
         end
@@ -93,8 +106,11 @@ zoneObject.onTransportEvent = function(player, prevZoneId, transportId)
         prevZoneId == xi.zone.SILVER_SEA_ROUTE_TO_NASHMAU or
         prevZoneId == xi.zone.SILVER_SEA_ROUTE_TO_AL_ZAHBI
     then
-        if player:hasKeyItem(xi.ki.SILVER_SEA_FERRY_TICKET) then
-            player:startEvent(203)
+        if player:hasKeyItem(xi.keyItem.SILVER_SEA_FERRY_TICKET) then
+            player:startEvent(203, {
+                isHidden = true,
+                flags    = bit.bor(xi.cutsceneFlag.RESET_CAMERA, xi.cutsceneFlag.NO_IDLE_WAIT),
+            })
         else
             player:setPos(11, 2, 142, 64)
         end
@@ -116,11 +132,6 @@ zoneObject.onEventFinish = function(player, csid, option, npc)
     elseif csid == 526 then
         player:setCharVar('gotitallCS', 6)
         player:setPos(60, 0, -71, 38)
-    elseif csid == 797 then
-        player:setCharVar('AgainstAllOdds', 1)                                          -- Set For Corsair BCNM
-        player:addQuest(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS) -- Start of af 3 not completed yet
-        npcUtil.giveKeyItem(player, xi.ki.LIFE_FLOAT)
-        player:setCharVar('AgainstAllOddsTimer', JstMidnight())
     end
 end
 

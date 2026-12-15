@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -21,14 +21,19 @@
 
 #pragma once
 
+#include <cstdint>
+
 enum class ItemType : uint8_t
 {
-    General    = 1, // CItemGeneral
-    Linkshell  = 2, // CItemLinkshell
-    Furnishing = 3, // CItemFurnishing
-    Puppet     = 4, // CItemPuppet
-    Usable     = 5, // CItemUsable
-    Equipment  = 6, // CItemEquipment
-    Weapon     = 7, // CItemWeapon
-    Currency   = 8, // CItemCurrency
+    None           = 0,
+    General        = 1,  // CItemGeneral
+    Linkshell      = 2,  // CItemLinkshell
+    Furnishing     = 3,  // CItemFurnishing
+    Puppet         = 4,  // CItemPuppet
+    Usable         = 5,  // CItemUsable
+    Equipment      = 6,  // CItemEquipment
+    Weapon         = 7,  // CItemWeapon
+    Currency       = 8,  // CItemCurrency
+    FlowerPot      = 9,  // CItemFlowerpot
+    TrustEquipment = 10, // CItemGeneral until Trust equipment is implemented
 };

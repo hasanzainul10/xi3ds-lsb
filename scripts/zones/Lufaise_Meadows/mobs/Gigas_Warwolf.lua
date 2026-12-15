@@ -2,7 +2,11 @@
 -- Area: Lufaise_Meadows
 --  Mob: Gigas Warwolf
 -----------------------------------
-mixins = { require('scripts/mixins/fomor_hate') }
+mixins =
+{
+    require('scripts/mixins/fomor_hate'),
+    require('scripts/mixins/pet_resummon'),
+}
 -----------------------------------
 ---@type TMobEntity
 local entity = {}
@@ -13,9 +17,6 @@ end
 
 entity.onMobSpawn = function(mob)
     mob:setLocalVar('fomorHateAdj', 1)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -20,7 +20,7 @@
 */
 
 #include "char_recast_container.h"
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "item_container.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x020_item_attr.h"
@@ -35,9 +35,9 @@ CCharRecastContainer::CCharRecastContainer(CCharEntity* PChar)
 : CRecastContainer(PChar)
 , m_PChar(PChar)
 {
-    if (m_PChar == nullptr || m_PChar->objtype != TYPE_PC)
+    if (m_PChar == nullptr)
     {
-        ShowError("m_PChar is null or not a Player.");
+        ShowError("m_PChar is null.");
     }
 }
 
@@ -47,17 +47,25 @@ CCharRecastContainer::CCharRecastContainer(CCharEntity* PChar)
  *                                                                       *
  ************************************************************************/
 
-void CCharRecastContainer::Add(RECASTTYPE type, const Recast id, timer::duration duration, timer::duration chargeTime, uint8 maxCharges)
+void CCharRecastContainer::Add(xi::RecastType type, const xi::Recast id, timer::duration duration, timer::duration chargeTime, uint8 maxCharges)
 {
     Recast_t* recast = Load(type, id, duration, chargeTime, maxCharges);
 
-    if (type == RECAST_ABILITY)
+    if (type == xi::RecastType::Ability)
     {
-        db::preparedStmt("REPLACE INTO char_recast VALUES (?, ?, ?, ?)",
-                         m_PChar->id,
-                         recast->ID,
-                         earth_time::timestamp(timer::to_utc(recast->TimeStamp)),
-                         static_cast<uint32>(timer::count_seconds(recast->RecastTime)));
+        db::preparedStmt(
+            "INSERT INTO char_recast SET "
+            "charid = ?, "
+            "id = ?, "
+            "time = ?, "
+            "recast = ? "
+            "ON DUPLICATE KEY UPDATE "
+            "time = VALUES(time), "
+            "recast = VALUES(recast)",
+            m_PChar->id,
+            recast->ID,
+            earth_time::timestamp(timer::to_utc(recast->TimeStamp)),
+            static_cast<uint32>(timer::count_seconds(recast->RecastTime)));
     }
 }
 
@@ -67,10 +75,10 @@ void CCharRecastContainer::Add(RECASTTYPE type, const Recast id, timer::duration
  *                                                                       *
  ************************************************************************/
 
-void CCharRecastContainer::Del(RECASTTYPE type)
+void CCharRecastContainer::Del(xi::RecastType type)
 {
     CRecastContainer::Del(type);
-    if (type == RECAST_ABILITY)
+    if (type == xi::RecastType::Ability)
     {
         db::preparedStmt("DELETE FROM char_recast WHERE charid = ?", m_PChar->id);
     }
@@ -82,7 +90,7 @@ void CCharRecastContainer::Del(RECASTTYPE type)
  *                                                                       *
  ************************************************************************/
 
-void CCharRecastContainer::Del(RECASTTYPE type, Recast id)
+void CCharRecastContainer::Del(xi::RecastType type, xi::Recast id)
 {
     CRecastContainer::Del(type, id);
     db::preparedStmt("DELETE FROM char_recast WHERE charid = ? AND id = ?", m_PChar->id, id);
@@ -94,10 +102,10 @@ void CCharRecastContainer::Del(RECASTTYPE type, Recast id)
  *                                                                       *
  ************************************************************************/
 
-void CCharRecastContainer::DeleteByIndex(RECASTTYPE type, uint8 index)
+void CCharRecastContainer::DeleteByIndex(xi::RecastType type, uint8 index)
 {
     RecastList_t* PRecastList = GetRecastList(type);
-    if (type == RECAST_ABILITY)
+    if (type == xi::RecastType::Ability)
     {
         PRecastList->at(index).RecastTime = 0s;
         db::preparedStmt("DELETE FROM char_recast WHERE charid = ? AND id = ?", m_PChar->id, PRecastList->at(index).ID);
@@ -128,42 +136,40 @@ void CCharRecastContainer::ResetAbilities()
 
 void CCharRecastContainer::ChangeJob()
 {
-    RecastList_t* PRecastList = GetRecastList(RECAST_ABILITY);
+    RecastList_t* PRecastList = GetRecastList(xi::RecastType::Ability);
 
-    // clang-format off
-    PRecastList->erase(std::remove_if(PRecastList->begin(), PRecastList->end(),
-    [](auto& recast)
-    {
-        return recast.ID != Recast::Special && recast.ID != Recast::Special2;
-    }), PRecastList->end());
-    // clang-format on
+    std::erase_if(*PRecastList,
+                  [](auto& recast)
+                  {
+                      return recast.ID != xi::Recast::Special && recast.ID != xi::Recast::Special2;
+                  });
 
     db::preparedStmt("DELETE FROM char_recast WHERE charid = ? AND id != 0", m_PChar->id);
 }
 
-RecastList_t* CCharRecastContainer::GetRecastList(RECASTTYPE type)
+auto CCharRecastContainer::GetRecastList(xi::RecastType type) -> RecastList_t*
 {
     switch (type)
     {
-        case RECAST_MAGIC:
+        case xi::RecastType::Magic:
             return &RecastMagicList;
-        case RECAST_ABILITY:
+        case xi::RecastType::Ability:
             return &RecastAbilityList;
-        case RECAST_ITEM:
+        case xi::RecastType::Item:
             return &RecastItemList;
-        case RECAST_LOOT:
+        case xi::RecastType::Loot:
             return &RecastLootList;
     }
     // Unhandled Scenario
-    ShowError("Invalid RECASTTYPE received, returning nullptr.");
+    ShowError("Invalid recast type received, returning nullptr.");
     return nullptr;
 }
 
 void CCharRecastContainer::Check()
 {
-    for (uint8 type = 0; type < MAX_RECASTTPE_SIZE; ++type)
+    for (const auto type : { xi::RecastType::Item, xi::RecastType::Magic, xi::RecastType::Ability, xi::RecastType::Loot })
     {
-        RecastList_t* PRecastList = GetRecastList((RECASTTYPE)type);
+        RecastList_t* PRecastList = GetRecastList(type);
 
         for (std::size_t i = 0; i < PRecastList->size(); ++i)
         {
@@ -171,17 +177,17 @@ void CCharRecastContainer::Check()
 
             if (timer::now() >= recast->TimeStamp + recast->RecastTime)
             {
-                if (type == RECAST_ITEM)
+                if (type == xi::RecastType::Item)
                 {
                     auto   id          = static_cast<uint16_t>(recast->ID);
                     uint8  slotID      = (id >> 8) & 0xFF;
-                    uint8  containerID = id & 0xFF;
+                    auto   containerID = static_cast<xi::Container>(id & 0xFF);
                     CItem* PItem       = m_PChar->getStorage(containerID)->GetItem(slotID);
 
-                    m_PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, static_cast<CONTAINER_ID>(containerID), slotID);
-                    m_PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+                    m_PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, containerID, slotID);
+                    m_PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(m_PChar);
                 }
-                if (type == RECAST_ITEM || type == RECAST_MAGIC || type == RECAST_LOOT)
+                if (type == xi::RecastType::Item || type == xi::RecastType::Magic || type == xi::RecastType::Loot)
                 {
                     PRecastList->erase(PRecastList->begin() + i--);
                 }

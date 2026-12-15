@@ -11,7 +11,14 @@ entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
     mob:addImmunity(xi.immunity.PETRIFY)
     mob:addImmunity(xi.immunity.SILENCE)
+    mob:addImmunity(xi.immunity.PLAGUE)
+    mob:addImmunity(xi.immunity.TERROR)
     mob:addMod(xi.mod.REGAIN, 150)
+end
+
+entity.onMobSpawn = function(mob)
+    mob:setMod(xi.mod.DARK_RES_RANK, 10)
+    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
 end
 
 entity.onMobMobskillChoose = function(mob, target, skillId)
@@ -31,10 +38,10 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
         table.insert(tpMoves, xi.mobSkill.SOUL_ACCRETION)
     end
 
-    return tpMoves[math.random(1, #tpMoves)]
+    return tpMoves[math.randomInt(1, #tpMoves)]
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     local skillId     = skill:getID()
     local totd        = VanadielTOTD()
     local repeatCount = mob:getLocalVar('repeatSkillCount')
@@ -55,7 +62,7 @@ entity.onMobWeaponSkill = function(target, mob, skill)
 end
 
 entity.onMobDespawn = function(mob)
-    mob:setRespawnTime(math.random(75600, 86400)) -- 21 to 24 hr
+    mob:setRespawnTime(math.randomInt(75600, 86400)) -- 21 to 24 hr
 end
 
 return entity

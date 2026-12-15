@@ -12,7 +12,7 @@ entity.onTrade = function(player, npc, trade)
     if
         player:getQuestStatus(xi.questLog.WINDURST, xi.quest.id.windurst.CHOCOBILIOUS) == xi.questStatus.QUEST_ACCEPTED and
         player:getCharVar('ChocobiliousQuest') == 1 and
-        npcUtil.tradeHas(trade, xi.item.PAPAKA_GRASS)
+        npcUtil.tradeMatches(trade, { { xi.item.PAPAKA_GRASS, 1 } })
     then
         player:startEvent(229, 0, xi.item.PAPAKA_GRASS)
 
@@ -56,6 +56,7 @@ entity.onEventFinish = function(player, csid, option, npc)
     if csid == 227 then
         player:setCharVar('ChocobiliousQuest', 1)
     elseif csid == 229 then
+        player:tradeComplete()
         player:setCharVar('ChocobiliousQuest', 2)
 
     -- PAYING LIP SERVICE
@@ -63,9 +64,9 @@ entity.onEventFinish = function(player, csid, option, npc)
         player:addQuest(xi.questLog.WINDURST, xi.quest.id.windurst.PAYING_LIP_SERVICE)
     elseif csid == 479 then
         if player:getQuestStatus(xi.questLog.WINDURST, xi.quest.id.windurst.PAYING_LIP_SERVICE) == xi.questStatus.QUEST_ACCEPTED then
-            npcUtil.completeQuest(player, xi.questLog.WINDURST, xi.quest.id.windurst.PAYING_LIP_SERVICE, { fame = 60, title = xi.title.KISSER_MAKE_UPPER })
+            npcUtil.completeQuest(player, xi.questLog.WINDURST, xi.quest.id.windurst.PAYING_LIP_SERVICE, { fame = 10, title = xi.title.KISSER_MAKE_UPPER })
         else
-            player:addFame(xi.fameArea.WINDURST, 8)
+            player:addFame(xi.fameArea.WINDURST, 10)
         end
 
         if option == 1 then -- remi_shell

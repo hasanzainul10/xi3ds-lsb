@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,15 +22,14 @@
 #include "targetfind.h"
 
 #include "ai/ai_container.h"
-#include "ai/states/inactive_state.h"
-#include "alliance.h"
 #include "common/mmo.h"
 #include "common/utils.h"
+#include "data/enums/claim_type.h"
+#include "data/enums/mob_mod.h"
 #include "enmity_container.h"
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
-#include "entities/trustentity.h"
-#include "mob_modifier.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
+#include "entities/trust_entity.h"
 #include "status_effect_container.h"
 #include "utils/zoneutils.h"
 
@@ -41,10 +40,10 @@ CTargetFind::CTargetFind(CBattleEntity* PBattleEntity)
 , m_PBattleEntity(PBattleEntity)
 , m_PMasterTarget(nullptr)
 , m_PTarget(nullptr)
-, m_zone(0)
+, m_zone(xi::ZoneId::Unknown)
 , m_findType{}
 , m_findFlags(0)
-, m_targetFlags(0)
+, m_targetFlags(xi::TargetType::None)
 , m_conal(false)
 , m_scalar(0.0f)
 , m_APoint(nullptr)
@@ -61,7 +60,7 @@ void CTargetFind::reset()
     m_targets.clear();
     m_conal           = false;
     m_radius          = 0.0f;
-    m_zone            = 0;
+    m_zone            = xi::ZoneId::Unknown;
     m_findFlags       = FINDFLAGS_NONE;
     m_selfCenteredAoE = false;
 
@@ -71,7 +70,7 @@ void CTargetFind::reset()
     m_PMasterTarget = nullptr;
 }
 
-void CTargetFind::findSingleTarget(CBattleEntity* PTarget, uint8 findFlags, uint16 targetFlags)
+void CTargetFind::findSingleTarget(CBattleEntity* PTarget, uint8 findFlags, xi::TargetType targetFlags)
 {
     // Ensure caster and target are valid before proceeding.
     if (m_PBattleEntity == nullptr || PTarget == nullptr)
@@ -88,7 +87,7 @@ void CTargetFind::findSingleTarget(CBattleEntity* PTarget, uint8 findFlags, uint
     addEntity(PTarget, false);
 }
 
-void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, float radius, uint8 findFlags, uint16 targetFlags)
+void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, float radius, uint8 findFlags, xi::TargetType targetFlags)
 {
     // Ensure caster and target are valid before proceeding.
     if (m_PBattleEntity == nullptr || PTarget == nullptr)
@@ -97,6 +96,7 @@ void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, 
     }
 
     TracyZoneScoped;
+
     m_findFlags   = findFlags;
     m_targetFlags = targetFlags;
     m_radius      = radius;
@@ -141,7 +141,7 @@ void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, 
     if (isPlayer)
     {
         // handle this as a player
-        if (m_PMasterTarget->objtype == TYPE_PC)
+        if (dynamic_cast<const CCharEntity*>(m_PMasterTarget) != nullptr)
         {
             // players will never need to add whole alliance
             m_findType = FIND_TYPE::PLAYER_PLAYER;
@@ -180,17 +180,17 @@ void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, 
     else
     {
         // handle this as a mob
-        if (m_targetFlags & TARGET_ANY_ALLEGIANCE)
+        if ((m_targetFlags & xi::TargetType::AnyAllegiance) != xi::TargetType::None)
         {
             m_findType = FIND_TYPE::MONSTER_PLAYER;
-            if ((m_targetFlags & TARGET_SELF) && m_PBattleEntity->GetBattleTarget())
+            if ((m_targetFlags & xi::TargetType::Self) != xi::TargetType::None && m_PBattleEntity->GetBattleTarget())
             {
                 // This ability targets self for aoe skills (such as Frozen Mist)
                 // We must update the base target for allegiance checks
                 m_PMasterTarget = findMaster(m_PBattleEntity->GetBattleTarget());
             }
         }
-        else if (m_PMasterTarget->objtype == TYPE_PC || m_PBattleEntity->allegiance == ALLEGIANCE_TYPE::PLAYER || m_PMasterTarget->allegiance == ALLEGIANCE_TYPE::PLAYER)
+        else if (dynamic_cast<const CCharEntity*>(m_PMasterTarget) != nullptr || m_PBattleEntity->allegiance == xi::Allegiance::Player || m_PMasterTarget->allegiance == xi::Allegiance::Player)
         {
             m_findType = FIND_TYPE::MONSTER_PLAYER;
         }
@@ -212,7 +212,7 @@ void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, 
         }
 
         if (m_findType == FIND_TYPE::MONSTER_PLAYER &&
-            ((m_PBattleEntity->objtype == TYPE_MOB && static_cast<CMobEntity*>(m_PBattleEntity)->getMobMod(MOBMOD_AOE_HIT_ALL)) ||
+            ((m_PBattleEntity->objtype == TYPE_MOB && static_cast<CMobEntity*>(m_PBattleEntity)->getMobMod(xi::MobMod::AoeHitAll)) ||
              static_cast<CMobEntity*>(m_PBattleEntity)->GetCallForHelpFlag()))
         {
             addAllInZone(m_PMasterTarget, withPet);
@@ -227,8 +227,8 @@ void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, 
                 // Treat AoE as player-side if either:
                 // 1) The caster is player-aligned (trust, pet, charmed, etc.), OR
                 // 2) The base target is a player-aligned mob (mission / battlefield allies)
-                if (m_PBattleEntity->allegiance == ALLEGIANCE_TYPE::PLAYER ||
-                    (m_PMasterTarget->objtype == TYPE_MOB && m_PMasterTarget->allegiance == ALLEGIANCE_TYPE::PLAYER))
+                if (m_PBattleEntity->allegiance == xi::Allegiance::Player ||
+                    (m_PMasterTarget->objtype == TYPE_MOB && m_PMasterTarget->allegiance == xi::Allegiance::Player))
                 {
                     addAllInZone(m_PMasterTarget, withPet);
                 }
@@ -241,7 +241,7 @@ void CTargetFind::findWithinArea(CBattleEntity* PTarget, AOE_RADIUS radiusType, 
     }
 }
 
-void CTargetFind::findWithinCone(CBattleEntity* PTarget, float distance, float angle, uint8 findFlags, uint16 targetFlags, uint8 aoeType)
+void CTargetFind::findWithinCone(CBattleEntity* PTarget, float distance, float angle, uint8 findFlags, xi::TargetType targetFlags, uint8 aoeType)
 {
     // Ensure caster and target are valid before proceeding.
     if (m_PBattleEntity == nullptr || PTarget == nullptr)
@@ -304,6 +304,7 @@ void CTargetFind::addAllInMobList(CBattleEntity* PTarget, bool withPet)
 void CTargetFind::addAllInZone(CBattleEntity* PTarget, bool withPet)
 {
     TracyZoneScoped;
+
     // clang-format off
     zoneutils::GetZone(PTarget->getZone())->ForEachCharInstance(PTarget, [&](CCharEntity* PChar)
     {
@@ -342,9 +343,9 @@ void CTargetFind::addAllInAlliance(CBattleEntity* PTarget, bool withPet)
 void CTargetFind::addAllInParty(CBattleEntity* PTarget, bool withPet)
 {
     // clang-format off
-    if (PTarget->objtype == TYPE_PC)
+    if (auto* PChar = dynamic_cast<CCharEntity*>(PTarget))
     {
-        static_cast<CCharEntity*>(PTarget)->ForPartyWithTrusts([this, withPet](CBattleEntity* PMember)
+        PChar->ForPartyWithTrusts([this, withPet](CBattleEntity* PMember)
         {
             if (!PMember->inMogHouse())
             {
@@ -378,22 +379,23 @@ void CTargetFind::addAllInEnmityList()
     }
 }
 
-void CTargetFind::addAllInRange(CBattleEntity* PTarget, float radius, ALLEGIANCE_TYPE allegiance)
+void CTargetFind::addAllInRange(CBattleEntity* PTarget, float radius, xi::Allegiance allegiance)
 {
     m_radius        = radius;
     m_PRadiusAround = &(m_PBattleEntity->loc.p);
 
-    if (PTarget && allegiance == ALLEGIANCE_TYPE::PLAYER)
+    if (PTarget && allegiance == xi::Allegiance::Player)
     {
-        if (PTarget->objtype == TYPE_PC)
+        if (auto* PChar = dynamic_cast<CCharEntity*>(PTarget))
         {
-            CCharEntity* PChar = static_cast<CCharEntity*>(PTarget);
-            for (auto& spawnList : { PChar->SpawnPCList, PChar->SpawnPETList })
+            for (const auto* spawnList : { &PChar->SpawnPCList, &PChar->SpawnPETList })
             {
-                FOR_EACH_PAIR_CAST_SECOND(CBattleEntity*, PBattleEntity, spawnList)
+                FOR_EACH_PAIR_CAST_SECOND(CBattleEntity*, PBattleEntity, *spawnList)
                 {
-                    if (PBattleEntity && isWithinArea(&(PBattleEntity->loc.p)) && !PBattleEntity->isDead() &&
-                        PBattleEntity->allegiance == ALLEGIANCE_TYPE::PLAYER)
+                    if (PBattleEntity &&
+                        isWithinArea(&(PBattleEntity->loc.p)) &&
+                        !PBattleEntity->isDead() &&
+                        PBattleEntity->allegiance == xi::Allegiance::Player)
                     {
                         m_targets.emplace_back(PBattleEntity);
                     }
@@ -429,7 +431,7 @@ void CTargetFind::addEntity(CBattleEntity* PTarget, bool withPet)
     }
 }
 
-CBattleEntity* CTargetFind::findMaster(CBattleEntity* PTarget)
+auto CTargetFind::findMaster(CBattleEntity* PTarget) -> CBattleEntity*
 {
     if (PTarget->PMaster != nullptr)
     {
@@ -438,22 +440,22 @@ CBattleEntity* CTargetFind::findMaster(CBattleEntity* PTarget)
     return PTarget;
 }
 
-bool CTargetFind::isMobOwner(CBattleEntity* PTarget)
+auto CTargetFind::isMobOwner(CBattleEntity* PTarget) -> bool
 {
-    if (m_PBattleEntity->objtype != TYPE_PC || PTarget->objtype == TYPE_PC)
+    if (dynamic_cast<const CCharEntity*>(findMaster(m_PBattleEntity)) == nullptr || dynamic_cast<const CCharEntity*>(PTarget) != nullptr)
     {
         // always true for mobs, npcs, pets
         return true;
     }
 
-    if (PTarget->m_OwnerID.id == 0 || PTarget->m_OwnerID.id == m_PBattleEntity->id)
+    if (PTarget->m_OwnerID.UniqueNo == 0 || PTarget->m_OwnerID.UniqueNo == findMaster(m_PBattleEntity)->id)
     {
         return true;
     }
 
     if (auto* PMob = dynamic_cast<CMobEntity*>(PTarget))
     {
-        if (PMob->getMobMod(MOBMOD_CLAIM_TYPE) == static_cast<int16>(ClaimType::NonExclusive))
+        if (PMob->getMobMod(xi::MobMod::ClaimType) == static_cast<int16>(xi::ClaimType::NonExclusive))
         {
             return true;
         }
@@ -462,9 +464,9 @@ bool CTargetFind::isMobOwner(CBattleEntity* PTarget)
     bool found = false;
 
     // clang-format off
-    m_PBattleEntity->ForAlliance([&found, &PTarget](CBattleEntity* PMember)
+    findMaster(m_PBattleEntity)->ForAlliance([&found, &PTarget](CBattleEntity* PMember)
     {
-        if (PMember->id == PTarget->m_OwnerID.id)
+        if (PMember->id == PTarget->m_OwnerID.UniqueNo)
         {
             found = true;
         }
@@ -477,7 +479,7 @@ bool CTargetFind::isMobOwner(CBattleEntity* PTarget)
 /*
 validEntity will check if the given entity can be targeted in the AoE.
 */
-bool CTargetFind::validEntity(CBattleEntity* PTarget)
+auto CTargetFind::validEntity(CBattleEntity* PTarget) -> bool
 {
     // Assume entity is valid only need to check target not null
     if (PTarget == nullptr)
@@ -487,7 +489,7 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
 
     // Check if entity is already in list
     // TODO: Does it make sense to use a hashmap here instead?
-    if (std::find(m_targets.begin(), m_targets.end(), PTarget) != m_targets.end())
+    if (std::ranges::contains(m_targets, PTarget))
     {
         return false;
     }
@@ -504,7 +506,7 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
         return false;
     }
 
-    if (m_PTarget == PTarget || PTarget->getZone() != m_zone || PTarget->GetUntargetable() || PTarget->status == STATUS_TYPE::INVISIBLE)
+    if (m_PTarget == PTarget || PTarget->getZone() != m_zone || PTarget->GetUntargetable() || PTarget->status == xi::Status::Invisible)
     {
         return false;
     }
@@ -515,19 +517,37 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
         return false;
     }
 
+    // m_Locked targets should not be able to be attacked or have any ability or spell cast on them, including AoEs.
+    // TODO: Should a locked player's pet or trust be excluded as well? Verify on retail. Can add that check by changing PTarget to findMaster(PTarget).
+    // m_Locked is only in a CCharEntity, not all CBattleEntity which do not have m_Locked. Need to account for that.
+    CCharEntity* PChar = dynamic_cast<CCharEntity*>(PTarget);
+    if (PChar != nullptr && PChar->m_Locked)
+    {
+        return false;
+    }
+
     // -------------------------------------------------
     // IMPORTANT: Benediction/self-centered ally-only check
     // This must run BEFORE the "first target always allowed" short-circuit.
     // -------------------------------------------------
     if (m_selfCenteredAoE &&
-        (m_targetFlags & TARGET_ANY_ALLEGIANCE) == 0 &&
-        (m_targetFlags & TARGET_ENEMY) == 0)
+        (m_targetFlags & xi::TargetType::AnyAllegiance) == xi::TargetType::None &&
+        (m_targetFlags & xi::TargetType::Enemy) == xi::TargetType::None)
     {
         CBattleEntity* PCasterMaster = findMaster(m_PBattleEntity);
         if (PCasterMaster && PCasterMaster->allegiance != PTarget->allegiance)
         {
             return false;
         }
+    }
+
+    // check vertical range
+    // Retail caps at 8.5y for mob self-centered AoE, 8y for everything else.
+    const float yDelta = fabsf(PTarget->loc.p.y - m_PRadiusAround->y);
+    const float yCap   = m_selfCenteredAoE && m_PBattleEntity->objtype == TYPE_MOB ? 8.5f : 8.0f;
+    if (yDelta >= yCap)
+    {
+        return false;
     }
 
     // this is first target, always add him first
@@ -539,7 +559,7 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
     }
 
     // short-circuit allegiance checks for aoe skills/abilities/spells that can hit players and mobs simultaneously
-    if (m_targetFlags & TARGET_ANY_ALLEGIANCE)
+    if ((m_targetFlags & xi::TargetType::AnyAllegiance) != xi::TargetType::None)
     {
         if (m_PBattleEntity == PTarget)
         {
@@ -555,8 +575,8 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
         }
 
         // If offensive, don't target other entities with same allegiance
-        // Cures can be AoE with Accession and Majesty, ideally we would use SPELLGROUP or some other mechanism, but TargetFind wasn't designed with that in mind
-        if ((m_targetFlags & TARGET_ENEMY) && !(m_targetFlags & TARGET_PLAYER_PARTY) &&
+        // Cures can be AoE with Accession and Majesty, ideally we would use xi::SpellGroup or some other mechanism, but TargetFind wasn't designed with that in mind
+        if ((m_targetFlags & xi::TargetType::Enemy) != xi::TargetType::None && (m_targetFlags & xi::TargetType::PlayerParty) == xi::TargetType::None &&
             m_PBattleEntity->allegiance == PTarget->allegiance)
         {
             return false;
@@ -574,7 +594,7 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
             }
             else if (m_findType == FIND_TYPE::PLAYER_MONSTER)
             {
-                if (PTarget->PMaster->objtype == TYPE_PC)
+                if (dynamic_cast<const CCharEntity*>(PTarget->PMaster) != nullptr)
                 {
                     return false;
                 }
@@ -608,27 +628,27 @@ bool CTargetFind::validEntity(CBattleEntity* PTarget)
     return false;
 }
 
-bool CTargetFind::checkIsPlayer(CBattleEntity* PTarget)
+auto CTargetFind::checkIsPlayer(CBattleEntity* PTarget) -> bool
 {
     if (PTarget == nullptr)
     {
         return false;
     }
-    if (PTarget->objtype == TYPE_PC)
+    if (dynamic_cast<const CCharEntity*>(PTarget) != nullptr)
     {
         return true;
     }
 
     // check if i'm owned by a pc
-    return PTarget->PMaster != nullptr && PTarget->PMaster->objtype == TYPE_PC;
+    return PTarget->PMaster != nullptr && dynamic_cast<const CCharEntity*>(PTarget->PMaster) != nullptr;
 }
 
-bool CTargetFind::isWithinArea(position_t* pos)
+auto CTargetFind::isWithinArea(position_t* pos) -> bool
 {
     return distance(*m_PRadiusAround, *pos) <= m_radius;
 }
 
-bool CTargetFind::isWithinCone(position_t* pos)
+auto CTargetFind::isWithinCone(position_t* pos) -> bool
 {
     position_t PPoint;
 
@@ -662,26 +682,29 @@ bool CTargetFind::isWithinCone(position_t* pos)
     return true;
 }
 
-bool CTargetFind::isWithinRange(position_t* pos, float range)
+auto CTargetFind::isWithinRange(position_t* pos, float range) -> bool
 {
     return distance(m_PBattleEntity->loc.p, *pos) <= range;
 }
 
-CBattleEntity* CTargetFind::getValidTarget(uint16 actionTargetID, uint16 validTargetFlags)
+auto CTargetFind::getValidTarget(const uint16 actionTargetID, const xi::TargetType validTargetFlags) const -> CBattleEntity*
 {
-    CBattleEntity* PTarget = (CBattleEntity*)m_PBattleEntity->GetEntity(actionTargetID, TYPE_MOB | TYPE_PC | TYPE_PET | TYPE_TRUST);
+    return getValidTarget(dynamic_cast<CBattleEntity*>(m_PBattleEntity->GetEntity(actionTargetID, TYPE_MOB | TYPE_PC | TYPE_PET | TYPE_TRUST)), validTargetFlags);
+}
 
+auto CTargetFind::getValidTarget(CBattleEntity* PTarget, const xi::TargetType validTargetFlags) const -> CBattleEntity*
+{
     if (PTarget == nullptr)
     {
         return nullptr;
     }
 
-    if (validTargetFlags & TARGET_PET && m_PBattleEntity->PPet)
+    if ((validTargetFlags & xi::TargetType::Pet) != xi::TargetType::None && m_PBattleEntity->PPet)
     {
         return m_PBattleEntity->PPet;
     }
 
-    bool ignoreBattleId  = (validTargetFlags & TARGET_IGNORE_BATTLEID) == TARGET_IGNORE_BATTLEID;
+    bool ignoreBattleId  = (validTargetFlags & xi::TargetType::IgnoreBattleid) == xi::TargetType::IgnoreBattleid;
     bool hasSameBattleId = m_PBattleEntity->getBattleID() == PTarget->getBattleID();
     if ((ignoreBattleId || hasSameBattleId) && PTarget->ValidTarget(m_PBattleEntity, validTargetFlags))
     {

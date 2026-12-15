@@ -21,9 +21,9 @@
 
 #include "0x02d_battle_message2.h"
 
-#include "entities/baseentity.h"
+#include "entities/base_entity.h"
 
-GP_SERV_COMMAND_BATTLE_MESSAGE2::GP_SERV_COMMAND_BATTLE_MESSAGE2(CBaseEntity* PSender, CBaseEntity* PTarget, const int32 param0, const int32 param1, const uint16 messageID)
+GP_SERV_COMMAND_BATTLE_MESSAGE2::GP_SERV_COMMAND_BATTLE_MESSAGE2(const CBaseEntity* PSender, const CBaseEntity* PTarget, const int32 param0, const int32 param1, const xi::MsgBasic messageID)
 {
     auto& packet = this->data();
 

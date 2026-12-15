@@ -22,11 +22,9 @@
 #pragma once
 
 #include "map_engine.h"
-#include "pch.h"
+#include <common/macros.h>
 
-#include "common/application.h"
-#include "common/timer.h"
-#include "common/watchdog.h"
+#include <common/application.h>
 
 #include "zone.h"
 
@@ -45,9 +43,11 @@ public:
     MapApplication(int argc, char** argv);
     ~MapApplication() override;
 
+    DISALLOW_COPY_AND_MOVE(MapApplication);
+
     auto createEngine() -> std::unique_ptr<Engine> override;
     void registerCommands(ConsoleService& console) override;
-    void run() override;
+    auto run() -> bool override;
 
 private:
     MapConfig engineConfig_{};

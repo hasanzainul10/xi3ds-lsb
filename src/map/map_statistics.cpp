@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -42,6 +42,18 @@ auto MapStatistics::toString(Key key)
             return "Total Packets Sent Per Tick";
         case Key::TotalPacketsDelayedPerTick:
             return "Total Packets Delayed Per Tick";
+        case Key::TotalBytesSentPerTick:
+            return "Total Bytes Sent Per Tick";
+        case Key::TotalSendsBlockedPerTick:
+            return "Total Sends Blocked Per Tick (OS backpressure)";
+        case Key::TotalSendErrorsPerTick:
+            return "Total Send Errors Per Tick";
+        case Key::IngressPacketsDroppedPerTick:
+            return "Ingress Packets Dropped Per Tick (recv queue full)";
+        case Key::EgressPacketsDroppedPerTick:
+            return "Egress Packets Dropped Per Tick (send queue full)";
+        case Key::MaxInFlightSendsPerTick:
+            return "Max In-Flight Sends Per Tick (egress queue depth)";
         case Key::TasksTickTime:
             return "Tasks Tick Time (ms)";
         case Key::NetworkTickTime:
@@ -56,8 +68,6 @@ auto MapStatistics::toString(Key key)
             return "Connected Players (Process)";
         case Key::ActiveMobs:
             return "Active Mobs (Process)";
-        case Key::TaskManagerTasks:
-            return "Task Manager Tasks";
         case Key::DynamicTargIdUsagePercent:
             return "Dynamic TargID Usage (%)";
         default:
@@ -72,7 +82,7 @@ void MapStatistics::set(Key key, int64 value)
 
 auto MapStatistics::get(Key key) const -> int64
 {
-    if (statistics_.find(key) == statistics_.end())
+    if (!statistics_.contains(key))
     {
         return 0;
     }

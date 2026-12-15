@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,8 +22,10 @@
 #include "common/logging.h"
 
 #include "lua_spell.h"
+
+#include "blue_spell.h"
+#include "luautils.h"
 #include "spell.h"
-#include "utils/battleutils.h"
 
 /************************************************************************
  *                                                                        *
@@ -46,7 +48,7 @@ CLuaSpell::CLuaSpell(CSpell* PSpell)
  *                                                                       *
  ************************************************************************/
 
-void CLuaSpell::setMsg(MsgBasic messageID)
+void CLuaSpell::setMsg(xi::MsgBasic messageID)
 {
     m_PLuaSpell->setMessage(messageID);
 }
@@ -56,7 +58,12 @@ void CLuaSpell::setModifier(const ActionModifier modifier) const
     m_PLuaSpell->setModifier(modifier);
 }
 
-void CLuaSpell::setAoE(uint8 aoe)
+void CLuaSpell::setCritical(const bool isCritical) const
+{
+    m_PLuaSpell->setCritical(isCritical);
+}
+
+void CLuaSpell::setAoE(const xi::SpellAoe aoe)
 {
     m_PLuaSpell->setAOE(aoe);
 }
@@ -81,7 +88,7 @@ void CLuaSpell::setMPCost(uint16 mpcost)
     m_PLuaSpell->setMPCost(mpcost);
 }
 
-uint32 CLuaSpell::getCastTime()
+auto CLuaSpell::getCastTime() -> uint32
 {
     return static_cast<uint32>(timer::count_milliseconds(m_PLuaSpell->getCastTime()));
 }
@@ -91,77 +98,102 @@ void CLuaSpell::setCastTime(uint32 casttime)
     m_PLuaSpell->setCastTime(std::chrono::milliseconds(casttime));
 }
 
-uint32 CLuaSpell::getPrimaryTargetID()
+auto CLuaSpell::getPrimaryTargetID() -> uint32
 {
     return m_PLuaSpell->getPrimaryTargetID();
 }
 
-bool CLuaSpell::canTargetEnemy()
+auto CLuaSpell::getKnockback() const -> Knockback
+{
+    if (auto* PBlueSpell = dynamic_cast<CBlueSpell*>(m_PLuaSpell))
+    {
+        return PBlueSpell->getKnockback();
+    }
+
+    return Knockback::None;
+}
+
+auto CLuaSpell::isCritical() const -> bool
+{
+    return m_PLuaSpell->isCritical();
+}
+
+auto CLuaSpell::canTargetEnemy() -> bool
 {
     return m_PLuaSpell->canTargetEnemy();
 }
 
-uint16 CLuaSpell::getTotalTargets()
+auto CLuaSpell::getTotalTargets() -> uint16
 {
     return m_PLuaSpell->getTotalTargets();
 }
 
-auto CLuaSpell::getMagicBurstMessage() const -> MsgBasic
+auto CLuaSpell::getMagicBurstMessage() const -> xi::MsgBasic
 {
     return m_PLuaSpell->getMagicBurstMessage();
 }
 
-uint16 CLuaSpell::getElement()
+auto CLuaSpell::getElement() -> xi::Element
 {
     return m_PLuaSpell->getElement();
 }
 
-uint8 CLuaSpell::isAoE()
+auto CLuaSpell::isAoE() const -> bool
+{
+    return m_PLuaSpell->getAOE() == xi::SpellAoe::Radial;
+}
+
+auto CLuaSpell::isConal() const -> bool
+{
+    return m_PLuaSpell->getAOE() == xi::SpellAoe::Conal;
+}
+
+auto CLuaSpell::getAoE() const -> xi::SpellAoe
 {
     return m_PLuaSpell->getAOE();
 }
 
-float CLuaSpell::getRadius()
+auto CLuaSpell::getRadius() -> float
 {
     return m_PLuaSpell->getRadius();
 }
 
-bool CLuaSpell::tookEffect()
+auto CLuaSpell::tookEffect() -> bool
 {
     return m_PLuaSpell->tookEffect();
 }
 
-uint16 CLuaSpell::getID()
+auto CLuaSpell::getID() -> xi::Spell
 {
-    return static_cast<uint16>(m_PLuaSpell->getID());
+    return m_PLuaSpell->getID();
 }
 
-uint16 CLuaSpell::getMPCost()
+auto CLuaSpell::getMPCost() -> uint16
 {
     return m_PLuaSpell->getMPCost();
 }
 
-uint8 CLuaSpell::getSkillType()
+auto CLuaSpell::getSkillType() -> xi::SkillType
 {
     return m_PLuaSpell->getSkillType();
 }
 
-uint8 CLuaSpell::getSpellGroup()
+auto CLuaSpell::getSpellGroup() -> xi::SpellGroup
 {
-    return static_cast<uint8>(m_PLuaSpell->getSpellGroup());
+    return m_PLuaSpell->getSpellGroup();
 }
 
-uint8 CLuaSpell::getSpellFamily()
+auto CLuaSpell::getSpellFamily() -> xi::SpellFamily
 {
-    return static_cast<uint8>(m_PLuaSpell->getSpellFamily());
+    return m_PLuaSpell->getSpellFamily();
 }
 
-uint8 CLuaSpell::getFlag()
+auto CLuaSpell::getFlag() -> uint8
 {
     return m_PLuaSpell->getFlag();
 }
 
-uint8 CLuaSpell::getLevel(JOBTYPE jobId)
+auto CLuaSpell::getLevel(xi::Job jobId) -> uint8
 {
     return m_PLuaSpell->getJob(jobId);
 }
@@ -173,6 +205,7 @@ void CLuaSpell::Register()
     SOL_USERTYPE("CSpell", CLuaSpell);
     SOL_REGISTER("setMsg", CLuaSpell::setMsg);
     SOL_REGISTER("setModifier", CLuaSpell::setModifier);
+    SOL_REGISTER("setCritical", CLuaSpell::setCritical);
     SOL_REGISTER("setAoE", CLuaSpell::setAoE);
     SOL_REGISTER("setFlag", CLuaSpell::setFlag);
     SOL_REGISTER("setRadius", CLuaSpell::setRadius);
@@ -180,6 +213,8 @@ void CLuaSpell::Register()
     SOL_REGISTER("setCastTime", CLuaSpell::setCastTime);
     SOL_REGISTER("setMPCost", CLuaSpell::setMPCost);
     SOL_REGISTER("isAoE", CLuaSpell::isAoE);
+    SOL_REGISTER("getAoE", CLuaSpell::getAoE);
+    SOL_REGISTER("isConal", CLuaSpell::isConal);
     SOL_REGISTER("getRadius", CLuaSpell::getRadius);
     SOL_REGISTER("tookEffect", CLuaSpell::tookEffect);
     SOL_REGISTER("getMagicBurstMessage", CLuaSpell::getMagicBurstMessage);
@@ -194,9 +229,11 @@ void CLuaSpell::Register()
     SOL_REGISTER("getLevel", CLuaSpell::getLevel);
     SOL_REGISTER("getCastTime", CLuaSpell::getCastTime);
     SOL_REGISTER("getPrimaryTargetID", CLuaSpell::getPrimaryTargetID);
+    SOL_REGISTER("getKnockback", CLuaSpell::getKnockback);
+    SOL_REGISTER("isCritical", CLuaSpell::isCritical);
 }
 
-std::ostream& operator<<(std::ostream& os, const CLuaSpell& spell)
+auto operator<<(std::ostream& os, const CLuaSpell& spell) -> std::ostream&
 {
     std::string id = spell.m_PLuaSpell ? std::to_string(static_cast<uint16>(spell.m_PLuaSpell->getID())) : "nullptr";
     return os << "CLuaSpell(" << id << ")";

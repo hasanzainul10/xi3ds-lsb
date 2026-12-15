@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -23,7 +23,6 @@
 
 #include "ipc_server.h"
 
-#include "common/database.h"
 #include "common/ipp.h"
 
 ConquestSystem::ConquestSystem(WorldEngine& worldServer)
@@ -31,7 +30,7 @@ ConquestSystem::ConquestSystem(WorldEngine& worldServer)
 {
 }
 
-bool ConquestSystem::handleMessage(uint8 messageType, IPPMessage&& message)
+auto ConquestSystem::handleMessage(uint8 messageType, IPPMessage&& message) -> bool
 {
     const auto conquestMsgType = static_cast<ConquestMessage>(messageType);
     switch (conquestMsgType)
@@ -41,14 +40,12 @@ bool ConquestSystem::handleMessage(uint8 messageType, IPPMessage&& message)
             updateWeekConquest();
             return true;
         }
-        break;
         case ConquestMessage::M2W_GM_ConquestUpdate:
         {
             // Trigger a full update of influence points
             sendInfluencesMsg(ShouldUpdateZones::Yes);
             return true;
         }
-        break;
         case ConquestMessage::M2W_AddInfluencePoints:
         {
             if (const auto object = ipc::fromBytes<ConquestAddInfluencePoints>(message.payload))
@@ -56,11 +53,26 @@ bool ConquestSystem::handleMessage(uint8 messageType, IPPMessage&& message)
                 // We update influence but do not immediately send this update to all map servers
                 // Influence updates are sent periodically via time_server instead.
                 // It is okay for map servers to be eventually consistent.
-                updateInfluencePoints((*object).points, (*object).nation, static_cast<REGION_TYPE>((*object).region));
+                updateInfluencePoints((*object).points, (*object).nation, (*object).region);
             }
             return true;
         }
-        break;
+        case ConquestMessage::M2W_AddMobKills:
+        {
+            if (const auto object = ipc::fromBytes<ConquestAddCounter>(message.payload))
+            {
+                addMobKills((*object).count, (*object).region);
+            }
+            return true;
+        }
+        case ConquestMessage::M2W_AddPlayerHomepoints:
+        {
+            if (const auto object = ipc::fromBytes<ConquestAddCounter>(message.payload))
+            {
+                addPlayerHomepoints((*object).count, (*object).region);
+            }
+            return true;
+        }
         default:
         {
             ShowWarningFmt("Message: unknown conquest type message received: {} from {}",
@@ -73,7 +85,7 @@ bool ConquestSystem::handleMessage(uint8 messageType, IPPMessage&& message)
     return false;
 }
 
-void ConquestSystem::sendTallyStartMsg()
+void ConquestSystem::sendTallyStartMsg() const
 {
     worldServer_.ipcServer_->broadcastMessage(ipc::ConquestEvent{
         .type = ConquestMessage::W2M_WeeklyUpdateStart,
@@ -101,57 +113,110 @@ void ConquestSystem::sendRegionControlsMsg(ConquestMessage msgType)
     });
 }
 
-bool ConquestSystem::updateInfluencePoints(int points, unsigned int nation, REGION_TYPE region)
+auto ConquestSystem::updateInfluencePoints(int points, const xi::Nation nation, const xi::Region region) -> bool
 {
-    if (region == REGION_TYPE::UNKNOWN)
+    if (region == xi::Region::Unknown)
     {
         return false;
     }
 
-    const auto rset = db::preparedStmt("SELECT sandoria_influence, bastok_influence, windurst_influence, beastmen_influence FROM conquest_system WHERE region_id = ?",
+    if (nation > xi::Nation::Windurst)
+    {
+        return false;
+    }
+
+    const auto nationIndex = static_cast<uint8>(nation);
+
+    const auto rset = db::preparedStmt("SELECT sandoria_influence, bastok_influence, windurst_influence FROM conquest_system WHERE region_id = ?",
                                        static_cast<uint8>(region));
     if (!rset || rset->rowsCount() == 0 || !rset->next())
     {
         return false;
     }
 
-    int influences[4] = {
+    int influences[3] = {
         rset->get<int>("sandoria_influence"),
         rset->get<int>("bastok_influence"),
         rset->get<int>("windurst_influence"),
-        rset->get<int>("beastmen_influence"),
     };
 
-    if (influences[nation] == 5000)
+    // Nation gets a multiplier based on their current ranking in the region. 1st place gets 1x.
+    // For 2nd and 3rd place, if their influence is less than half the 1st place's influence, they get 3x.
+    // Else, 2nd and 3rd place get a 2x multiplier.
+    const int firstPlaceInfluence = std::max({ influences[0], influences[1], influences[2] });
+    if (influences[nationIndex] < firstPlaceInfluence / 2)
     {
-        return false;
+        points *= 3;
+    }
+    else if (influences[nationIndex] < firstPlaceInfluence)
+    {
+        points *= 2;
     }
 
-    auto lost = 0;
-    for (auto i = 0u; i < 4; ++i)
+    // Scale the influence points and make sure if points are not 0, the nation gets at least 1.
+    if (points > 0)
     {
-        if (i == nation)
+        points = std::max<int>(points / 10, 1);
+    }
+
+    // Restricted by a factor of 100 because of packet lines in 0x05e_conquest.cpp
+    constexpr int32 influenceCap = INT32_MAX / 100;
+
+    const int room = influenceCap - influences[nationIndex];
+
+    if (points <= room) // Nation is not full and there is space. Straight add.
+    {
+        influences[nationIndex] += points;
+    }
+    else // Nation is full. Gains come out of the other nations.
+    {
+        // Fill the remaining room first, then decrease the other nations by the overflow.
+        influences[nationIndex] += room;
+
+        const int overflow = points - room;
+
+        for (auto i = 0u; i < 3; ++i)
         {
-            continue;
+            if (i != nationIndex)
+            {
+                influences[i] -= std::min(influences[i], overflow); // Do not allow to drop below 0.
+            }
         }
-
-        auto loss = std::min<int>(points * influences[i] / (5000 - influences[nation]), influences[i]);
-        influences[i] -= loss;
-        lost += loss;
     }
-
-    influences[nation] += lost;
 
     const auto rset2 = db::preparedStmt(
         "UPDATE conquest_system SET sandoria_influence = ?, bastok_influence = ?, "
-        "windurst_influence = ?, beastmen_influence = ? WHERE region_id = ?",
+        "windurst_influence = ? WHERE region_id = ?",
         influences[0],
         influences[1],
         influences[2],
-        influences[3],
         static_cast<uint8>(region));
 
     return !rset2;
+}
+
+void ConquestSystem::addMobKills(const int32 count, const xi::Region region)
+{
+    const auto rset = db::preparedStmt("UPDATE conquest_system SET mob_kills = mob_kills + ? WHERE region_id = ?",
+                                       count,
+                                       static_cast<uint8>(region));
+
+    if (!rset)
+    {
+        ShowError("addMobKills: Failed to update mob_kills");
+    }
+}
+
+void ConquestSystem::addPlayerHomepoints(const int32 count, const xi::Region region)
+{
+    const auto rset = db::preparedStmt("UPDATE conquest_system SET player_homepoints = player_homepoints + ? WHERE region_id = ?",
+                                       count,
+                                       static_cast<uint8>(region));
+
+    if (!rset)
+    {
+        ShowError("addPlayerHomepoints: Failed to update player_homepoints");
+    }
 }
 
 void ConquestSystem::updateWeekConquest()
@@ -160,19 +225,56 @@ void ConquestSystem::updateWeekConquest()
 
     sendTallyStartMsg();
 
-    const auto query = "UPDATE conquest_system SET region_control = "
-                       "IF(sandoria_influence > bastok_influence AND sandoria_influence > windurst_influence AND "
-                       "sandoria_influence > beastmen_influence, 0, "
-                       "IF(bastok_influence > sandoria_influence AND bastok_influence > windurst_influence AND "
-                       "bastok_influence > beastmen_influence, 1, "
-                       "IF(windurst_influence > bastok_influence AND windurst_influence > sandoria_influence AND "
-                       "windurst_influence > beastmen_influence, 2, 3)))";
+    // Update the nation that controlled the region previously. Used in rare situations.
+    db::preparedStmt("UPDATE conquest_system SET region_control_prev = region_control");
 
-    const auto rset = db::preparedStmt(query);
-    if (!rset)
+    const auto influences = getRegionalInfluences();
+    if (influences.empty())
     {
-        ShowError("handleWeeklyUpdate() failed");
+        ShowError("updateWeekConquest: no influence rows returned");
     }
+
+    for (size_t regionId = 0; regionId < influences.size(); ++regionId)
+    {
+        const auto& influence = influences[regionId];
+
+        const int32 sandoria = influence.sandoria_influence;
+        const int32 bastok   = influence.bastok_influence;
+        const int32 windurst = influence.windurst_influence;
+        const int32 beastmen = ConquestData::CalculateBeastmenInfluence(static_cast<xi::Region>(regionId), influence);
+
+        auto control = xi::Nation::Neutral;
+        if (sandoria > bastok && sandoria > windurst && sandoria > beastmen)
+        {
+            control = xi::Nation::Sandoria;
+        }
+        else if (bastok > sandoria && bastok > windurst && bastok > beastmen)
+        {
+            control = xi::Nation::Bastok;
+        }
+        else if (windurst > sandoria && windurst > bastok && windurst > beastmen)
+        {
+            control = xi::Nation::Windurst;
+        }
+        else if (beastmen > sandoria && beastmen > bastok && beastmen > windurst)
+        {
+            control = xi::Nation::Beastmen;
+        }
+
+        db::preparedStmt("UPDATE conquest_system SET region_control = ? WHERE region_id = ?", control, regionId);
+    }
+
+    // Reset influence for the new week.
+    const auto resetRset = db::preparedStmt("UPDATE conquest_system SET sandoria_influence = 0, bastok_influence = 0, "
+                                            "windurst_influence = 0, mob_kills = 0, player_homepoints = 0");
+
+    if (!resetRset)
+    {
+        ShowError("updateWeekConquest: Failed to reset influence");
+    }
+
+    // Push the reset influence out.
+    sendInfluencesMsg(ShouldUpdateZones::No);
 
     sendRegionControlsMsg(ConquestMessage::W2M_WeeklyUpdateEnd);
 }
@@ -187,9 +289,9 @@ void ConquestSystem::updateVanaHourlyConquest()
     sendInfluencesMsg(ShouldUpdateZones::No);
 }
 
-auto ConquestSystem::getRegionalInfluences() -> std::vector<influence_t> const
+auto ConquestSystem::getRegionalInfluences() -> std::vector<influence_t>
 {
-    const auto rset = db::preparedStmt("SELECT sandoria_influence, bastok_influence, windurst_influence, beastmen_influence FROM conquest_system");
+    const auto rset = db::preparedStmt("SELECT sandoria_influence, bastok_influence, windurst_influence, mob_kills, player_homepoints FROM conquest_system ORDER BY region_id");
 
     std::vector<influence_t> influences;
     if (rset && rset->rowsCount())
@@ -197,10 +299,11 @@ auto ConquestSystem::getRegionalInfluences() -> std::vector<influence_t> const
         while (rset->next())
         {
             influence_t influence{};
-            influence.sandoria_influence = rset->get<uint16>("sandoria_influence");
-            influence.bastok_influence   = rset->get<uint16>("bastok_influence");
-            influence.windurst_influence = rset->get<uint16>("windurst_influence");
-            influence.beastmen_influence = rset->get<uint16>("beastmen_influence");
+            influence.sandoria_influence = rset->get<int32>("sandoria_influence");
+            influence.bastok_influence   = rset->get<int32>("bastok_influence");
+            influence.windurst_influence = rset->get<int32>("windurst_influence");
+            influence.mob_kills          = rset->get<int32>("mob_kills");
+            influence.player_homepoints  = rset->get<int32>("player_homepoints");
             influences.emplace_back(influence);
         }
     }
@@ -208,7 +311,7 @@ auto ConquestSystem::getRegionalInfluences() -> std::vector<influence_t> const
     return influences;
 }
 
-auto ConquestSystem::getRegionControls() -> std::vector<region_control_t> const
+auto ConquestSystem::getRegionControls() -> std::vector<region_control_t>
 {
     const auto rset = db::preparedStmt("SELECT region_control, region_control_prev FROM conquest_system");
 
@@ -218,8 +321,8 @@ auto ConquestSystem::getRegionControls() -> std::vector<region_control_t> const
         while (rset->next())
         {
             region_control_t regionControl{};
-            regionControl.current = rset->get<uint8>("region_control");
-            regionControl.prev    = rset->get<uint8>("region_control_prev");
+            regionControl.current = rset->get<xi::Nation>("region_control");
+            regionControl.prev    = rset->get<xi::Nation>("region_control_prev");
             controllers.emplace_back(regionControl);
         }
     }

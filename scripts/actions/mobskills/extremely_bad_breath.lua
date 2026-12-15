@@ -14,8 +14,8 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    if math.random(1, 100) <= target:getMod(xi.mod.DEATHRES) then
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    if math.randomInt(1, 100) <= target:getMod(xi.mod.DEATHRES) then
         skill:setMsg(xi.msg.basic.SKILL_MISS)
     else
         skill:setMsg(xi.msg.basic.FALL_TO_GROUND)

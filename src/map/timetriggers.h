@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,13 +19,12 @@
 ===========================================================================
 */
 
-#ifndef _CTIMETRIGGERS_H
-#define _CTIMETRIGGERS_H
+#pragma once
 
 #include "common/cbasetypes.h"
 #include "common/singleton.h"
 #include "common/vana_time.h"
-#include "entities/npcentity.h"
+#include "entities/npc_entity.h"
 #include <vector>
 
 struct Trigger_t
@@ -52,4 +51,3 @@ protected:
 private:
     std::vector<Trigger_t> triggerList;
 };
-#endif

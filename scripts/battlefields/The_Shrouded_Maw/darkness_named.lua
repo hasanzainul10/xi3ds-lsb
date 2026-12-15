@@ -12,7 +12,7 @@ local content = BattlefieldMission:new({
     isMission     = true,
     allowTrusts   = true,
     maxPlayers    = 6,
-    levelCap      = 40,
+    levelCap      = xi.settings.main.MAX_LEVEL,
     timeLimit     = utils.minutes(30),
     index         = 0,
     entryNpc      = 'MC_Entrance',
@@ -23,13 +23,21 @@ local content = BattlefieldMission:new({
     requiredValue = 4,
 
     grantXP = 1000,
+    title   = xi.title.DREAMBREAKER,
 })
+
+-- Both titles are granted here. Dreambreaker is the one left displayed.
+function content:onEventFinishWin(player, csid, option, npc)
+    player:addTitle(xi.title.TRANSIENT_DREAMER)
+
+    BattlefieldMission.onEventFinishWin(self, player, csid, option, npc)
+end
 
 function content:setupBattlefield(battlefield)
     local tileOffset = shroudedMawID.npc.DARKNESS_NAMED_TILE_OFFSET + (battlefield:getArea() - 1) * 8
 
     for tileId = tileOffset, tileOffset + 7 do
-        GetNPCByID(tileId):setAnimation(xi.anim.CLOSE_DOOR)
+        GetNPCByID(tileId):setAnimation(xi.animation.CLOSE_DOOR)
     end
 end
 
@@ -42,7 +50,7 @@ local arenaBoxes =
     [3] = {  270,  290,  35,  52, -286, -266 }, -- Area 3
 }
 
-local isPlayerInArenaBox = function(player, area)
+local function isPlayerInArenaBox(player, area)
     local playerX = player:getXPos()
     local playerY = player:getYPos()
     local playerZ = player:getZPos()
@@ -53,7 +61,7 @@ local isPlayerInArenaBox = function(player, area)
     return xCheck and yCheck and zCheck
 end
 
-local handleDiremiteEnmityReset = function(diremite, battlefield)
+local function handleDiremiteEnmityReset(diremite, battlefield)
     if not diremite:isAlive() or not diremite:isEngaged() then
         return
     end
@@ -87,12 +95,12 @@ local handleDiremiteEnmityReset = function(diremite, battlefield)
     end
 end
 
--- Diremites respawn 10 seconds after death
-local handleDiremiteRespawn = function(diremite)
+-- Diremites respawn 2 seconds after despawn.
+local function handleDiremiteRespawn(diremite)
     if not diremite:isAlive() then
         local deathTime = diremite:getLocalVar('deathTime')
 
-        if deathTime > 0 and (GetSystemTime() - deathTime) >= 10 then
+        if deathTime > 0 and (GetSystemTime() - deathTime) >= 2 then
             diremite:setLocalVar('deathTime', 0)
             SpawnMob(diremite:getID())
         end

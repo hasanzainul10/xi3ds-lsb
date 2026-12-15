@@ -21,77 +21,45 @@
 
 #pragma once
 
-#include "common/logging.h"
-
-#include <array>
-#include <random>
-
-//
-// Forward declare sysrandom which is built in the xirand.h/cpp compilation unit
-//
-
-extern size_t sysrandom(void* dst, size_t dstlen);
+#include <cstdint>
+#include <limits>
 
 class NullRandomEngine
 {
 public:
     using result_type = uint64_t;
 
-    static constexpr result_type min()
-    {
-        return 0;
-    }
+    static constexpr auto min() -> result_type;
+    static constexpr auto max() -> result_type;
 
-    static constexpr result_type max()
-    {
-        return std::numeric_limits<result_type>::max();
-    }
+    constexpr auto operator()() -> result_type;
 
-    result_type operator()()
-    {
-        return (min() + max()) / 2;
-    }
+    constexpr auto seed(result_type) -> void;
 
-    void seed(result_type)
-    {
-    }
+    template <class Sseq>
+    constexpr auto seed(Sseq&) -> void;
 };
 
-class xirand
+constexpr auto NullRandomEngine::min() -> result_type
 {
-public:
-    static NullRandomEngine& rng()
-    {
-        static thread_local NullRandomEngine e{};
-        return e;
-    }
+    return 0;
+}
 
-    static void seed()
-    {
-        ShowInfo("Seeding Null Random Engine (does nothing)");
+constexpr auto NullRandomEngine::max() -> result_type
+{
+    return std::numeric_limits<result_type>::max();
+}
 
-        rng().seed(42);
-    }
+constexpr auto NullRandomEngine::operator()() -> result_type
+{
+    return (min() + max()) / 2;
+}
 
-    //
-    // Declarations for RNG methods implemented in xirand.h.
-    //
+constexpr auto NullRandomEngine::seed(result_type) -> void
+{
+}
 
-    template <typename T>
-    static inline typename std::enable_if<std::is_integral<T>::value, T>::type GetRandomNumber(T min, T max);
-
-    template <typename T>
-    static inline typename std::enable_if<std::is_floating_point<T>::value, T>::type GetRandomNumber(T min, T max);
-
-    template <typename T>
-    static inline T GetRandomNumber(T max);
-
-    template <typename T>
-    static inline typename T::value_type GetRandomElement(T* container);
-
-    template <typename T>
-    static inline typename T::value_type GetRandomElement(T& container);
-
-    template <typename T>
-    static inline T GetRandomElement(std::initializer_list<T> list);
-};
+template <class Sseq>
+constexpr auto NullRandomEngine::seed(Sseq&) -> void
+{
+}

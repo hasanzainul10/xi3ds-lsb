@@ -44,21 +44,6 @@ local maxAreas =
     },
 }
 
-function onBattlefieldHandlerInitialize(zone)
-    local id      = zone:getID()
-    local default = 3
-
-    for _, battlefield in pairs(maxAreas) do
-        for _, zoneid in pairs(battlefield.Zones) do
-            if id == zoneid then
-                return battlefield.Max
-            end
-        end
-    end
-
-    return default
-end
-
 xi.loot = xi.loot or {}
 
 xi.loot.weight =
@@ -76,6 +61,23 @@ xi.battlefield = xi.battlefield or {}
 xi.battlefield.contents = xi.battlefield.contents or {}
 xi.battlefield.contentsByZone = xi.battlefield.contentsByZone or {}
 
+-- Battlefields the zone can hold at once, which is also how many arenas its entry event asks for
+function xi.battlefield.getMaxAreas(zoneId)
+    for _, battlefield in pairs(maxAreas) do
+        for _, zoneid in pairs(battlefield.Zones) do
+            if zoneId == zoneid then
+                return battlefield.Max
+            end
+        end
+    end
+
+    return 3
+end
+
+function onBattlefieldHandlerInitialize(zone)
+    return xi.battlefield.getMaxAreas(zone:getID())
+end
+
 xi.battlefield.status =
 {
     OPEN     = 0,
@@ -92,7 +94,6 @@ xi.battlefield.returnCode =
     LOCKED            = 4,
     REQS_NOT_MET      = 5,
     BATTLEFIELD_FULL  = 6,
-    PARTY_ENGAGED     = 9, -- Used as 2nd parameter to LOCKED
 }
 
 xi.battlefield.leaveCode =
@@ -126,8 +127,8 @@ xi.battlefield.id =
     KINDERGARTEN_CAP                           = 18,
     LAST_ORC_SHUNNED_HERO                      = 19,
     BEYOND_INFINITY_HORLAIS_PEAK               = 20,  -- Converted
-    AMAN_TROVE_MARS_HORLAIS_PEAK               = 24,  -- Incomplete
-    AMAN_TROVE_VENUS_HORLAIS_PEAK              = 25,  -- Incomplete
+    AMAN_TROVE_MARS_HORLAIS_PEAK               = 24,  -- Converted
+    AMAN_TROVE_VENUS_HORLAIS_PEAK              = 25,  -- Converted
     SAVE_THE_CHILDREN                          = 32,  -- Converted
     HOLY_CREST                                 = 33,  -- Converted
     WINGS_OF_FURY                              = 34,  -- Converted
@@ -156,6 +157,8 @@ xi.battlefield.id =
     PALBOROUGH_PROJECT                         = 83,
     SHELL_SHOCKED                              = 84,
     BEYOND_INFINITY_WAUGHROON_SHRINE           = 85,  -- Converted
+    AMAN_TROVE_MARS_WAUGHROON_SHRINE           = 89,  -- Converted
+    AMAN_TROVE_VENUS_WAUGHROON_SHRINE          = 90,  -- Converted
     RANK_2_MISSION                             = 96,  -- Converted
     STEAMED_SPROUTS                            = 97,  -- Converted
     DIVINE_PUNISHERS                           = 98,  -- Converted
@@ -177,6 +180,8 @@ xi.battlefield.id =
     V_FORMATION                                = 114,
     AVIAN_APOSTATES                            = 115,
     BEYOND_INFINITY_BALGAS_DAIS                = 116, -- Converted
+    AMAN_TROVE_MARS_BALGAS_DAIS                = 120, -- Converted
+    AMAN_TROVE_VENUS_BALGAS_DAIS               = 121, -- Converted
     TEMPLE_OF_UGGALEPIH                        = 128, -- Converted
     JUNGLE_BOOGYMEN                            = 129, -- Converted
     AMPHIBIAN_ASSAULT                          = 130, -- Converted
@@ -279,8 +284,8 @@ xi.battlefield.id =
     SHEEP_IN_ANTLIONS_CLOTHING                 = 674, -- Converted
     SHELL_WE_DANCE                             = 675, -- Experimental
     TOTENTANZ                                  = 676,
-    TANGO_WITH_A_TRACKER                       = 677, -- Experimental
-    REQUIEM_OF_A_SIN                           = 678,
+    TANGO_WITH_A_TRACKER                       = 677,
+    REQUIEM_OF_SIN                             = 678,
     ANTAGONISTIC_AMBUSCADE                     = 679,
     DARKNESS_NAMED                             = 704, -- Converted
     TEST_YOUR_MITE                             = 705,
@@ -401,13 +406,16 @@ end
 --  - allowSubjob: Determines if character subjobs are enabled or disabled upon entry. Defaults to true. (optional)
 --  - hasWipeGrace: Grants players a 3 minute grace period on a full wipe before ejecting them. Defaults to true. (optional)
 --  - canLoseExp: Determines if a character loses experience points upon death while inside the battlefield. Defaults to true. (optional)
+--  - cleanupDebuffs: Removes negative status effects from players upon victory. Defaults to false. (optional)
 --  - showTimer: Show the time remaining in the battlefield in the UI for the player. Defaults to true. (optional)
 --  - delayToExit: Amount of time to wait before exiting the battlefield. Defaults to 5 seconds. (optional)
 --  - requiredItems: Items required to be traded to enter the battlefield.
 --                   Needs to be in the format of { itemid, quantity, useMessage = ID.text.*, wearMessage = ID.text.*, wornMessage = ID.text.* }. (optional)
---  - requiredKeyItems: Key items required to be able to enter the battlefield - these are removed upon entry unless 'keep = true' (optional)
+--  - requiredKeyItems: Key items required to be able to enter the battlefield - these are removed upon entry unless 'keep = true'.
+--                      Set 'onlyInitiator' to true to only require the initiator of the battlefield to have the key item. (optional)
 --  - title: Title given to players upon victory (optional)
 --  - grantXP: Amount of XP to grant upon victory (optional)
+--  - grantXPLockout: If true, players can only receive the grantXP once per day, resetting at JST midnight. (optional)
 --  - lossEventParams: Parameters given to the loss event (32002). Defaults to none. (optional)
 ---@diagnostic disable-next-line: duplicate-set-field
 function Battlefield:new(data)
@@ -436,12 +444,14 @@ function Battlefield:new(data)
 
     obj.title            = data.title
     obj.grantXP          = data.grantXP
+    obj.grantXPLockout   = data.grantXPLockout
     obj.levelCap         = data.levelCap or 0
     obj.allowSubjob      = (data.allowSubjob == nil or data.allowSubjob) or false
-    obj.allowTrusts      = data.allowTrusts and data.allowTrusts or false
+    obj.allowTrusts      = data.allowTrusts or false
     obj.hasWipeGrace     = (data.hasWipeGrace == nil or data.hasWipeGrace) or false
-    obj.isMission        = data.isMission and data.isMission or false
+    obj.isMission        = data.isMission or false
     obj.canLoseExp       = (data.canLoseExp == nil or data.canLoseExp) or false
+    obj.cleanupDebuffs   = data.cleanupDebuffs or false
     obj.showTimer        = (data.showTimer == nil or data.showTimer) or false
     obj.delayToExit      = data.delayToExit or 5
     obj.requiredItems    = data.requiredItems or {}
@@ -521,6 +531,7 @@ function Battlefield:register()
                 [32002] = utils.bind(Battlefield.redirectEventCall, 'onEventFinishLeave'),
                 [32003] = utils.bind(Battlefield.redirectEventCall, 'onEventFinishExit'),
                 [32004] = utils.bind(Battlefield.redirectEventCall, 'onEventFinishBattlefield'),
+                [32005] = utils.bind(Battlefield.redirectEventCall, 'onEventFinishBattlefield'),
             }
         })
         self.hasListeners = true
@@ -582,27 +593,38 @@ function Battlefield:checkRequirements(player, npc, isRegistrant, trade)
         return false
     end
 
-    for _, keyItem in ipairs(self.requiredKeyItems) do
-        if type(keyItem) == 'table' then
+    -- Everyone must hold the required key items by default.
+    -- Note : Key items are not consumed here, only checked, consumption is handled in onBattlefieldEnter
+    local needsKeyItems = true
 
-            -- Only need one from the group
-            local hasAny = false
+    -- Battlefields flagged 'onlyInitiator' only require them from the battlefield initiator to enter.
+    if self.requiredKeyItems.onlyInitiator then
+        needsKeyItems = isRegistrant
+    end
 
-            for _, subitem in ipairs(keyItem) do
-                if player:hasKeyItem(subitem) then
-                    hasAny = true
+    if needsKeyItems then
+        for _, keyItem in ipairs(self.requiredKeyItems) do
+            if type(keyItem) == 'table' then
 
-                    break
+                -- Some battlefields may be entered with one of several key items. (e.g. Requiem of Sin)
+                local hasAnyKeyItem = false
+
+                for _, subitem in ipairs(keyItem) do
+                    if player:hasKeyItem(subitem) then
+                        hasAnyKeyItem = true
+
+                        break
+                    end
                 end
-            end
 
-            if not hasAny then
-                return false
-            end
+                if not hasAnyKeyItem then
+                    return false
+                end
 
-        else
-            if not player:hasKeyItem(keyItem) then
-                return false
+            else
+                if not player:hasKeyItem(keyItem) then
+                    return false
+                end
             end
         end
     end
@@ -695,8 +717,16 @@ function Battlefield.onEntryTrade(player, npc, trade, onUpdate)
 
     if not onUpdate then
         -- Open menu of valid battlefields
-        return Battlefield:event(32000, 0, 0, 0, options, 0, 0, 0, 0)
+        return Battlefield.openEntryMenu(player, options, false)
     end
+end
+
+-- Helper function to open the battlefield entry menu for the player
+function Battlefield.openEntryMenu(player, options, enterExisting)
+    player:setLocalVar('[BCNM]EnterExisting', enterExisting and 1 or 0)
+    player:setLocalVar('[BCNM]MenuOptions', options)
+
+    return Battlefield:event(32000, 0, 0, 0, options, 0, 0, 0, 0)
 end
 
 function Battlefield.onEntryTrigger(player, npc)
@@ -720,17 +750,25 @@ function Battlefield.onEntryTrigger(player, npc)
         end
 
         local options = utils.mask.setBit(0, content.index, true)
-        player:setLocalVar('[BCNM]EnterExisting', 1)
-        return Battlefield:event(32000, 0, 0, 0, options, 0, 0, 0, 0)
+        return Battlefield.openEntryMenu(player, options, true)
     end
 
     -- Player doesn't have battlefield status effect. That means player wants to register a new battlefield OR is attempting to enter a closed one.
     -- Check if another party member has battlefield status effect. If so, that means the player is trying to enter a closed battlefield.
+    local ID       = zones[player:getZoneID()]
     local alliance = player:getAlliance()
 
     for _, member in pairs(alliance) do
         if member:hasStatusEffect(xi.effect.BATTLEFIELD) then
-            player:messageSpecial(zones[player:getZoneID()].text.PARTY_MEMBERS_ARE_ENGAGED)
+            -- A member registered for the fight lost clearance when it started, anyone else never had it
+            local registered = player:getRegisteredBattlefield()
+
+            if registered and registered:getStatus() ~= xi.battlefield.status.OPEN then
+                player:messageText(npc, ID.text.CLEARED_BUT_MEMBERS_ENGAGED, false)
+            else
+                player:messageSpecial(ID.text.PARTY_MEMBERS_ARE_ENGAGED)
+            end
+
             return
         end
     end
@@ -754,7 +792,7 @@ function Battlefield.onEntryTrigger(player, npc)
         return
     end
 
-    return Battlefield:event(32000, 0, 0, 0, options, 0, 0, 0, 0)
+    return Battlefield.openEntryMenu(player, options, false)
 end
 
 -- Static function to lookup the correct battlefield to handle this event update
@@ -764,7 +802,15 @@ function Battlefield.redirectEventUpdate(player, csid, option, npc)
     end
 
     local contents = xi.battlefield.contentsByZone[player:getZoneID()]
-    local value    = bit.rshift(option, 4)
+    local value    = bit.band(bit.rshift(option, 4), 0x1F)
+
+    -- Only the battlefields the menu was opened with can be registered from it
+    if not utils.mask.getBit(player:getLocalVar('[BCNM]MenuOptions'), value) then
+        player:updateEvent(xi.battlefield.returnCode.REQS_NOT_MET)
+        player:setLocalVar('noPosUpdate', 1) -- checked in GP_CLI_COMMAND_EVENTENDXZY
+
+        return false
+    end
 
     for _, content in pairs(contents) do
         if value == content.index then
@@ -775,17 +821,18 @@ function Battlefield.redirectEventUpdate(player, csid, option, npc)
     end
 end
 
--- NOTE: Return values from this function impact if the server will honor update position
--- requests or not.  The client will request each area, and so long as we return 0, it
--- will still send the appropriate position packet, but not change the values for the player.
-
+-- The entry event asks for the zone's arenas in order.
+-- Bits 0 to 3 of the option hold the arena the client wants to move into and bits 4 to 8 the menu index.
+-- The client tries the next arena on WAIT (or no reply) then restarts from the first arena on INCREMENT_REQUEST.
+-- It then prints the matching message and stops on LOCKED, REQS_NOT_MET and BATTLEFIELD_FULL.
+-- Registering the arena that was asked for keeps the battlefield and the position the client moves to in sync so we dont have to save it locally anymore
 function Battlefield:onEntryEventUpdate(player, csid, option, npc)
-    -- Can't enter if party locked the battlefield
-    local isEnteringExisting = player:getLocalVar('[BCNM]EnterExisting') == 1
-    if isEnteringExisting and not player:hasStatusEffect(xi.effect.BATTLEFIELD) then
-        player:setLocalVar('[BCNM]EnterExisting', 0)
-        player:setLocalVar('[battlefield]area', 0)
-        player:updateEvent(xi.battlefield.returnCode.LOCKED, xi.battlefield.returnCode.PARTY_ENGAGED)
+    local requestedArea = bit.band(option, 0xF)
+    if
+        not self.area and
+        (requestedArea < 1 or requestedArea > xi.battlefield.getMaxAreas(player:getZoneID()))
+    then
+        player:updateEvent(xi.battlefield.returnCode.REQS_NOT_MET)
         player:setLocalVar('noPosUpdate', 1)
         return 0
     end
@@ -793,32 +840,16 @@ function Battlefield:onEntryEventUpdate(player, csid, option, npc)
     local clearTime = 1
     local name      = 'Meme'
     local partySize = 1
-    local area      = self.area or (player:getLocalVar('[battlefield]area') + 1)
+    local area      = self.area or requestedArea
 
-    -- NOTE: 'area' is used when there are not multiple arenas present, and cannot be used
-    -- if there are indeed multiple areas, but the implementation is partial.  allowedAreas
-    -- is used for this purpose, and additional logic on increment request below.  Setting area
-    -- for this purpose will cause issues with mob spawning if the implementation has placeholder
-    -- areas!  This should be used sparingly and removed upon proper captures for BCNM areas, as
-    -- this bypasses all registration logic if the battlefield area is flagged as disabled.
-
+    -- allowedAreas disables arenas whose mobs are not placed yet, the client moves on as if they were taken
     if
         self.allowedAreas and
         not self.allowedAreas[area]
     then
-        if area < 3 then
-            player:setLocalVar('[battlefield]area', area)
-        else
-            player:updateEvent(xi.battlefield.returnCode.WAIT)
-        end
-
-        -- TODO: Remove the localVar when issue with function return is resolved
+        player:updateEvent(xi.battlefield.returnCode.WAIT)
         player:setLocalVar('noPosUpdate', 1)
         return 0
-    end
-
-    if self.area then
-        area = self.area
     end
 
     local result = player:registerBattlefield(self.battlefieldId, area, player:getID(), self)
@@ -826,17 +857,13 @@ function Battlefield:onEntryEventUpdate(player, csid, option, npc)
 
     if result ~= xi.battlefield.returnCode.CUTSCENE then
         if result == xi.battlefield.returnCode.INCREMENT_REQUEST then
-            if area < 3 then
-                player:setLocalVar('[battlefield]area', area)
-            else
-                player:updateEvent(xi.battlefield.returnCode.WAIT)
-            end
+            result = xi.battlefield.returnCode.WAIT
         elseif result == xi.battlefield.returnCode.REQS_NOT_MET then
-            -- Ensure Battlefield Effect is removed
             -- If you cant enter now, you cant enter by trying again right now...
             player:delStatusEffect(xi.effect.BATTLEFIELD)
-            player:updateEvent(xi.battlefield.returnCode.REQS_NOT_MET)
         end
+
+        player:updateEvent(result)
 
         -- TODO: Remove the localVar when issue with function return is resolved
         player:setLocalVar('noPosUpdate', 1)
@@ -885,13 +912,14 @@ function Battlefield:onEntryEventUpdate(player, csid, option, npc)
                 not member:hasStatusEffect(xi.effect.BATTLEFIELD) and
                 not member:getBattlefield()
             then
-                member:addStatusEffect(effect)
+                member:copyStatusEffect(effect)
                 member:registerBattlefield(self.battlefieldId, area, player:getID(), self)
             end
         end
     end
 
-    local autoSkipCS = self:getLocalVar(player, 'CS') == 1 and 100 or 0
+    -- The client only skips the cutscene when this equals 100 plus the menu index it is given
+    local autoSkipCS = self:getLocalVar(player, 'CS') == 1 and 100 + self.index or 0
     player:updateEvent(result, self.index, autoSkipCS, clearTime, partySize, self:checkSkipCutscene(player), self.csParam7, self.csParam8)
     player:updateEventString(name)
 
@@ -899,26 +927,25 @@ function Battlefield:onEntryEventUpdate(player, csid, option, npc)
 end
 
 function Battlefield.redirectEventCall(eventName, player, csid, option)
-    local battlefieldID = 0
-    local battlefield   = player:getBattlefield()
+    local battlefield = player:getBattlefield()
 
-    if battlefield then
-        battlefieldID = battlefield:getID()
-    else
-        battlefieldID = player:getLocalVar('battlefieldID')
-    end
-
-    if battlefieldID == 0 then
+    -- battlefield ids start at 0
+    if not battlefield and player:getLocalVar('hasBattlefieldID') == 0 then
         return
     end
 
-    local content = xi.battlefield.contents[battlefieldID]
+    local battlefieldID = battlefield and battlefield:getID() or player:getLocalVar('battlefieldID')
+    local content       = xi.battlefield.contents[battlefieldID]
     content[eventName](content, player, csid, option)
 end
 
 function Battlefield:onEventFinishEnter(player, csid, option, npc)
+    -- The menu also closes for players that were granted no arena
+    if not player:getBattlefield() then
+        return
+    end
+
     player:setEnteredBattlefield(true)
-    player:setLocalVar('[battlefield]area', 0)
     self:setLocalVar(player, 'CS', 1)
 end
 
@@ -928,22 +955,26 @@ function Battlefield:onEventFinishWin(player, csid, option, npc)
     end
 
     if self.grantXP then
+        if self.grantXPLockout then
+            if self:getVar(player, 'XP') > GetSystemTime() then
+                return
+            end
+
+            self:setVar(player, 'XP', JstMidnight())
+        end
+
         player:addExp(self.grantXP)
     end
 end
 
 function Battlefield.onExitTrigger(player, npc)
     if player:getBattlefield() then
-        return Battlefield:progressCutscene(32003)
+        return Battlefield:progressOptionalCutscene(32003, { cs_option = 3, canSkip = true })
     end
 end
 
+-- The exit event only wants its updates acknowledged, the player leaves on finish
 function Battlefield:onExitEventUpdate(player, csid, option, npc)
-    if option == 2 then
-        player:updateEvent(3)
-    elseif option == 3 then
-        player:updateEvent(0)
-    end
 end
 
 function Battlefield:onEventFinishLeave(player, csid, option, npc)
@@ -1061,9 +1092,12 @@ end
 ---@diagnostic disable-next-line: duplicate-set-field
 function Battlefield:onBattlefieldEnter(player, battlefield)
     player:setLocalVar('battlefieldID', battlefield:getID())
+    player:setLocalVar('hasBattlefieldID', 1)
 
     local initiatorId, _ = battlefield:getInitiator()
 
+    -- Handle key item consumption. Runs for every player that enters the battlefield.
+    -- If onlyInitiator is true, then only the player that registered the battlefield will have their key item consumed.
     if
         #self.requiredKeyItems > 0 and
         (not self.requiredKeyItems.onlyInitiator or player:getID() == initiatorId)
@@ -1122,7 +1156,13 @@ function Battlefield:onBattlefieldEnter(player, battlefield)
         end
     end
 
-    -- Handle mob initial spell casts (blaze spikes, protect, etc)
+    -- TODO: Test on retail to find out...
+    -- Do mobs buff inside of BCNMs with long cutscenes?
+    -- Do mobs buff when not engaged?
+    -- With a second player that has completed the mission as a "helper" to go inside skiping the
+    -- CS and watch if the mobs actually dont start casting until the initiator is out of the CS
+
+    --[[
     if player:getID() == initiatorId then
         local mobs = battlefield:getMobs(true, true)
         for _, mob in pairs(mobs) do
@@ -1139,6 +1179,7 @@ function Battlefield:onBattlefieldEnter(player, battlefield)
             end
         end
     end
+    --]]
 
     local ID = zones[self.zoneId]
     player:messageSpecial(ID.text.ENTERING_THE_BATTLEFIELD_FOR, 0, self.index)
@@ -1168,6 +1209,13 @@ end
 
 ---@diagnostic disable-next-line: duplicate-set-field
 function Battlefield:onBattlefieldLeave(player, battlefield, leavecode)
+    if
+        self.cleanupDebuffs and
+        leavecode == xi.battlefield.leaveCode.WON
+    then
+        player:delStatusEffectsByFlag(xi.effectFlag.ERASABLE + xi.effectFlag.WALTZABLE)
+    end
+
     if leavecode == xi.battlefield.leaveCode.WON then
         self:onBattlefieldWin(player, battlefield)
     elseif leavecode == xi.battlefield.leaveCode.LOST then

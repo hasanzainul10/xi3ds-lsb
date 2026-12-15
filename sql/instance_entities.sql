@@ -62,10 +62,13 @@ INSERT INTO `instance_entities` VALUES (5500,17002655);
 INSERT INTO `instance_entities` VALUES (5500,17002720);
 INSERT INTO `instance_entities` VALUES (5500,17002724);
 INSERT INTO `instance_entities` VALUES (5500,17002725);
+INSERT INTO `instance_entities` VALUES (5500,17002726);
 INSERT INTO `instance_entities` VALUES (5500,17002731);
 INSERT INTO `instance_entities` VALUES (5500,17002732);
+INSERT INTO `instance_entities` VALUES (5500,17002733);
 INSERT INTO `instance_entities` VALUES (5500,17002752);
 INSERT INTO `instance_entities` VALUES (5500,17002753);
+INSERT INTO `instance_entities` VALUES (5500,17002754);
 
 -- Lamia No. 13
 -- mobs
@@ -208,6 +211,7 @@ INSERT INTO `instance_entities` VALUES (5602,17006881);
 INSERT INTO `instance_entities` VALUES (5602,17006882);
 INSERT INTO `instance_entities` VALUES (5602,17006883);
 INSERT INTO `instance_entities` VALUES (5602,17006893);
+INSERT INTO `instance_entities` VALUES (5602,17006894);
 
 -- ------------------------------------------------------------
 -- The Ashu Talif (Zone 60)
@@ -1979,6 +1983,7 @@ INSERT INTO `instance_entities` VALUES (7704,17092617);
 INSERT INTO `instance_entities` VALUES (7704,17092618);
 INSERT INTO `instance_entities` VALUES (7704,17092619);
 INSERT INTO `instance_entities` VALUES (7704,17092620);
+INSERT INTO `instance_entities` VALUES (7704,17093424); -- Weather
 -- mobs
 INSERT INTO `instance_entities` VALUES (7704,17092629);
 INSERT INTO `instance_entities` VALUES (7704,17092630);

@@ -21,72 +21,71 @@
 
 #include "0x016_charreq.h"
 
-#include "entities/charentity.h"
-#include "entities/npcentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/char_status.h"
 #include "utils/zoneutils.h"
 
 auto GP_CLI_COMMAND_CHARREQ::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator();
+    return PacketValidator(PChar);
 }
 
 void GP_CLI_COMMAND_CHARREQ::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    if (ActIndex == PChar->targid)
+    // Requesting self-update
+    if (this->ActIndex == PChar->targid)
     {
         PChar->updateEntityPacket(PChar, ENTITY_SPAWN, UPDATE_ALL_CHAR);
         PChar->pushPacket<CCharStatusPacket>(PChar);
+        return;
     }
-    else
+
+    CBaseEntity* PEntity = PChar->GetEntity(this->ActIndex, TYPE_NPC | TYPE_PC | TYPE_SHIP);
+    if (!PEntity)
     {
-        CBaseEntity* PEntity = PChar->GetEntity(ActIndex, TYPE_NPC | TYPE_PC);
+        const auto fullId = ((4096 + static_cast<uint16>(PChar->getZone())) << 12) + this->ActIndex;
+        ShowWarningFmt("Could not look up entity <{}, {}> in zone <{} ({})>",
+                       this->ActIndex,
+                       fullId,
+                       zoneutils::GetZone(PChar->getZone())->getName(),
+                       PChar->getZone());
+        return;
+    }
 
-        if (PEntity && PEntity->objtype == TYPE_PC)
+    if (auto* PCharEntity = dynamic_cast<CCharEntity*>(PEntity))
+    {
+        // Char we want an update for
+        if (PCharEntity->m_isGMHidden)
         {
-            // Char we want an update for
-            if (auto* PCharEntity = dynamic_cast<CCharEntity*>(PEntity))
-            {
-                if (!PCharEntity->m_isGMHidden)
-                {
-                    PChar->updateEntityPacket(PCharEntity, ENTITY_SPAWN, UPDATE_ALL_CHAR);
-                }
-                else
-                {
-                    ShowError(fmt::format("Player {} requested information about a hidden GM ({}) using targid {}", PChar->getName(), PCharEntity->getName(), ActIndex));
-                }
-            }
+            ShowErrorFmt("Player {} requested information about a hidden GM ({}) using targid {}", PChar->getName(), PCharEntity->getName(), this->ActIndex);
+            return;
         }
-        else
+
+        if (PCharEntity->m_moghouseID != PChar->m_moghouseID)
         {
-            if (!PEntity)
-            {
-                PEntity = zoneutils::GetTrigger(ActIndex, PChar->getZone());
-
-                // PEntity->id will now be the full id of the entity we could not find
-                ShowWarning(fmt::format("Server missing npc_list.sql entry <{}> in zone <{} ({})>",
-                                        PEntity->id,
-                                        zoneutils::GetZone(PChar->getZone())->getName(),
-                                        PChar->getZone()));
-            }
-
-            // Special case for onZoneIn cutscenes in Mog House
-            // TODO: Verify this condition when Mog House sharing is implemented.
-            if (PChar->m_moghouseID == PChar->id &&
-                PEntity->status == STATUS_TYPE::DISAPPEAR &&
-                PEntity->loc.p.z == 1.5 &&
-                PEntity->look.face == 0x52)
-            {
-                // Using the same logic as in ZoneEntities::SpawnConditionalNPCs:
-                // Change the status of the entity, send the packet, change it back to disappear
-                PEntity->status = STATUS_TYPE::NORMAL;
-                PChar->updateEntityPacket(PEntity, ENTITY_SPAWN, UPDATE_ALL_MOB);
-                PEntity->status = STATUS_TYPE::DISAPPEAR;
-            }
-            else
-            {
-                PChar->updateEntityPacket(PEntity, ENTITY_SPAWN, UPDATE_ALL_MOB);
-            }
+            return;
         }
+
+        PChar->updateEntityPacket(PCharEntity, ENTITY_SPAWN, UPDATE_ALL_CHAR);
+    }
+    else // TYPE_NPC
+    {
+        // Special case for onZoneIn cutscenes in Mog House
+        // TODO: Verify this condition when Mog House sharing is implemented.
+        if (PChar->m_moghouseID == PChar->id &&
+            PEntity->status == xi::Status::Disappear &&
+            PEntity->loc.p.z == 1.5 &&
+            PEntity->look.face == 0x52)
+        {
+            // Using the same logic as in ZoneEntities::SpawnConditionalNPCs:
+            // Change the status of the entity, send the packet, change it back to disappear
+            PEntity->status = xi::Status::Normal;
+            PChar->updateEntityPacket(PEntity, ENTITY_SPAWN, UPDATE_ALL_MOB);
+            PEntity->status = xi::Status::Disappear;
+            return;
+        }
+
+        PChar->updateEntityPacket(PEntity, ENTITY_SPAWN, UPDATE_ALL_MOB);
     }
 }

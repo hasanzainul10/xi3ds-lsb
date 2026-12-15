@@ -20,8 +20,8 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
-    local power = 25
+spellObject.onSpellCast = function(caster, target, spell, action)
+    local power    = 25
     local duration = 90
 
     if caster:hasStatusEffect(xi.effect.DIFFUSION) then
@@ -41,7 +41,7 @@ spellObject.onSpellCast = function(caster, target, spell)
         target:delStatusEffect(xi.effect.REGEN)
     end
 
-    if not target:addStatusEffect(xi.effect.REGEN, power, 3, duration, 0, 0, 0) then
+    if not target:addStatusEffect(xi.effect.REGEN, { power = power, duration = duration, origin = caster, tick = 3 }) then
         spell:setMsg(xi.msg.basic.MAGIC_NO_EFFECT)
     end
 

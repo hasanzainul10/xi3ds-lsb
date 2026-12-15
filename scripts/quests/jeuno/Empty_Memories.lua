@@ -7,11 +7,7 @@
 
 local quest = Quest:new(xi.questLog.JEUNO, xi.quest.id.jeuno.EMPTY_MEMORIES)
 
-quest.reward =
-{
-    fame     = 5,
-    fameArea = xi.fameArea.JEUNO,
-}
+quest.reward = {}
 
 local rewardItems =
 {
@@ -26,16 +22,26 @@ local rewardItems =
 
 local memoriesOnEventFinish = function(player, csid, option, npc)
     local rewardItem = quest:getLocalVar(player, 'rewardItem')
+    local gil        = rewardItems[rewardItem].gil
+
+    if
+        gil and
+        player:getGil() < gil
+    then
+        return
+    end
 
     if npcUtil.giveItem(player, rewardItem) then
         player:confirmTrade()
 
-        if rewardItems[rewardItem].gil then
-            player:delGil(rewardItems[rewardItem].gil)
+        if gil then
+            player:delGil(gil)
         end
 
         if player:getQuestStatus(quest.areaId, quest.questId) == xi.questStatus.QUEST_ACCEPTED then
-            player:addFame(xi.fameArea.JEUNO, 25)
+            player:addFame(xi.fameArea.SANDORIA, 5)
+            player:addFame(xi.fameArea.BASTOK, 5)
+            player:addFame(xi.fameArea.WINDURST, 5)
         end
 
         quest:complete(player)

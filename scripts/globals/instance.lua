@@ -68,8 +68,8 @@ xi.instance.lookup =
     [xi.zone.PERIQIA] =
     {
         { 5600, { 143, 79, -6, 0, 99, 3, 0 }, { 143, 4 }, { 147, 3 } }, -- Shades of Vengeance (TOAU31)
-        { 5601, { 143, 31, -4, 0, 70, 0, 1 }, { 143, 4 }, { 147, 0 } }, -- Assault: Seagull Grounded
-        -- Assault: Requiem
+        -- Assault: Seagull Grounded (scripts/assaults/Periqia/seagull_grounded.lua)
+        -- Assault: Requiem (scripts/assaults/Periqia/requiem.lua)
         -- Assault: Saving Private Ryaaf
         -- Assault: Shooting Down the Baron
         -- Assault: Stop the Bloodshed
@@ -106,7 +106,7 @@ xi.instance.lookup =
 
     [xi.zone.MAMOOL_JA_TRAINING_GROUNDS] =
     {
-        { 6600, { 505, 11, -4, 0, 60, 0, 1 }, { 505, 4 }, { 511, 0 } }, -- Assault: Imperial Agent Rescue
+        -- Assault: Imperial Agent Rescue (scripts/assaults/Mamool_Ja_Training_Grounds/imperial_agent_rescue.lua)
         -- Assault: Preemptive Strike
         -- Assault: Sagelord Elimination
         -- Assault: Breaking Morale
@@ -326,18 +326,22 @@ local checkEntryReqs = function(player, instanceId)
     end
 end
 
+-- Clear up after possible failed loads
+xi.instance.clearInstance = function(player)
+    player:setLocalVar('INSTANCE_REQUESTED', 0)
+    local existingInstance = player:getInstance()
+    if existingInstance then
+        existingInstance:fail()
+    end
+end
+
 xi.instance.onTrade = function(player, npc, trade)
 end
 
 xi.instance.onTrigger = function(player, npc, instanceZoneID)
     local zoneLookup = xi.instance.lookup[instanceZoneID]
 
-    -- Clear up after possible failed loads
-    player:setLocalVar('INSTANCE_REQUESTED', 0)
-    local existingInstance = player:getInstance()
-    if existingInstance then
-        existingInstance:fail()
-    end
+    xi.instance.clearInstance(player)
 
     -- Find the first instance you're valid for
     -- TODO: Handle being valid for multiple instances from the same entrance
@@ -425,18 +429,19 @@ xi.instance.onEventUpdate = function(player, csid, option, npc)
 end
 
 -- 'Default' behavior. It's up to each instance whether or not they want to use this logic
-xi.instance.onInstanceCreatedCallback = function(player, instance)
-    local zoneLookup = xi.instance.lookup[instance:getZone():getID()]
+-- Can pass instance cutscene information directly if accessible from container, otherwise will try and find it from the player's instance
+xi.instance.onInstanceCreatedCallback = function(player, instance, entryInfo)
     local instanceId = instance:getID()
 
-    -- Collect cs for party members
-    local lookupEntry
-    for _, entry in ipairs(zoneLookup) do
-        local entryInstanceId = entry[1]
-        if instanceId == entryInstanceId then
-            lookupEntry = entry
+    if entryInfo == nil then
+        -- Collect cs for party members
+        for _, entry in ipairs(xi.instance.lookup[instance:getZone():getID()]) do
+            local entryInstanceId = entry[1]
+            if instanceId == entryInstanceId then
+                entryInfo = entry
 
-            break
+                break
+            end
         end
     end
 
@@ -455,7 +460,7 @@ xi.instance.onInstanceCreatedCallback = function(player, instance)
                     -- player will be brought into instance either way
                     -- this makes the animation trigger reliably
                     v:release()
-                    v:startEvent(unpack(lookupEntry[4]))
+                    v:startEvent(unpack(entryInfo.memberEvent or entryInfo[4]))
 
                     v:setInstance(instance)
                     local npc = player:getEventTarget()
@@ -480,7 +485,6 @@ xi.instance.onInstanceCreatedCallback = function(player, instance)
         end
 
         -- finally, send commander in
-        player:startEvent(unpack(lookupEntry[4])) -- will fail if previous event is working as it should, otherwise catches secondary event to enter
         local npc = player:getEventTarget()
         if npc ~= nil then
             player:instanceEntry(npc, 4)
@@ -493,17 +497,25 @@ xi.instance.onInstanceCreatedCallback = function(player, instance)
     end
 end
 
-xi.instance.onEventFinish = function(player, csid, option, npc)
+-- Default instance behavior. Unpacks the csid and option from the lookup table.
+-- Can pass instance custcene information directly if accessible from container,
+-- otherwise will try and find it from the player's instance and a table lookup.
+xi.instance.onEventFinish = function(player, csid, option, npc, instanceInfo)
     local instance = player:getInstance()
 
     if instance then
-        local instanceZoneId         = instance:getZone():getID()
-        local zoneLookup             = xi.instance.lookup[instanceZoneId]
-        local csidEntry, optionEntry = unpack(zoneLookup[1][3])
+        if not instanceInfo then
+            instanceInfo = xi.instance.lookup[instance:getZone():getID()][1][3]
+        end
+
+        local csidEntry, optionEntry = unpack(instanceInfo)
 
         if csid == csidEntry and option == optionEntry then
+            local playerZone = player:getZoneID()
             for _, v in ipairs(player:getParty()) do
-                v:setPos(0, 0, 0, 0, instance:getZone():getID())
+                if v:getZoneID() == playerZone then
+                    v:setPos(0, 0, 0, 0, instance:getZone():getID())
+                end
             end
 
             return true
@@ -544,12 +556,12 @@ end
 
 xi.instance.updateInstanceTime = function(instance, elapsed, text)
     local players            = instance:getChars()
-    local remainingTimeLimit = instance:getTimeLimit() * 60 - (elapsed / 1000)
+    local remainingTimeLimit = instance:getTimeLimit() - elapsed
     local wipeTime           = instance:getWipeTime()
 
     if
         remainingTimeLimit < 0 or
-        (wipeTime ~= 0 and (elapsed - wipeTime) / 1000 > 180
+        (wipeTime ~= 0 and elapsed - wipeTime > 180
         )
     then
         instance:fail()

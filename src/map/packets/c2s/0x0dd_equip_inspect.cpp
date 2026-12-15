@@ -21,11 +21,13 @@
 
 #include "0x0dd_equip_inspect.h"
 
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
+#include "data/enums/mob_mod.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
 #include "enums/msg_std.h"
 #include "items/item_weapon.h"
-#include "mob_modifier.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x009_message.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x0c9_equip_inspect_equipment.h"
@@ -36,19 +38,20 @@
 
 auto GP_CLI_COMMAND_EQUIP_INSPECT::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .oneOf<GP_CLI_COMMAND_EQUIP_INSPECT_KIND>(Kind);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .oneOf<GP_CLI_COMMAND_EQUIP_INSPECT_KIND>(this->Kind);
 }
 
 void GP_CLI_COMMAND_EQUIP_INSPECT::process(MapSession* PSession, CCharEntity* PChar) const
 {
     if (jailutils::InPrison(PChar))
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
         return;
     }
 
-    CBaseEntity* PEntity     = PChar->GetEntity(ActIndex, TYPE_MOB | TYPE_PC);
+    CBaseEntity* PEntity     = PChar->GetEntity(this->ActIndex, TYPE_MOB | TYPE_PC);
     auto*        PMobTarget  = dynamic_cast<CMobEntity*>(PEntity);
     auto*        PCharTarget = dynamic_cast<CCharEntity*>(PEntity);
 
@@ -65,26 +68,34 @@ void GP_CLI_COMMAND_EQUIP_INSPECT::process(MapSession* PSession, CCharEntity* PC
         ShowWarning("GP_CLI_COMMAND_EQUIP_INSPECT: {} checking mob {} from too far away", PChar->getName(), PMobTarget->getName());
     }
 
-    switch (static_cast<GP_CLI_COMMAND_EQUIP_INSPECT_KIND>(Kind))
+    switch (static_cast<GP_CLI_COMMAND_EQUIP_INSPECT_KIND>(this->Kind))
     {
         case GP_CLI_COMMAND_EQUIP_INSPECT_KIND::Check:
         {
-            if (!PEntity || PEntity->id != UniqueNo)
+            if (!PEntity || PEntity->id != this->UniqueNo)
             {
                 return;
             }
 
-            if (PMobTarget)
+            // Retail answers a /check on a Monipulator like one on a monster.
+            auto* PMonsterTarget = static_cast<CBattleEntity*>(PMobTarget);
+            if (PCharTarget && PCharTarget->m_PMonstrosity)
+            {
+                PMonsterTarget = PCharTarget;
+                PCharTarget->pushPacket<GP_SERV_COMMAND_MESSAGE>(PChar, 0, 0, MsgStd::Examine);
+            }
+
+            if (PMonsterTarget)
             {
                 // /check on a mob
-                if (PMobTarget->m_Type & MOBTYPE_NOTORIOUS || PMobTarget->m_Type & MOBTYPE_BATTLEFIELD || PMobTarget->getMobMod(MOBMOD_CHECK_AS_NM) > 0)
+                if (PMobTarget && ((PMobTarget->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || (PMobTarget->m_Type & xi::MobType::Battlefield) != xi::MobType::Normal || PMobTarget->getMobMod(xi::MobMod::CheckAsNm) > 0))
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PMobTarget, 0, 0, MsgBasic::CHECK_ITG);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PMobTarget, 0, 0, xi::MsgBasic::CheckImpossibleToGauge);
                 }
                 else
                 {
-                    uint8          mobLvl   = PMobTarget->GetMLevel();
-                    EMobDifficulty mobCheck = charutils::CheckMob(PChar->GetMLevel(), mobLvl);
+                    int32          mobLvl   = PMonsterTarget->GetMLevel() + PMonsterTarget->getMod(xi::Mod::EXP_LVL_MOD);
+                    EMobDifficulty mobCheck = charutils::CheckMob(PChar->GetMLevel(), PMonsterTarget);
 
                     // Calculate main /check message (64 is Too Weak)
                     int32 MessageValue = 64 + static_cast<uint8>(mobCheck);
@@ -92,11 +103,11 @@ void GP_CLI_COMMAND_EQUIP_INSPECT::process(MapSession* PSession, CCharEntity* PC
                     // Grab mob and player stats for extra messaging
                     const uint16 charAcc = PChar->ACC(SLOT_MAIN, 0);
                     const uint16 charAtt = PChar->ATT(SLOT_MAIN);
-                    const uint16 mobEva  = PMobTarget->EVA();
-                    const uint16 mobDef  = PMobTarget->DEF();
+                    const uint16 mobEva  = PMonsterTarget->EVA();
+                    const uint16 mobDef  = PMonsterTarget->DEF();
 
                     // Calculate +/- message
-                    auto MessageID = static_cast<uint16_t>(MsgBasic::CHECK_DEFAULT);
+                    auto MessageID = static_cast<uint16_t>(xi::MsgBasic::CheckDefault);
 
                     // Offsetting the message ID by a certain amount for each stat gives us the correct message
                     // Defense is +/- 1
@@ -119,7 +130,7 @@ void GP_CLI_COMMAND_EQUIP_INSPECT::process(MapSession* PSession, CCharEntity* PC
                         MessageID += 3;
                     }
 
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PMobTarget, mobLvl, MessageValue, static_cast<MsgBasic>(MessageID));
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PMonsterTarget, mobLvl, MessageValue, static_cast<xi::MsgBasic>(MessageID));
                 }
             }
             else if (PCharTarget)
@@ -130,7 +141,7 @@ void GP_CLI_COMMAND_EQUIP_INSPECT::process(MapSession* PSession, CCharEntity* PC
                     PCharTarget->pushPacket<GP_SERV_COMMAND_MESSAGE>(PChar, 0, 0, MsgStd::Examine);
                 }
 
-                PChar->pushPacket<GP_SERV_COMMAND_INSPECT_MESSAGE>(PCharTarget);
+                PChar->pushPacket<GP_SERV_COMMAND_INSPECT_MESSAGE>(PChar, PCharTarget);
                 PChar->pushPacket<GP_SERV_COMMAND_EQUIP_INSPECT::EQUIPMENT>(PChar, PCharTarget);
                 PChar->pushPacket<GP_SERV_COMMAND_EQUIP_INSPECT::GENERAL>(PChar, PCharTarget);
             }
@@ -147,68 +158,61 @@ void GP_CLI_COMMAND_EQUIP_INSPECT::process(MapSession* PSession, CCharEntity* PC
         break;
         case GP_CLI_COMMAND_EQUIP_INSPECT_KIND::CheckParam:
         {
-            if (PChar->id == UniqueNo)
+            if (PChar->id == this->UniqueNo)
             {
                 // /checkparam on self
 
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CHECKPARAM_NAME);
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CHECKPARAM_ILVL);
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->ACC(0, 0), PChar->ATT(SLOT_MAIN), MsgBasic::CHECKPARAM_PRIMARY);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CheckparamName);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CheckparamIlvl);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->ACC(0, 0), PChar->ATT(SLOT_MAIN), xi::MsgBasic::CheckparamPrimary);
 
                 if (PChar->getEquip(SLOT_SUB) && PChar->getEquip(SLOT_SUB)->isType(ITEM_WEAPON))
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->ACC(1, 0), PChar->ATT(SLOT_SUB), MsgBasic::CHECKPARAM_AUXILIARY);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->ACC(1, 0), PChar->ATT(SLOT_SUB), xi::MsgBasic::CheckparamAuxiliary);
                 }
                 else
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CHECKPARAM_AUXILIARY);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CheckparamAuxiliary);
                 }
 
-                if (PChar->getEquip(SLOT_RANGED) && PChar->getEquip(SLOT_RANGED)->isType(ITEM_WEAPON))
+                const bool hasRangedWeapon = PChar->getEquip(SLOT_RANGED) && PChar->getEquip(SLOT_RANGED)->isType(ITEM_WEAPON);
+                const bool hasAmmoWeapon   = PChar->getEquip(SLOT_AMMO) && PChar->getEquip(SLOT_AMMO)->isType(ITEM_WEAPON);
+                if (hasRangedWeapon || hasAmmoWeapon)
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->RACC(), PChar->RATT(), MsgBasic::CHECKPARAM_RANGE);
-                }
-                else if (PChar->getEquip(SLOT_AMMO) && PChar->getEquip(SLOT_AMMO)->isType(ITEM_WEAPON))
-                {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->RACC(), PChar->RATT(), MsgBasic::CHECKPARAM_RANGE);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->RACC(), PChar->RATT(), xi::MsgBasic::CheckparamRange);
                 }
                 else
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CHECKPARAM_RANGE);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CheckparamRange);
                 }
 
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->EVA(), PChar->DEF(), MsgBasic::CHECKPARAM_DEFENSE);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, PChar->EVA(), PChar->DEF(), xi::MsgBasic::CheckparamDefense);
             }
-            else if (PChar->PPet && PChar->PPet->id == UniqueNo)
+            else if (PChar->PPet && PChar->PPet->id == this->UniqueNo)
             {
                 // /checkparam on pet
 
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, 0, 0, MsgBasic::CHECKPARAM_NAME);
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->ACC(0, 0), PChar->PPet->ATT(SLOT_MAIN), MsgBasic::CHECKPARAM_PRIMARY);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, 0, 0, xi::MsgBasic::CheckparamName);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->ACC(0, 0), PChar->PPet->ATT(SLOT_MAIN), xi::MsgBasic::CheckparamPrimary);
                 if (PChar->getEquip(SLOT_SUB) && PChar->getEquip(SLOT_SUB)->isType(ITEM_WEAPON))
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->ACC(1, 0), PChar->PPet->ATT(SLOT_MAIN), MsgBasic::CHECKPARAM_AUXILIARY);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->ACC(1, 0), PChar->PPet->ATT(SLOT_MAIN), xi::MsgBasic::CheckparamAuxiliary);
                 }
                 else
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, 0, 0, MsgBasic::CHECKPARAM_AUXILIARY);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, 0, 0, xi::MsgBasic::CheckparamAuxiliary);
                 }
-                if (PChar->getEquip(SLOT_RANGED) && PChar->getEquip(SLOT_RANGED)->isType(ITEM_WEAPON))
+                auto* PPetRanged = dynamic_cast<CItemWeapon*>(PChar->PPet->m_Weapons[SLOT_RANGED]);
+                if (PPetRanged && PPetRanged->getSkillType() != xi::SkillType::None)
                 {
-                    const int skill = static_cast<CItemWeapon*>(PChar->getEquip(SLOT_RANGED))->getSkillType();
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->RACC(), PChar->PPet->RATT(skill), MsgBasic::CHECKPARAM_RANGE);
-                }
-                else if (PChar->getEquip(SLOT_AMMO) && PChar->getEquip(SLOT_AMMO)->isType(ITEM_WEAPON))
-                {
-                    const int skill = static_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO))->getSkillType();
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->RACC(), PChar->PPet->RATT(skill), MsgBasic::CHECKPARAM_RANGE);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->RACC(), PChar->PPet->RATT(), xi::MsgBasic::CheckparamRange);
                 }
                 else
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, 0, 0, MsgBasic::CHECKPARAM_RANGE);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, 0, 0, xi::MsgBasic::CheckparamRange);
                 }
 
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->EVA(), PChar->PPet->DEF(), MsgBasic::CHECKPARAM_DEFENSE);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar->PPet, PChar->PPet->EVA(), PChar->PPet->DEF(), xi::MsgBasic::CheckparamDefense);
             }
 
             break;

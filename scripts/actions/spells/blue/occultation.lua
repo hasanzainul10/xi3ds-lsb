@@ -19,7 +19,7 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
+spellObject.onSpellCast = function(caster, target, spell, action)
     local skill    = caster:getSkillLevel(xi.skill.BLUE_MAGIC)
     local power    = skill / 50
     local duration = 300
@@ -41,7 +41,7 @@ spellObject.onSpellCast = function(caster, target, spell)
         caster:delStatusEffect(xi.effect.DIFFUSION)
     end
 
-    if not target:addStatusEffect(xi.effect.BLINK, power, 0, duration) then
+    if not target:addStatusEffect(xi.effect.BLINK, { power = power, duration = duration, origin = caster }) then
         spell:setMsg(xi.msg.basic.MAGIC_NO_EFFECT)
     end
 

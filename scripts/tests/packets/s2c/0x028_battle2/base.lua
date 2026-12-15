@@ -13,7 +13,7 @@
 --   - Add the entries if they're missing
 -- - Fill in the actual test function
 
-local ph         = require('scripts.tests.packets.s2c.0x028_battle2.placeholders')
+local ph = require('scripts.tests.packets.s2c.0x028_battle2.placeholders')
 
 ---@class Battle2Result
 ---@field miss integer Resolution of the action (hit, miss, parry, etc.)
@@ -51,6 +51,7 @@ local ph         = require('scripts.tests.packets.s2c.0x028_battle2.placeholders
 
 ---@class Battle2TestEntry
 ---@field test fun(player: CClientEntityPair, mob: CTestEntity) Test function that sets up and executes the test scenario
+---@field unkillable? boolean
 ---@field expected Battle2Packet|Battle2Packet[] Expected packet(s). Single packet or array of packets
 
 ---@alias Battle2TestSuite table<string, Battle2TestEntry>
@@ -113,6 +114,8 @@ local function diffPacket(actual, expected, prefix, phValues)
 end
 
 describe('BATTLE2', function()
+    local keepAlive = xi.test.helpers.useUnkillableMob()
+
     ---@type CClientEntityPair
     local player
     ---@type CTestEntity
@@ -128,9 +131,15 @@ describe('BATTLE2', function()
                 zone  = xi.zone.QUFIM_ISLAND,
             })
 
-        mob = player.entities:moveTo(17293357)
+        -- The Clipper spawns at level 28 or 29, so its stats, and the packet values below,
+        -- depend on the shared RNG stream. Pin the level.
+        mob = player.entities:get(17293357)
+        mob:setLevelRange(28, 28)
+        mob:setSpawn(10.7, -20.4, -88.1)
         mob:respawn()
         mob.assert:isAlive()
+        player.entities:moveTo(mob)
+        mob:updateEnmity(player)
     end)
 
     -- Iterate through test suites in deterministic order
@@ -155,6 +164,10 @@ describe('BATTLE2', function()
             for _, caseName in ipairs(caseNames) do
                 local caseDefinition = suiteDefinition[caseName]
                 it(caseName, function()
+                    if caseDefinition.unkillable then
+                        keepAlive(mob)
+                    end
+
                     caseDefinition.test(player, mob)
                     xi.test.world:tickEntity(player) -- Tick player AI once to progress states
                     xi.test.world:tickEntity(mob)    -- Tick mob AI once to progress states

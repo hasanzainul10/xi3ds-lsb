@@ -10,7 +10,7 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill, action)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
     local params = {}
 
     params.percentMultipier = 0.0625
@@ -31,7 +31,6 @@ mobskillObject.onMobWeaponSkill = function(target, mob, skill, action)
 
         local power    = 10
         local duration = 180
-        -- TODO: Dreamland Dynamis Power
 
         xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.STR_DOWN, power, 9, duration)
     end

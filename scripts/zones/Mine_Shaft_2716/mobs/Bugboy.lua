@@ -7,7 +7,10 @@
 local entity = {}
 
 entity.onMobInitialize = function(mob)
-    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
+end
+
+entity.onMobSpawn = function(mob)
+    mob:setfTPModifierOverride(xi.mobSkill.FLYING_HIP_PRESS, 7.0, 7.0, 7.0)
 end
 
 entity.onMobFight = function(mob, target)
@@ -54,16 +57,16 @@ entity.onMobFight = function(mob, target)
     }
     if
         mob:getLocalVar('skillUsed') ~= 0 and
-        math.random(1, 100) <= 50
+        math.randomInt(1, 100) <= 50
     then
-        mob:useMobAbility(followUpSkills[math.random(1, #followUpSkills)])
+        mob:useMobAbility(followUpSkills[math.randomInt(1, #followUpSkills)])
         mob:setLocalVar('skillUsed', 1)
     else
         mob:setLocalVar('skillUsed', 0)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     -- Bugboy always follows up Mighty Strikes with Heavy Blow.
     if skill:getID() == xi.mobSkill.MIGHTY_STRIKES_1 then
         mob:useMobAbility(xi.mobSkill.HEAVY_BLOW)
@@ -74,9 +77,6 @@ entity.onMobWeaponSkill = function(target, mob, skill)
     else
         mob:setLocalVar('skillUsed', 1)
     end
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

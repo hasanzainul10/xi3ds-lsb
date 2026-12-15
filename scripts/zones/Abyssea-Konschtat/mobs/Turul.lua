@@ -11,10 +11,10 @@ entity.onMobFight = function(mob, target)
     -- Uncertain of threshold. Going with 50% for now.
     -- (possibly varies, perhaps is simply lower HP = greater cast chance?)
     if mob:getHPP() <= 50 then
-        mob:setMobMod(xi.mobMod.SPELL_LIST, 175)
+        mob:setMobMod(xi.mobMod.SPELL_LIST, xi.mobSpellList.TURUL_LOW_HP)
     else
         -- I'm assuming that if it heals up, it goes back to the other spell list.
-        mob:setMobMod(xi.mobMod.SPELL_LIST, 174)
+        mob:setMobMod(xi.mobMod.SPELL_LIST, xi.mobSpellList.TURUL)
         -- This 'else' can be removed if that isn't the case, and a localVar added so it only execs once.
     end
 end
@@ -26,12 +26,6 @@ entity.onSpellPrecast = function(mob, spell)
     One way of handling this would be treating ele nuke heals like we do melee special (use its own list)
     and setting absorb element 100% chance. This would let us use the AI's already existing "heal chance"
     ]]
-end
-
-entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.TURUL_GROUNDER)
-    end
 end
 
 return entity

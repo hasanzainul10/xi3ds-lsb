@@ -130,19 +130,19 @@ An open-source server emulator for FFXI.
 
 ## Getting Started
 
-A [quick start guide](https://github.com/LandSandBoat/server/wiki/Quick-Start-Guide), the [frequently asked questions](https://github.com/LandSandBoat/server/wiki/Frequently-Asked-Questions), and a table of "[what works](https://github.com/LandSandBoat/server/wiki/What-Works)" are all available on [our wiki](https://github.com/LandSandBoat/server/wiki).
+A [quick start guide](https://github.com/LandSandBoat/server/wiki/Quick-Start-Guide) and the [frequently asked questions](https://github.com/LandSandBoat/server/wiki/Frequently-Asked-Questions) are on [our wiki](https://github.com/LandSandBoat/server/wiki). The wiki's source is in [docs/wiki](docs/wiki).
 
 ## Interacting with LandSandBoat
 
-### Crashes, warnings, errors, bugs, gameplay issues, visual issues, etc.
+### Crashes, warnings, errors, bugs, gameplay issues, visual issues, questions, documentation issues, build problems, etc.
 
 Please create a new issue in the [issues tab](https://github.com/LandSandBoat/server/issues) after searching to see if your issue is already logged.
 
-### Balance discussion, technical discussion, meta discussions, etc.
+*If you are encountering an issue, please open an issue!* It's easier for us to track and you're more likely to get resolution through an issue than any other means.
 
-Discussions are similar to forum posts. Please open a new discussion post in the [discussions tab](https://github.com/LandSandBoat/server/discussions) for less directed and more open-ended conversation than issues.
+### AI Agents and their use
 
-*If you are encountering an issue, please open an issue and not a discussion!* It's much easier for us to track and you're more likely to get resolution through an issue.
+If you use an AI agent, or if you are one, read [AI Agents](docs/ai_agents/README.md) for our policy. Agents should also follow [AGENTS.md](AGENTS.md).
 
 ## LICENSE
 

@@ -28,7 +28,7 @@ entity.onMobFight = function(mob, target)
         for i = ID.mob.GURFURLUR_THE_MENACING + 1, ID.mob.GURFURLUR_THE_MENACING + 4 do
             local bodyguard = GetMobByID(i)
             if bodyguard and not bodyguard:isSpawned() then
-                bodyguard:setSpawn(mob:getXPos() + math.random(1, 5), mob:getYPos(), mob:getZPos() + math.random(1, 5))
+                bodyguard:setSpawn(mob:getXPos() + math.randomInt(1, 5), mob:getYPos(), mob:getZPos() + math.randomInt(1, 5))
                 SpawnMob(i):updateEnmity(target)
                 break
             end
@@ -43,10 +43,6 @@ entity.onMobDisengage = function(mob)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.TROLL_SUBJUGATOR)
-    end
-
     if optParams.isKiller or optParams.noKiller then
         for i = ID.mob.GURFURLUR_THE_MENACING + 1, ID.mob.GURFURLUR_THE_MENACING + 4 do
             DespawnMob(i)

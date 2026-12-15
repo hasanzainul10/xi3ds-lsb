@@ -22,19 +22,28 @@
 #pragma once
 
 #include "lua_test_entity_assertions.h"
-#include "map/lua/lua_baseentity.h"
+#include "map/lua/lua_base_entity.h"
 
 class CBaseEntity;
+
 class CLuaTestEntity : public CLuaBaseEntity
 {
 public:
-    CLuaTestEntity(CBaseEntity* entity);
+    CLuaTestEntity(Scheduler& scheduler, CBaseEntity* entity);
     virtual ~CLuaTestEntity();
+
+    CLuaTestEntity(const CLuaTestEntity&)                    = default;
+    auto operator=(const CLuaTestEntity&) -> CLuaTestEntity& = delete;
+    CLuaTestEntity(CLuaTestEntity&&) noexcept                = default;
+    auto operator=(CLuaTestEntity&&) -> CLuaTestEntity&      = delete;
 
     virtual void setEntity(CBaseEntity* entity);
     void         despawn() const;
     void         respawn() const;
+    void         setLevelRange(uint8 minLevel, uint8 maxLevel) const;
     auto         assert_() -> CLuaTestEntityAssertions;
 
     static void Register();
+
+    Scheduler& scheduler_;
 };

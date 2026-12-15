@@ -21,23 +21,21 @@
 
 #include "0x0e7_reqlogout.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "status_effect_container.h"
-#include "utils/charutils.h"
 
 auto GP_CLI_COMMAND_REQLOGOUT::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .isNotCrafting(PChar)
-        .isNormalStatus(PChar)
-        .isNotPreventedAction(PChar)
-        .oneOf<GP_CLI_COMMAND_REQLOGOUT_MODE>(Mode)
-        .oneOf<GP_CLI_COMMAND_REQLOGOUT_KIND>(Kind);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent, BlockedState::AbnormalStatus, BlockedState::Crafting, BlockedState::Fishing, BlockedState::PreventAction })
+        .oneOf<GP_CLI_COMMAND_REQLOGOUT_MODE>(this->Mode)
+        .oneOf<GP_CLI_COMMAND_REQLOGOUT_KIND>(this->Kind);
 }
 
 void GP_CLI_COMMAND_REQLOGOUT::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    auto* existingEffect = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_LEAVEGAME);
+    auto* existingEffect = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Leavegame);
 
     auto applyLeaveGame = [&](GP_CLI_COMMAND_REQLOGOUT_KIND kind)
     {
@@ -49,8 +47,7 @@ void GP_CLI_COMMAND_REQLOGOUT::process(MapSession* PSession, CCharEntity* PChar)
         else
         {
             // Apply new LeaveGame and store the kind as the power.
-            const auto leaveEffect = new CStatusEffect(EFFECT_LEAVEGAME, 0, static_cast<uint16>(kind), 5s, 0s);
-            PChar->StatusEffectContainer->AddStatusEffect(leaveEffect);
+            PChar->StatusEffectContainer->AddStatusEffect(xi::StatusEffect::Leavegame, 0, static_cast<uint16>(kind), 5s, 0s);
         }
     };
 
@@ -58,14 +55,14 @@ void GP_CLI_COMMAND_REQLOGOUT::process(MapSession* PSession, CCharEntity* PChar)
     {
         if (existingEffect)
         {
-            PChar->StatusEffectContainer->DelStatusEffectSilent(EFFECT_LEAVEGAME);
+            PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Leavegame);
         }
     };
 
-    switch (static_cast<GP_CLI_COMMAND_REQLOGOUT_KIND>(Kind))
+    switch (static_cast<GP_CLI_COMMAND_REQLOGOUT_KIND>(this->Kind))
     {
         case GP_CLI_COMMAND_REQLOGOUT_KIND::Logout:
-            switch (static_cast<GP_CLI_COMMAND_REQLOGOUT_MODE>(Mode))
+            switch (static_cast<GP_CLI_COMMAND_REQLOGOUT_MODE>(this->Mode))
             {
                 case GP_CLI_COMMAND_REQLOGOUT_MODE::Toggle:
                     if (existingEffect)
@@ -89,7 +86,7 @@ void GP_CLI_COMMAND_REQLOGOUT::process(MapSession* PSession, CCharEntity* PChar)
             }
             break;
         case GP_CLI_COMMAND_REQLOGOUT_KIND::Shutdown:
-            switch (static_cast<GP_CLI_COMMAND_REQLOGOUT_MODE>(Mode))
+            switch (static_cast<GP_CLI_COMMAND_REQLOGOUT_MODE>(this->Mode))
             {
                 case GP_CLI_COMMAND_REQLOGOUT_MODE::Toggle:
                     if (existingEffect)

@@ -8,6 +8,14 @@ mixins = { require('scripts/mixins/job_special') }
 local entity = {}
 
 entity.onMobSpawn = function(mob)
+    -- Uses Hundred Fists despite WAR main job (observed in every capture set)
+    xi.mix.jobSpecial.config(mob, {
+        specials =
+        {
+            { id = xi.mobSkill.HUNDRED_FISTS_1 },
+        },
+    })
+
     mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
     mob:setMobMod(xi.mobMod.CANNOT_GUARD, 1)
     mob:setMod(xi.mod.REGAIN, 450)
@@ -33,8 +41,8 @@ entity.onAdditionalEffect = function(mob, target, damage)
     return xi.combat.action.executeAddEffectDamage(mob, target, pTable)
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
-    if skill:getID() == xi.jsa.HUNDRED_FISTS then
+entity.onMobWeaponSkill = function(mob, target, skill, action)
+    if skill:getID() == xi.mobSkill.HUNDRED_FISTS_1 then
         mob:setMagicCastingEnabled(false)
         mob:setMobAbilityEnabled(false)
     end

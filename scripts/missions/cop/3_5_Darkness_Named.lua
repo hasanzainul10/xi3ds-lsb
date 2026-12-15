@@ -38,14 +38,15 @@ mission.sections =
             {
                 onTrade = function(player, npc, trade)
                     if
-                        not player:hasKeyItem(xi.ki.PSOXJA_PASS) and
+                        not player:hasKeyItem(xi.keyItem.PSOXJA_PASS) and
                         mission:getVar(player, 'Status') == 2 and
                         (
-                            npcUtil.tradeHasExactly(trade, xi.item.CARMINE_CHIP) or
-                            npcUtil.tradeHasExactly(trade, xi.item.CYAN_CHIP) or
-                            npcUtil.tradeHasExactly(trade, xi.item.GRAY_CHIP)
+                            npcUtil.tradeMatches(trade, { { xi.item.CARMINE_CHIP, 1 } }) or
+                            npcUtil.tradeMatches(trade, { { xi.item.CYAN_CHIP, 1 } }) or
+                            npcUtil.tradeMatches(trade, { { xi.item.GRAY_CHIP, 1 } })
                         )
                     then
+                        -- ToDo Uncaptured CS 51 seems to imply you traded the wrong item
                         return mission:progressEvent(52, xi.settings.main.GIL_RATE * 500)
                     end
                 end,
@@ -85,10 +86,10 @@ mission.sections =
             onEventFinish =
             {
                 [52] = function(player, csid, option, npc)
-                    player:confirmTrade()
+                    player:tradeComplete()
 
                     player:addGil(xi.settings.main.GIL_RATE * 500) -- Silent since the gil reward is baked into the CS.
-                    npcUtil.giveKeyItem(player, xi.ki.PSOXJA_PASS)
+                    npcUtil.giveKeyItem(player, xi.keyItem.PSOXJA_PASS)
                     mission:setVar(player, 'Status', 3)
                 end,
 
@@ -122,8 +123,8 @@ mission.sections =
                 end,
 
                 [82] = function(player, csid, option, npc)
-                    player:delKeyItem(xi.ki.MYSTERIOUS_AMULET)
-                    player:messageSpecial(upperJeunoID.text.LEND_PRISHE_AMULET, xi.ki.MYSTERIOUS_AMULET)
+                    player:delKeyItem(xi.keyItem.MYSTERIOUS_AMULET)
+                    player:messageSpecial(upperJeunoID.text.LEND_PRISHE_AMULET, xi.keyItem.MYSTERIOUS_AMULET)
                     mission:setVar(player, 'Status', 1)
                 end,
             },
@@ -148,7 +149,6 @@ mission.sections =
                         player:getLocalVar('battlefieldWin') == xi.battlefield.id.DARKNESS_NAMED and
                         mission:getVar(player, 'Status') == 4
                     then
-                        player:addTitle(xi.title.TRANSIENT_DREAMER)
                         mission:setVar(player, 'Status', 5)
                     end
                 end,

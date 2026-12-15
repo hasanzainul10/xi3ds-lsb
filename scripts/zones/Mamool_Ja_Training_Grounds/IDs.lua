@@ -7,41 +7,30 @@ zones[xi.zone.MAMOOL_JA_TRAINING_GROUNDS] =
 {
     text =
     {
-        ITEM_CANNOT_BE_OBTAINED       = 6385, -- You cannot obtain the <item>. Come back after sorting your inventory.
-        ITEM_OBTAINED                 = 6391, -- Obtained: <item>.
-        GIL_OBTAINED                  = 6392, -- Obtained <number> gil.
-        KEYITEM_OBTAINED              = 6394, -- Obtained key item: <keyitem>.
-        CARRIED_OVER_POINTS           = 7002, -- You have carried over <number> login point[/s].
-        LOGIN_CAMPAIGN_UNDERWAY       = 7003, -- The [/January/February/March/April/May/June/July/August/September/October/November/December] <number> Login Campaign is currently underway!
-        LOGIN_NUMBER                  = 7004, -- In celebration of your most recent login (login no. <number>), we have provided you with <number> points! You currently have a total of <number> points.
-        MEMBERS_LEVELS_ARE_RESTRICTED = 7024, -- Your party is unable to participate because certain members' levels are restricted.
-        PLAYER_OBTAINS_ITEM           = 7326, -- <name> obtains <item>!
-        ASSAULT_START_OFFSET          = 7461, -- Max MP Down removed for <name>.
-        TIME_TO_COMPLETE              = 7522, -- You have <number> [minute/minutes] (Earth time) to complete this mission.
-        MISSION_FAILED                = 7523, -- The mission has failed. Leaving area.
-        RUNE_UNLOCKED_POS             = 7524, -- ission objective completed. Unlocking Rune of Release ([A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z]-#).
-        ASSAULT_POINTS_OBTAINED       = 7526, -- You gain <number> [Assault point/Assault points]!
-        TIME_REMAINING_MINUTES        = 7527, -- ime remaining: <number> [minute/minutes] (Earth time).
-        TIME_REMAINING_SECONDS        = 7528, -- ime remaining: <number> [second/seconds] (Earth time).
-        PARTY_FALLEN                  = 7530, -- ll party members have fallen in battle. Mission failure in <number> [minute/minutes].
-        BRUJEEL_TEXT                  = 7539, -- Am I glad to see you!
+        ITEM_CANNOT_BE_OBTAINED       = 6387, -- You cannot obtain the <item>. Come back after sorting your inventory.
+        ITEM_OBTAINED                 = 6395, -- Obtained: <item>.
+        GIL_OBTAINED                  = 6396, -- Obtained <number> gil.
+        KEYITEM_OBTAINED              = 6398, -- Obtained key item: <keyitem>.
+        CARRIED_OVER_POINTS           = 7006, -- You have carried over <number> login point[/s].
+        LOGIN_CAMPAIGN_UNDERWAY       = 7007, -- The [/January/February/March/April/May/June/July/August/September/October/November/December] <number> Login Campaign is currently underway!
+        LOGIN_NUMBER                  = 7008, -- In celebration of your most recent login (login no. <number>), we have provided you with <number> points! You currently have a total of <number> points.
+        MEMBERS_LEVELS_ARE_RESTRICTED = 7028, -- Your party is unable to participate because certain members' levels are restricted.
+        PLAYER_OBTAINS_ITEM           = 7332, -- <name> obtains <item>!
+        ASSAULT_START_OFFSET          = 7467, -- Max MP Down removed for <name>.
+        TIME_TO_COMPLETE              = 7528, -- You have <number> [minute/minutes] (Earth time) to complete this mission.
+        MISSION_FAILED                = 7529, -- The mission has failed. Leaving area.
+        RUNE_UNLOCKED_POS             = 7530, -- Mission objective completed. Unlocking Rune of Release ([A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z]-<number>).
+        ASSAULT_POINTS_OBTAINED       = 7532, -- You gain <number> [Assault point/Assault points]!
+        TIME_REMAINING_MINUTES        = 7533, -- Time remaining: <number> [minute/minutes] (Earth time).
+        TIME_REMAINING_SECONDS        = 7534, -- Time remaining: <number> [second/seconds] (Earth time).
+        PARTY_FALLEN                  = 7536, -- All party members have fallen in battle. Mission failure in <number> [minute/minutes].
+        BRUJEEL_TEXT                  = 7545, -- Am I glad to see you!
     },
 
     mob =
     {
-        [xi.assault.mission.IMPERIAL_AGENT_RESCUE] =
-        {
-            MOBS_START =
-            {
-                17047553, 17047554, 17047556, 17047557, 17047559, 17047560, 17047561, 17047563, 17047564, 17047565, 17047566,
-                GATE_1 = 17047567, GATE_2 = 17047568, GATE_3 = 17047569,
-            },
-
-            GATES      =
-            {
-                17047567, 17047568, 17047569,
-            },
-        },
+        DILAPIDATED_GATE     = GetFirstID('Dilapidated_Gate'),
+        MAMOOL_JA_WARDER_WHM = GetFirstID('Mamool_Ja_Warder_whm'),
 
         [xi.assault.mission.PREEMPTIVE_STRIKE] =
         {
@@ -58,10 +47,12 @@ zones[xi.zone.MAMOOL_JA_TRAINING_GROUNDS] =
         ANCIENT_LOCKBOX = GetFirstID('Ancient_Lockbox'),
         RUNE_OF_RELEASE = GetFirstID('Rune_of_Release'),
         BRUJEEL         = GetFirstID('Brujeel'),
-        DOOR_1          = GetFirstID('_ju3'), -- north
-        DOOR_2          = GetFirstID('_ju5'), -- southwest
-        DOOR_3          = GetFirstID('_ju7'), -- southest
-        POT_HATCH       = GetFirstID('_jul'),
+        _JU3            = GetFirstID('_ju3'),
+        _JU5            = GetFirstID('_ju5'),
+        _JU7            = GetFirstID('_ju7'),
+        _JUL            = GetFirstID('_jul'),
+        _JUM            = GetFirstID('_jum'),
+        _JUN            = GetFirstID('_jun'),
     },
 }
 

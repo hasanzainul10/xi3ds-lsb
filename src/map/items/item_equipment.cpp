@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,10 +21,16 @@
 
 #include "item_equipment.h"
 
-#include "common/database.h"
 #include "common/logging.h"
+#include "common/utils.h"
 
-#include <cstring>
+#include <common/types/hash_map.h>
+
+#include "exdata/augment_standard.h"
+#include "exdata/augment_trial.h"
+
+#include <algorithm>
+#include <bit>
 
 namespace
 {
@@ -50,7 +56,7 @@ struct AugmentDataRow
 };
 
 using AugmentDataRows = std::vector<AugmentDataRow>;
-std::unordered_map<uint16, AugmentDataRows> sAugmentData;
+HashMap<uint16, AugmentDataRows> sAugmentData;
 
 } // namespace
 
@@ -81,35 +87,23 @@ CItemEquipment::CItemEquipment(uint16 id)
 : CItemUsable(id)
 {
     setType(ITEM_EQUIPMENT);
-
-    m_jobs             = 0;
-    m_modelID          = 0;
-    m_removeSlotID     = 0;
-    m_removeSlotLookID = 0;
-    m_shieldSize       = 0;
-    m_scriptType       = 0;
-    m_reqLvl           = 255;
-    m_iLvl             = 0;
-    m_equipSlotID      = 255;
-    m_absorption       = 0;
-    m_superiorLevel    = 0;
 }
 
-CItemEquipment::~CItemEquipment()
-{
-}
+CItemEquipment::CItemEquipment(const CItemEquipment& other) = default;
 
-uint16 CItemEquipment::getModelId() const
+CItemEquipment::~CItemEquipment() = default;
+
+auto CItemEquipment::getModelId() const -> uint16
 {
     return m_modelID;
 }
 
-uint8 CItemEquipment::getShieldSize() const
+auto CItemEquipment::getShieldSize() const -> uint8
 {
     return m_shieldSize;
 }
 
-uint16 CItemEquipment::getEquipSlotId() const
+auto CItemEquipment::getEquipSlotId() const -> uint16
 {
     return m_equipSlotID;
 }
@@ -119,7 +113,7 @@ uint16 CItemEquipment::getEquipSlotId() const
 /// Used for items which occupy multiple equipslots - eg. Cloaks which occupy body and head
 /// </summary>
 /// <returns>An integer representing a bitmask corresponding to BattleEntity SLOTTYPE</returns>
-uint16 CItemEquipment::getRemoveSlotId() const
+auto CItemEquipment::getRemoveSlotId() const -> uint16
 {
     return m_removeSlotID;
 }
@@ -130,22 +124,22 @@ uint16 CItemEquipment::getRemoveSlotId() const
 /// eg. Mandragora Suit which has a getRemoveSlotId of body and legs - but appearance wise occupies hands, body, legs, and feet
 /// </summary>
 /// <returns>An integer representing a bitmask corresponding to BattleEntity SLOTTYPE</returns>
-uint16 CItemEquipment::getRemoveSlotLookId() const
+auto CItemEquipment::getRemoveSlotLookId() const -> uint16
 {
     return m_removeSlotLookID;
 }
 
-uint8 CItemEquipment::getReqLvl() const
+auto CItemEquipment::getReqLvl() const -> uint8
 {
     return m_reqLvl;
 }
 
-uint8 CItemEquipment::getILvl() const
+auto CItemEquipment::getILvl() const -> uint8
 {
     return m_iLvl;
 }
 
-uint32 CItemEquipment::getJobs() const
+auto CItemEquipment::getJobs() const -> uint32
 {
     return m_jobs;
 }
@@ -201,14 +195,12 @@ void CItemEquipment::setRemoveSlotLookId(uint16 removeSlotLook)
     m_removeSlotLookID = removeSlotLook;
 }
 
-uint8 CItemEquipment::getSlotType() const
+auto CItemEquipment::getSlotType() const -> uint8
 {
-    uint32 result = 0;
-    getMSB(&result, (uint32)m_equipSlotID);
-    return result;
+    return m_equipSlotID ? static_cast<uint8>(std::bit_width(static_cast<uint32>(m_equipSlotID)) - 1) : 0;
 }
 
-uint8 CItemEquipment::getSuperiorLevel()
+auto CItemEquipment::getSuperiorLevel() const -> uint8
 {
     return m_superiorLevel;
 }
@@ -218,14 +210,14 @@ void CItemEquipment::setSuperiorLevel(uint8 level)
     m_superiorLevel = level;
 }
 
-bool CItemEquipment::isEquippableByRace(uint8 race) const
+auto CItemEquipment::isEquippableByRace(uint8 race) const -> bool
 {
     // first note that a single race actually represents a race and sex combination (for example hume-male)
     // the EQUIPEMENT_ONLY_RACE mod is a multi-bit flag (where each set bit denotes that a specific race can use that equip)
     // this is needed because many equips allow a subset of races
     // for example Steppe Belt allows both taru-male and taru-female
     // also note the default mod value of 0 denotes all races can wear
-    auto raceMod      = getModifier(Mod::EQUIPMENT_ONLY_RACE);
+    auto raceMod      = getModifier(xi::Mod::EQUIPMENT_ONLY_RACE);
     bool isEquippable = true;
 
     // if a positive mod (so some race restriction(s) exist) then check against the char race
@@ -240,20 +232,20 @@ bool CItemEquipment::isEquippableByRace(uint8 race) const
 }
 
 // percentage of damage blocked by shield
-uint8 CItemEquipment::getShieldAbsorption() const
+auto CItemEquipment::getShieldAbsorption() const -> uint8
 {
     return m_absorption;
 }
 
 // check if item is a shield via shield size
-bool CItemEquipment::IsShield() const
+auto CItemEquipment::IsShield() const -> bool
 {
     return m_shieldSize > 0 && m_shieldSize <= 6;
 }
 
 // return script type for events such as gear change, zone change, etc
 // the function returns the type of event which saves us from having to check in all events
-uint16 CItemEquipment::getScriptType() const
+auto CItemEquipment::getScriptType() const -> uint16
 {
     return m_scriptType;
 }
@@ -266,7 +258,7 @@ void CItemEquipment::setScriptType(uint16 ScriptType)
 // add item modifier
 void CItemEquipment::addModifier(CModifier modifier)
 {
-    if (IsShield() && modifier.getModID() == Mod::DEF)
+    if (IsShield() && modifier.getModID() == xi::Mod::DEF)
     {
         // reduction calc source: www.bluegartr.com/threads/84830-Shield-Asstery
         // http://www.ffxiah.com/forum/topic/21671/paladin-faq-info-and-trade-studies/33/ <~Aegis and Ochain
@@ -294,7 +286,7 @@ void CItemEquipment::addModifier(CModifier modifier)
     modList.emplace_back(modifier);
 }
 
-int16 CItemEquipment::getModifier(Mod mod) const
+auto CItemEquipment::getModifier(xi::Mod mod) const -> int16
 {
     int16 totalAmount = 0;
     for (const auto& i : modList)
@@ -312,20 +304,19 @@ void CItemEquipment::addPetModifier(CPetModifier modifier)
     petModList.emplace_back(modifier);
 }
 
-void CItemEquipment::addLatent(LATENT ConditionsID, uint16 ConditionsValue, Mod ModValue, int16 ModPower)
+void CItemEquipment::addLatent(xi::Latent ConditionsID, uint16 ConditionsValue, xi::Mod ModValue, int16 ModPower)
 {
     itemLatent latent{ ConditionsID, ConditionsValue, ModValue, ModPower };
     latentList.emplace_back(latent);
 }
 
-bool CItemEquipment::delModifier(Mod mod, int16 modValue)
+auto CItemEquipment::delModifier(xi::Mod mod, int16 modValue) -> bool
 {
-    // clang-format off
-    auto it = std::find_if(modList.begin(), modList.end(), [mod, modValue](const CModifier& compare)
-    {
-        return compare.getModID() == mod && compare.getModAmount() == modValue;
-    });
-    // clang-format on
+    auto it = std::ranges::find_if(modList,
+                                   [mod, modValue](const CModifier& compare)
+                                   {
+                                       return compare.getModID() == mod && compare.getModAmount() == modValue;
+                                   });
 
     if (it == modList.end())
     {
@@ -336,14 +327,13 @@ bool CItemEquipment::delModifier(Mod mod, int16 modValue)
     return true;
 }
 
-bool CItemEquipment::delPetModifier(Mod mod, PetModType petType, int16 modValue)
+auto CItemEquipment::delPetModifier(xi::Mod mod, PetModType petType, int16 modValue) -> bool
 {
-    // clang-format off
-    auto it = std::find_if(petModList.begin(), petModList.end(), [mod, petType, modValue](const CPetModifier& compare)
-    {
-        return compare.getModID() == mod && compare.getPetModType() == petType && compare.getModAmount() == modValue;
-    });
-    // clang-format on
+    auto it = std::ranges::find_if(petModList,
+                                   [mod, petType, modValue](const CPetModifier& compare)
+                                   {
+                                       return compare.getModID() == mod && compare.getPetModType() == petType && compare.getModAmount() == modValue;
+                                   });
 
     if (it == petModList.end())
     {
@@ -356,26 +346,26 @@ bool CItemEquipment::delPetModifier(Mod mod, PetModType petType, int16 modValue)
 
 void CItemEquipment::setTrialNumber(uint16 trial)
 {
+    auto& trialData = this->exdata<Exdata::AugmentTrial>();
+
     if (trial)
     {
-        ref<uint8>(m_extra, 0x01) |= 0x40;
+        trialData.AugmentSubKind |= Exdata::AugmentSubKindFlags::Trial;
         setSubType(ITEM_AUGMENTED);
-        ref<uint8>(m_extra, 0x00) |= 0x02;
-        ref<uint8>(m_extra, 0x01) |= 0x03;
+        trialData.AugmentKind |= Exdata::AugmentKindFlags::HasAugments;
+        trialData.AugmentSubKind |= Exdata::AugmentSubKindFlags::Standard;
     }
     else
     {
-        ref<uint8>(m_extra, 0x01) &= ~0x40;
+        trialData.AugmentSubKind &= ~Exdata::AugmentSubKindFlags::Trial;
     }
 
-    trial &= 0x7FFF; // Trial is only 15 bits long
-    ref<uint16>(m_extra, 0x0A) &= ~0x7FFF;
-    ref<uint16>(m_extra, 0x0A) |= trial;
+    trialData.TrialId = trial;
 }
 
-uint16 CItemEquipment::getTrialNumber()
+auto CItemEquipment::getTrialNumber() const -> uint16
 {
-    return ref<uint16>(m_extra, 0x0A) & 0x7FFF;
+    return this->exdata<Exdata::AugmentTrial>().TrialId;
 }
 
 /************************************************************************
@@ -385,17 +375,19 @@ uint16 CItemEquipment::getTrialNumber()
  ************************************************************************/
 void CItemEquipment::LoadAugment(uint8 slot, uint16 augment)
 {
-    ref<uint16>(m_extra, 2 + (slot * 2)) = augment;
+    auto& augData          = this->exdata<Exdata::AugmentStandard>();
+    augData.Augments[slot] = std::bit_cast<Exdata::Augment>(augment);
 }
 
-bool CItemEquipment::PushAugment(uint16 type, uint8 value)
+auto CItemEquipment::PushAugment(uint16 type, uint8 value) -> bool
 {
+    auto&  augData = this->exdata<Exdata::AugmentStandard>();
     uint8  slot    = 0;
-    uint16 augment = ref<uint16>(m_extra, 2 + (slot * 2));
+    uint16 augment = std::bit_cast<uint16>(augData.Augments[slot]);
     while (augment != 0 && slot < 4)
     {
         ++slot;
-        augment = ref<uint16>(m_extra, 2 + (slot * 2));
+        augment = std::bit_cast<uint16>(augData.Augments[slot]);
     }
     if (augment == 0)
     {
@@ -407,20 +399,22 @@ bool CItemEquipment::PushAugment(uint16 type, uint8 value)
 
 void CItemEquipment::ApplyAugment(uint8 slot)
 {
-    SetAugmentMod((uint16)unpackBitsBE(m_extra, 2 + (slot * 2), 0, 11), (uint8)unpackBitsBE(m_extra, 2 + (slot * 2), 11, 5));
+    auto& augData = this->exdata<Exdata::AugmentStandard>();
+    SetAugmentMod(augData.Augments[slot].Id, augData.Augments[slot].Value);
 }
 
 void CItemEquipment::setAugment(uint8 slot, uint16 type, uint8 value)
 {
-    packBitsBE(m_extra, type, 2 + (slot * 2), 0, 11);
-    packBitsBE(m_extra, value, 2 + (slot * 2), 11, 5);
+    auto& augData                = this->exdata<Exdata::AugmentStandard>();
+    augData.Augments[slot].Id    = type;
+    augData.Augments[slot].Value = value;
 
     SetAugmentMod(type, value);
 }
 
 void CItemEquipment::SetAugmentMod(uint16 type, uint8 value)
 {
-    if (sAugmentData.find(type) == sAugmentData.end())
+    if (!sAugmentData.contains(type))
     {
         ShowErrorFmt("Invalid augment type {} requested for item {}", type, this->getID());
         return;
@@ -428,18 +422,19 @@ void CItemEquipment::SetAugmentMod(uint16 type, uint8 value)
 
     if (type != 0)
     {
+        auto& augData = this->exdata<Exdata::AugmentStandard>();
         setSubType(ITEM_AUGMENTED);
-        ref<uint8>(m_extra, 0x00) |= 0x02;
-        ref<uint8>(m_extra, 0x01) |= 0x03;
+        augData.AugmentKind |= Exdata::AugmentKindFlags::HasAugments;
+        augData.AugmentSubKind |= Exdata::AugmentSubKindFlags::Standard;
     }
 
     const auto& augmentDataModifiers = sAugmentData[type];
 
     for (const auto& augmentData : augmentDataModifiers)
     {
-        uint8 multiplier = augmentData.multiplier;
-        Mod   modId      = static_cast<Mod>(augmentData.modId);
-        int16 modValue   = augmentData.value;
+        uint8   multiplier = augmentData.multiplier;
+        xi::Mod modId      = static_cast<xi::Mod>(augmentData.modId);
+        int16   modValue   = augmentData.value;
 
         // type is 0 unless mod is for pets
         uint8      isPet   = augmentData.isPet;
@@ -448,10 +443,10 @@ void CItemEquipment::SetAugmentMod(uint16 type, uint8 value)
         // apply modifier to item. increase modifier power by 'value' (default magnitude 1 for most augments) if multiplier isn't specified
         // otherwise increase modifier power using the multiplier
         // check if we should be adding to or taking away from the mod power (handle scripted augments properly)
-        modValue = (modValue > 0 ? modValue + value : modValue - value) * (multiplier > 1 ? multiplier : 1);
+        modValue = (modValue > 0 ? modValue + value : modValue - value) * std::max<uint8>(multiplier, 1);
 
         // Skip unimplemented augments modifiers
-        if (modId == Mod::NONE)
+        if (modId == xi::Mod::NONE)
         {
             continue;
         }
@@ -467,7 +462,8 @@ void CItemEquipment::SetAugmentMod(uint16 type, uint8 value)
     }
 }
 
-uint16 CItemEquipment::getAugment(uint8 slot)
+auto CItemEquipment::getAugment(uint8 slot) const -> uint16
 {
-    return ref<uint16>(m_extra, 2 + (slot * 2));
+    auto& augData = this->exdata<Exdata::AugmentStandard>();
+    return std::bit_cast<uint16>(augData.Augments[slot]);
 }

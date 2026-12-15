@@ -4,7 +4,7 @@
 -- Ahaadah !pos -70 -6 105 50
 -- Aht Whitegate region 11
 -- Aht Whitegate region 12
--- qm4 !pos 460.166 -14.920 256.214 52
+-- qm3 !pos 460.166 -14.920 256.214 52
 -----------------------------------
 
 local quest = Quest:new(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.THE_PRANKSTER)
@@ -12,7 +12,7 @@ local ID = zones[xi.zone.BHAFLAU_THICKETS]
 
 quest.reward =
 {
-    keyItem = xi.ki.MAP_OF_CAEDARVA_MIRE,
+    keyItem = xi.keyItem.MAP_OF_CAEDARVA_MIRE,
 }
 
 quest.sections =
@@ -98,7 +98,7 @@ quest.sections =
 
         [xi.zone.BHAFLAU_THICKETS] =
         {
-            ['qm4'] =
+            ['qm3'] =
             {
                 onTrigger = function(player, npc)
                     if not GetMobByID(ID.mob.PLAGUE_CHIGOE):isSpawned() then
@@ -128,11 +128,14 @@ quest.sections =
             vars.Prog == 3
         end,
 
-        [xi.zone.BHAFLAU_THICKETS] =
+        [xi.zone.AHT_URHGAN_WHITEGATE] =
         {
             ['Ahaadah'] = quest:event(17),
+        },
 
-            ['qm4'] = quest:progressCutscene(2),
+        [xi.zone.BHAFLAU_THICKETS] =
+        {
+            ['qm3'] = quest:progressCutscene(2),
 
             onEventFinish =
             {
@@ -140,6 +143,16 @@ quest.sections =
                     quest:complete(player)
                 end,
             },
+        },
+    },
+    {
+        check = function(player, status, vars)
+            return status == xi.questStatus.QUEST_COMPLETED
+        end,
+
+        [xi.zone.AHT_URHGAN_WHITEGATE] =
+        {
+            ['Ahaadah'] = quest:event(18):replaceDefault(),
         },
     },
 }

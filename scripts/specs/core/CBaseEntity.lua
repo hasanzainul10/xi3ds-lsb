@@ -12,8 +12,9 @@ local CBaseEntity = {}
 ---@param p3 integer?
 ---@param showName boolean?
 ---@param turn boolean?
+---@param messageType integer? Message type. Omit for the full type 0 packet. Otherwise compact unless showName is true.
 ---@return nil
-function CBaseEntity:showText(mob, messageID, p0, p1, p2, p3, showName, turn)
+function CBaseEntity:showText(mob, messageID, p0, p1, p2, p3, showName, turn, messageType)
 end
 
 ---@param PLuaBaseEntity CBaseEntity
@@ -55,8 +56,10 @@ end
 ---@param p2 integer?
 ---@param p3 integer?
 ---@param chat integer?
+---@param sender CBaseEntity? Speaker for private messages, separate from the named entity.
+---@param showSender boolean? Print the speaker's name, defaults to true when a sender is given.
 ---@return nil
-function CBaseEntity:messageName(messageID, entity, p0, p1, p2, p3, chat)
+function CBaseEntity:messageName(messageID, entity, p0, p1, p2, p3, chat, sender, showSender)
 end
 
 ---@param messageID integer
@@ -87,7 +90,7 @@ end
 ---@param speaker CBaseEntity?
 ---@param p0 integer
 ---@param p1 integer
----@param message integer
+---@param message xi.msg.basic
 ---@return nil
 function CBaseEntity:messageCombat(speaker, p0, p1, message)
 end
@@ -171,6 +174,15 @@ end
 
 ---@return nil
 function CBaseEntity:resetLocalVars()
+end
+
+---@nodiscard
+---@return table
+function CBaseEntity:getData()
+end
+
+---@return nil
+function CBaseEntity:resetData()
 end
 
 ---@param prefix string
@@ -417,11 +429,11 @@ function CBaseEntity:resetAI()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.status
 function CBaseEntity:getStatus()
 end
 
----@param status integer
+---@param status xi.status
 ---@return nil
 function CBaseEntity:setStatus(status)
 end
@@ -550,9 +562,16 @@ end
 function CBaseEntity:LimitDistance()
 end
 
----@param careful boolean
----@return nil
-function CBaseEntity:setCarefulPathing(careful)
+---@nodiscard
+---@param target CBaseEntity
+---@param ignoreInvisibleBoundaries boolean?
+---@return boolean
+function CBaseEntity:canSee(target, ignoreInvisibleBoundaries)
+end
+
+---@nodiscard
+---@return boolean
+function CBaseEntity:inWater()
 end
 
 ---@param seconds integer?
@@ -563,15 +582,6 @@ end
 ---@param seconds integer?
 ---@return nil
 function CBaseEntity:closeDoor(seconds)
-end
-
----@param id integer
----@param lowerDoor integer
----@param upperDoor integer
----@param elevatorId integer
----@param reversed boolean
----@return nil
-function CBaseEntity:setElevator(id, lowerDoor, upperDoor, elevatorId, reversed)
 end
 
 ---@param id integer
@@ -607,7 +617,7 @@ end
 function CBaseEntity:setWeather(weatherType)
 end
 
----@param blockID integer
+---@param blockID xi.musicSlot
 ---@param musicTrackID integer
 ---@return nil
 function CBaseEntity:changeMusic(blockID, musicTrackID)
@@ -619,12 +629,23 @@ function CBaseEntity:sendMenu(menu)
 end
 
 ---@nodiscard
----@param guildID integer
+---@param npc CBaseEntity
 ---@param open integer
 ---@param close integer
----@param holiday integer
+---@param holiday? integer Weekday the shop is closed (0-7); omit for none
 ---@return boolean
-function CBaseEntity:sendGuild(guildID, open, close, holiday)
+function CBaseEntity:openGuildShop(npc, open, close, holiday)
+end
+
+---@return nil
+function CBaseEntity:clearGuildShop()
+end
+
+---@param open integer
+---@param close integer
+---@param passive boolean?
+---@return nil
+function CBaseEntity:sendGuildClose(open, close, passive)
 end
 
 ---@return nil
@@ -636,10 +657,11 @@ function CBaseEntity:leaveGame()
 end
 
 ---@param target CBaseEntity
----@param emID integer
----@param emMode integer
+---@param emote xi.emote
+---@param emoteMode xi.emoteMode
+---@param othersOnly boolean
 ---@return nil
-function CBaseEntity:sendEmote(target, emID, emMode)
+function CBaseEntity:sendEmote(target, emote, emoteMode, othersOnly)
 end
 
 ---@nodiscard
@@ -729,13 +751,30 @@ function CBaseEntity:getCurrentRegion()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.continent
 function CBaseEntity:getContinentID()
 end
 
 ---@nodiscard
+---@param kind xi.mogHouse?
 ---@return boolean
-function CBaseEntity:inMogHouse()
+function CBaseEntity:inMogHouse(kind)
+end
+
+---@param hostId integer
+---@param npc CBaseEntity
+---@return boolean
+function CBaseEntity:visitMogHouse(hostId, npc)
+end
+
+---@nodiscard
+---@return CBaseEntity?
+function CBaseEntity:getMogHouseOwner()
+end
+
+---@nodiscard
+---@return CBaseEntity[]
+function CBaseEntity:getMogHouseVisitors()
 end
 
 ---@param triggerAreaId integer
@@ -761,7 +800,7 @@ end
 function CBaseEntity:clearPlayerTriggerAreas()
 end
 
----@param statusID integer
+---@param statusID xi.status
 ---@param animation integer
 ---@param matchTime boolean?
 ---@return nil
@@ -782,10 +821,6 @@ end
 
 ---@return nil
 function CBaseEntity:forceRezone()
-end
-
----@return nil
-function CBaseEntity:forceLogout()
 end
 
 ---@nodiscard
@@ -896,6 +931,28 @@ end
 function CBaseEntity:setHomePoint()
 end
 
+---@param voucherId integer
+---@return nil
+function CBaseEntity:learnMazeVoucher(voucherId)
+end
+
+---@nodiscard
+---@param voucherId integer
+---@return boolean
+function CBaseEntity:hasMazeVoucher(voucherId)
+end
+
+---@param runeId integer
+---@return nil
+function CBaseEntity:learnMazeRune(runeId)
+end
+
+---@nodiscard
+---@param runeId integer
+---@return boolean
+function CBaseEntity:hasMazeRune(runeId)
+end
+
 ---@param charName string
 ---@return nil
 function CBaseEntity:resetPlayer(charName)
@@ -950,6 +1007,7 @@ end
 
 -- TODO: This one is going to be really messy, might be better to create multiple definitions
 -- for readability.
+---@return CItem?
 function CBaseEntity:addItem(...)
 end
 
@@ -1022,18 +1080,17 @@ end
 function CBaseEntity:createShop(size, arg1)
 end
 
----@param itemID integer
----@param rawPrice number
----@param arg2 integer
----@param arg3 integer
----@return nil
-function CBaseEntity:addShopItem(itemID, rawPrice, arg2, arg3)
-end
+---@class ShopItemRequirements
+---@field job   xi.job?       Required job; paired with `level`.
+---@field level integer?      Required job level. Only used with `job`.
+---@field guild xi.skill?     Required guild/craft skill; paired with `rank`.
+---@field rank  xi.craftRank? Required guild rank. Only used with `guild`.
 
 ---@param itemID integer
 ---@param rawPrice number
+---@param requirements ShopItemRequirements?
 ---@return nil
-function CBaseEntity:addShopItem(itemID, rawPrice)
+function CBaseEntity:addShopItem(itemID, rawPrice, requirements)
 end
 
 ---@nodiscard
@@ -1053,14 +1110,67 @@ end
 function CBaseEntity:addLinkpearl(lsname, equip)
 end
 
----@nodiscard
----@param name string
----@param interestData integer
----@param zeni integer
----@param skillIndex integer
----@param fp integer
----@return CItem?
-function CBaseEntity:addSoulPlate(name, interestData, zeni, skillIndex, fp)
+---@class LinkshellConciergeSlot
+---@field groupId integer
+---@field groupKey integer
+---@field color integer
+---@field flag integer
+---@field name string
+---@field lang integer
+---@field membersGoal integer
+---@field activeTier integer
+---@field characteristics integer
+
+---@class LinkshellConciergeView
+---@field yourSlot integer?
+---@field postedDays integer?
+---@field slots table<integer, LinkshellConciergeSlot>?
+
+---@param data LinkshellConciergeView
+---@return nil
+function CBaseEntity:sendLinkshellConcierge(data)
+end
+
+---@class ChocoboRaceStats
+---@field str integer? Raw stat 0-255
+---@field ["end"] integer? Raw stat 0-255
+---@field dsc integer? Raw stat 0-255
+---@field rcp integer? Raw stat 0-255
+
+---@class ChocoboRaceEntry
+---@field name string?
+---@field item xi.chocoboRacing.sectionEvent?
+---@field orders xi.chocoboRacing.order?
+---@field size xi.chocoboRacing.jockeySize?
+---@field color xi.chocoboRaising.color?
+---@field gender xi.chocoboRaising.gender?
+---@field weather xi.chocoboRaising.weather?
+---@field temperament xi.chocoboRaising.temperament?
+---@field ability1 xi.chocoboRaising.ability?
+---@field ability2 xi.chocoboRaising.ability?
+---@field stats ChocoboRaceStats?
+
+---@class ChocoboRaceTrigger
+---@field type xi.chocoboRacing.sectionEvent?
+---@field user integer? Bitmask: the acting chocobo
+---@field targets integer? Bitmask: affected chocobos
+---@field param integer? Bitmask: chocobos that avoided it
+
+---@class ChocoboRaceSection
+---@field from integer[] Per-chocobo positions at section start
+---@field to integer[] Per-chocobo positions at section end
+---@field trigger ChocoboRaceTrigger? Optional per-section event
+
+---@class ChocoboRace
+---@field counter integer? Race counter (rolling 0-3)
+---@field weather xi.weather? Race weather
+---@field chocobos ChocoboRaceEntry[]? The racers (up to 8)
+---@field sections ChocoboRaceSection[]? The race sections
+---@field places integer[]? Finishing place per chocobo (0 = 1st)
+
+---@param race ChocoboRace
+---@return nil
+function CBaseEntity:sendChocoboRace(race)
 end
 
 ---@nodiscard
@@ -1250,6 +1360,11 @@ function CBaseEntity:setLook(look)
 end
 
 ---@nodiscard
+---@return table
+function CBaseEntity:getEquipmentModelIds()
+end
+
+---@nodiscard
 ---@return integer
 function CBaseEntity:getCostume()
 end
@@ -1270,11 +1385,11 @@ function CBaseEntity:setCostume2(costume)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.animation
 function CBaseEntity:getAnimation()
 end
 
----@param animation integer
+---@param animation xi.animation
 ---@return nil
 function CBaseEntity:setAnimation(animation)
 end
@@ -1290,7 +1405,7 @@ end
 function CBaseEntity:setAnimationSub(animationsub, sendUpdate)
 end
 
----@param spawnAnimation integer
+---@param spawnAnimation xi.spawnAnimation
 ---@return nil
 function CBaseEntity:setSpawnAnimation(spawnAnimation)
 end
@@ -1316,21 +1431,21 @@ function CBaseEntity:setCallForHelpBlocked(blocked)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.nation
 function CBaseEntity:getNation()
 end
 
----@param nation integer
+---@param nation xi.nation
 ---@return nil
 function CBaseEntity:setNation(nation)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.allegiance
 function CBaseEntity:getAllegiance()
 end
 
----@param allegiance integer
+---@param allegiance xi.allegiance
 ---@return nil
 function CBaseEntity:setAllegiance(allegiance)
 end
@@ -1425,7 +1540,7 @@ function CBaseEntity:jail()
 end
 
 ---@nodiscard
----@param misc integer
+---@param misc xi.zoneMisc
 ---@return boolean
 function CBaseEntity:canUseMisc(misc)
 end
@@ -1462,12 +1577,12 @@ function CBaseEntity:getTimeCreated()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.job
 function CBaseEntity:getMainJob()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.job
 function CBaseEntity:getSubJob()
 end
 
@@ -1559,6 +1674,11 @@ end
 function CBaseEntity:setBelligerencyFlag(flag)
 end
 
+---@param speciesCode integer
+---@return nil
+function CBaseEntity:changeMonstrositySpecies(speciesCode)
+end
+
 ---@nodiscard
 ---@return integer
 function CBaseEntity:getMonstrositySize()
@@ -1576,57 +1696,74 @@ function CBaseEntity:setMonstrosityEntryData(x, y, z, rot, zoneId, mjob, sjob)
 end
 
 ---@nodiscard
----@return integer
+---@return table<integer, table<integer, { monSpecies: xi.monstrositySpecies?, monVariant: xi.monstrosityVariant?, infamyCost: integer, requirements: { [1]: xi.monstrositySpecies, [2]: integer }[] }>>
+function CBaseEntity:getMonstrosityShop()
+end
+
+---@nodiscard
+---@param zoneId xi.zone
+---@return { [1]: number, [2]: number, [3]: number, [4]: integer }[]
+function CBaseEntity:getMonstrosityExits(zoneId)
+end
+
+---@nodiscard
+---@param zoneId xi.zone
+---@return boolean
+function CBaseEntity:isMonstrosityPassageZone(zoneId)
+end
+
+---@nodiscard
+---@return xi.title
 function CBaseEntity:getTitle()
 end
 
 ---@nodiscard
----@param titleID integer
+---@param titleID xi.title
 ---@return boolean
 function CBaseEntity:hasTitle(titleID)
 end
 
----@param titleID integer
+---@param titleID xi.title
 ---@return nil
 function CBaseEntity:addTitle(titleID)
 end
 
----@param titleID integer
+---@param titleID xi.title
 ---@return nil
 function CBaseEntity:setTitle(titleID)
 end
 
----@param titleID integer
+---@param titleID xi.title
 ---@return nil
 function CBaseEntity:delTitle(titleID)
 end
 
 ---@nodiscard
----@param areaObj table|integer
+---@param area xi.fameArea
 ---@return integer
-function CBaseEntity:getFame(areaObj)
+function CBaseEntity:getFame(area)
 end
 
----@param areaObj table|integer
+---@param area xi.fameArea
 ---@param fame integer
 ---@return nil
-function CBaseEntity:addFame(areaObj, fame)
+function CBaseEntity:addFame(area, fame)
 end
 
----@param areaObj table|integer
+---@param area xi.fameArea
 ---@param fame integer
 ---@return nil
-function CBaseEntity:setFame(areaObj, fame)
+function CBaseEntity:setFame(area, fame)
 end
 
 ---@nodiscard
----@param areaObj table|integer
+---@param area xi.fameArea
 ---@return integer
-function CBaseEntity:getFameLevel(areaObj)
+function CBaseEntity:getFameLevel(area)
 end
 
 ---@nodiscard
----@param nation integer
+---@param nation xi.nation
 ---@return integer
 function CBaseEntity:getRank(nation)
 end
@@ -1887,8 +2024,9 @@ function CBaseEntity:unseenKeyItem(keyItemID)
 end
 
 ---@param exp integer
+---@param allowLimitPoints boolean? Defaults to true. False grants EXP only without a gain message.
 ---@return nil
-function CBaseEntity:addExp(exp)
+function CBaseEntity:addExp(exp, allowLimitPoints)
 end
 
 ---@param capacity integer
@@ -1975,7 +2113,7 @@ function CBaseEntity:setGil(amount)
 end
 
 ---@param gil integer
----@return nil
+---@return boolean
 function CBaseEntity:delGil(gil)
 end
 
@@ -2094,6 +2232,15 @@ end
 ---@param value integer
 ---@return nil
 function CBaseEntity:setHP(value)
+end
+
+---@class DeathParams
+---@field expLoss boolean? Whether the death costs experience points. Defaults to true
+---@field mijin boolean? Mijin Gakure: no weakness and half HP back on raise. Defaults to false
+
+---@param params DeathParams?
+---@return nil
+function CBaseEntity:die(params)
 end
 
 ---@param value integer
@@ -2505,6 +2652,11 @@ function CBaseEntity:getBattlefield()
 end
 
 ---@nodiscard
+---@return CBattlefield?
+function CBaseEntity:getRegisteredBattlefield()
+end
+
+---@nodiscard
 ---@return integer
 function CBaseEntity:getBattlefieldID()
 end
@@ -2846,84 +2998,41 @@ end
 function CBaseEntity:getNotorietyList()
 end
 
+---@nodiscard
+---@param rangeOverride number? Optional, Defaults to 22
+---@return CBaseEntity?
+function CBaseEntity:getMasterThreatMob(rangeOverride)
+end
+
 ---@param PEntity CBaseEntity
 ---@return nil
 function CBaseEntity:clearEnmityForEntity(PEntity)
 end
 
----@param effectID integer|CStatusEffect
----@param power number
----@param tick number
----@param duration number
----@param subType integer?
----@param subPower integer?
----@param tier integer?
----@param sourceType integer?
----@param sourceTypeParam integer?
----@param originID integer?
+---@class StatusEffectParams
+---@field origin CBaseEntity
+---@field power number?
+---@field duration number? Seconds
+---@field tick number? Seconds
+---@field icon xi.effect? Defaults to effectId if not set
+---@field subType integer?
+---@field subPower number?
+---@field subIcon? xi.effect? Defaults to effectId if not set
+---@field tier integer?
+---@field flag xi.effectFlag?
+---@field sourceType xi.effectSourceType?
+---@field sourceTypeParam integer?
+---@field silent boolean?
+
+---@param effectId xi.effect
+---@param params StatusEffectParams
 ---@return boolean
-function CBaseEntity:addStatusEffect(effectID, power, tick, duration, subType, subPower, tier, sourceType, sourceTypeParam, originID)
+function CBaseEntity:addStatusEffect(effectId, params)
 end
 
 ---@param effect CStatusEffect
 ---@return boolean
-function CBaseEntity:addStatusEffect(effect)
-end
-
--- NOTE: TODO: Currently this function allows for an optional last parameter at any position.  This is represented
--- in currently-used overloads, but should be standardized in the future and just pass 0-values.
-
----@param effectID integer
----@param effectIcon integer
----@param power number
----@param tick number
----@param duration number
----@param subType integer?
----@param subPower integer?
----@param tier integer?
----@param effectFlag integer?
----@param sourceType integer?
----@param sourceTypeParam integer?
----@param originID integer?
----@param silent boolean?
----@return boolean
-function CBaseEntity:addStatusEffectEx(effectID, effectIcon, power, tick, duration, subType, subPower, tier, effectFlag, sourceType, sourceTypeParam, originID, silent)
-end
-
----@param effectID integer
----@param effectIcon integer
----@param power number
----@param tick number
----@param duration number
----@param subType integer?
----@param subPower integer?
----@param tier integer?
----@param effectFlag integer?
----@param silent boolean?
----@return boolean
-function CBaseEntity:addStatusEffectEx(effectID, effectIcon, power, tick, duration, subType, subPower, tier, effectFlag, silent)
-end
-
----@param effectID integer
----@param effectIcon integer
----@param power number
----@param tick number
----@param duration number
----@param silent boolean?
----@return boolean
-function CBaseEntity:addStatusEffectEx(effectID, effectIcon, power, tick, duration, silent)
-end
-
----@param effectID integer
----@param effectIcon integer
----@param power number
----@param tick number
----@param duration number
----@param subType integer
----@param subPower integer
----@param silent boolean?
----@return boolean
-function CBaseEntity:addStatusEffectEx(effectID, effectIcon, power, tick, duration, subType, subPower, silent)
+function CBaseEntity:copyStatusEffect(effect)
 end
 
 ---@nodiscard
@@ -2942,7 +3051,7 @@ function CBaseEntity:getStatusEffectBySource(StatusID, SourceType, SourceTypePar
 end
 
 ---@nodiscard
----@return table
+---@return CStatusEffect[]
 function CBaseEntity:getStatusEffects()
 end
 
@@ -2995,6 +3104,11 @@ end
 ---@param silent boolean?
 ---@return nil
 function CBaseEntity:delStatusEffectsByFlag(flag, silent)
+end
+
+---@param type xi.effectType
+---@return nil
+function CBaseEntity:delStatusEffectsByType(type)
 end
 
 ---@param StatusID integer
@@ -3090,10 +3204,6 @@ end
 function CBaseEntity:hasAllLatentsActive(slot)
 end
 
----@return nil
-function CBaseEntity:fold()
-end
-
 ---@param PEntity CBaseEntity
 ---@param total integer
 ---@return nil
@@ -3104,28 +3214,6 @@ end
 ---@param PTarget CBaseEntity
 ---@return boolean
 function CBaseEntity:doRandomDeal(PTarget)
-end
-
----@nodiscard
----@param casterJob integer
----@param bustDuration integer
----@param effectID integer
----@param power integer
----@param tick integer
----@param duration integer
----@param subType integer
----@param subPower integer
----@param tier integer
----@param sourceType integer
----@param sourceTypeParam integer
----@param originID integer
----@return boolean
-function CBaseEntity:addCorsairRoll(casterJob, bustDuration, effectID, power, tick, duration, subType, subPower, tier, sourceType, sourceTypeParam, originID)
-end
-
----@nodiscard
----@return boolean
-function CBaseEntity:hasCorsairEffect()
 end
 
 ---@nodiscard
@@ -3176,7 +3264,6 @@ end
 function CBaseEntity:isTandemActive()
 end
 
----@nodiscard
 ---@param element integer
 ---@param burden integer
 ---@return integer
@@ -3195,7 +3282,7 @@ function CBaseEntity:setStatDebilitation(statDebil)
 end
 
 ---@nodiscard
----@param statId integer
+---@param statId integer|xi.mod
 ---@param optSlot integer?
 ---@return integer
 function CBaseEntity:getStat(statId, optSlot)
@@ -3357,8 +3444,8 @@ end
 ---@param caster CBaseEntity
 ---@param spell CSpell
 ---@param damage integer
----@param atkType integer
----@param dmgType integer
+---@param atkType integer|xi.attackType
+---@param dmgType integer|xi.damageType
 ---@return nil
 function CBaseEntity:takeSpellDamage(caster, spell, damage, atkType, dmgType)
 end
@@ -3388,6 +3475,11 @@ end
 ---@param arg0 integer? Optional Pet ID
 ---@return nil
 function CBaseEntity:spawnPet(arg0)
+end
+
+---@param petId integer
+---@return nil
+function CBaseEntity:setPetStats(petId)
 end
 
 ---@return nil
@@ -3504,10 +3596,36 @@ end
 function CBaseEntity:setPetName(pType, value, arg2)
 end
 
----@param color xi.chocobo.color
----@param traits table
+---@param chocobo { color: xi.chocoboRaising.color?, largeBeak: boolean?, fullTail: boolean?, largeTalons: boolean?, speed: integer?, minutes: integer?, ability1: integer?, ability2: integer?, strength: integer?, endurance: integer?, discernment: integer?, receptivity: integer?, weather: integer?, silksSpeedBonus: integer? }
 ---@return nil
-function CBaseEntity:registerChocobo(color, traits)
+function CBaseEntity:registerChocobo(chocobo)
+end
+
+---@nodiscard
+---@return { color: xi.chocoboRaising.color, largeBeak: boolean, fullTail: boolean, largeTalons: boolean, speed: integer, minutes: integer, properties: integer }?
+function CBaseEntity:getFieldChocobo()
+end
+
+---@class ChocoboUserData
+---@field flags integer
+---@field chocobosRaised integer
+---@field registeredAbility1 integer
+---@field registeredAbility2 integer
+---@field registeredStrength integer
+---@field registeredEndurance integer
+---@field registeredDiscernment integer
+---@field registeredReceptivity integer
+---@field registeredWeather integer
+---@field silksSpeedBonus integer
+
+---@nodiscard
+---@return ChocoboUserData
+function CBaseEntity:getChocoboUserData()
+end
+
+---@param data { flags: integer?, chocobosRaised: integer? }
+---@return nil
+function CBaseEntity:setChocoboUserData(data)
 end
 
 ---@nodiscard
@@ -3565,30 +3683,36 @@ function CBaseEntity:hasAttachment(itemID)
 end
 
 ---@nodiscard
+---@param itemID integer
+---@return boolean
+function CBaseEntity:hasAttachmentSet(itemID)
+end
+
+---@nodiscard
 ---@return string
 function CBaseEntity:getAutomatonName()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.automaton.frame?
 function CBaseEntity:getAutomatonFrame()
 end
 
 ---@nodiscard
----@param itemId integer
+---@param frame xi.automaton.frame
 ---@return nil
-function CBaseEntity:setAutomatonFrame(itemId)
+function CBaseEntity:setAutomatonFrame(frame)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.automaton.head?
 function CBaseEntity:getAutomatonHead()
 end
 
 ---@nodiscard
----@param itemId integer
+---@param head xi.automaton.head
 ---@return nil
-function CBaseEntity:setAutomatonHead(itemId)
+function CBaseEntity:setAutomatonHead(head)
 end
 
 ---@param itemID integer
@@ -3609,13 +3733,6 @@ end
 function CBaseEntity:removeAllManeuvers()
 end
 
----@nodiscard
----@param slotId integer
----@return CItem?
-function CBaseEntity:getAttachment(slotId)
-end
-
----@nodiscard
 ---@param itemId integer
 ---@param slotId integer
 ---@return nil
@@ -3623,7 +3740,7 @@ function CBaseEntity:setAttachment(itemId, slotId)
 end
 
 ---@nodiscard
----@return CItem[]
+---@return table
 function CBaseEntity:getAttachments()
 end
 
@@ -3681,13 +3798,20 @@ function CBaseEntity:setMobLevel(level, recover)
 end
 
 ---@nodiscard
+---@param statType integer
 ---@return integer
-function CBaseEntity:getEcosystem()
+function CBaseEntity:getStatRank(statType)
+end
+
+---@param statType integer
+---@param rank integer
+---@return nil
+function CBaseEntity:setStatRank(statType, rank)
 end
 
 ---@nodiscard
 ---@return integer
-function CBaseEntity:getSuperFamily()
+function CBaseEntity:getEcosystem()
 end
 
 ---@nodiscard
@@ -3696,7 +3820,12 @@ function CBaseEntity:getFamily()
 end
 
 ---@nodiscard
----@param mobType integer
+---@return integer
+function CBaseEntity:getSpecies()
+end
+
+---@nodiscard
+---@param mobType xi.mobType
 ---@return boolean
 function CBaseEntity:isMobType(mobType)
 end
@@ -3716,7 +3845,6 @@ end
 function CBaseEntity:getModelSize()
 end
 
----@nodiscard
 ---@param newSize number
 ---@return nil
 function CBaseEntity:setModelSize(newSize)
@@ -3727,7 +3855,6 @@ end
 function CBaseEntity:getHitboxSize()
 end
 
----@nodiscard
 ---@param newSize number
 ---@return nil
 function CBaseEntity:setHitboxSize(newSize)
@@ -3753,6 +3880,11 @@ end
 ---@param flags integer
 ---@return nil
 function CBaseEntity:setNpcFlags(flags)
+end
+
+---@param alwaysRelevant boolean
+---@return nil
+function CBaseEntity:setNpcAlwaysRelevant(alwaysRelevant)
 end
 
 ---@param despawnSec integer?
@@ -3789,6 +3921,11 @@ end
 function CBaseEntity:setRespawnTime(seconds)
 end
 
+---@nodiscard
+---@return table
+function CBaseEntity:getSpawnSlotMobs()
+end
+
 ---@param groupID integer
 ---@return nil
 function CBaseEntity:instantiateMob(groupID)
@@ -3801,17 +3938,17 @@ function CBaseEntity:hasTrait(traitID)
 end
 
 ---@nodiscard
----@param immunityID integer
+---@param immunityID xi.immunity
 ---@return boolean
 function CBaseEntity:hasImmunity(immunityID)
 end
 
----@param immunityID integer
+---@param immunityID xi.immunity
 ---@return nil
 function CBaseEntity:addImmunity(immunityID)
 end
 
----@param immunityID integer
+---@param immunityID xi.immunity
 ---@return nil
 function CBaseEntity:delImmunity(immunityID)
 end
@@ -3829,6 +3966,16 @@ end
 ---@param unkillable boolean
 ---@return nil
 function CBaseEntity:setUnkillable(unkillable)
+end
+
+---@param enabled boolean
+---@return nil
+function CBaseEntity:setPriorityRender(enabled)
+end
+
+---@nodiscard
+---@return boolean
+function CBaseEntity:getUnkillable()
 end
 
 ---@param untargetable boolean
@@ -3857,12 +4004,13 @@ function CBaseEntity:setDelay(delay)
 end
 
 ---@param damage integer
+---@param slot xi.slot
 ---@return nil
-function CBaseEntity:setDamage(damage)
+function CBaseEntity:setDamage(damage, slot)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.mobSpellList
 function CBaseEntity:getSpellListId()
 end
 
@@ -3871,7 +4019,7 @@ end
 function CBaseEntity:hasSpellList()
 end
 
----@param spellListId integer
+---@param spellListId xi.mobSpellList
 ---@return nil
 function CBaseEntity:setSpellList(spellListId)
 end
@@ -3879,6 +4027,16 @@ end
 ---@param state boolean
 ---@return nil
 function CBaseEntity:setAutoAttackEnabled(state)
+end
+
+---@param state boolean
+---@return nil
+function CBaseEntity:setRangedAttackEnabled(state)
+end
+
+---@nodiscard
+---@return boolean
+function CBaseEntity:isRangedAttackEnabled()
 end
 
 ---@param state boolean
@@ -3891,33 +4049,47 @@ end
 function CBaseEntity:setMobAbilityEnabled(state)
 end
 
----@param listId integer
+---@param listId xi.mobSkillList
 ---@return nil
 function CBaseEntity:setMobSkillAttack(listId)
 end
 
 ---@nodiscard
----@param mobModID integer
+---@param mobModID xi.mobMod
 ---@return integer
 function CBaseEntity:getMobMod(mobModID)
 end
 
----@param mobModID integer
+---@param mobModID xi.mobMod
 ---@param value integer
 ---@return nil
 function CBaseEntity:setMobMod(mobModID, value)
 end
 
----@param mobModID integer
+---@param mobModID xi.mobMod
 ---@param value integer
 ---@return nil
 function CBaseEntity:addMobMod(mobModID, value)
 end
 
----@param mobModID integer
+---@param mobModID xi.mobMod
 ---@param value integer
 ---@return nil
 function CBaseEntity:delMobMod(mobModID, value)
+end
+
+---@nodiscard
+---@param skillId integer
+---@return number[]|nil
+function CBaseEntity:getfTPModifierOverride(skillId)
+end
+
+---@param skillId integer
+---@param ftp1 number
+---@param ftp2 number
+---@param ftp3 number
+---@return nil
+function CBaseEntity:setfTPModifierOverride(skillId, ftp1, ftp2, ftp3)
 end
 
 ---@nodiscard
@@ -3926,26 +4098,31 @@ function CBaseEntity:getBattleTime()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.element
 function CBaseEntity:getCrystalElement()
 end
 
+---@param element xi.element
+---@return nil
+function CBaseEntity:setCrystalElement(element)
+end
+
 ---@nodiscard
----@return integer
+---@return xi.behavior
 function CBaseEntity:getBehavior()
 end
 
----@param behavior integer
+---@param behavior xi.behavior
 ---@return nil
 function CBaseEntity:setBehavior(behavior)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.roamFlag
 function CBaseEntity:getRoamFlags()
 end
 
----@param newRoamFlags integer
+---@param newRoamFlags xi.roamFlag
 ---@return nil
 function CBaseEntity:setRoamFlags(newRoamFlags)
 end
@@ -3987,7 +4164,7 @@ end
 function CBaseEntity:useJobAbility(skillID, pet)
 end
 
----@param skillID integer
+---@param skillID xi.mobSkill
 ---@param PLuaBaseEntity CBaseEntity?
 ---@param castTimeOverride number?
 ---@param ignoreDistance boolean?
@@ -4006,7 +4183,7 @@ function CBaseEntity:usePetAbility(skillId, PLuaBaseEntity)
 end
 
 ---@nodiscard
----@param skillID integer
+---@param skillID xi.mobSkill
 ---@return number
 function CBaseEntity:getAbilityDistance(skillID)
 end
@@ -4102,14 +4279,14 @@ end
 function CBaseEntity:getDespoilDebuff(itemID)
 end
 
----@nodiscard
----@return boolean
-function CBaseEntity:itemStolen()
+---@param stolen boolean
+---@return nil
+function CBaseEntity:itemStolen(stolen)
 end
 
----@nodiscard
----@return boolean
-function CBaseEntity:itemDespoiled()
+---@param despoiled boolean
+---@return nil
+function CBaseEntity:itemDespoiled(despoiled)
 end
 
 ---@nodiscard

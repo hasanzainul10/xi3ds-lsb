@@ -21,11 +21,21 @@
 
 #include "interrupts.h"
 
+#include "action/action.h"
+#include "enums/action/resolution.h"
+#include "spell.h"
+
+#include "enums/four_cc.h"
+#include "zone.h"
+
+#include "data/enums/action_category.h"
+#include "data/enums/msg_basic.h"
 #include "packets/s2c/0x028_battle2.h"
 #include "petskill.h"
 
 namespace ActionInterrupts
 {
+
 void AvatarOutOfRange(CBattleEntity* PAvatar, const CPetSkill* PSkill, const CBattleEntity* PTarget)
 {
     // Avatars using BP against an enemy out of range use a specific set of BATTLE2 packets:
@@ -35,15 +45,15 @@ void AvatarOutOfRange(CBattleEntity* PAvatar, const CPetSkill* PSkill, const CBa
     // 1. Build the MAGIC_FINISH packet
     auto magicFinishAction = action_t{
         .actorId    = PAvatar->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .param     = PSkill->getMobSkillID() > 0 ? PSkill->getMobSkillID() : PSkill->getID(),
-                           .messageID = MsgBasic::TOO_FAR_AWAY_RED,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .param     = PSkill->getMobSkillID() > 0 ? PSkill->getMobSkillID() : PSkill->getID(),
+                        .messageID = xi::MsgBasic::TooFarAway2,
                     },
                 },
             },
@@ -53,14 +63,14 @@ void AvatarOutOfRange(CBattleEntity* PAvatar, const CPetSkill* PSkill, const CBa
     // 2. Skill start packet with skill interrupt FourCC
     auto interruptAction = action_t{
         .actorId    = PAvatar->id,
-        .actiontype = ActionCategory::SkillStart,
+        .actiontype = xi::ActionCategory::SkillStart,
         .actionid   = static_cast<uint32_t>(FourCC::SkillInterrupt),
         .targets    = {
             {
-                   .actorId = PAvatar->id,
-                   .results = {
+                .actorId = PAvatar->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
+                        .animation = ActionAnimation::SkillInterrupt,
                     },
                 },
             },
@@ -80,16 +90,16 @@ void WyvernOutOfRange(CBattleEntity* PWyvern, const CPetSkill* PSkill, const CBa
     // 1. Build the MAGIC_FINISH packet
     auto magicFinishAction = action_t{
         .actorId    = PWyvern->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .resolution = ActionResolution::Miss,
-                           .animation  = ActionAnimation::SkillInterrupt,
-                           .param      = PSkill->getMobSkillID() > 0 ? PSkill->getMobSkillID() : PSkill->getID(),
-                           .messageID  = MsgBasic::TOO_FAR_AWAY_RED,
+                        .resolution = ActionResolution::Miss,
+                        .animation  = ActionAnimation::SkillInterrupt,
+                        .param      = PSkill->getMobSkillID() > 0 ? PSkill->getMobSkillID() : PSkill->getID(),
+                        .messageID  = xi::MsgBasic::TooFarAway2,
                     },
                 },
             },
@@ -99,14 +109,14 @@ void WyvernOutOfRange(CBattleEntity* PWyvern, const CPetSkill* PSkill, const CBa
     // 2. Build the final SKILL_USE
     auto interruptAction = action_t{
         .actorId    = PWyvern->id,
-        .actiontype = ActionCategory::SkillStart,
+        .actiontype = xi::ActionCategory::SkillStart,
         .actionid   = static_cast<uint32_t>(FourCC::SkillInterrupt),
         .targets    = {
             {
-                   .actorId = PWyvern->id,
-                   .results = {
+                .actorId = PWyvern->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
+                        .animation = ActionAnimation::SkillInterrupt,
                     },
                 },
             },
@@ -121,12 +131,12 @@ void WyvernSkillReady(CBattleEntity* PWyvern)
 {
     auto skillUseAction = action_t{
         .actorId    = PWyvern->id,
-        .actiontype = ActionCategory::SkillStart,
+        .actiontype = xi::ActionCategory::SkillStart,
         .actionid   = static_cast<uint32_t>(FourCC::SkillInterrupt),
         .targets    = {
             {
-                   .actorId = PWyvern->id,
-                   .results = {
+                .actorId = PWyvern->id,
+                .results = {
                     {
                         // Empty result
                     },
@@ -142,12 +152,12 @@ void AbilityInterrupt(CBattleEntity* PEntity)
 {
     auto interruptAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::SkillStart,
+        .actiontype = xi::ActionCategory::SkillStart,
         .actionid   = static_cast<uint32_t>(FourCC::SkillInterrupt),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
                         // Empty result
                     },
@@ -163,14 +173,14 @@ void RangedInterrupt(CBattleEntity* PEntity)
 {
     auto interruptAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::RangedStart,
+        .actiontype = xi::ActionCategory::RangedStart,
         .actionid   = static_cast<uint32_t>(FourCC::RangedInterrupt),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
+                        .animation = ActionAnimation::SkillInterrupt,
                     },
                 },
             },
@@ -184,14 +194,14 @@ void MobSkillNoTargetInRange(CBattleEntity* PEntity)
 {
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::NO_TARG_IN_AOE,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::NoTargetInAreaOfEffect,
                     },
                 },
             },
@@ -205,14 +215,14 @@ void MobSkillOutOfRange(CBattleEntity* PEntity, const CBattleEntity* PTarget)
 {
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::TOO_FAR_AWAY,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::TooFarAway,
                     },
                 },
             },
@@ -226,14 +236,14 @@ void WeaponSkillOutOfRange(CBattleEntity* PEntity, const CBattleEntity* PTarget)
 {
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::TOO_FAR_AWAY,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::TooFarAway,
                     },
                 },
             },
@@ -247,14 +257,14 @@ void RangedParalyzed(CBattleEntity* PEntity)
 {
     auto paralyzeAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_PARALYZED_2,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsParalyzed2,
                     },
                 },
             },
@@ -269,14 +279,14 @@ void MagicInterrupt(CBattleEntity* PEntity, CSpell* PSpell)
 {
     auto interruptAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicStart,
+        .actiontype = xi::ActionCategory::MagicStart,
         .actionid   = static_cast<uint32_t>(PSpell->getFourCC(true)),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .param = static_cast<int32_t>(PSpell->getID()),
+                        .param = static_cast<int32_t>(PSpell->getID()),
                     },
                 },
             },
@@ -290,16 +300,16 @@ void MagicParalyzed(CBattleEntity* PEntity, CSpell* PSpell, const CBattleEntity*
 {
     auto interruptedAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .actionid   = static_cast<uint16>(PSpell->getID()),
         .recast     = 2s,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_PARALYZED_2,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsParalyzed2,
                     },
                 },
             },
@@ -308,15 +318,15 @@ void MagicParalyzed(CBattleEntity* PEntity, CSpell* PSpell, const CBattleEntity*
 
     auto stopCastAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicStart,
+        .actiontype = xi::ActionCategory::MagicStart,
         .actionid   = static_cast<uint32_t>(PSpell->getFourCC(true)),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .param     = static_cast<int32_t>(PSpell->getID()),
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .param     = static_cast<int32_t>(PSpell->getID()),
                     },
                 },
             },
@@ -331,16 +341,16 @@ void MagicIntimidated(CBattleEntity* PEntity, CSpell* PSpell, const CBattleEntit
 {
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .actionid   = static_cast<uint32_t>(PSpell->getID()),
         .recast     = 2s,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_INTIMIDATED,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsIntimidated,
                     },
                 },
             },
@@ -349,16 +359,16 @@ void MagicIntimidated(CBattleEntity* PEntity, CSpell* PSpell, const CBattleEntit
 
     auto magicInterrupt = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicStart,
+        .actiontype = xi::ActionCategory::MagicStart,
         .actionid   = static_cast<uint32_t>(PSpell->getFourCC(true)),
         .recast     = 2s,
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .param     = static_cast<int32_t>(PSpell->getID()),
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .param     = static_cast<int32_t>(PSpell->getID()),
                     },
                 },
             },
@@ -373,14 +383,14 @@ void AttackParalyzed(CBattleEntity* PEntity, const CBattleEntity* PTarget)
 {
     auto magicFinishSelfAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_PARALYZED_2,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsParalyzed2,
                     },
                 },
             },
@@ -394,14 +404,14 @@ void AttackIntimidated(CBattleEntity* PEntity, const CBattleEntity* PTarget)
 {
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_INTIMIDATED,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsIntimidated,
                     },
                 },
             },
@@ -413,54 +423,35 @@ void AttackIntimidated(CBattleEntity* PEntity, const CBattleEntity* PTarget)
 
 void AbilityParalyzed(CBattleEntity* PEntity, const CBattleEntity* PTarget)
 {
-    // 1. Generic MagicFinish with Paralyzed message
-    auto magicFinishSelfAction = action_t{
+    auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_PARALYZED_2,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsParalyzed2,
                     },
                 },
             },
         },
     };
 
-    // 2. Generic MagicFinish with Paralyzed message
-    auto magicFinishTargetAction = action_t{
-        .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
-        .targets    = {
-            {
-                   .actorId = PTarget->id,
-                   .results = {
-                    {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_PARALYZED_2,
-                    },
-                },
-            },
-        },
-    };
-
-    PEntity->loc.zone->PushPacket(PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(magicFinishSelfAction));
-    PEntity->loc.zone->PushPacket(PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(magicFinishTargetAction));
+    PEntity->loc.zone->PushPacket(PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(magicFinishAction));
 }
 
 void ItemInterrupt(CBattleEntity* PEntity)
 {
     auto itemStartAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::ItemStart,
+        .actiontype = xi::ActionCategory::ItemStart,
         .actionid   = static_cast<uint32_t>(FourCC::ItemInterrupt),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
                         // Empty result
                     },
@@ -477,14 +468,14 @@ void ItemParalyzed(CBattleEntity* PEntity, const CBattleEntity* PTarget)
     // 1. Generic MagicFinish with Paralyzed message
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_PARALYZED_2,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsParalyzed2,
                     },
                 },
             },
@@ -494,14 +485,14 @@ void ItemParalyzed(CBattleEntity* PEntity, const CBattleEntity* PTarget)
     // 2. ItemStart with cancel animation
     auto itemStartAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::ItemStart,
+        .actiontype = xi::ActionCategory::ItemStart,
         .actionid   = static_cast<uint32_t>(FourCC::ItemInterrupt),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
+                        .animation = ActionAnimation::SkillInterrupt,
                     },
                 },
             },
@@ -517,14 +508,14 @@ void ItemIntimidated(CBattleEntity* PEntity, const CBattleEntity* PTarget)
     // 1. Generic MagicFinish with Paralyzed message
     auto magicFinishAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::MagicFinish,
+        .actiontype = xi::ActionCategory::MagicFinish,
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = PTarget->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
-                           .messageID = MsgBasic::IS_INTIMIDATED,
+                        .animation = ActionAnimation::SkillInterrupt,
+                        .messageID = xi::MsgBasic::IsIntimidated,
                     },
                 },
             },
@@ -534,14 +525,14 @@ void ItemIntimidated(CBattleEntity* PEntity, const CBattleEntity* PTarget)
     // 2. ItemStart with cancel animation
     auto itemStartAction = action_t{
         .actorId    = PEntity->id,
-        .actiontype = ActionCategory::ItemStart,
+        .actiontype = xi::ActionCategory::ItemStart,
         .actionid   = static_cast<uint32_t>(FourCC::ItemInterrupt),
         .targets    = {
             {
-                   .actorId = PEntity->id,
-                   .results = {
+                .actorId = PEntity->id,
+                .results = {
                     {
-                           .animation = ActionAnimation::SkillInterrupt,
+                        .animation = ActionAnimation::SkillInterrupt,
                     },
                 },
             },

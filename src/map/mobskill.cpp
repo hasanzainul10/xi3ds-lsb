@@ -21,13 +21,10 @@
 
 #include "mobskill.h"
 
-#include "entities/mobentity.h"
-#include "enums/action/animation.h"
+#include "data/enums/msg_basic.h"
 #include "enums/action/knockback.h"
 
-#include <cstring>
-
-CMobSkill::CMobSkill(uint16 id)
+CMobSkill::CMobSkill(const xi::MobSkill id)
 : m_ID(id)
 , m_TotalTargets(1)
 , m_primaryTargetID(0)
@@ -36,11 +33,10 @@ CMobSkill::CMobSkill(uint16 id)
 , m_Aoe(0)
 , m_AoeRadius(0)
 , m_Distance(0)
-, m_Flag(0)
-, m_ValidTarget(0)
-, m_AnimationTime(0s)
+, m_Flag(xi::MobSkillFlag::None)
+, m_ValidTarget(xi::TargetType::None)
 , m_ActivationTime(0s)
-, m_Message(MsgBasic::NONE)
+, m_Message(xi::MsgBasic::None)
 , m_TP(0)
 , m_HP(0)
 , m_HPP(0)
@@ -51,17 +47,17 @@ CMobSkill::CMobSkill(uint16 id)
 {
 }
 
-bool CMobSkill::hasMissMsg() const
+auto CMobSkill::hasMissMsg() const -> bool
 {
-    return m_Message == MsgBasic::ABILITY_MISSES ||
-           m_Message == MsgBasic::USES_SKILL_MISSES ||
-           m_Message == MsgBasic::USES_SKILL_NO_EFFECT ||
-           m_Message == MsgBasic::SHADOW_ABSORB ||
-           m_Message == MsgBasic::TARGET_ANTICIPATES ||
-           m_Message == MsgBasic::RANGED_ATTACK_MISS;
+    return m_Message == xi::MsgBasic::JaMiss ||
+           m_Message == xi::MsgBasic::SkillMiss ||
+           m_Message == xi::MsgBasic::SkillNoEffect ||
+           m_Message == xi::MsgBasic::ShadowAbsorb ||
+           m_Message == xi::MsgBasic::TargetAnticipates ||
+           m_Message == xi::MsgBasic::RangedAttackMiss;
 }
 
-bool CMobSkill::isAoE() const
+auto CMobSkill::isAoE() const -> bool
 {
     // 0 -> single target
     // 1 -> AOE around mob
@@ -69,47 +65,47 @@ bool CMobSkill::isAoE() const
     return m_Aoe > 0 && m_Aoe < 4;
 }
 
-bool CMobSkill::isConal() const
+auto CMobSkill::isConal() const -> bool
 {
     // 4 -> Conal
     // 8 -> Conal from mob centered on target
     return m_Aoe == 4 || m_Aoe == 8;
 }
 
-bool CMobSkill::isSingle() const
+auto CMobSkill::isSingle() const -> bool
 {
     return m_Aoe == 0;
 }
 
-bool CMobSkill::isTpFreeSkill() const
+auto CMobSkill::isTpFreeSkill() const -> bool
 {
     // Do not remove users TP when using the skill
-    return m_Flag & SKILLFLAG_NO_TP_COST;
+    return hasFlag(xi::MobSkillFlag::NoTpCost);
 }
 
-bool CMobSkill::isAstralFlow() const
+auto CMobSkill::isAstralFlow() const -> bool
 {
-    return m_Flag & SKILLFLAG_ASTRAL_FLOW;
+    return hasFlag(xi::MobSkillFlag::AstralFlow);
 }
 
-bool CMobSkill::isBloodPactRage() const
+auto CMobSkill::isBloodPactRage() const -> bool
 {
     // means it is a BP Rage
-    return m_Flag & SKILLFLAG_BLOODPACT_RAGE;
+    return hasFlag(xi::MobSkillFlag::BloodpactRage);
 }
 
-bool CMobSkill::isBloodPactWard() const
+auto CMobSkill::isBloodPactWard() const -> bool
 {
     // means it is a BP Ward
-    return m_Flag & SKILLFLAG_BLOODPACT_WARD;
+    return hasFlag(xi::MobSkillFlag::BloodpactWard);
 }
 
-void CMobSkill::setID(uint16 id)
+void CMobSkill::setID(const xi::MobSkill id)
 {
     m_ID = id;
 }
 
-void CMobSkill::setMsg(MsgBasic msg)
+void CMobSkill::setMsg(xi::MsgBasic msg)
 {
     m_Message = msg;
 }
@@ -134,7 +130,7 @@ void CMobSkill::setAnimationID(uint16 animID)
     m_AnimID = animID;
 }
 
-const std::string& CMobSkill::getName()
+auto CMobSkill::getName() -> const std::string&
 {
     return m_name;
 }
@@ -159,7 +155,7 @@ void CMobSkill::setDistance(float distance)
     m_Distance = distance;
 }
 
-void CMobSkill::setFlag(uint16 flag)
+void CMobSkill::setFlag(const xi::MobSkillFlag flag)
 {
     m_Flag = flag;
 }
@@ -191,12 +187,12 @@ void CMobSkill::setActivationTime(timer::duration ActivationTime)
     m_ActivationTime = ActivationTime;
 }
 
-void CMobSkill::setValidTargets(uint16 targ)
+void CMobSkill::setValidTargets(xi::TargetType targ)
 {
     m_ValidTarget = targ;
 }
 
-uint16 CMobSkill::getID() const
+auto CMobSkill::getID() const -> xi::MobSkill
 {
     return m_ID;
 }
@@ -206,7 +202,7 @@ auto CMobSkill::getAnimationID() const -> ActionAnimation
     return static_cast<ActionAnimation>(m_AnimID);
 }
 
-int16 CMobSkill::getTP() const
+auto CMobSkill::getTP() const -> int16
 {
     return m_TP;
 }
@@ -218,7 +214,7 @@ auto CMobSkill::getHP() const -> int32
 }
 
 // Retrieves the Monsters HP% as it was at the start of mobskill
-uint8 CMobSkill::getHPP() const
+auto CMobSkill::getHPP() const -> uint8
 {
     return m_HPP;
 }
@@ -228,12 +224,12 @@ auto CMobSkill::getTargets() const -> const std::vector<CBattleEntity*>&
     return m_Targets;
 }
 
-uint16 CMobSkill::getTotalTargets() const
+auto CMobSkill::getTotalTargets() const -> uint16
 {
     return m_TotalTargets;
 }
 
-uint32 CMobSkill::getPrimaryTargetID() const
+auto CMobSkill::getPrimaryTargetID() const -> uint32
 {
     return m_primaryTargetID;
 }
@@ -243,37 +239,37 @@ void CMobSkill::setFinalAnimationSub(uint8 newAnimationSub)
     m_FinalAnimationSub = newAnimationSub;
 }
 
-std::optional<uint8> CMobSkill::getFinalAnimationSub()
+auto CMobSkill::getFinalAnimationSub() -> Maybe<uint8>
 {
     return m_FinalAnimationSub;
 }
 
-auto CMobSkill::getMsg() const -> MsgBasic
+auto CMobSkill::getMsg() const -> xi::MsgBasic
 {
     return m_Message;
 }
 
-uint16 CMobSkill::getMsgForAction() const
+auto CMobSkill::getMsgForAction() const -> uint16
 {
-    return getID();
+    return std::to_underlying(getID());
 }
 
-auto CMobSkill::getFlag() const -> uint16
+auto CMobSkill::hasFlag(const xi::MobSkillFlag flag) const -> bool
 {
-    return m_Flag;
+    return (m_Flag & flag) != xi::MobSkillFlag::None;
 }
 
-uint8 CMobSkill::getAoe() const
+auto CMobSkill::getAoe() const -> uint8
 {
     return m_Aoe;
 }
 
-float CMobSkill::getDistance() const
+auto CMobSkill::getDistance() const -> float
 {
     return m_Distance;
 }
 
-float CMobSkill::getRadius() const
+auto CMobSkill::getRadius() const -> float
 {
     // Lets check if the radius is 0 to default the values if the skill is AOE and the radius is still set to 0
     if (m_AoeRadius <= 0)
@@ -291,7 +287,7 @@ float CMobSkill::getRadius() const
     return m_AoeRadius;
 }
 
-int16 CMobSkill::getParam() const
+auto CMobSkill::getParam() const -> int16
 {
     return m_Param;
 }
@@ -301,15 +297,15 @@ auto CMobSkill::getKnockback() const -> Knockback
     return m_knockback;
 }
 
-bool CMobSkill::isDamageMsg() const
+auto CMobSkill::isDamageMsg() const -> bool
 {
-    return m_Message == MsgBasic::USES_ABILITY_TAKES_DAMAGE ||
-           m_Message == MsgBasic::USES_SKILL_TAKES_DAMAGE ||
-           m_Message == MsgBasic::USES_SKILL_HP_DRAINED ||
-           m_Message == MsgBasic::USES_ABILITY_RESISTS_DAMAGE ||
-           m_Message == MsgBasic::USES_SKILL_MP_DRAINED ||
-           m_Message == MsgBasic::USES_SKILL_TP_DRAINED ||
-           m_Message == MsgBasic::TARGET_TAKES_DAMAGE;
+    return m_Message == xi::MsgBasic::JaDamage ||
+           m_Message == xi::MsgBasic::Damage ||
+           m_Message == xi::MsgBasic::UsesSkillHpDrained ||
+           m_Message == xi::MsgBasic::UsesAbilityResistsDamage ||
+           m_Message == xi::MsgBasic::SkillDrainMp ||
+           m_Message == xi::MsgBasic::UsesSkillTpDrained ||
+           m_Message == xi::MsgBasic::TargetTakesDamage;
 }
 
 void CMobSkill::setParam(int16 value)
@@ -322,32 +318,32 @@ void CMobSkill::setKnockback(const Knockback knockback)
     m_knockback = knockback;
 }
 
-uint16 CMobSkill::getValidTargets() const
+auto CMobSkill::getValidTargets() const -> xi::TargetType
 {
     return m_ValidTarget;
 }
 
-timer::duration CMobSkill::getAnimationTime() const
+auto CMobSkill::getAnimationTime() const -> Maybe<timer::duration>
 {
     return m_AnimationTime;
 }
 
-timer::duration CMobSkill::getActivationTime() const
+auto CMobSkill::getActivationTime() const -> timer::duration
 {
     return m_ActivationTime;
 }
 
-uint8 CMobSkill::getPrimarySkillchain() const
+auto CMobSkill::getPrimarySkillchain() const -> uint8
 {
     return m_primarySkillchain;
 }
 
-uint8 CMobSkill::getSecondarySkillchain() const
+auto CMobSkill::getSecondarySkillchain() const -> uint8
 {
     return m_secondarySkillchain;
 }
 
-uint8 CMobSkill::getTertiarySkillchain() const
+auto CMobSkill::getTertiarySkillchain() const -> uint8
 {
     return m_tertiarySkillchain;
 }
@@ -367,12 +363,12 @@ void CMobSkill::setTertiarySkillchain(uint8 skillchain)
     m_tertiarySkillchain = skillchain;
 }
 
-auto CMobSkill::getAttackType() const -> ATTACK_TYPE
+auto CMobSkill::getAttackType() const -> xi::AttackType
 {
     return m_attackType;
 }
 
-void CMobSkill::setAttackType(const ATTACK_TYPE attackType)
+void CMobSkill::setAttackType(const xi::AttackType attackType)
 {
     m_attackType = attackType;
 }

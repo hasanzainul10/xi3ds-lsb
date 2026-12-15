@@ -49,12 +49,17 @@ mission.sections =
             onEventFinish =
             {
                 [10117] = function(player, csid, option, npc)
-                    if option == 2 then
-                        -- Paid to skip ahead, handle this manually
-                        mission:complete(player)
-                        player:delGil(1000000)
-                        npcUtil.giveKeyItem(player, xi.ki.ADOULINIAN_CHARTER_PERMIT)
+                    if option ~= 2 then
+                        return
                     end
+
+                    if not player:delGil(1000000) then
+                        return
+                    end
+
+                    -- Paid to skip ahead, handle this manually
+                    mission:complete(player)
+                    npcUtil.giveKeyItem(player, xi.keyItem.ADOULINIAN_CHARTER_PERMIT)
                 end,
             }
         },
@@ -79,9 +84,9 @@ mission.sections =
             {
                 [10118] = function(player, csid, option, npc)
                     mission:complete(player)
-                    player:delKeyItem(xi.ki.GEOMAGNETRON)
-                    npcUtil.giveKeyItem(player, xi.ki.GEOMAGNETRON)
-                    npcUtil.giveKeyItem(player, xi.ki.ADOULINIAN_CHARTER_PERMIT)
+                    player:delKeyItem(xi.keyItem.GEOMAGNETRON)
+                    npcUtil.giveKeyItem(player, xi.keyItem.GEOMAGNETRON)
+                    npcUtil.giveKeyItem(player, xi.keyItem.ADOULINIAN_CHARTER_PERMIT)
                     player:setCharVar('SOA', 0)
                 end,
             },

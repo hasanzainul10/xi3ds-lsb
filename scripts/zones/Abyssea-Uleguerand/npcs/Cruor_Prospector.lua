@@ -47,12 +47,12 @@ local prospectorItems =
 
     [xi.abyssea.itemType.KEYITEM] =
     {
-    --  Sel     Item                                 Cost
-        [1] = { xi.ki.MAP_OF_ABYSSEA_ULEGUERAND,     4500 },
-        [2] = { xi.ki.IVORY_ABYSSITE_OF_MERIT,       6000 },
-        [3] = { xi.ki.IVORY_ABYSSITE_OF_FURTHERANCE, 7500 },
-        [4] = { xi.ki.IVORY_ABYSSITE_OF_CELERITY,    9000 },
-        [5] = { xi.ki.CLEAR_DEMILUNE_ABYSSITE,        300 },
+    --  Sel     Item                                      Cost
+        [1] = { xi.keyItem.MAP_OF_ABYSSEA_ULEGUERAND,     4500 },
+        [2] = { xi.keyItem.IVORY_ABYSSITE_OF_MERIT,       6000 },
+        [3] = { xi.keyItem.IVORY_ABYSSITE_OF_FURTHERANCE, 7500 },
+        [4] = { xi.keyItem.IVORY_ABYSSITE_OF_CELERITY,    9000 },
+        [5] = { xi.keyItem.CLEAR_DEMILUNE_ABYSSITE,        300 },
     },
 }
 
@@ -174,7 +174,7 @@ entity.onEventFinish = function(player, csid, option, npc)
 
         if enhanceData[2] <= cruorTotal then
             for _, v in ipairs(enhanceData[1]) do
-                player:addStatusEffectEx(v[1], v[2], v[3] + xi.abyssea.getAbyssiteTotal(player, v[4]) * v[5], 0, 0)
+                player:addStatusEffect(v[1], { power = v[3] + xi.abyssea.getAbyssiteTotal(player, v[4]) * v[5], origin = player, icon = v[2] })
 
                 if v[1] == xi.effect.ABYSSEA_HP then
                     player:addHP(v[3] + xi.abyssea.getAbyssiteTotal(player, v[4]) * v[5])

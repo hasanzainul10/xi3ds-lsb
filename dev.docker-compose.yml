@@ -19,7 +19,7 @@ x-common: &common
 
 services:
   database:
-    image: mariadb:lts
+    image: mariadb:12.3
     restart: always
     command: ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_general_ci']
     environment:
@@ -102,7 +102,6 @@ services:
       XI_NETWORK_SQL_HOST: database
       XI_NETWORK_SQL_PORT: 3306
     volumes:
-      - losmeshes:/server/losmeshes
       - navmeshes:/server/navmeshes
       - ${LOCAL_WORKSPACE_FOLDER:-./}/log:/server/log
     depends_on:
@@ -117,7 +116,6 @@ services:
       XI_NETWORK_SQL_HOST: database
       XI_NETWORK_SQL_PORT: 3306
     volumes:
-      - losmeshes:/server/losmeshes
       - navmeshes:/server/navmeshes
       - ${LOCAL_WORKSPACE_FOLDER:-./}/log:/server/log
     depends_on:
@@ -133,11 +131,14 @@ services:
       XI_NETWORK_SQL_HOST: database
       XI_NETWORK_SQL_PORT: 3306
       XI_NETWORK_ZMQ_IP: world
+      XI_NETWORK_TLS_KEY: /server/certs/login.key
+      XI_NETWORK_TLS_CERT: /server/certs/login.cert
     ports:
       - "54001:54001"
       - "54230:54230"
       - "54231:54231"
     volumes:
+      - certs:/server/certs
       - ${LOCAL_WORKSPACE_FOLDER:-./}/log:/server/log
     depends_on:
       database:
@@ -155,6 +156,27 @@ services:
     ports:
       - "54002:54002"
     volumes:
+      - ${LOCAL_WORKSPACE_FOLDER:-./}/log:/server/log
+    depends_on:
+      database:
+        condition: service_healthy
+        restart: true
+
+  profile:
+    <<: *common
+    command: ["/server/xi_profile"]
+    restart: unless-stopped
+    environment:
+      <<: *dbcreds
+      XI_NETWORK_SQL_HOST: database
+      XI_NETWORK_SQL_PORT: 3306
+      XI_NETWORK_TLS_KEY: /server/certs/login.key
+      XI_NETWORK_TLS_CERT: /server/certs/login.cert
+    ports:
+      - "51220:51220"
+      - "51240:51240"
+    volumes:
+      - certs:/server/certs
       - ${LOCAL_WORKSPACE_FOLDER:-./}/log:/server/log
     depends_on:
       database:
@@ -192,7 +214,6 @@ services:
     ports:
       - "54230:54230/udp"
     volumes:
-      - losmeshes:/server/losmeshes
       - navmeshes:/server/navmeshes
       - ${LOCAL_WORKSPACE_FOLDER:-./}/log:/server/log
     depends_on:
@@ -207,7 +228,6 @@ services:
         condition: service_started
 
 volumes:
-  losmeshes:
-    external: true
+  certs:
   navmeshes:
     external: true

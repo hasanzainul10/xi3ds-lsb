@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,10 +19,7 @@
 ===========================================================================
 */
 
-#ifndef _CITEMEQUIPMENT_H
-#define _CITEMEQUIPMENT_H
-
-#include "common/utils.h"
+#pragma once
 
 #include <vector>
 
@@ -45,45 +42,42 @@ enum SCRIPTTYPE : uint16
     //...
 };
 
-enum class ITEMCHECK
-{
-    NONE    = 0,
-    EQUIP   = 1,
-    UNEQUIP = 2
-};
-
 class CItemEquipment : public CItemUsable
 {
 public:
     CItemEquipment(uint16);
-    virtual ~CItemEquipment();
+    CItemEquipment(const CItemEquipment& other);
+    auto operator=(const CItemEquipment&) -> CItemEquipment& = delete;
+    CItemEquipment(CItemEquipment&&)                         = delete;
+    auto operator=(CItemEquipment&&) -> CItemEquipment&      = delete;
+    ~CItemEquipment() override;
 
     struct itemLatent
     {
-        LATENT ConditionsID;
-        uint16 ConditionsValue;
-        Mod    ModValue;
-        int16  ModPower;
+        xi::Latent ConditionsID;
+        uint16     ConditionsValue;
+        xi::Mod    ModValue;
+        int16      ModPower;
     };
 
-    uint8  getReqLvl() const;
-    uint8  getILvl() const;
-    uint32 getJobs() const;
-    uint16 getModelId() const;
-    uint16 getScriptType() const;
-    uint8  getShieldSize() const;
-    uint16 getEquipSlotId() const;
-    uint16 getRemoveSlotId() const;
-    uint16 getRemoveSlotLookId() const;
-    uint8  getShieldAbsorption() const;
-    int16  getModifier(Mod mod) const;
-    uint8  getSlotType() const;
-    uint16 getAugment(uint8 slot);
-    uint16 getTrialNumber();
-    uint8  getSuperiorLevel();
+    auto getReqLvl() const -> uint8;
+    auto getILvl() const -> uint8;
+    auto getJobs() const -> uint32;
+    auto getModelId() const -> uint16;
+    auto getScriptType() const -> uint16;
+    auto getShieldSize() const -> uint8;
+    auto getEquipSlotId() const -> uint16;
+    auto getRemoveSlotId() const -> uint16;
+    auto getRemoveSlotLookId() const -> uint16;
+    auto getShieldAbsorption() const -> uint8;
+    auto getModifier(xi::Mod mod) const -> int16;
+    auto getSlotType() const -> uint8;
+    auto getAugment(uint8 slot) const -> uint16;
+    auto getTrialNumber() const -> uint16;
+    auto getSuperiorLevel() const -> uint8;
 
-    bool IsShield() const;
-    bool isEquippableByRace(uint8 race) const;
+    auto IsShield() const -> bool;
+    auto isEquippableByRace(uint8 race) const -> bool;
 
     void setReqLvl(uint8 lvl);
     void setILvl(uint8 lvl);
@@ -99,23 +93,27 @@ public:
     void setSuperiorLevel(uint8 level);
 
     void LoadAugment(uint8 slot, uint16 augment);
-    bool PushAugment(uint16 type, uint8 value);
+    auto PushAugment(uint16 type, uint8 value) -> bool;
     void ApplyAugment(uint8 slot);
 
     void addModifier(CModifier modifier);
-    void addModifier(Mod mod, int16 modValue)
+
+    void addModifier(xi::Mod mod, int16 modValue)
     {
         return addModifier(CModifier(mod, modValue));
     };
+
     void addPetModifier(CPetModifier modifier);
-    void addPetModifier(Mod mod, PetModType petType, int16 modValue)
+
+    void addPetModifier(xi::Mod mod, PetModType petType, int16 modValue)
     {
         return addPetModifier(CPetModifier(mod, petType, modValue));
     };
-    void addLatent(LATENT ConditionsID, uint16 ConditionsValue, Mod ModValue, int16 ModPower);
 
-    bool delModifier(Mod mod, int16 modValue);
-    bool delPetModifier(Mod mod, PetModType petType, int16 modValue);
+    void addLatent(xi::Latent ConditionsID, uint16 ConditionsValue, xi::Mod ModValue, int16 ModPower);
+
+    auto delModifier(xi::Mod mod, int16 modValue) -> bool;
+    auto delPetModifier(xi::Mod mod, PetModType petType, int16 modValue) -> bool;
 
     std::vector<CModifier>    modList;
     std::vector<CPetModifier> petModList;
@@ -126,19 +124,17 @@ public:
     static void LoadAugmentData();
 
 private:
-    uint8  m_reqLvl;
-    uint8  m_iLvl;
-    uint32 m_jobs;
-    uint16 m_modelID;
-    uint16 m_scriptType;
-    uint8  m_shieldSize;
-    uint8  m_absorption;
-    uint16 m_equipSlotID;
-    uint16 m_removeSlotID;
-    uint16 m_removeSlotLookID;
-    uint8  m_superiorLevel;
+    uint8  m_reqLvl{ 255 };
+    uint8  m_iLvl{};
+    uint32 m_jobs{};
+    uint16 m_modelID{};
+    uint16 m_scriptType{};
+    uint8  m_shieldSize{};
+    uint8  m_absorption{};
+    uint16 m_equipSlotID{ 255 };
+    uint16 m_removeSlotID{};
+    uint16 m_removeSlotLookID{};
+    uint8  m_superiorLevel{};
 
     void SetAugmentMod(uint16 type, uint8 value);
 };
-
-#endif

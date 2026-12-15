@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Teams
@@ -23,10 +23,16 @@
 
 #include "arguments.h"
 #include "common/engine.h"
-#include <asio.hpp>
+#include "common/scheduler/scheduler.h"
+#include "common/types/maybe.h"
+#include "common/zmq/zmq_service.h"
 
+#include <asio/signal_set.hpp>
+
+#include <chrono>
 #include <memory>
 #include <string>
+#include <vector>
 
 struct ApplicationConfig
 {
@@ -51,10 +57,10 @@ public:
     Application(const ApplicationConfig& appConfig, int argc, char** argv);
     virtual ~Application();
 
-    Application(const Application&)            = delete;
-    Application(Application&&)                 = delete;
-    Application& operator=(const Application&) = delete;
-    Application& operator=(Application&&)      = delete;
+    Application(const Application&)                    = delete;
+    Application(Application&&)                         = delete;
+    auto operator=(const Application&) -> Application& = delete;
+    auto operator=(Application&&) -> Application&      = delete;
 
     //
     // Init
@@ -62,8 +68,12 @@ public:
 
     void trySetConsoleTitle();
     void registerSignalHandlers();
+    void handleSignal(const std::error_code& error, int signal);
     void usercheck() const;
     void tryIncreaseRLimits();
+    void tryRaiseTimerResolution();
+    void tryRestoreTimerResolution();
+    void tryPreventBackgroundThrottling() const;
     void tryDisableQuickEditMode() const;
     void tryRestoreQuickEditMode() const;
     void prepareLogging();
@@ -81,24 +91,33 @@ public:
     // Runtime
     //
 
-    auto         isRunning() const -> bool;
-    virtual void requestExit();
-
     // Is expected to block until requestExit() is called and/or isRunning() returns false
-    virtual void run();
+    virtual auto run() -> bool;
 
+    void requestExit();
+    auto closeRequested() const -> bool;
+
+    auto isRunning() const -> bool;
     auto isRunningInCI() const -> bool;
 
     //
     // Member accessors
     //
 
-    auto ioContext() -> asio::io_context&;
+    auto scheduler() -> Scheduler&;
+    auto zmqService() -> ZMQService&;
     auto args() const -> Arguments&;
     auto console() const -> ConsoleService&;
 
 protected:
-    asio::io_context io_context_;
+    std::chrono::steady_clock::time_point startTime_{ std::chrono::steady_clock::now() };
+
+    Scheduler scheduler_;
+
+    Maybe<Scheduler::Token> statementUsageToken_;
+
+    ZMQService zmqService_;
+
     asio::signal_set signals_;
 
     std::string serverName_;

@@ -1,4 +1,4 @@
-#!/usr/bin/python
+﻿#!/usr/bin/python
 #
 # Run from repo root!
 
@@ -33,14 +33,22 @@ def main():
 
     function_names.append("skip_to_next")
 
+    # Module framework methods, defined in modules/module_utils.lua
+    function_names.append("addOverride")
+    function_names.append("addOverrideByEra")
+    function_names.append("setEnabled")
+
     # Add exceptions for interaction, battle frameworks, and other user Lua types
     function_names.append("new")
     function_names.append("event")
     function_names.append("begin")
     function_names.append("progress")
     function_names.append("cutscene")
+    function_names.append("optionalCutscene")
     function_names.append("progressEvent")
+    function_names.append("priorityEvent")
     function_names.append("progressCutscene")
+    function_names.append("progressOptionalCutscene")
     function_names.append("importantOnce")
     function_names.append("perform")
     function_names.append("addNext")
@@ -62,6 +70,7 @@ def main():
     function_names.append("onTrigger")
     function_names.append("onTrade")
     function_names.append("onSteal")
+    function_names.append("onFishingCheck")
     function_names.append("onMobDeath")
     function_names.append("onZoneIn")
     function_names.append("noAction")
@@ -70,6 +79,8 @@ def main():
     function_names.append("onTriggerAreaLeave")
     function_names.append("onEventFinish")
     function_names.append("onEventUpdate")
+    function_names.append("onFurniturePlaced")
+    function_names.append("onFurnitureRemoved")
     function_names.append("sequence")
     function_names.append("setVarBit")
     function_names.append("isVarBitsSet")
@@ -112,6 +123,13 @@ def main():
     function_names.append("find")
     function_names.append("sub")
     function_names.append("getStatusEffectBySource")
+    function_names.append("afterInstanceRegister")
+    function_names.append("onInstanceCreated")
+    function_names.append("onInstanceTimeUpdate")
+    function_names.append("onAssaultFail")
+    function_names.append("onInstanceProgressUpdate")
+    function_names.append("onInstanceComplete")
+    function_names.append("onLockboxOpen")
 
     # root_dir needs a trailing slash (i.e. /root/dir/)
     for filename in glob.iglob("./scripts/" + "**/*.lua", recursive=True):

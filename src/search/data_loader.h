@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,19 +19,37 @@
 ===========================================================================
 */
 
-#ifndef _CDATALOADER_H_
-#define _CDATALOADER_H_
+#pragma once
 
 #include "common/cbasetypes.h"
 
-#include <list>
-#include <stdio.h>
-#include <string.h>
+#include <array>
 #include <vector>
 
-struct search_req;
+struct SearchRequest;
 
-struct ahItem
+enum class AuctionParam : uint8
+{
+    Level      = 2,
+    Race       = 3,
+    Job        = 4,
+    Damage     = 5,
+    Delay      = 6,
+    Defense    = 7,
+    Resistance = 8,
+    Name       = 9,
+};
+
+// Race and Job carry a value and filter the list, the others sort it.
+struct AuctionQueryParam
+{
+    AuctionParam type       = AuctionParam::Name;
+    bool         hasValue   = false;
+    bool         descending = false;
+    uint16       value      = 0;
+};
+
+struct AuctionHouseItem
 {
     uint16 ItemID;
     uint32 SingleAmount;
@@ -39,7 +57,7 @@ struct ahItem
     uint16 Category;
 };
 
-struct ahHistory
+struct AuctionHouseHistory
 {
     uint32      Price;
     uint32      Data;
@@ -55,6 +73,7 @@ struct SearchEntity
     uint8       mlvl           = 0;
     uint8       sjob           = 0;
     uint8       slvl           = 0;
+    uint8       masterLvl      = 0;
     uint8       nation         = 0;
     uint8       rank           = 0;
     uint8       race           = 0;
@@ -84,19 +103,13 @@ struct SearchEntity
 class CDataLoader
 {
 public:
-    CDataLoader();
-    ~CDataLoader();
-
-    uint32 GetPlayersCount(const search_req& sr);
-
-    std::vector<ahHistory*>  GetAHItemHistory(uint16 ItemID, bool stack);
-    std::list<SearchEntity*> GetPartyList(uint32 PartyID, uint32 AllianceID);
-    std::list<SearchEntity*> GetLinkshellList(uint32 LinkshellID);
-    std::list<SearchEntity*> GetPlayersList(search_req sr, int* count);
-    std::string              GetSearchComment(uint32 playerId);
-    std::vector<ahItem*>     GetAHItemsToCategory(uint8 ahCategoryID, const std::string& orderByString);
-    ahItem                   GetAHItemFromItemID(uint16 ItemID);
-    void                     ExpireAHItems(uint16 expireAgeInDays);
+    auto GetPlayersCount(const SearchRequest& sr) const -> uint32;
+    auto GetAHItemHistory(uint16 ItemID, bool stack) const -> std::vector<AuctionHouseHistory>;
+    auto GetPartyList(uint32 PartyID, uint32 AllianceID) const -> std::vector<SearchEntity>;
+    auto GetLinkshellList(uint32 LinkshellID) const -> std::vector<SearchEntity>;
+    auto GetPlayersList(SearchRequest sr, int* count) const -> std::vector<SearchEntity>;
+    auto GetSearchComment(uint32 playerId) const -> std::string;
+    auto GetAHItemsToCategory(uint8 ahCategoryID, const std::vector<AuctionQueryParam>& params) const -> std::vector<AuctionHouseItem>;
+    auto GetAHItemFromItemID(uint16 ItemID) const -> AuctionHouseItem;
+    void ExpireAHItems(uint16 expireAgeInDays) const;
 };
-
-#endif

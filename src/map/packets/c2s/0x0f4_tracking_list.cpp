@@ -21,13 +21,16 @@
 
 #include "0x0f4_tracking_list.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "utils/charutils.h"
+#include "zone.h"
 
 auto GP_CLI_COMMAND_TRACKING_LIST::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustEqual(SendFlg, 1, "SendFlg not equal to 1");
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .mustEqual(this->SendFlg, 1, "SendFlg not equal to 1");
 }
 
 void GP_CLI_COMMAND_TRACKING_LIST::process(MapSession* PSession, CCharEntity* PChar) const

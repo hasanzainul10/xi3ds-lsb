@@ -21,9 +21,12 @@
 
 #include "0x0fe_myroom_plant_crop.h"
 
-#include "entities/charentity.h"
+#include "common/settings.h"
+#include "entities/char_entity.h"
 #include "enums/msg_std.h"
 #include "items/item_flowerpot.h"
+#include "items/transactions/item_claim.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x020_item_attr.h"
 #include "packets/s2c/0x0fa_myroom_operation.h"
@@ -34,47 +37,74 @@
 namespace
 {
 
-const std::set<uint8_t> validPlantCategories = { LOC_MOGSAFE, LOC_MOGSAFE2 };
+const std::set<xi::Container> validPlantCategories = { xi::Container::MogSafe, xi::Container::MogSafe2 };
 
 }
 
 auto GP_CLI_COMMAND_MYROOM_PLANT_CROP::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustNotEqual(MyroomPlantItemNo, 0, "MyroomPlantItemNo must not be 0")
-        .oneOf("MyroomPlantCategory", MyroomPlantCategory, validPlantCategories);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .isInMogHouse(xi::MogHouse::Own)
+        .mustNotEqual(this->MyroomPlantItemNo, 0, "MyroomPlantItemNo must not be 0")
+        .oneOf("MyroomPlantCategory", static_cast<xi::Container>(this->MyroomPlantCategory), validPlantCategories);
 }
 
 void GP_CLI_COMMAND_MYROOM_PLANT_CROP::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    CItemContainer* PItemContainer = PChar->getStorage(MyroomPlantCategory);
-    CItemFlowerpot* PItem          = static_cast<CItemFlowerpot*>(PItemContainer->GetItem(MyroomPlantItemIndex));
-    if (PItem == nullptr)
+    CItemContainer* PItemContainer = PChar->getStorage(static_cast<xi::Container>(this->MyroomPlantCategory));
+    auto*           PItem          = PItemContainer->GetItem(this->MyroomPlantItemIndex);
+    auto*           PPotItem       = dynamic_cast<CItemFlowerpot*>(PItem);
+
+    if (PPotItem == nullptr)
     {
+        if (PItem)
+        {
+            ShowWarning(fmt::format("GP_CLI_COMMAND_MYROOM_PLANT_CROP::process(: {} has tried to use invalid gardening pot {} ({})",
+                                    PChar->getName(),
+                                    PItem->getID(),
+                                    PItem->getName()));
+            return;
+        }
+        else
+        {
+            ShowWarning(fmt::format("GP_CLI_COMMAND_MYROOM_PLANT_CROP::process(: {} has tried to use invalid gardening pot item (MyroomPlantCategory = {}, MyroomPlantItemIndex = {})",
+                                    PChar->getName(),
+                                    this->MyroomPlantCategory,
+                                    this->MyroomPlantItemIndex));
+        }
+        return;
+    }
+
+    if (!PPotItem->isInstalled())
+    {
+        ShowWarningFmt("GP_CLI_COMMAND_MYROOM_PLANT_CROP: {} tried to interact with an uninstalled flowerpot", PChar->getName());
         return;
     }
 
     // Try to catch packet abuse, leading to gardening pots being placed on 2nd floor.
-    if (PItem->getOn2ndFloor() && PItem->isGardeningPot())
+    if (PPotItem->getOn2ndFloor() && PPotItem->isGardeningPot())
     {
         ShowWarning(fmt::format("{} has tried to uproot gardening pot {} ({}) on 2nd floor",
                                 PChar->getName(),
-                                PItem->getID(),
-                                PItem->getName()));
+                                PPotItem->getID(),
+                                PPotItem->getName()));
         return;
     }
 
-    if (PItem->isPlanted())
+    if (PPotItem->isPlanted())
     {
-        if (CancellFlg == 0 && PItem->getStage() == FLOWERPOT_STAGE_MATURE_PLANT)
+        if (this->CancellFlg == 0 && PPotItem->getStage() == FLOWERPOT_STAGE_MATURE_PLANT)
         {
             // Harvesting plant
             uint16 resultID                   = 0;
             uint8  totalQuantity              = 0;
-            std::tie(resultID, totalQuantity) = gardenutils::CalculateResults(PChar, PItem);
-            const uint8 stackSize             = itemutils::GetItemPointer(resultID)->getStackSize();
+            std::tie(resultID, totalQuantity) = gardenutils::CalculateResults(PChar, PPotItem);
+            const uint8 stackSize             = xi::items::lookup(resultID)->getStackSize();
             const uint8 requiredSlots         = (uint8)ceil(float(totalQuantity) / stackSize);
-            const uint8 totalFreeSlots        = PChar->getStorage(LOC_MOGSAFE)->GetFreeSlotsCount() + PChar->getStorage(LOC_MOGSAFE2)->GetFreeSlotsCount();
+            const bool  safe2Unlocked         = (PChar->profile.mhflag & 0x20) && settings::get<bool>("main.ENABLE_MOG_HOUSE_2F");
+            const uint8 totalFreeSlots        = PChar->getStorage(xi::Container::MogSafe)->GetFreeSlotsCount() + (safe2Unlocked ? PChar->getStorage(xi::Container::MogSafe2)->GetFreeSlotsCount() : 0);
+
             if (requiredSlots > totalFreeSlots || totalQuantity == 0)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(MsgStd::MoghouseCantPickUp); // Kupo. I can't pick anything right now, kupo.
@@ -84,25 +114,37 @@ void GP_CLI_COMMAND_MYROOM_PLANT_CROP::process(MapSession* PSession, CCharEntity
             for (uint8 slot = 0; slot < requiredSlots; ++slot)
             {
                 uint8 quantity = std::min(remainingQuantity, stackSize);
-                if (charutils::AddItem(PChar, LOC_MOGSAFE, resultID, quantity) == ERROR_SLOTID)
+
+                auto transaction = ItemClaimTransaction::start(PChar);
+                if (!transaction)
                 {
-                    charutils::AddItem(PChar, LOC_MOGSAFE2, resultID, quantity);
+                    break;
                 }
+
+                // falls through to the second safe when the first is full
+                const bool stored = transaction->give(xi::Container::MogSafe, resultID, quantity).has_value() ||
+                                    (safe2Unlocked && transaction->give(xi::Container::MogSafe2, resultID, quantity).has_value());
+
+                if (!stored || !transaction->commit())
+                {
+                    ShowErrorFmt("GP_CLI_COMMAND_MYROOM_PLANT_CROP: {} could not receive {} of crop {}", PChar->getName(), quantity, resultID);
+                }
+
                 remainingQuantity -= quantity;
             }
             PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(resultID, totalQuantity, 134); // Your moogle <quantity> <item> from the plant!
         }
 
-        PChar->pushPacket<GP_SERV_COMMAND_MYROOM_OPERATION>(PItem, static_cast<CONTAINER_ID>(MyroomPlantCategory), MyroomPlantItemIndex);
-        PItem->cleanPot();
+        PChar->pushPacket<GP_SERV_COMMAND_MYROOM_OPERATION>(PPotItem, static_cast<xi::Container>(this->MyroomPlantCategory), this->MyroomPlantItemIndex);
+        PPotItem->cleanPot();
 
         db::preparedStmt("UPDATE char_inventory SET extra = ? WHERE charid = ? AND location = ? AND slot = ? LIMIT 1",
-                         PItem->m_extra,
+                         PPotItem->m_extra,
                          PChar->id,
-                         PItem->getLocationID(),
-                         PItem->getSlotID());
+                         PPotItem->getLocationID(),
+                         PPotItem->getSlotID());
 
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, static_cast<CONTAINER_ID>(MyroomPlantCategory), MyroomPlantItemIndex);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PPotItem, static_cast<xi::Container>(this->MyroomPlantCategory), this->MyroomPlantItemIndex);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
     }
 }

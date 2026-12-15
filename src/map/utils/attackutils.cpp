@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,10 +22,8 @@
 #include "attackutils.h"
 #include "attack.h"
 #include "battleutils.h"
-#include "common/utils.h"
 #include "items/item_weapon.h"
 #include "lua/luautils.h"
-#include "status_effect_container.h"
 
 namespace attackutils
 {
@@ -35,7 +33,7 @@ namespace attackutils
  *  Multihit calculator.                                                 *
  *                                                                       *
  ************************************************************************/
-uint8 getHitCount(uint8 hits)
+auto getHitCount(uint8 hits) -> uint8
 {
     uint8 distribution = xirand::GetRandomNumber(100);
     uint8 num          = 1;
@@ -43,7 +41,6 @@ uint8 getHitCount(uint8 hits)
     switch (hits)
     {
         case 0:
-            break;
         case 1:
             break;
         case 2: // cdf = 55,100
@@ -56,7 +53,6 @@ uint8 getHitCount(uint8 hits)
                 num += 1;
                 break;
             }
-            break;
         case 3: // cdf = 30,80,100
             if (distribution < 30)
             {
@@ -72,7 +68,6 @@ uint8 getHitCount(uint8 hits)
                 num += 2;
                 break;
             }
-            break;
         case 4: // cdf = 20,50,80,100
             if (distribution < 20)
             {
@@ -93,7 +88,6 @@ uint8 getHitCount(uint8 hits)
                 num += 3;
                 break;
             }
-            break;
         case 5: // cdf = 10,30,60,90,100
             if (distribution < 10)
             {
@@ -119,7 +113,6 @@ uint8 getHitCount(uint8 hits)
                 num += 4;
                 break;
             }
-            break;
         case 6: // cdf = 10,30,50,70,90,100
             if (distribution < 10)
             {
@@ -150,7 +143,6 @@ uint8 getHitCount(uint8 hits)
                 num += 5;
                 break;
             }
-            break;
         case 7: // cdf = 5,20,45,70,85,95,100
             if (distribution < 5)
             {
@@ -186,7 +178,6 @@ uint8 getHitCount(uint8 hits)
                 num += 6;
                 break;
             }
-            break;
         case 8: // cdf = 5,20,45,70,85,95,98,100
             if (distribution < 5)
             {
@@ -227,22 +218,21 @@ uint8 getHitCount(uint8 hits)
                 num += 7;
                 break;
             }
-            break;
     }
     return std::min<uint8>(num, 8); // no more than eight hits per attack
 }
 
-bool IsParried(CBattleEntity* PAttacker, CBattleEntity* PDefender)
+auto IsParried(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool
 {
     return luautils::callGlobal<bool>("xi.combat.physical.isParried", PDefender, PAttacker);
 }
 
-bool IsGuarded(CBattleEntity* PAttacker, CBattleEntity* PDefender)
+auto IsGuarded(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool
 {
     return luautils::callGlobal<bool>("xi.combat.physical.isGuarded", PDefender, PAttacker);
 }
 
-bool IsBlocked(CBattleEntity* PAttacker, CBattleEntity* PDefender)
+auto IsBlocked(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool
 {
     return luautils::callGlobal<bool>("xi.combat.physical.isBlocked", PDefender, PAttacker);
 }
@@ -252,7 +242,7 @@ bool IsBlocked(CBattleEntity* PAttacker, CBattleEntity* PDefender)
  *  Check for damage multiplier, relic weapons etc.                      *
  *                                                                       *
  ************************************************************************/
-uint32 CheckForDamageMultiplier(CCharEntity* PChar, CItemWeapon* PWeapon, uint32 damage, PHYSICAL_ATTACK_TYPE attackType, uint8 weaponSlot, bool allowProc)
+auto CheckForDamageMultiplier(CCharEntity* PChar, CItemWeapon* PWeapon, uint32 damage, PHYSICAL_ATTACK_TYPE attackType, uint8 weaponSlot, bool allowProc) -> uint32
 {
     if (PWeapon == nullptr)
     {
@@ -267,22 +257,22 @@ uint32 CheckForDamageMultiplier(CCharEntity* PChar, CItemWeapon* PWeapon, uint32
     {
         case PHYSICAL_ATTACK_TYPE::RANGED:
         case PHYSICAL_ATTACK_TYPE::RAPID_SHOT:
-            occ_do_triple_dmg = PChar->getMod(Mod::REM_OCC_DO_TRIPLE_DMG_RANGED) / 10;
-            occ_do_double_dmg = PChar->getMod(Mod::REM_OCC_DO_DOUBLE_DMG_RANGED) / 10;
+            occ_do_triple_dmg = PChar->getMod(xi::Mod::REM_OCC_DO_TRIPLE_DMG_RANGED) / 10;
+            occ_do_double_dmg = PChar->getMod(xi::Mod::REM_OCC_DO_DOUBLE_DMG_RANGED) / 10;
             break;
         case PHYSICAL_ATTACK_TYPE::NORMAL:
             if (weaponSlot == SLOT_MAIN) // Only applies to mainhand
             {
-                occ_do_triple_dmg = PChar->getMod(Mod::REM_OCC_DO_TRIPLE_DMG) / 10;
-                occ_do_double_dmg = PChar->getMod(Mod::REM_OCC_DO_DOUBLE_DMG) / 10;
+                occ_do_triple_dmg = PChar->getMod(xi::Mod::REM_OCC_DO_TRIPLE_DMG) / 10;
+                occ_do_double_dmg = PChar->getMod(xi::Mod::REM_OCC_DO_DOUBLE_DMG) / 10;
             }
             break;
         default:
             break;
     }
 
-    float occ_extra_dmg        = battleutils::GetScaledItemModifier(PChar, PWeapon, Mod::OCC_DO_EXTRA_DMG) / 100.0f;
-    int16 occ_extra_dmg_chance = battleutils::GetScaledItemModifier(PChar, PWeapon, Mod::EXTRA_DMG_CHANCE) / 10;
+    float occ_extra_dmg        = battleutils::GetScaledItemModifier(PChar, PWeapon, xi::Mod::OCC_DO_EXTRA_DMG) / 100.0f;
+    int16 occ_extra_dmg_chance = battleutils::GetScaledItemModifier(PChar, PWeapon, xi::Mod::EXTRA_DMG_CHANCE) / 10;
 
     if (allowProc)
     {
@@ -290,19 +280,23 @@ uint32 CheckForDamageMultiplier(CCharEntity* PChar, CItemWeapon* PWeapon, uint32
         {
             return (uint32)(damage * occ_extra_dmg);
         }
-        else if (occ_do_triple_dmg > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_do_triple_dmg)
+
+        if (occ_do_triple_dmg > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_do_triple_dmg)
         {
             return (uint32)(damage * 3.0f);
         }
-        else if (occ_extra_dmg > 2.0f && occ_extra_dmg_chance > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_extra_dmg_chance)
+
+        if (occ_extra_dmg > 2.0f && occ_extra_dmg_chance > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_extra_dmg_chance)
         {
             return (uint32)(damage * occ_extra_dmg);
         }
-        else if (occ_do_double_dmg > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_do_double_dmg)
+
+        if (occ_do_double_dmg > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_do_double_dmg)
         {
             return (uint32)(damage * 2.0f);
         }
-        else if (occ_extra_dmg > 0 && occ_extra_dmg_chance > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_extra_dmg_chance)
+
+        if (occ_extra_dmg > 0 && occ_extra_dmg_chance > 0 && (1 + xirand::GetRandomNumber(100)) <= occ_extra_dmg_chance)
         {
             return (uint32)(damage * occ_extra_dmg);
         }
@@ -311,31 +305,31 @@ uint32 CheckForDamageMultiplier(CCharEntity* PChar, CItemWeapon* PWeapon, uint32
     switch (attackType)
     {
         case PHYSICAL_ATTACK_TYPE::ZANSHIN:
-            if (xirand::GetRandomNumber(100) < PChar->getMod(Mod::ZANSHIN_DOUBLE_DAMAGE))
+            if (xirand::GetRandomNumber(100) < PChar->getMod(xi::Mod::ZANSHIN_DOUBLE_DAMAGE))
             {
                 return originalDamage * 2;
             }
             break;
         case PHYSICAL_ATTACK_TYPE::TRIPLE:
-            if (xirand::GetRandomNumber(100) < PChar->getMod(Mod::TA_TRIPLE_DMG_RATE))
+            if (xirand::GetRandomNumber(100) < PChar->getMod(xi::Mod::TA_TRIPLE_DMG_RATE))
             {
                 return originalDamage * 3;
             }
             break;
         case PHYSICAL_ATTACK_TYPE::DOUBLE:
-            if (xirand::GetRandomNumber(100) < PChar->getMod(Mod::DA_DOUBLE_DMG_RATE))
+            if (xirand::GetRandomNumber(100) < PChar->getMod(xi::Mod::DA_DOUBLE_DMG_RATE))
             {
                 return originalDamage * 2;
             }
             break;
         case PHYSICAL_ATTACK_TYPE::RAPID_SHOT:
-            if (xirand::GetRandomNumber(100) < PChar->getMod(Mod::RAPID_SHOT_DOUBLE_DAMAGE))
+            if (xirand::GetRandomNumber(100) < PChar->getMod(xi::Mod::RAPID_SHOT_DOUBLE_DAMAGE))
             {
                 return originalDamage * 2;
             }
             break;
         case PHYSICAL_ATTACK_TYPE::SAMBA:
-            if (xirand::GetRandomNumber(100) < PChar->getMod(Mod::SAMBA_DOUBLE_DAMAGE))
+            if (xirand::GetRandomNumber(100) < PChar->getMod(xi::Mod::SAMBA_DOUBLE_DAMAGE))
             {
                 return originalDamage * 2;
             }

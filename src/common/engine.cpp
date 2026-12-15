@@ -21,14 +21,7 @@
 
 #include "engine.h"
 
-#include "earth_time.h"
-#include "xirand.h"
-
-Engine::Engine()
-{
-    srand(earth_time::timestamp());
-    xirand::seed();
-}
+Engine::Engine() = default;
 
 Engine::~Engine()
 {

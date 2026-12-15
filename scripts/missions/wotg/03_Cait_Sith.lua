@@ -9,8 +9,6 @@
 -- EAST_RONFAURE_S      : !zone 81
 -- SOUTHERN_SAN_DORIA_S : !zone 80
 -----------------------------------
-require('scripts/missions/wotg/helpers')
------------------------------------
 
 local mission = Mission:new(xi.mission.log_id.WOTG, xi.mission.id.wotg.CAIT_SITH)
 
@@ -24,8 +22,7 @@ mission.sections =
 {
     {
         check = function(player, currentMission, missionStatus, vars)
-            return currentMission == mission.missionId and
-                xi.wotg.helpers.meetsMission3Reqs(player)
+            return currentMission == mission.missionId
         end,
 
         [xi.zone.SOUTHERN_SAN_DORIA_S] =
@@ -40,7 +37,7 @@ mission.sections =
             {
                 [67] = function(player, csid, option, npc)
                     if player:getCurrentMission(xi.mission.log_id.ROV) == xi.mission.id.rov.CAUTERIZE then
-                        npcUtil.giveKeyItem(player, xi.ki.LIGHTSWORM)
+                        npcUtil.giveKeyItem(player, xi.keyItem.LIGHTSWORM)
                     end
 
                     mission:complete(player)

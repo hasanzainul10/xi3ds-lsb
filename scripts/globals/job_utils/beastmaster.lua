@@ -2,7 +2,6 @@
 -- Beastmaster Job Utilities
 -----------------------------------
 require('scripts/globals/ability')
-require('scripts/globals/jobpoints')
 -----------------------------------
 xi = xi or {}
 xi.job_utils = xi.job_utils or {}
@@ -86,6 +85,18 @@ local getValidJugPetID = function(player)
     return nil
 end
 
+local function doSic(mob)
+    if mob:getTP() >= 1000 then
+        mob:setLocalVar('sicQueued', 0)
+        mob:useMobAbility()
+    elseif mob:hasSpellList() then
+        mob:setLocalVar('sicQueued', 0)
+        mob:castSpell()
+    else
+        mob:queue(0, doSic)
+    end
+end
+
 xi.job_utils.beastmaster.getCharmChance = function(charmer, target, includeMods)
     if
         not charmer or                                -- Invalid charmer
@@ -158,7 +169,7 @@ xi.job_utils.beastmaster.attemptCharm = function(charmer, target)
     then
         local resist = applyResistanceAddEffect(charmer, target, xi.element.ICE, 0)
         if not target:hasStatusEffect(xi.effect.BIND) and resist >= 0.5 then
-            target:addStatusEffect(xi.effect.BIND, 1, 0, math.random(1, 5))
+            target:addStatusEffect(xi.effect.BIND, { power = 1, duration = math.randomInt(1, 5), origin = charmer })
             return xi.msg.basic.JA_ENFEEB_IS
         else
             return xi.msg.basic.JA_MISS
@@ -169,7 +180,7 @@ xi.job_utils.beastmaster.attemptCharm = function(charmer, target)
     local chance = xi.job_utils.beastmaster.getCharmChance(charmer, target, true)
 
     -- If successful then calculate duration and charm
-    if chance > math.random(1, 100) then
+    if chance > math.randomInt(1, 100) then
         local duration = getCharmDuration(charmer, target)
 
         if duration > 0 then
@@ -256,6 +267,12 @@ xi.job_utils.beastmaster.checkTame = function(player, target, ability)
         return xi.msg.basic.ALREADY_HAS_A_PET, 0
     end
 
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        if member:isTrust() then
+            return xi.msg.basic.UNABLE_TO_USE_JA, 0
+        end
+    end
+
     return 0, 0
 end
 
@@ -270,7 +287,7 @@ xi.job_utils.beastmaster.checkReward = function(player, target, ability)
     then
         return xi.msg.basic.NO_EFFECT_ON_PET, 0
     else
-        local id = player:getEquipID(xi.slot.AMMO)
+        local id = xi.equipment.getUsableEquipID(player, xi.slot.AMMO)
         if
             id >= xi.item.PET_FOOD_ALPHA_BISCUIT and
             id <= xi.item.PET_FOOD_THETA_BISCUIT
@@ -291,25 +308,30 @@ end
 -- On Ability Check For Leave, Heel and Stay.
 xi.job_utils.beastmaster.checkPetCommand = function(player, target, ability)
     local pet = player:getPet()
+    if not pet then
+        return xi.msg.basic.REQUIRES_A_PET, 0
+    end
 
     if
-        player:hasJugPet() or
-        pet:getObjType() == xi.objType.MOB
+        not player:hasJugPet() and
+        pet:getObjType() ~= xi.objType.MOB
     then
-        if player:getPet() == nil then
-            return xi.msg.basic.REQUIRES_A_PET, 0
-        end
+        return xi.msg.basic.REQUIRES_A_PET, 0
     end
 
     return 0, 0
 end
 
 xi.job_utils.beastmaster.checkFight = function(player, target, ability)
-    if player:getPet() == nil then
+    local pet = player:getPet()
+    if not pet then
         return xi.msg.basic.REQUIRES_A_PET, 0
-    elseif
-        target:getID() == player:getPet():getID() or
-        (target:getMaster() ~= nil and target:getMaster():isPC())
+    end
+
+    local targetMaster = target:getMaster()
+    if
+        target:getID() == pet:getID() or
+        (targetMaster and targetMaster:isPC())
     then
         return xi.msg.basic.CANNOT_ATTACK_TARGET, 0
     end
@@ -350,12 +372,13 @@ xi.job_utils.beastmaster.checkSic = function(player, target, ability)
 
     if pet == nil then
         return xi.msg.basic.REQUIRES_A_PET, 0
-    elseif pet:getHP() == 0 then
+    elseif
+        pet:getHP() == 0 or
+        not pet:hasTPMoves()
+    then
         return xi.msg.basic.UNABLE_TO_USE_JA, 0
     elseif pet:getTarget() == nil then
         return xi.msg.basic.PET_CANNOT_DO_ACTION, 0
-    elseif not pet:hasTPMoves() then
-        return xi.msg.basic.UNABLE_TO_USE_JA, 0
     end
 
     return 0, 0
@@ -381,7 +404,7 @@ xi.job_utils.beastmaster.useCallBeast = function(player, target, ability)
     -- Briefly put the recastId for READY/SIC (102) into a recast state to
     -- toggle charges accumulating. 102 is the shared recast id for all jug
     -- pet abilities and for SIC when using a charmed mob.
-    -- see sql/abilities_charges and sql_abilities
+    -- see the ready charges in data/abilities.yaml
     player:addRecast(xi.recast.ABILITY, 102, 1)
 end
 
@@ -464,7 +487,7 @@ xi.job_utils.beastmaster.useTame = function(player, target, ability)
         return 0
     end
 
-    local resist = xi.combat.magicHitRate.calculateResistRate(player, target, 0, 0, 0, xi.element.NONE, xi.mod.INT, 0, 0)
+    local resist = xi.combat.magicHitRate.calculateResistRate(player, target, { actorStat = xi.mod.INT })
 
     if resist <= 0.25 then
         ability:setMsg(xi.msg.basic.JA_MISS_2)
@@ -491,18 +514,18 @@ xi.job_utils.beastmaster.useTame = function(player, target, ability)
                 end
             end
 
-            ability:setMsg(138) -- The x seems friendlier
+            ability:setMsg(xi.msg.basic.ACTOR_USES_ABILITY_TARGET_SEEMS_FRIENDLIER)
             target:disengage()
         else
             player:setLocalVar('Tamed_Mob', target:getID())
-            ability:setMsg(138) -- The x seems friendlier
+            ability:setMsg(xi.msg.basic.ACTOR_USES_ABILITY_TARGET_SEEMS_FRIENDLIER)
         end
     end
 end
 
-xi.job_utils.beastmaster.useReward = function(player, target, ability)
+xi.job_utils.beastmaster.useReward = function(player, target, ability, action)
     -- 1st need to get the pet food is equipped in the range slot.
-    local rangeObj         = player:getEquipID(xi.slot.AMMO)
+    local rangeObj         = xi.equipment.getUsableEquipID(player, xi.slot.AMMO)
     local minimumHealing   = 0
     local totalHealing     = 0
     local playerMnd        = player:getStat(xi.mod.MND)
@@ -512,6 +535,9 @@ xi.job_utils.beastmaster.useReward = function(player, target, ability)
     local pet              = player:getPet()
     local petCurrentHP     = pet:getHP()
     local petMaxHP         = pet:getMaxHP()
+
+    -- Set target to pet for messaging
+    action:ID(player:getID(), pet:getID())
 
     -- Need to start to calculate the HP to restore to the pet.
     -- Please note that I used this as base for the calculations:
@@ -525,7 +551,7 @@ xi.job_utils.beastmaster.useReward = function(player, target, ability)
     end
 
     -- Now calculating the bonus based on gear.
-    switch(player:getEquipID(xi.slot.BODY)):caseof
+    switch(xi.equipment.getUsableEquipID(player, xi.slot.BODY)):caseof
     {
         [xi.item.BEAST_JACKCOAT] = function() -- beast jackcoat
             -- This will remove Paralyze, Poison and Blind from the pet.
@@ -577,22 +603,21 @@ xi.job_utils.beastmaster.useReward = function(player, target, ability)
         totalHealing = diff
     end
 
+    -- Note: this does not seem to add enmity to the pet or the player
     pet:addHP(totalHealing)
     pet:wakeUp()
 
     -- Apply regen xi.effect.
 
     pet:delStatusEffect(xi.effect.REGEN)
-    pet:addStatusEffect(xi.effect.REGEN, regenAmount, 3, regenTime) -- 3 = tick, each 3 seconds.
+    pet:addStatusEffect(xi.effect.REGEN, { power = regenAmount, duration = regenTime, origin = player, tick = 3 }) -- 3 = tick, each 3 seconds.
     player:removeAmmo(1)
-
-    pet:updateEnmityFromCure(pet, totalHealing)
 
     return totalHealing
 end
 
 xi.job_utils.beastmaster.useUnleash = function(player, target, ability)
-    player:addStatusEffect(xi.effect.UNLEASH, 9, 0, 60)
+    player:addStatusEffect(xi.effect.UNLEASH, { power = 9, duration = 60, origin = player })
 
     return xi.effect.UNLEASH
 end
@@ -615,17 +640,14 @@ xi.job_utils.beastmaster.useSnarl = function(player, target, ability)
 end
 
 xi.job_utils.beastmaster.useSic = function(player, target, ability)
-    local function doSic(mob)
-        if mob:getTP() >= 1000 then
-            mob:useMobAbility()
-        elseif mob:hasSpellList() then
-            mob:castSpell()
-        else
-            mob:queue(0, doSic)
-        end
+    local pet = player:getPet()
+
+    if pet:getLocalVar('sicQueued') == 1 then
+        return
     end
 
-    player:getPet():queue(0, doSic)
+    pet:setLocalVar('sicQueued', 1)
+    pet:queue(0, doSic)
 end
 
 xi.job_utils.beastmaster.useHeel = function(player, target, ability)
@@ -654,7 +676,7 @@ xi.job_utils.beastmaster.useStay = function(player, target, ability)
 
         local tick = 10 - math.ceil(math.max(0, level / 20))
 
-        pet:addStatusEffectEx(xi.effect.HEALING, 0, 0, tick, 0)
+        pet:addStatusEffect(xi.effect.HEALING, { origin = player, tick = tick, icon = 0 })
         pet:setAnimation(0)
     end
 end
@@ -678,7 +700,7 @@ xi.job_utils.beastmaster.useKillerInstinct = function(player, target, ability, a
     local power        = 10
     local duration     = 180 + (player:getMerit(xi.merit.KILLER_INSTINCT) - 10)
 
-    target:addStatusEffect(xi.effect.KILLER_INSTINCT, power, 0, duration, 0, petEcosystem)
+    target:addStatusEffect(xi.effect.KILLER_INSTINCT, { power = power, duration = duration, origin = player, subPower = petEcosystem })
 
     return xi.effect.KILLER_INSTINCT
 end
@@ -688,7 +710,7 @@ xi.job_utils.beastmaster.useSpur = function(player)
     local subpower = player:getJobPointLevel(xi.jp.SPUR_EFFECT) * 3 -- bonus attack
     local pet = player:getPet()
     if pet then
-        pet:addStatusEffect(xi.effect.SPUR, power, 0, 90, 0, subpower)
+        pet:addStatusEffect(xi.effect.SPUR, { power = power, duration = 90, origin = player, subPower = subpower })
     end
 end
 
@@ -713,7 +735,7 @@ xi.job_utils.beastmaster.useRunWild = function(player, target, ability, action)
     end
 
     -- seems to display nothing in console, but this it the msg id from capture
-    ability:setMsg(154)
+    ability:setMsg(xi.msg.basic.TARG_OUT_OF_RANGE_2)
 
     return ability:getID()
 end
@@ -738,10 +760,18 @@ xi.job_utils.beastmaster.useFeralHowl = function(player, target, ability, action
         ability:setMsg(xi.msg.basic.JA_MISS_2)
     else
         -- modAcc returns 5 per merit level (5, 10, 15, 20, 25), providing 5% accuracy bonus per merit
-        local resistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, 0, 0, xi.skillRank.B_MINUS, xi.element.DARK, xi.mod.CHR, xi.effect.TERROR, modAcc)
+        local params =
+        {
+            effectId       = xi.effect.TERROR,
+            skillRank      = xi.skillRank.B_MINUS,
+            magicalElement = xi.element.DARK,
+            actorStat      = xi.mod.CHR,
+            bonusMacc      = modAcc,
+        }
+        local resistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, params)
 
         if xi.data.statusEffect.isResistRateSuccessfull(xi.effect.TERROR, resistanceRate, 0) then
-            target:addStatusEffect(xi.effect.TERROR, 1, 0, duration * resistanceRate)
+            target:addStatusEffect(xi.effect.TERROR, { power = 1, duration = duration * resistanceRate, origin = player })
         end
     end
 

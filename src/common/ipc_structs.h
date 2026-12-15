@@ -25,10 +25,13 @@
 
 #include "common/regional_event.h"
 
+#include "data/enums/zone.h"
+
 #include "map/enums/chat_message_type.h"
 #include "map/enums/msg_std.h"
 #include "map/enums/party_kind.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -37,6 +40,7 @@ namespace ipc
 
 struct EmptyStruct
 {
+    uint8 unused{}; // glaze rejects an aggregate with no members
 };
 
 struct AccountLogin
@@ -46,8 +50,8 @@ struct AccountLogin
 
 struct CharZone
 {
-    uint32 charId{};
-    uint16 destinationZoneId{};
+    uint32     charId{};
+    xi::ZoneId destinationZoneId{};
 };
 
 struct CharVarUpdate
@@ -64,7 +68,7 @@ struct ChatMessageTell
     std::string senderName{};
     std::string recipientName{};
     std::string message{};
-    uint16      zoneId{};
+    xi::ZoneId  zoneId{};
     uint8       gmLevel{};
 };
 
@@ -74,7 +78,7 @@ struct ChatMessageParty
     uint32            senderId{};
     std::string       senderName{};
     std::string       message{};
-    uint16            zoneId{};
+    xi::ZoneId        zoneId{};
     uint8             gmLevel{};
     CHAT_MESSAGE_TYPE messageType{ MESSAGE_PARTY };
 };
@@ -85,7 +89,7 @@ struct ChatMessageAlliance
     uint32            senderId{};
     std::string       senderName{};
     std::string       message{};
-    uint16            zoneId{};
+    xi::ZoneId        zoneId{};
     uint8             gmLevel{};
     CHAT_MESSAGE_TYPE messageType{ MESSAGE_PARTY };
 };
@@ -96,7 +100,7 @@ struct ChatMessageLinkshell
     uint32      senderId{};
     std::string senderName{};
     std::string message{};
-    uint16      zoneId{};
+    xi::ZoneId  zoneId{};
     uint8       gmLevel{};
 };
 
@@ -106,7 +110,7 @@ struct ChatMessageUnity
     uint32            senderId{};
     std::string       senderName{};
     std::string       message{};
-    uint16            zoneId{};
+    xi::ZoneId        zoneId{};
     uint8             gmLevel{};
     CHAT_MESSAGE_TYPE messageType{ MESSAGE_UNITY };
 };
@@ -116,7 +120,7 @@ struct ChatMessageYell
     uint32            senderId{};
     std::string       senderName{};
     std::string       message{};
-    uint16            zoneId{};
+    xi::ZoneId        zoneId{};
     uint8             gmLevel{};
     CHAT_MESSAGE_TYPE messageType{ MESSAGE_YELL };
 };
@@ -132,12 +136,13 @@ struct ChatMessageAssist
     CHAT_MESSAGE_TYPE messageType{ MESSAGE_NA_ASSIST };
 };
 
+// NOTE: tools/announce.py builds this message by field name. Rename a field and update it too.
 struct ChatMessageServerMessage
 {
     uint32            senderId{};
     std::string       senderName{};
     std::string       message{};
-    uint16            zoneId{};
+    xi::ZoneId        zoneId{};
     uint8             gmLevel{};
     CHAT_MESSAGE_TYPE messageType{ MESSAGE_SYSTEM_1 };
     bool              skipSender{};
@@ -170,6 +175,17 @@ struct PartyInviteResponse
     uint8  inviteAnswer{};
 };
 
+struct PartyRequest
+{
+    uint32      recipientId{};
+    uint32      requesterId{};
+    uint16      requesterTargId{};
+    xi::ZoneId  requesterZoneId{};
+    std::string requesterName{};
+    uint16      requesterRace{};
+    uint8       kind{};
+};
+
 struct PartyReload
 {
     uint32 partyId{};
@@ -197,7 +213,10 @@ struct PlayerKick
 
 struct MessageStandard
 {
-    uint32      recipientId{};
+    uint32 recipientId{};
+    // MsgStd mirrors the client's message table, where 0 duplicates CouldNotEnter, so it has no None
+    // member. The sender always sets this field.
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): Placeholder until the sender sets it.
     MsgStd      message{};
     uint32      param0{};
     uint32      param1{};
@@ -207,6 +226,9 @@ struct MessageStandard
 struct MessageSystem
 {
     uint32 recipientId{};
+    // MsgStd mirrors the client's message table, where 0 duplicates CouldNotEnter, so it has no None
+    // member. The sender always sets this field.
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): Placeholder until the sender sets it.
     MsgStd message{};
     uint32 param0{};
     uint32 param1{};
@@ -240,8 +262,8 @@ struct LinkshellSetMessage
 
 struct LuaFunction
 {
-    uint16      requesterZoneId{};
-    uint16      executorZoneId{};
+    xi::ZoneId  requesterZoneId{};
+    xi::ZoneId  executorZoneId{};
     std::string funcString{};
 };
 
@@ -290,23 +312,23 @@ struct EntityInformationResponse
     uint8  entityType{};
     bool   warp{};
 
-    uint16 zoneId{};
-    float  x{};
-    float  y{};
-    float  z{};
-    uint8  rot{};
-    uint32 moghouseId{};
+    xi::ZoneId zoneId{};
+    float      x{};
+    float      y{};
+    float      z{};
+    uint8      rot{};
+    uint32     moghouseId{};
 };
 
 struct SendPlayerToLocation
 {
-    uint32 targetId{};
-    uint16 zoneId{};
-    float  x{};
-    float  y{};
-    float  z{};
-    uint8  rot{};
-    uint32 moghouseId{};
+    uint32     targetId{};
+    xi::ZoneId zoneId{};
+    float      x{};
+    float      y{};
+    float      z{};
+    uint8      rot{};
+    uint32     moghouseId{};
 };
 
 struct AssistChannelEvent
@@ -314,6 +336,27 @@ struct AssistChannelEvent
     uint32 senderId{};
     uint32 receiverId{};
     uint8  action{}; // GP_CLI_COMMAND_ASSIST_CHANNEL_KIND
+};
+
+struct GMCallRequest
+{
+    uint32                             callId{};
+    uint32                             charId{};
+    std::string                        charName{};
+    uint32                             accId{};
+    xi::ZoneId                         zoneId{};
+    float                              posX{};
+    float                              posY{};
+    float                              posZ{};
+    std::string                        message{};
+    std::map<std::string, std::string> parameters{};
+};
+
+struct GMCallResponse
+{
+    uint32      callId{};
+    uint32      charId{};
+    std::string message{}; // Up to 1024 characters
 };
 
 } // namespace ipc

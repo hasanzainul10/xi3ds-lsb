@@ -21,14 +21,22 @@
 
 #include "0x01a_action.h"
 
+#include "common/logging_context.h"
+
 #include "ability.h"
 #include "ai/ai_container.h"
+#include "data/enums/key_item.h"
+#include "data/enums/msg_basic.h"
 #include "enmity_container.h"
-#include "entities/charentity.h"
-#include "entities/trustentity.h"
+#include "entities/char_entity.h"
+#include "entities/npc_entity.h"
+#include "entities/trust_entity.h"
 #include "enums/msg_std.h"
 #include "items.h"
+#include "items/transactions/item_claim.h"
 #include "latent_effect_container.h"
+#include "lua/luautils.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x02f_dig.h"
@@ -40,6 +48,10 @@
 #include "status_effect_container.h"
 #include "trade_container.h"
 #include "utils/battleutils.h"
+#include "utils/charutils.h"
+#include "utils/fishingutils.h"
+#include "utils/mountutils.h"
+#include "zone.h"
 
 namespace
 {
@@ -53,115 +65,93 @@ const auto actionToStr = [](const GP_CLI_COMMAND_ACTION_ACTIONID actionIn)
 
 auto GP_CLI_COMMAND_ACTION::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
+    return PacketValidator(PChar)
         .oneOf<GP_CLI_COMMAND_ACTION_ACTIONID>(this->ActionID)
-        .custom([&](PacketValidator& pv)
+        .custom(
+            [&](PacketValidator& pv)
+            {
+                switch (this->ActionID)
                 {
-                    switch (this->ActionID)
+                    // Assist, /blockaid and /help are almost never blocked.
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Assist:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Blockaid:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Help:
+                    // Talking to NPC has several blocked states checked a little later as they send a release packet.
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Talk:
                     {
-                        // Assist, /blockaid and /help are almost never blocked.
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Assist:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Blockaid:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Help:
-                        {
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Talk:
-                        {
-                            // Talking to NPC has several blocked states checked a little later as they send a release packet.
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::AttackOff:
-                        {
-                            // You can disengage while slept.
-                            pv.isEngaged(PChar)
-                                .isNotCharmed(PChar);
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::ChangeTarget:
-                        {
-                            pv.isEngaged(PChar)
-                                .isNotPreventedAction(PChar);
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::RaiseMenu:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::TractorMenu:
-                        {
-                            pv.mustEqual(PChar->isDead(), true, "Character is not dead.");
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Attack:
-                        {
-                            pv.isNotResting(PChar)
-                                .isNotSitting(PChar)
-                                .isNotCrafting(PChar)
-                                .isNotFishing(PChar) // Note: It is possible to attack while fishing on retail and is disabled here on purpose.
-                                .isNotPreventedAction(PChar);
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::CastMagic:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::JobAbility:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Shoot:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::MonsterSkill: // MonsterSkill is entirely assumed
-                        {
-                            pv.isNotResting(PChar)
-                                .isNotCrafting(PChar)
-                                .isNotFishing(PChar)
-                                .isNotPreventedAction(PChar)
-                                .isNotMounted(PChar)
-                                .mustEqual(PChar->animation == ANIMATION_NONE || PChar->animation == ANIMATION_ATTACK, true, "Character in invalid animation state.");
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Fish:
-                        {
-                            pv.isNotResting(PChar)
-                                .isNotSitting(PChar)
-                                .isNotCrafting(PChar)
-                                .isNotFishing(PChar)
-                                .isNotPreventedAction(PChar)
-                                .isNotMounted(PChar);
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Mount:
-                        {
-                            pv.isNotResting(PChar)
-                                .isNotSitting(PChar)
-                                .isNotCrafting(PChar)
-                                .isNotFishing(PChar);
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Dismount:
-                        {
-                            pv.isNotPreventedAction(PChar)
-                                .mustEqual(PChar->isMounted(), true, "Character is not mounted.");
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::ChocoboDig:
-                        {
-                            pv.isNotPreventedAction(PChar)
-                                .mustEqual(PChar->isMounted(), true, "Character is not mounted.");
-                            break;
-                        }
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::SendResRdy:
-                        {
-                            break;
-                        }
-                        // Unimplemented Ballista actions
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Quarry:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Sprint:
-                        case GP_CLI_COMMAND_ACTION_ACTIONID::Scout:
-                        {
-                            break;
-                        }
+                        break;
                     }
-                });
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::AttackOff:
+                    {
+                        // You can disengage while slept.
+                        pv.blockedBy({ BlockedState::Charmed })
+                            .isEngaged();
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::ChangeTarget:
+                    {
+                        pv.blockedBy({ BlockedState::PreventAction })
+                            .isEngaged();
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::RaiseMenu:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::TractorMenu:
+                    {
+                        pv.mustEqual(PChar->isDead(), true, "Character is not dead.");
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Attack:
+                    {
+                        // Note: It is possible to attack while fishing on retail and is disabled here on purpose.
+                        pv.blockedBy({ BlockedState::InEvent, BlockedState::Healing, BlockedState::Sitting, BlockedState::Crafting, BlockedState::Fishing, BlockedState::PreventAction, BlockedState::Gestation });
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::CastMagic:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::JobAbility:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Shoot:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::MonsterSkill: // MonsterSkill is entirely assumed
+                    {
+                        // A Monipulator under Gestation cannot be seen, so nothing it starts may land.
+                        pv.blockedBy({ BlockedState::InEvent, BlockedState::Healing, BlockedState::Crafting, BlockedState::Fishing, BlockedState::PreventAction, BlockedState::Mounted, BlockedState::Gestation })
+                            .mustEqual(PChar->animation == xi::Animation::None || PChar->animation == xi::Animation::Attack, true, "Character in invalid animation state.");
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Fish:
+                    {
+                        pv.blockedBy({ BlockedState::InEvent, BlockedState::Healing, BlockedState::Sitting, BlockedState::Crafting, BlockedState::Fishing, BlockedState::PreventAction, BlockedState::Mounted });
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Mount:
+                    {
+                        pv.blockedBy({ BlockedState::InEvent, BlockedState::Healing, BlockedState::Sitting, BlockedState::Crafting, BlockedState::Fishing, BlockedState::Monstrosity });
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Dismount:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::ChocoboDig:
+                    {
+                        pv.blockedBy({ BlockedState::PreventAction })
+                            .mustEqual(PChar->isMounted(), true, "Character is not mounted.");
+                        break;
+                    }
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::SendResRdy:
+                    // Unimplemented Ballista actions
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Quarry:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Sprint:
+                    case GP_CLI_COMMAND_ACTION_ACTIONID::Scout:
+                    {
+                        break;
+                    }
+                }
+            });
 }
 
 void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    const auto actionStr = fmt::format("Player Action: {}: {} -> ActIndex: {}", PChar->getName(), actionToStr(static_cast<GP_CLI_COMMAND_ACTION_ACTIONID>(ActionID)), ActIndex);
+    LogWith({ "action", { { "type", static_cast<GP_CLI_COMMAND_ACTION_ACTIONID>(this->ActionID) }, { "target_id", this->ActIndex } } });
+
+    const auto actionStr = fmt::format("Player Action: {}: {} -> ActIndex: {}", PChar->getName(), actionToStr(static_cast<GP_CLI_COMMAND_ACTION_ACTIONID>(this->ActionID)), this->ActIndex);
     ShowTrace(actionStr);
     DebugActions(actionStr);
 
@@ -170,7 +160,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
     {
         for (uint8 equipSlotID = 0; equipSlotID < 16; ++equipSlotID)
         {
-            if (PChar->equip[equipSlotID] != 0)
+            if (PChar->getEquip(static_cast<SLOTTYPE>(equipSlotID)))
             {
                 PChar->PLatentEffectContainer->CheckLatentsEquip(equipSlotID);
             }
@@ -184,13 +174,13 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         {
             // Monstrosity: Can't really do anything while under Gestation until you click it off.
             //            : MONs can trigger doors, so we'll handle that later.
-            if (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_GESTATION))
+            if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Gestation))
             {
                 return;
             }
 
             // Talking to an NPC cancels /heal
-            PChar->StatusEffectContainer->DelStatusEffectSilent(EFFECT_HEALING);
+            PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Healing);
 
             // Talking to an NPC force disengages
             if (PChar->PAI->IsEngaged())
@@ -209,34 +199,72 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
                 return;
             }
 
-            const CBaseEntity* PNpc = PChar->GetEntity(this->ActIndex, TYPE_NPC | TYPE_MOB);
-
+            CBaseEntity* PNpc = PChar->GetEntity(this->ActIndex, TYPE_NPC | TYPE_MOB | TYPE_TRUST);
             if (!PNpc)
             {
                 return;
             }
 
-            // MONs are allowed to use doors, but nothing else
-            if (PChar->m_PMonstrosity != nullptr &&
-                PNpc->look.size != 0x02 &&
-                PChar->getZone() != ZONEID::ZONE_FERETORY &&
-                !settings::get<bool>("main.MONSTROSITY_TRIGGER_NPCS"))
+            // Releasing a trust
+            if (auto* PTrust = dynamic_cast<CTrustEntity*>(PNpc))
+            {
+                if (PTrust->PMaster != PChar || PTrust->released())
+                {
+                    return;
+                }
+
+                uint32_t trustTargId = PTrust->targid;
+
+                PTrust->setReleased(true);
+
+                // Emit despawn message
+                // TODO: probably change off OnMobDespawn to a listener or a trust specific OnPartyLeave callback
+                // note: this will get called a second time later, but PTrust->PMaster is nullptr by the time that happens so the despawn message is never emitted.
+                luautils::OnMobDespawn(PTrust);
+
+                PChar->PAI->QueueAction(
+                    queueAction_t(
+                        2s,
+                        false,
+                        [trustTargId](CBaseEntity* CharEntity)
+                        {
+                            // We can't trust using a pointer here in case somehow the trust has been usurped
+                            // So use the POD of the trusts's targID, look it back up, and check the PChar is still it's master
+                            auto PDelayedTrust = dynamic_cast<CTrustEntity*>(CharEntity->GetEntity(trustTargId, TYPE_TRUST));
+                            auto PDelayedChar  = dynamic_cast<CCharEntity*>(CharEntity);
+
+                            if (PDelayedTrust && PDelayedChar && PDelayedTrust->PMaster == PDelayedChar)
+                            {
+                                // For some reason they use xi::Animation::Death to play the special despawn.
+                                PDelayedTrust->animation = xi::Animation::Death;
+                                PDelayedTrust->updatemask |= UPDATE_HP;
+
+                                PDelayedChar->RemoveTrust(PDelayedTrust);
+                            }
+                        }));
+                return;
+            }
+
+            // A Monipulator triggers nothing outside the Feretory, doors and levers included (FFXIclopedia, retail).
+            // TODO: FFXIclopedia's exceptions, such as the Castle Zvahl Keep doors and the Garlaige gates with the key item.
+            if (PChar->m_PMonstrosity != nullptr && PChar->getZone() != xi::ZoneId::Feretory)
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_EVENTUCOFF>(PChar, GP_SERV_COMMAND_EVENTUCOFF_MODE::Standard);
+                return;
+            }
+
+            if (const auto* PNpcEntity = dynamic_cast<CNpcEntity*>(PNpc); PNpcEntity && PNpcEntity->contentDisabled())
             {
                 PChar->pushPacket<GP_SERV_COMMAND_EVENTUCOFF>(PChar, GP_SERV_COMMAND_EVENTUCOFF_MODE::Standard);
                 return;
             }
 
             // NOTE: Moogles inside of mog houses are the exception for not requiring Spawned or Status checks.
-            if (distance(PNpc->loc.p, PChar->loc.p) <= 6.0f && ((PNpc->PAI->IsSpawned() && PNpc->status == STATUS_TYPE::NORMAL) || PChar->inMogHouse()))
+            //     : Visitors get no response.
+            if (distance(PNpc->loc.p, PChar->loc.p) <= 6.0f && ((PNpc->PAI->IsSpawned() && PNpc->status == xi::Status::Normal) || PChar->inMogHouse(xi::MogHouse::Own)))
             {
                 PNpc->PAI->Trigger(PChar);
                 PChar->m_charHistory.npcInteractions++;
-            }
-
-            // Releasing a trust
-            if (auto* PTrust = dynamic_cast<CTrustEntity*>(PChar->GetEntity(this->ActIndex, TYPE_TRUST)))
-            {
-                PChar->RemoveTrust(PTrust);
             }
 
             if (!PChar->isNpcLocked())
@@ -250,10 +278,10 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         {
             if (PChar->isMounted())
             {
-                PChar->StatusEffectContainer->DelStatusEffectSilent(EFFECT_MOUNTED);
+                PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);
             }
 
-            PChar->PAI->Engage(this->ActIndex);
+            PChar->PAI->Engage(EntityId(PChar->GetEntity(this->ActIndex)));
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::CastMagic:
@@ -271,11 +299,11 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             };
             // clang-format on
 
-            const auto spellId = static_cast<SpellID>(this->CastMagic.SpellId);
-            PChar->PAI->Cast(this->ActIndex, spellId);
+            const auto spellId = static_cast<xi::Spell>(this->CastMagic.SpellId);
+            PChar->PAI->Cast(EntityId(PChar->GetEntity(this->ActIndex)), spellId);
 
             // target offset used only for luopan placement as of now
-            if (spellId >= SpellID::Geo_Regen && spellId <= SpellID::Geo_Gravity)
+            if (spellId >= xi::Spell::GeoRegen && spellId <= xi::Spell::GeoGravity)
             {
                 // reset the action offset position to prevent other spells from using previous position data
                 PChar->m_ActionOffsetPos = {};
@@ -303,43 +331,49 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         case GP_CLI_COMMAND_ACTION_ACTIONID::Help:
         {
             // TODO: C4H applies to ALL claimed enemies on which you (personally) have enmity. This does NOT require you to be engaged.
+            // FFXIclopedia: a Monipulator cannot call for help.
+            if (PChar->m_PMonstrosity != nullptr)
+            {
+                break;
+            }
+
             if (auto* PMob = dynamic_cast<CMobEntity*>(PChar->GetBattleTarget()))
             {
                 if (!PMob->GetCallForHelpFlag() && PMob->PEnmityContainer->HasID(PChar->id) && !PMob->m_CallForHelpBlocked)
                 {
                     PMob->SetCallForHelpFlag(true);
-                    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CFH));
+                    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CallForHelp));
                     return;
                 }
             }
 
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_CFH);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotCallForHelp);
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill:
         {
             if (!PChar->PAI->IsEngaged() && settings::get<bool>("map.PREVENT_UNENGAGED_WS")) // Prevent Weaponskill usage if player isn't engaged.
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_WS);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseWeaponskill);
                 return;
             }
 
-            PChar->PAI->WeaponSkill(this->ActIndex, this->Weaponskill.SkillId);
+            PChar->PAI->WeaponSkill(EntityId(PChar->GetEntity(this->ActIndex)), this->Weaponskill.SkillId);
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::JobAbility:
         {
             // Don't allow BST to use ready before level 25
-            if (PChar->PPet != nullptr && (!charutils::hasAbility(PChar, ABILITY_READY) || !PChar->PPet->PAI->IsEngaged()))
+            if (PChar->PPet != nullptr && (!charutils::hasAbility(PChar, std::to_underlying(xi::JobAbility::Ready)) || !PChar->PPet->PAI->IsEngaged()))
             {
-                if (this->JobAbility.SkillId >= ABILITY_FOOT_KICK && this->JobAbility.SkillId <= ABILITY_PENTAPECK) // Is this a BST ability?
+                if (this->JobAbility.SkillId >= std::to_underlying(xi::JobAbility::FootKick) && this->JobAbility.SkillId <= std::to_underlying(xi::JobAbility::Pentapeck)) // Is this a BST ability?
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_JA2);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseJa2);
                     return;
                 }
             }
 
-            PChar->PAI->Ability(this->ActIndex, this->JobAbility.SkillId);
+            PChar->PAI->Ability(EntityId(PChar->GetEntity(this->ActIndex)), this->JobAbility.SkillId);
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu:
@@ -351,7 +385,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             }
 
             PChar->setCharVar("expLost", 0);
-            PChar->requestedWarp = true;
+            PChar->requestedWarp = WarpRequest::HomePoint;
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Assist:
@@ -390,57 +424,80 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::ChangeTarget:
         {
-            PChar->PAI->ChangeTarget(this->ActIndex);
+            PChar->PAI->ChangeTarget(EntityId(PChar->GetEntity(this->ActIndex)));
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Shoot:
         {
-            PChar->PAI->RangedAttack(this->ActIndex);
+            PChar->PAI->RangedAttack(EntityId(PChar->GetEntity(this->ActIndex)));
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::ChocoboDig:
         {
             // Only rented and personal chocobos can dig.
-            if (PChar->m_mountId != MOUNT_CHOCOBO)
+            if (PChar->m_mountId != xi::Mount::Chocobo)
             {
                 return;
             }
 
-            const uint8 slotID = PChar->getStorage(LOC_INVENTORY)->SearchItem(GYSAHL_GREENS);
+            const uint8 slotID = PChar->getStorage(xi::Container::Inventory)->SearchItem(GYSAHL_GREENS);
             if (slotID == ERROR_SLOTID)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
                 return;
             }
 
-            const auto* PGysahl = PChar->getStorage(LOC_INVENTORY)->GetItem(slotID);
+            const auto* PGysahl = PChar->getStorage(xi::Container::Inventory)->GetItem(slotID);
             if (!PGysahl)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
                 return;
             }
 
-            if (PGysahl->isSubType(ITEM_LOCKED) || PGysahl->getReserve() > 0)
+            if (PGysahl->isBusy())
             {
                 ShowWarningFmt("GP_CLI_COMMAND_ACTION: {} trying to use invalid gysahl greens (locked/reserved)", PChar->getName());
                 PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
                 return;
             }
 
-            // Consume Gysahl Green and push animation on dig attempt.
-            if (luautils::OnChocoboDig(PChar))
+            // Kept greens can only go back to their own stack or to a free slot.
+            const auto greensStayInSlot = PGysahl->getQuantity() > 1;
+
+            auto transaction = ItemClaimTransaction::start(PChar);
+            if (!transaction || !transaction->take(xi::Container::Inventory, slotID, 1))
             {
-                charutils::UpdateItem(PChar, LOC_INVENTORY, slotID, -1);
-                PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
-                PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_DIG>(PChar));
+                ShowWarningFmt("GP_CLI_COMMAND_ACTION: {} could not spend gysahl greens in slot {}", PChar->getName(), slotID);
+                PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(GYSAHL_GREENS, 0, MsgStd::YouDontHaveAny);
+                return;
             }
+
+            // A refused dig, or one whose chocobo keeps the greens, rolls them back.
+            const auto dig = luautils::OnChocoboDig(PChar);
+            if (!dig.dug)
+            {
+                return;
+            }
+
+            const auto returnsGreens = dig.keepGreens && (greensStayInSlot || PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() > 0);
+            if (returnsGreens)
+            {
+                transaction->rollback();
+            }
+            else if (!transaction->commit())
+            {
+                return;
+            }
+
+            PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+            PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_DIG>(PChar));
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Dismount:
         {
-            PChar->animation = ANIMATION_NONE;
+            PChar->animation = xi::Animation::None;
             PChar->updatemask |= UPDATE_HP;
-            PChar->StatusEffectContainer->DelStatusEffectSilent(EFFECT_MOUNTED);
+            PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Mounted);
         }
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::TractorMenu:
@@ -449,7 +506,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             {
                 PChar->loc.p           = PChar->m_StartActionPos;
                 PChar->loc.destination = PChar->getZone();
-                PChar->status          = STATUS_TYPE::DISAPPEAR;
+                PChar->status          = xi::Status::Disappear;
                 PChar->loc.boundary    = 0;
                 PChar->clearPacketList();
 
@@ -480,7 +537,7 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
             break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Blockaid:
         {
-            if (!PChar->StatusEffectContainer->HasStatusEffect(EFFECT_ALLIED_TAGS))
+            if (!PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AlliedTags))
             {
                 if (this->BlockAid.StatusId == GP_CLI_COMMAND_ACTION_BLOCKAID::Disable && PChar->getBlockingAid())
                 {
@@ -511,25 +568,35 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
         break;
         case GP_CLI_COMMAND_ACTION_ACTIONID::Mount:
         {
-            const auto mountKeyItem = static_cast<KeyItem>(static_cast<uint16_t>(KeyItem::CHOCOBO_COMPANION) + this->Mount.MountId);
-
-            if (PChar->animation != ANIMATION_NONE || PChar->StatusEffectContainer->HasPreventActionEffect())
+            if (this->Mount.MountId > static_cast<uint16_t>(xi::KeyItem::BubbleCrabCompanion) - static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion))
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_PERFORM_ACTION);
+                return;
             }
-            else if (!PChar->loc.zone->CanUseMisc(MISC_MOUNT))
+
+            const auto mountKeyItem = static_cast<xi::KeyItem>(static_cast<uint16_t>(xi::KeyItem::ChocoboCompanion) + this->Mount.MountId);
+
+            if (PChar->animation != xi::Animation::None || PChar->StatusEffectContainer->HasPreventActionEffect())
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotPerform);
+            }
+            else if (charutils::hasKeyItem(PChar, xi::KeyItem::GladiatorialWritOfSummons))
+            {
+                // JP wiki: a gladiator holding the writ cannot ride.
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotMount);
+            }
+            else if (!PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Mount))
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
             }
             else if (PChar->GetMLevel() < 20)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 20, 0, MsgBasic::MOUNT_REQUIRED_LEVEL);
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 20, 0, xi::MsgBasic::MountRequiredLevel);
             }
             else if (charutils::hasKeyItem(PChar, mountKeyItem))
             {
-                if (PChar->PRecastContainer->HasRecast(RECAST_ABILITY, Recast::Mount, 60s))
+                if (PChar->PRecastContainer->HasRecast(xi::RecastType::Ability, xi::Recast::Mount, 60s))
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::WAIT_LONGER);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::WaitLonger);
 
                     // add recast timer
                     // PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, 202);
@@ -538,22 +605,42 @@ void GP_CLI_COMMAND_ACTION::process(MapSession* PSession, CCharEntity* PChar) co
 
                 if (PChar->hasEnmityEXPENSIVE())
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::YOUR_MOUNT_REFUSES);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::YourMountRefuses);
                     return;
                 }
 
-                PChar->m_mountId = this->Mount.MountId ? this->Mount.MountId + 1 : 0;
-                PChar->StatusEffectContainer->AddStatusEffect(new CStatusEffect(
-                                                                  EFFECT_MOUNTED,
-                                                                  EFFECT_MOUNTED,
-                                                                  this->Mount.MountId ? this->Mount.MountId + 1 : 0,
-                                                                  0s,
-                                                                  30min,
-                                                                  0,
-                                                                  0x40), // previously known as nameflag "FLAG_CHOCOBO"
-                                                              EffectNotice::Silent);
+                const auto duration = [&]() -> std::chrono::minutes
+                {
+                    const auto chocobo = ChocoboCustomProperties{ .properties = PChar->m_chocoboUserData.fieldChocobo };
+                    if (!this->Mount.MountId && chocobo.minutes > 0)
+                    {
+                        return std::chrono::minutes{ chocobo.minutes };
+                    }
 
-                PChar->PRecastContainer->Add(RECAST_ABILITY, Recast::Mount, 60s);
+                    return 30min;
+                }();
+
+                const auto mountId = [&]() -> uint32
+                {
+                    if (this->Mount.MountId)
+                    {
+                        return this->Mount.MountId + 1;
+                    }
+
+                    return 0;
+                }();
+
+                PChar->m_mountId = static_cast<xi::Mount>(mountId);
+                PChar->StatusEffectContainer->AddStatusEffectSilent(
+                    xi::StatusEffect::Mounted,
+                    static_cast<uint16>(xi::StatusEffect::Mounted),
+                    static_cast<uint16>(mountId),
+                    0s,
+                    duration,
+                    0,
+                    mountutils::kPersonalChocoboFlag); // previously known as nameflag "FLAG_CHOCOBO"
+
+                PChar->PRecastContainer->Add(xi::RecastType::Ability, xi::Recast::Mount, 60s);
                 PChar->pushPacket<GP_SERV_COMMAND_ABIL_RECAST>(PChar);
 
                 luautils::OnPlayerMount(PChar);

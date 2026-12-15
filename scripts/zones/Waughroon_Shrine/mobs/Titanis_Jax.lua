@@ -21,7 +21,7 @@ entity.onMobSpawn = function(mob)
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.SOUL_VOICE, hpp = 60 },
+            { id = xi.mobSkill.SOUL_VOICE_1, hpp = 60 },
         },
     })
 end
@@ -59,7 +59,7 @@ entity.onMobSpellChoose = function(mob, target, spellId)
     list            = list > 0 and list or 1
     local spellList = spellTable[list]
 
-    return spellList[math.random(1, #spellList)]
+    return spellList[math.randomInt(1, #spellList)]
 end
 
 entity.onMobFight = function(mob, target)
@@ -76,7 +76,7 @@ entity.onMobFight = function(mob, target)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     if skill:getID() == xi.mobSkill.SOUL_VOICE_1 then -- 696
         mob:setLocalVar('spellList', 2)
     end

@@ -46,8 +46,8 @@ end
 entity.onAdditionalEffect = function(mob, target, damage)
     local pTable =
     {
-        chance  = 25,
-        element = xi.element.DARK,
+        chance         = 25,
+        magicalElement = xi.element.DARK,
     }
 
     return xi.combat.action.executeAddEffectDispel(mob, target, pTable)
@@ -58,7 +58,7 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
 end
 
 -- If Benediction is used, the Monk tree (Goga Tlugvi) attacks.
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     local skillID = skill:getID()
     local battlefield = mob:getBattlefield()
 

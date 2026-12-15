@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,81 +19,71 @@
 ===========================================================================
 */
 
-#ifndef _CTRADECONTAINER_H
-#define _CTRADECONTAINER_H
+#pragma once
 
 #include "common/cbasetypes.h"
-#include <vector>
+#include <variant>
 
-#define CONTAINER_SIZE       17
-#define TRADE_CONTAINER_SIZE 8
-
-/************************************************************************
- *                                                                       *
- *                                                                       *
- *                                                                       *
- ************************************************************************/
-
-enum CRAFT_TYPE
-{
-    CRAFT_SYNTHESIS         = 0,
-    CRAFT_DESYNTHESIS       = 1,
-    CRAFT_SYNTHESIS_NO_LOSS = 2,
-};
+#define CONTAINER_SIZE 17
 
 class CItem;
+
+struct JobRestriction
+{
+    uint8 jobId{};
+    uint8 level{};
+};
+
+struct GuildRestriction
+{
+    uint8  guildId{};
+    uint16 rank{};
+};
+
+using SlotRestriction = std::variant<std::monostate, JobRestriction, GuildRestriction>;
 
 class CTradeContainer
 {
 public:
     CTradeContainer();
 
-    uint8  getType() const;
-    uint8  getCraftType() const;
-    uint8  getItemsCount() const;
-    uint8  getSlotCount();     // Number of occupied cells
-    uint32 getTotalQuantity(); // Total number of items (gil counts as 1)
-    uint8  getGuildID(uint8 slotID);
-    uint16 getGuildRank(uint8 slotID);
-    CItem* getItem(uint8 slotID);
-    uint16 getItemID(uint8 slotID);
-    uint8  getInvSlotID(uint8 slotID);
-    uint32 getQuantity(uint8 slotID); // Number of items in the slot
-    uint32 getConfirmedStatus(uint8 slotID);
-    uint32 getItemQuantity(uint16 itemID); // Number of items of one type
-    uint8  getSize();
-    uint8  getExSize() const;
+    auto getType() const -> uint8;
+    auto getShopFameArea() const -> uint8;
+    auto getShopVendorId() const -> uint32;
+    auto getItemsCount() const -> uint8;
+    auto getSlotCount() -> uint8;      // Number of occupied cells
+    auto getTotalQuantity() -> uint32; // Total number of items (gil counts as 1)
+    auto getRestriction(uint8 slotID) const -> SlotRestriction;
+    auto getItemID(uint8 slotID) -> uint16;
+    auto getInvSlotID(uint8 slotID) -> uint8;
+    auto getQuantity(uint8 slotID) -> uint32;      // Number of items in the slot
+    auto getItemQuantity(uint16 itemID) -> uint32; // Number of items of one type
+    auto getSize() -> uint8;
+    auto getExSize() const -> uint8;
 
     void setType(uint8 type);
-    void setCraftType(uint8 craftType);
+    void setShopFameArea(uint8 fameArea);
+    void setShopVendorId(uint32 vendorId);
     void setItemsCount(uint8 count);
-    void setItem(uint8 slotID, CItem* item);
-    void setGuildID(uint8 slotID, uint8 guildID);
-    void setGuildRank(uint8 slotID, uint16 guildRank);
+    void setRestriction(uint8 slotID, SlotRestriction restriction);
     void setItemID(uint8 slotID, uint16 itemID);
     void setInvSlotID(uint8 slotID, uint8 invSlotID);
     void setQuantity(uint8 slotID, uint32 quantity);
-    bool setConfirmedStatus(uint8 slotID, uint32 amount);
-    void setItem(uint8 slotId, uint16 itemId, uint8 invSlotId, uint32 quantity, CItem* item = nullptr);
+    void setItem(uint8 slotId, uint16 itemId, uint8 invSlotId, uint32 quantity);
     void setSize(uint8 size);
     void setExSize(uint8 size); // Set "extra" size information; purpose changes depending on container's goal
-    void unreserveUnconfirmed();
 
     void Clean(); // we clean the container
 
 private:
-    uint8 m_type{};       // Container type (crystal type, store nation, etc.)
-    uint8 m_craftType{};  // The craft synthesis type (CRAFT_TYPE)
-    uint8 m_ItemsCount{}; // The number of items in the container (set by yourself)
-    uint8 m_exSize{};     // Can be used as a custom delineation point inside a container
+    uint8  m_type{};               // Container type (crystal type, store nation, etc.)
+    uint8  m_shopFameArea{ 0xFF }; // Fame area for shop price ranks
+    uint32 m_shopVendorId{};       // NPC the shop was opened from, for vendor auditing; 0 if unresolved
+    uint8  m_ItemsCount{};         // The number of items in the container (set by yourself)
+    uint8  m_exSize{};             // Can be used as a custom delineation point inside a container
 
-    std::vector<CItem*> m_PItem;
-    std::vector<uint8>  m_slotID;
-    std::vector<uint16> m_itemID;
-    std::vector<uint32> m_quantity;
-    std::vector<uint32> m_confirmed;
-    std::vector<uint8>  m_guildID;
-    std::vector<uint16> m_guildRank;
+    std::vector<uint8>           m_slotID;
+    std::vector<uint16>          m_itemID;
+    std::vector<uint32>          m_quantity;
+    std::vector<SlotRestriction> restrictions_;
 };
-
-#endif

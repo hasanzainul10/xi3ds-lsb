@@ -55,11 +55,11 @@ local avdebug = utils.getDebugPlayerPrinter(debugAV)
 
 local combos =
 {
-    [xi.jsa.CHAINSPELL    ] = { xi.jsa.CHAINSPELL,     xi.jsa.MANAFONT,     { xi.jsa.CHAINSPELL, xi.jsa.SOUL_VOICE } },
-    [xi.jsa.MIGHTY_STRIKES] = { xi.jsa.MIGHTY_STRIKES, xi.jsa.HUNDRED_FISTS                                          },
-    [xi.jsa.MEIKYO_SHISUI ] = { xi.jsa.MEIKYO_SHISUI,  xi.jsa.EES_AERN,     xi.jsa.EES_AERN,     xi.jsa.EES_AERN     },
-    [xi.jsa.INVINCIBLE    ] = { xi.jsa.INVINCIBLE,     xi.jsa.BENEDICTION,  xi.jsa.MIJIN_GAKURE                      },
-    [xi.jsa.CALL_WYVERN   ] = { xi.jsa.CALL_WYVERN,    xi.jsa.FAMILIAR,     xi.jsa.ASTRAL_FLOW                       },
+    [xi.mobSkill.CHAINSPELL_1    ] = { xi.mobSkill.CHAINSPELL_1,     xi.mobSkill.MANAFONT_1,     { xi.mobSkill.CHAINSPELL_1, xi.mobSkill.SOUL_VOICE_1 } },
+    [xi.mobSkill.MIGHTY_STRIKES_1] = { xi.mobSkill.MIGHTY_STRIKES_1, xi.mobSkill.HUNDRED_FISTS_1                                          },
+    [xi.mobSkill.MEIKYO_SHISUI_1 ] = { xi.mobSkill.MEIKYO_SHISUI_1,  xi.mobSkill.EES_AERN,     xi.mobSkill.EES_AERN,     xi.mobSkill.EES_AERN     },
+    [xi.mobSkill.INVINCIBLE_1    ] = { xi.mobSkill.INVINCIBLE_1,     xi.mobSkill.BENEDICTION_1,  xi.mobSkill.MIJIN_GAKURE_1                      },
+    [xi.mobSkill.CALL_WYVERN_1   ] = { xi.mobSkill.CALL_WYVERN_1,    xi.mobSkill.FAMILIAR_1,     xi.mobSkill.ASTRAL_FLOW_1                       },
 }
 
 local handleDamageResists = function(mob)
@@ -78,21 +78,21 @@ end
 
 local playerAbilityToMobSP =
 {
-    [xi.ja.MIGHTY_STRIKES] = xi.jsa.MIGHTY_STRIKES,
-    [xi.ja.HUNDRED_FISTS]  = xi.jsa.HUNDRED_FISTS,
-    [xi.ja.BENEDICTION]    = xi.jsa.BENEDICTION,
-    [xi.ja.MANAFONT]       = xi.jsa.MANAFONT,
-    [xi.ja.CHAINSPELL]     = xi.jsa.CHAINSPELL,
-    [xi.ja.PERFECT_DODGE]  = xi.jsa.PERFECT_DODGE,
-    [xi.ja.INVINCIBLE]     = xi.jsa.INVINCIBLE,
-    [xi.ja.BLOOD_WEAPON]   = xi.jsa.BLOOD_WEAPON,
-    [xi.ja.FAMILIAR]       = xi.jsa.FAMILIAR,
-    [xi.ja.SOUL_VOICE]     = xi.jsa.SOUL_VOICE,
-    [xi.ja.EAGLE_EYE_SHOT] = xi.jsa.EES_AERN,
-    [xi.ja.MEIKYO_SHISUI]  = xi.jsa.MEIKYO_SHISUI,
-    [xi.ja.MIJIN_GAKURE]   = xi.jsa.MIJIN_GAKURE,
-    [xi.ja.ASTRAL_FLOW]    = xi.jsa.ASTRAL_FLOW,
-    [xi.ja.CALL_WYVERN]    = xi.jsa.CALL_WYVERN,
+    [xi.jobAbility.MIGHTY_STRIKES] = xi.mobSkill.MIGHTY_STRIKES_1,
+    [xi.jobAbility.HUNDRED_FISTS ] = xi.mobSkill.HUNDRED_FISTS_1,
+    [xi.jobAbility.BENEDICTION   ] = xi.mobSkill.BENEDICTION_1,
+    [xi.jobAbility.MANAFONT      ] = xi.mobSkill.MANAFONT_1,
+    [xi.jobAbility.CHAINSPELL    ] = xi.mobSkill.CHAINSPELL_1,
+    [xi.jobAbility.PERFECT_DODGE ] = xi.mobSkill.PERFECT_DODGE_1,
+    [xi.jobAbility.INVINCIBLE    ] = xi.mobSkill.INVINCIBLE_1,
+    [xi.jobAbility.BLOOD_WEAPON  ] = xi.mobSkill.BLOOD_WEAPON_1,
+    [xi.jobAbility.FAMILIAR      ] = xi.mobSkill.FAMILIAR_1,
+    [xi.jobAbility.SOUL_VOICE    ] = xi.mobSkill.SOUL_VOICE_1,
+    [xi.jobAbility.EAGLE_EYE_SHOT] = xi.mobSkill.EES_AERN,
+    [xi.jobAbility.MEIKYO_SHISUI ] = xi.mobSkill.MEIKYO_SHISUI_1,
+    [xi.jobAbility.MIJIN_GAKURE  ] = xi.mobSkill.MIJIN_GAKURE_1,
+    [xi.jobAbility.ASTRAL_FLOW   ] = xi.mobSkill.ASTRAL_FLOW_1,
+    [xi.jobAbility.CALL_WYVERN   ] = xi.mobSkill.CALL_WYVERN_1,
 }
 
 local isLocked = function(sp)
@@ -131,10 +131,10 @@ local handleSP = function(mob)
     local now = GetSystemTime()
     if now > xi.av.nextsp then
         if xi.av.bracelets and #xi.av.braceletsps ~= 0 then
-            local trigger = xi.av.braceletsps[math.random(1, #xi.av.braceletsps)]
+            local trigger = xi.av.braceletsps[math.randomInt(1, #xi.av.braceletsps)]
             local combo = combos[trigger]
-            if trigger == xi.jsa.CHAINSPELL then
-                combo = combos[math.random(1, 2)]
+            if trigger == xi.mobSkill.CHAINSPELL_1 then
+                combo = combos[math.randomInt(1, 2)]
             end
 
             for _, jsa in ipairs(combo) do
@@ -145,14 +145,14 @@ local handleSP = function(mob)
                 end
             end
         elseif #xi.av.sps ~= 0 then
-            local sp = xi.av.sps[math.random(1, #xi.av.sps)]
+            local sp = xi.av.sps[math.randomInt(1, #xi.av.sps)]
             mob:setLocalVar(string.format('sp_%u', sp), GetSystemTime())
             avdebug(string.format('%s using %d', mob:getName(), sp))
             mob:useMobAbility(sp)
         end
 
         -- TODO: minimum should be max of 2hr combos length
-        xi.av.nextsp = now + math.random(45, 90)
+        xi.av.nextsp = now + math.randomInt(45, 90)
     end
 end
 
@@ -209,30 +209,30 @@ entity.onMobSpawn = function(mob)
     xi.av.locks = {}
     xi.av.sps =
     {
-        xi.jsa.MIGHTY_STRIKES,
-        xi.jsa.BENEDICTION,
-        xi.jsa.HUNDRED_FISTS,
-        xi.jsa.MANAFONT,
-        xi.jsa.CHAINSPELL,
-        xi.jsa.PERFECT_DODGE, -- no combo
-        xi.jsa.INVINCIBLE,
-        xi.jsa.BLOOD_WEAPON, -- no combo
-        xi.jsa.SOUL_VOICE,
-        xi.jsa.MEIKYO_SHISUI,
-        xi.jsa.MIJIN_GAKURE,
-        xi.jsa.EES_AERN,
-        xi.jsa.CALL_WYVERN,
-        xi.jsa.FAMILIAR,
-        xi.jsa.ASTRAL_FLOW,
+        xi.mobSkill.MIGHTY_STRIKES_1,
+        xi.mobSkill.BENEDICTION_1,
+        xi.mobSkill.HUNDRED_FISTS_1,
+        xi.mobSkill.MANAFONT_1,
+        xi.mobSkill.CHAINSPELL_1,
+        xi.mobSkill.PERFECT_DODGE_1, -- no combo
+        xi.mobSkill.INVINCIBLE_1,
+        xi.mobSkill.BLOOD_WEAPON_1, -- no combo
+        xi.mobSkill.SOUL_VOICE_1,
+        xi.mobSkill.MEIKYO_SHISUI_1,
+        xi.mobSkill.MIJIN_GAKURE_1,
+        xi.mobSkill.EES_AERN,
+        xi.mobSkill.CALL_WYVERN_1,
+        xi.mobSkill.FAMILIAR_1,
+        xi.mobSkill.ASTRAL_FLOW_1,
     }
 
     xi.av.braceletsps =
     {
-        xi.jsa.CHAINSPELL,
-        xi.jsa.MIGHTY_STRIKES,
-        xi.jsa.MEIKYO_SHISUI,
-        xi.jsa.INVINCIBLE,
-        xi.jsa.CALL_WYVERN,
+        xi.mobSkill.CHAINSPELL_1,
+        xi.mobSkill.MIGHTY_STRIKES_1,
+        xi.mobSkill.MEIKYO_SHISUI_1,
+        xi.mobSkill.INVINCIBLE_1,
+        xi.mobSkill.CALL_WYVERN_1,
     }
 
     -- Special check for regen modification by JoL pets killed
@@ -259,11 +259,8 @@ entity.onMobSpawn = function(mob)
     ]]--
 end
 
-entity.onMobRoam = function(mob)
-end
-
 entity.onMobEngage = function(mob, target)
-    xi.av.nextsp = GetSystemTime() + math.random(45, 90)
+    xi.av.nextsp = GetSystemTime() + math.randomInt(45, 90)
 end
 
 entity.onPlayerAbilityUse = function(mob, player, ability)
@@ -334,10 +331,6 @@ entity.onMagicHit = function(caster, target, spell)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.VIRTUOUS_SAINT)
-    end
-
     local firstCall = optParams.isKiller or optParams.noKiller
     if firstCall then
         local mobid = mob:getID()

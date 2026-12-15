@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,32 +19,31 @@
 ===========================================================================
 */
 
-#ifndef _PUPUTILS_H
-#define _PUPUTILS_H
+#pragma once
 
-#include "entities/charentity.h"
-#include "items/item_puppet.h"
+#include "entities/char_entity.h"
 #include "status_effect.h"
+
+class CAutomatonEntity;
 
 namespace puppetutils
 {
 
-void   LoadAutomaton(CCharEntity* PChar);
-void   SaveAttachments(CCharEntity* PChar);
-void   SaveAutomaton(CCharEntity* PChar);
-bool   UnlockAttachment(CCharEntity* PChar, CItem* PItem);
-bool   HasAttachment(CCharEntity* PChar, CItem* PItem);
-void   setAttachment(CCharEntity* PChar, uint8 slotId, uint8 attachment);
-void   setFrame(CCharEntity* PChar, uint8 frame);
-void   setHead(CCharEntity* PChar, uint8 head);
-uint16 getSkillCap(CCharEntity* PChar, SKILLTYPE skill, uint8 level);
-void   TrySkillUP(CAutomatonEntity* PAutomaton, SKILLTYPE SkillID, uint8 lvl);
-void   CheckAttachmentsForManeuver(CCharEntity* PChar, EFFECT maneuver, bool gain);
-void   EquipAttachments(CAutomatonEntity* PAutomaton);
-void   UpdateAttachments(CCharEntity* PChar);
-void   PreLevelRestriction(CCharEntity* PChar);
-void   PostLevelRestriction(CCharEntity* PChar);
+void LoadAutomaton(CCharEntity* PChar);
+void SaveAttachments(CCharEntity* PChar);
+void SaveAutomaton(CCharEntity* PChar);
+auto UnlockAttachment(CCharEntity* PChar, const CItem* PItem) -> bool;
+auto HasAttachment(const CCharEntity* PChar, const CItem* PItem) -> bool;
+void setAttachment(CCharEntity* PChar, uint8 slotId, uint8 attachment);
+void setFrame(CCharEntity* PChar, xi::AutomatonFrame frame);
+void setHead(CCharEntity* PChar, xi::AutomatonHead head);
+auto getSkillCap(const CCharEntity* PChar, xi::SkillType skill, uint8 level) -> uint16;
+void TrySkillUP(CAutomatonEntity* PAutomaton, xi::SkillType SkillID, uint8 lvl);
+void CheckAttachmentsForManeuver(const CCharEntity* PChar, xi::StatusEffect maneuver, bool gain);
+void EquipAttachments(CAutomatonEntity* PAutomaton);
+void UpdateAttachments(const CCharEntity* PChar);
+void PreLevelRestriction(const CCharEntity* PChar);
+void PostLevelRestriction(const CCharEntity* PChar);
+auto CalculateAutomatonSkills(CCharEntity* PMaster, uint8 mlvl) -> skills_t&;
 
 }; // namespace puppetutils
-
-#endif

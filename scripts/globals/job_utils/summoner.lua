@@ -2,15 +2,12 @@
 -- Summoner Job Utilities
 -----------------------------------
 require('scripts/globals/ability')
-require('scripts/globals/jobpoints')
-require('scripts/globals/combat/tp')
 -----------------------------------
 xi = xi or {}
 xi.job_utils = xi.job_utils or {}
 xi.job_utils.summoner = xi.job_utils.summoner or {}
 -----------------------------------
-
--- sort of a misnomer, as if Apogee is up, the 'base' mp cost rises.
+-- Sort of a misnomer, as if Apogee is up, the 'base' mp cost rises.
 local function getBaseMPCost(player, ability)
     local baseMPCostMap =
     {
@@ -115,7 +112,7 @@ local function getBaseMPCost(player, ability)
         -- Cait Sith
         [xi.jobAbility.REGAL_SCRATCH]    = 5,
         [xi.jobAbility.MEWING_LULLABY]   = 61,
-        [xi.jobAbility.EARIE_EYE]        = 134,
+        [xi.jobAbility.EERIE_EYE]        = 134,
         [xi.jobAbility.LEVEL_QM_HOLY]    = 235,
         [xi.jobAbility.RAISE_II]         = 160,
         [xi.jobAbility.RERAISE_II]       = 80,
@@ -130,7 +127,7 @@ local function getBaseMPCost(player, ability)
     local baseMPCost = nil
 
     if ability then
-        if ability:getAddType() == xi.addType.ADDTYPE_ASTRAL_FLOW then
+        if ability:getAddType() == xi.addType.ASTRAL_FLOW then
             baseMPCost = player:getMainLvl() * 2
         else
             baseMPCost = baseMPCostMap[ability:getID()]
@@ -155,11 +152,11 @@ local function getMPCost(baseMPCost, player, petskill)
     local mpCost = baseMPCost
 
     -- don't proc blood boon on Astral Flow
-    if petskill:getAddType() ~= xi.addType.ADDTYPE_ASTRAL_FLOW then
+    if petskill:getAddType() ~= xi.addType.ASTRAL_FLOW then
         local bloodBoonRate = player:getMod(xi.mod.BLOOD_BOON)
         -- assuming it works like Conserve MP... https://www.bg-wiki.com/ffxi/Conserve_MP
-        if math.random(1, 100) <= bloodBoonRate then
-            mpCost = mpCost * math.random(8, 15) / 16
+        if math.randomInt(1, 100) <= bloodBoonRate then
+            mpCost = mpCost * math.randomInt(8, 15) / 16
         end
     end
 
@@ -194,13 +191,17 @@ xi.job_utils.summoner.canUseBloodPact = function(player, pet, target, petAbility
             return xi.msg.basic.UNABLE_TO_USE_JA2, 0 -- TODO: verify exact message in packet.
         end
 
+        if target:isMob() then
+            target:addBaseEnmity(player)
+        end
+
         return 0, 0
     end
 
     return xi.msg.basic.UNABLE_TO_USE_JA2, 0 -- TODO: verify exact message in packet.
 end
 
-xi.job_utils.summoner.onUseBloodPact = function(target, petskill, summoner, action)
+xi.job_utils.summoner.onUseBloodPact = function(target, pet, petskill, summoner, action)
     local bloodPactAbility = GetAbility(petskill:getID()) -- Player abilities and Avatar abilities are mapped 1:1
     if not bloodPactAbility then
         return
@@ -210,36 +211,25 @@ xi.job_utils.summoner.onUseBloodPact = function(target, petskill, summoner, acti
     local mpCost           = getMPCost(baseMPCost, summoner, bloodPactAbility)
     local bloodPactRecast  = math.max(0, summoner:getLocalVar('bpRecastTime'))
 
+    if target:isMob() then
+        target:addBaseEnmity(pet)
+    end
+
     if target:getID() == action:getPrimaryTargetID() then
         -- MP and Cooldown is only consumed if the ability goes off
         summoner:delMP(mpCost)
-
-        if target:isMob() then
-            target:addBaseEnmity(summoner)
-        end
 
         if summoner:hasStatusEffect(xi.effect.APOGEE) then
             summoner:resetRecast(xi.recast.ABILITY, bloodPactAbility:getRecastID())
             summoner:delStatusEffect(xi.effect.APOGEE)
         else
             if xi.settings.map.BLOOD_PACT_SHARED_TIMER then
-                summoner:addRecast(xi.recast.ABILITY, xi.recastID.BLOODPACT_RAGE, bloodPactRecast)
-                summoner:addRecast(xi.recast.ABILITY, xi.recastID.BLOODPACT_WARD, bloodPactRecast)
+                summoner:addRecast(xi.recast.ABILITY, xi.recastID.BLOOD_PACT_RAGE, bloodPactRecast)
+                summoner:addRecast(xi.recast.ABILITY, xi.recastID.BLOOD_PACT_WARD, bloodPactRecast)
             else
                 summoner:addRecast(xi.recast.ABILITY, bloodPactAbility:getRecastID(), bloodPactRecast)
             end
         end
-    end
-end
-
--- to be removed once damage is overhauled
-xi.job_utils.summoner.calculateTPReturn = function(avatar, target, damage, numHits)
-    if damage ~= 0 and numHits > 0 then -- absorbed hits still give TP, though we can't know how many hits actually connected in the current avatar damage formulas
-        local tpReturn = xi.combat.tp.getSingleMeleeHitTPReturn(avatar, false)
-        tpReturn = tpReturn + 10 * (numHits - 1) -- extra hits give 10 TP each
-        avatar:setTP(tpReturn)
-    else
-        avatar:setTP(0)
     end
 end
 
@@ -293,7 +283,7 @@ xi.job_utils.summoner.useSoothingRuby = function(target, pet, petskill, summoner
 
     if effectsErased > 0 then
         for i = 1, effectsErased do
-            local index = math.random(1, #erasableEffectTable)
+            local index = math.randomInt(1, #erasableEffectTable)
 
             target:delStatusEffect(erasableEffectTable[index])
             table.remove(erasableEffectTable, index)
@@ -305,4 +295,113 @@ xi.job_utils.summoner.useSoothingRuby = function(target, pet, petskill, summoner
     end
 
     return effectsErased
+end
+
+-- All elemental spirits
+local spiritPerpThresholds =
+{
+    { level = 19, cost = 1 },
+    { level = 38, cost = 2 },
+    { level = 57, cost = 3 },
+    { level = 75, cost = 4 },
+    { level = 81, cost = 5 },
+    { level = 91, cost = 6 },
+    { level = 92, cost = 7 },
+}
+
+-- Carbuncle and also Cait Sith
+local carbunclePerpThresholds =
+{
+    { level = 10, cost =  1 },
+    { level = 18, cost =  2 },
+    { level = 27, cost =  3 },
+    { level = 36, cost =  4 },
+    { level = 45, cost =  5 },
+    { level = 54, cost =  6 },
+    { level = 63, cost =  7 },
+    { level = 72, cost =  8 },
+    { level = 81, cost =  9 },
+    { level = 91, cost = 10 },
+    { level = 92, cost = 11 },
+}
+
+local fenrirPerpThresholds =
+{
+    { level =  8, cost =  1 },
+    { level = 15, cost =  2 },
+    { level = 22, cost =  3 },
+    { level = 30, cost =  4 },
+    { level = 37, cost =  5 },
+    { level = 45, cost =  6 },
+    { level = 51, cost =  7 },
+    { level = 59, cost =  8 },
+    { level = 66, cost =  9 },
+    { level = 73, cost = 10 },
+    { level = 81, cost = 11 },
+    { level = 91, cost = 12 },
+    { level = 92, cost = 13 },
+}
+
+-- The six Elemental avatars/Diabolos/Siren
+local avatarPerpThresholds =
+{
+    { level = 10, cost =  3 },
+    { level = 19, cost =  4 },
+    { level = 28, cost =  5 },
+    { level = 38, cost =  6 },
+    { level = 47, cost =  7 },
+    { level = 56, cost =  8 },
+    { level = 65, cost =  9 },
+    { level = 68, cost = 10 },
+    { level = 71, cost = 11 },
+    { level = 74, cost = 12 },
+    { level = 81, cost = 13 },
+    { level = 91, cost = 14 },
+    { level = 92, cost = 15 },
+}
+
+xi.job_utils.summoner.getPerpetuationCost = function(pet)
+    local thresholds = {}
+
+    local petId    = pet:getPetID()
+    local petLevel = pet:getMainLvl()
+
+    if petId <= xi.petId.DARK_SPIRIT then
+        thresholds = spiritPerpThresholds
+    elseif
+        petId == xi.petId.CARBUNCLE or
+        petId == xi.petId.CAIT_SITH
+    then
+        thresholds = carbunclePerpThresholds
+    elseif petId == xi.petId.FENRIR then
+        thresholds = fenrirPerpThresholds
+    elseif
+        (petId >= xi.petId.IFRIT and petId <= xi.petId.DIABOLOS) or
+        petId == xi.petId.SIREN
+    then
+        thresholds = avatarPerpThresholds
+    else
+        -- TODO: Odin, Alexander and Atomos are only able to be called during Astral Flow.
+        -- They use an ability that drains all of their master's MP short after being summoned.
+        -- Before they use the ability, do they still drain MP due to a perpetuation cost or is it 0?
+        return 0
+    end
+
+    for _, threshold in ipairs(thresholds) do
+        if petLevel < threshold.level then
+            return threshold.cost
+        end
+    end
+
+    return thresholds[#thresholds].cost
+end
+
+xi.job_utils.summoner.applyPerpetuationCost = function(caster, pet)
+    local baseCost = 0
+
+    if pet then
+        baseCost = xi.job_utils.summoner.getPerpetuationCost(pet)
+
+        caster:setMod(xi.mod.AVATAR_PERPETUATION, math.max(0, baseCost))
+    end
 end

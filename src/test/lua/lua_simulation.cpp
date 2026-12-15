@@ -21,29 +21,27 @@
 
 #include "lua_simulation.h"
 
-#include "common/lua.h"
+#include "common/settings.h"
+#include "common/utils.h"
 #include "common/vana_time.h"
-#include "enums/packet_c2s.h"
 #include "enums/tick_type.h"
 #include "helpers/lua_client_entity_pair_packets.h"
 #include "in_memory_sink.h"
 #include "lua_client_entity_pair.h"
-#include "lua_spy.h"
 #include "lua_test_entity.h"
 #include "map/ai/ai_container.h"
 #include "map/conquest_data.h"
 #include "map/conquest_system.h"
-#include "map/entities/baseentity.h"
-#include "map/entities/mobentity.h"
-#include "map/lua/lua_baseentity.h"
+#include "map/entities/base_entity.h"
+#include "map/entities/char_entity.h"
+#include "map/entities/mob_entity.h"
+#include "map/lua/lua_base_entity.h"
 #include "map/lua/luautils.h"
 #include "map/map_constants.h"
 #include "map/map_engine.h"
 #include "map/map_networking.h"
-#include "map/packets/c2s/0x00a_login.h"
 #include "map/spawn_slot.h"
 #include "map/time_server.h"
-#include "map/utils/charutils.h"
 #include "map/utils/zoneutils.h"
 #include "map/zone.h"
 #include "map/zone_entities.h"
@@ -52,11 +50,22 @@
 #include "test_common.h"
 
 #include <algorithm>
-#include <array>
 #include <ranges>
 
 namespace
 {
+
+// settings::set only writes the C++ map, while Lua reads xi.settings directly, so both have to move together
+void applySetting(const std::string& key, const settings::SettingsVariant& value)
+{
+    value.visit([&](const auto& held)
+                {
+                    settings::set(key, held);
+
+                    const auto parts                                              = split(key, ".");
+                    lua["xi"]["settings"][to_lower(parts[0])][to_upper(parts[1])] = held;
+                });
+}
 
 auto durationToVanaTime = [](const uint8 vanaHour, const uint8 vanaMinute) -> earth_time::duration
 {
@@ -80,7 +89,7 @@ CLuaSimulation::CLuaSimulation(MapEngine* _mapServer, const std::shared_ptr<InMe
 {
 }
 
-void CLuaSimulation::cleanClients(std::optional<ClientScope> scope)
+void CLuaSimulation::cleanClients(Maybe<ClientScope> scope)
 {
     if (!scope.has_value())
     {
@@ -114,7 +123,10 @@ void CLuaSimulation::tickEntity(CLuaBaseEntity& entity) const
     TracyZoneScoped;
 
     DebugTestFmt("Ticking entity: {} (ID: {})", entity.getName(), entity.GetBaseEntity()->id);
-    entity.GetBaseEntity()->PAI->Tick(timer::now());
+
+    // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+    engine_->scheduler().blockOnMainThread(
+        entity.GetBaseEntity()->PAI->Tick(timer::now()));
 }
 
 /************************************************************************
@@ -134,6 +146,106 @@ void CLuaSimulation::skipTime(uint32 seconds) const
     // Advance time by the requested amount
     timer::add_offset(std::chrono::seconds(seconds));
     tick();
+}
+
+/************************************************************************
+ *  Function: getSteadyTime()
+ *  Purpose : Reads the simulated steady clock in seconds.
+ *  Example : local startedAt = sim:getSteadyTime()
+ ************************************************************************/
+
+auto CLuaSimulation::getSteadyTime() const -> double
+{
+    return std::chrono::duration<double>(timer::now().time_since_epoch()).count();
+}
+
+/************************************************************************
+ *  Function: getLogs()
+ *  Purpose : Returns every log line written since the test started.
+ *  Example : local logs = xi.test.world:getLogs()
+ ************************************************************************/
+
+auto CLuaSimulation::getLogs() const -> sol::table
+{
+    auto result = lua.create_table();
+    for (const auto& line : sink_->logs())
+    {
+        result.add(line);
+    }
+
+    return result;
+}
+
+/************************************************************************
+ *  Function: getSetting()
+ *  Purpose : Reads a server setting by its fully qualified key.
+ *  Example : local retain = sim:getSetting('map.EXP_RETAIN')
+ ************************************************************************/
+
+auto CLuaSimulation::getSetting(const std::string& key) const -> sol::object
+{
+    const auto entry = settings::settingsMap.find(key);
+    if (entry == settings::settingsMap.end())
+    {
+        TestError("Unknown setting: {}", key);
+        return sol::lua_nil;
+    }
+
+    sol::object out = sol::lua_nil;
+    entry->second.visit([&](const auto& held)
+                        {
+                            out = sol::make_object(lua, held);
+                        });
+
+    return out;
+}
+
+/************************************************************************
+ *  Function: setSetting()
+ *  Purpose : Overrides a server setting for the duration of the test.
+ *  Example : sim:setSetting('map.EXP_RETAIN', 0)
+ *  Notes   : The engine puts the original value back after each test, the
+ *            same way it restores stubs and spies.
+ ************************************************************************/
+
+void CLuaSimulation::setSetting(const std::string& key, const sol::object& value)
+{
+    const auto entry = settings::settingsMap.find(key);
+    if (entry == settings::settingsMap.end())
+    {
+        TestError("Unknown setting: {}", key);
+        return;
+    }
+
+    // Only the first override of a test records the value to go back to
+    settingOverrides_.try_emplace(key, entry->second);
+
+    if (value.is<bool>())
+    {
+        applySetting(key, value.as<bool>());
+    }
+    else if (value.is<double>())
+    {
+        applySetting(key, value.as<double>());
+    }
+    else if (value.is<std::string>())
+    {
+        applySetting(key, value.as<std::string>());
+    }
+    else
+    {
+        TestError("Unsupported value type for setting: {}", key);
+    }
+}
+
+void CLuaSimulation::restoreSettings()
+{
+    for (const auto& [key, value] : settingOverrides_)
+    {
+        applySetting(key, value);
+    }
+
+    settingOverrides_.clear();
 }
 
 /************************************************************************
@@ -203,17 +315,69 @@ void CLuaSimulation::skipToNextVanaDay() const
 }
 
 /************************************************************************
+ *  Function: skipVanaDays()
+ *  Purpose : Advances Vana'diel time by whole days.
+ *  Example : sim:skipVanaDays(30)
+ *  Notes   : Vana'diel time only (like setVanaTime); does not tick.
+ ************************************************************************/
+
+void CLuaSimulation::skipVanaDays(const uint32 days) const
+{
+    ShowInfoFmt("Skipping {} Vana'diel days", days);
+
+    earth_time::add_offset(std::chrono::duration_cast<earth_time::duration>(xi::vanadiel_clock::days(days)));
+}
+
+/************************************************************************
+ *  Function: disembarkAll()
+ *  Purpose : Puts everyone in a voyage zone ashore.
+ *  Example : sim:disembarkAll(xi.zone.KAZHAM_JEUNO_AIRSHIP, 'jeuno_kazham_airship')
+ *  Notes   : The ship handler doesn't tick in tests.
+ ************************************************************************/
+
+void CLuaSimulation::disembarkAll(const xi::ZoneId zoneId, const std::string& transport) const
+{
+    auto* PZone = zoneutils::GetZone(zoneId);
+    if (!PZone)
+    {
+        TestError("Zone {} is not loaded.", zoneId);
+        return;
+    }
+
+    PZone->DisembarkAll(transport);
+}
+
+/************************************************************************
+ *  Function: transportDepart()
+ *  Purpose : Collects everyone in a port's boarding area as the ship leaves.
+ *  Example : sim:transportDepart(xi.zone.MHAURA, 493, xi.zone.SHIP_BOUND_FOR_SELBINA, '')
+ *  Notes   : The ship handler doesn't tick in tests.
+ ************************************************************************/
+
+void CLuaSimulation::transportDepart(const xi::ZoneId zoneId, const uint16 boundary, const xi::ZoneId prevZoneId, const std::string& transport) const
+{
+    auto* PZone = zoneutils::GetZone(zoneId);
+    if (!PZone)
+    {
+        TestError("Zone {} is not loaded.", zoneId);
+        return;
+    }
+
+    PZone->TransportDepart(boundary, prevZoneId, transport);
+}
+
+/************************************************************************
  *  Function: setRegionOwner()
  *  Purpose : Sets a specific region to be controlled by given nation.
  *  Example : sim:setRegionOwner(xi.region.XXX, xi.nation.YYY)
  *  Notes   :
  ************************************************************************/
 
-void CLuaSimulation::setRegionOwner(REGION_TYPE region, NATION_TYPE nation) const
+void CLuaSimulation::setRegionOwner(const xi::Region region, const xi::Nation nation) const
 {
-    DebugTestFmt("Setting region {} owner to nation {}", static_cast<uint8>(region), static_cast<uint8>(nation));
+    DebugTestFmt("Setting region {} owner to nation {}", region, nation);
     auto rset = db::preparedStmt("UPDATE conquest_system SET region_control = ? WHERE region_id = ?",
-                                 static_cast<uint8>(nation),
+                                 nation,
                                  static_cast<uint8>(region));
 
     if (!rset)
@@ -230,8 +394,8 @@ void CLuaSimulation::setRegionOwner(REGION_TYPE region, NATION_TYPE nation) cons
         while (rset->next())
         {
             region_control_t regionControl{};
-            regionControl.current = rset->get<uint8>("region_control");
-            regionControl.prev    = rset->get<uint8>("region_control_prev");
+            regionControl.current = rset->get<xi::Nation>("region_control");
+            regionControl.prev    = rset->get<xi::Nation>("region_control_prev");
             controllers.emplace_back(regionControl);
         }
 
@@ -265,6 +429,23 @@ void CLuaSimulation::seed() const
     xirand::seed();
 }
 
+/************************************************************************
+ *  Function: resetWeather()
+ *  Purpose : Clears weather set by a previous test.
+ *  Notes   : Zone weather is global and automated weather is disabled under
+ *            test, so without this a setWeather() call leaks into every
+ *            later test in that zone.
+ ************************************************************************/
+
+void CLuaSimulation::resetWeather() const
+{
+    zoneutils::ForEachZone(
+        [](CZone* PZone)
+        {
+            PZone->SetWeather(xi::Weather::None);
+        });
+}
+
 // Moves all clients session clock and process pending packets
 void CLuaSimulation::processClientUpdates() const
 {
@@ -285,7 +466,7 @@ void CLuaSimulation::processClientUpdates() const
  *          : This does not execute unrelated tasks, when possible.
  ************************************************************************/
 
-void CLuaSimulation::tick(const std::optional<TickType> boundary) const
+void CLuaSimulation::tick(const Maybe<TickType> boundary) const
 {
     TracyZoneScoped;
 
@@ -331,11 +512,11 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
     const auto timerAdjustedUtcTime = timer::to_utc();
     const auto adjustedVanaTime     = vanadiel_time::from_earth_time(timerAdjustedUtcTime);
 
-    const auto nextJstHourlyUpdate = std::chrono::ceil<std::chrono::hours>(timerAdjustedUtcTime);
-    const auto nextJstDailyUpdate  = earth_time::jst::get_next_midnight(timerAdjustedUtcTime);
+    const auto nextJstHourlyUpdate = std::chrono::floor<std::chrono::hours>(timerAdjustedUtcTime) + 1h;
+    const auto nextJstDailyUpdate  = earth_time::jst::get_next_midnight(timerAdjustedUtcTime + earth_time::clock::duration{ 1 });
 
-    const auto nextVHourlyUpdate = std::chrono::ceil<xi::vanadiel_clock::hours>(adjustedVanaTime);
-    const auto nextVDailyUpdate  = std::chrono::ceil<xi::vanadiel_clock::days>(adjustedVanaTime);
+    const auto nextVHourlyUpdate = std::chrono::floor<xi::vanadiel_clock::hours>(adjustedVanaTime) + xi::vanadiel_clock::hours(1);
+    const auto nextVDailyUpdate  = std::chrono::floor<xi::vanadiel_clock::days>(adjustedVanaTime) + xi::vanadiel_clock::days(1);
 
     // Default to ZoneTick if no type specified
     switch (boundary.value_or(TickType::ZoneTick))
@@ -349,7 +530,8 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             {
                 if (!PZone->GetZoneEntities()->CharListEmpty()) // Only tick zones with players
                 {
-                    PZone->ZoneServer(timePoint);
+                    // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+                    engine_->scheduler().blockOnMainThread(PZone->ZoneServer(timePoint));
                 }
             }
         }
@@ -365,8 +547,10 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
                 {
                     // CheckTriggerAreas _only_ adds a trigger area to the player list.
                     // ZoneServer processes the actual events.
-                    PZone->CheckTriggerAreas();
-                    PZone->ZoneServer(timePoint);
+
+                    // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+                    engine_->scheduler().blockOnMainThread(PZone->CheckTriggerAreas());
+                    engine_->scheduler().blockOnMainThread(PZone->ZoneServer(timePoint));
                 }
             }
         }
@@ -375,7 +559,9 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
         {
             // Execute time_server with no specific task in mind.
             timer::add_offset(kTimeServerTickInterval);
-            time_server(timer::now() + 1ms, nullptr);
+
+            // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+            engine_->scheduler().blockOnMainThread(time_server(engine_->scheduler(), engine_->config()));
         }
         break;
         case TickType::EffectTick:
@@ -399,7 +585,8 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             {
                 if (!PZone->GetZoneEntities()->CharListEmpty())
                 {
-                    PZone->GetZoneEntities()->ZoneServer(timePoint);
+                    // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+                    engine_->scheduler().blockOnMainThread(PZone->GetZoneEntities()->ZoneServer(timePoint));
                 }
             }
         }
@@ -409,7 +596,9 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             // Skip to next JST Hourly and execute time_server
             timer::add_offset(kTimeServerTickInterval);
             earth_time::add_offset(nextJstHourlyUpdate - timerAdjustedUtcTime);
-            time_server(timer::now(), nullptr);
+
+            // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+            engine_->scheduler().blockOnMainThread(time_server(engine_->scheduler(), engine_->config()));
         }
         break;
         case TickType::JSTDaily:
@@ -417,7 +606,9 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             // Skip to next JST Daily and execute time_server
             timer::add_offset(kTimeServerTickInterval);
             earth_time::add_offset(nextJstDailyUpdate - timerAdjustedUtcTime);
-            time_server(timer::now(), nullptr);
+
+            // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+            engine_->scheduler().blockOnMainThread(time_server(engine_->scheduler(), engine_->config()));
         }
         break;
         case TickType::VanadielHourly:
@@ -425,7 +616,9 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             // Skip to next VanaDiel Hourly and execute time_server
             timer::add_offset(kTimeServerTickInterval);
             earth_time::add_offset(vanadiel_time::to_earth_time(nextVHourlyUpdate) - timerAdjustedUtcTime);
-            time_server(timer::now(), nullptr);
+
+            // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+            engine_->scheduler().blockOnMainThread(time_server(engine_->scheduler(), engine_->config()));
         }
         break;
         case TickType::VanadielDaily:
@@ -433,7 +626,9 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             // Skip to next VanaDiel Daily and execute time_server
             timer::add_offset(kTimeServerTickInterval);
             earth_time::add_offset(vanadiel_time::to_earth_time(nextVDailyUpdate) - timerAdjustedUtcTime);
-            time_server(timer::now(), nullptr);
+
+            // We cannot co_await within a Lua binding - the suspension will obliterate the Lua stack.
+            engine_->scheduler().blockOnMainThread(time_server(engine_->scheduler(), engine_->config()));
         }
         break;
         case TickType::SpawnHandler:
@@ -443,7 +638,7 @@ void CLuaSimulation::tick(const std::optional<TickType> boundary) const
             const auto timePoint = timer::now();
             for (const auto* PZone : g_PZoneList | std::views::values)
             {
-                PZone->spawnHandler()->Tick(timePoint);
+                PZone->spawnHandler().Tick(timePoint);
             }
         }
         break;
@@ -463,7 +658,8 @@ auto CLuaSimulation::spawnPlayer(sol::optional<sol::table> params) -> CLuaClient
 {
     TracyZoneScoped;
 
-    uint16               zoneId = ZONE_GM_HOME;
+    auto                 zoneId = xi::ZoneId::GmHome;
+    auto                 race   = CharRace::HumeMale;
     sol::optional<uint8> job;
     sol::optional<uint8> level;
     bool                 isNewPlayer = false;
@@ -472,7 +668,8 @@ auto CLuaSimulation::spawnPlayer(sol::optional<sol::table> params) -> CLuaClient
     {
         const sol::table& paramTable = params.value();
 
-        zoneId      = paramTable.get_or("zone", ZONE_GM_HOME);
+        zoneId      = static_cast<xi::ZoneId>(paramTable.get_or("zone", static_cast<uint16>(xi::ZoneId::GmHome)));
+        race        = static_cast<CharRace>(paramTable.get_or("race", static_cast<uint8>(CharRace::HumeMale)));
         job         = paramTable.get<sol::optional<uint8>>("job");
         level       = paramTable.get<sol::optional<uint8>>("level");
         isNewPlayer = paramTable.get_or("new", false);
@@ -480,7 +677,7 @@ auto CLuaSimulation::spawnPlayer(sol::optional<sol::table> params) -> CLuaClient
 
     ShowInfoFmt("Spawning player in zone: {}", zoneId);
 
-    auto testChar = TestChar::create(zoneId);
+    auto testChar = TestChar::create(zoneId, race);
 
     if (!testChar)
     {
@@ -512,11 +709,13 @@ auto CLuaSimulation::spawnPlayer(sol::optional<sol::table> params) -> CLuaClient
     session->server_packet_id = 0;
     testChar->setSession(session);
 
-    // Set playtime to non-zero so that firstLogin is false (avoids 120ms+ processing in OnGameIn)
+    // Grant NEW_ADVENTURER so that firstLogin is false (avoids 120ms+ processing in OnGameIn)
     // Unless explicitly spawning a new player
     if (!isNewPlayer)
     {
-        db::preparedStmt("UPDATE chars SET playtime = 60 WHERE charid = ?", testChar->charId());
+        uint8 titles[sizeof(CCharEntity::m_TitleList)]{};
+        addBit(std::to_underlying(xi::Title::NewAdventurer), titles, sizeof(titles));
+        db::preparedStmt("UPDATE chars SET playtime = 60, titles = ? WHERE charid = ?", titles, testChar->charId());
     }
 
     // Create client wrapper and track setup context
@@ -556,7 +755,7 @@ void CLuaSimulation::setSetupContext(const bool inSetup)
  *  Notes   : Throws an error if slot not found.
  ************************************************************************/
 
-auto CLuaSimulation::getSpawnSlot(const ZONEID zoneId, const uint32 slotId) const -> sol::table
+auto CLuaSimulation::getSpawnSlot(const xi::ZoneId zoneId, const uint32 slotId) const -> sol::table
 {
     auto result = lua.create_table();
 
@@ -567,20 +766,20 @@ auto CLuaSimulation::getSpawnSlot(const ZONEID zoneId, const uint32 slotId) cons
         return result;
     }
 
-    const auto slotIt = PZone->m_spawnSlots.find(slotId);
-    if (slotIt == PZone->m_spawnSlots.end() || !slotIt->second)
+    const auto* slot = PZone->spawnHandler().getSpawnSlot(slotId);
+    if (!slot)
     {
         TestError("Spawn slot {} not found in zone {}", slotId, static_cast<uint16_t>(zoneId));
         return result;
     }
 
-    const auto& entries = slotIt->second->GetEntries();
+    const auto& entries = slot->GetEntries();
     auto        i       = 1;
-    for (const auto& [mob, spawnChance] : entries)
+    for (const auto& entry : entries)
     {
-        if (mob)
+        if (entry.mob)
         {
-            result[i] = CLuaTestEntity(mob);
+            result[i] = CLuaTestEntity(engine_->scheduler(), entry.mob);
         }
 
         ++i;
@@ -589,18 +788,45 @@ auto CLuaSimulation::getSpawnSlot(const ZONEID zoneId, const uint32 slotId) cons
     return result;
 }
 
+/************************************************************************
+ *  Function: setSlotChance()
+ *  Purpose : Sets the percent chance a slotted mob wins its slot's roll.
+ *  Example : xi.test.world:setSlotChance(nm, 100)
+ *  Notes   : Lasts until the server restarts.
+ ************************************************************************/
+
+void CLuaSimulation::setSlotChance(CLuaBaseEntity& entity, const uint8 chance) const
+{
+    auto* PMob = dynamic_cast<CMobEntity*>(entity.GetBaseEntity());
+    if (!PMob || !PMob->GetSpawnSlot())
+    {
+        TestError("setSlotChance expects a slotted mob, got {}", entity.getName());
+        return;
+    }
+
+    PMob->GetSpawnSlot()->SetChance(PMob, chance);
+}
+
 void CLuaSimulation::Register()
 {
     SOL_USERTYPE("CSimulation", CLuaSimulation);
     SOL_REGISTER("tick", CLuaSimulation::tick);
     SOL_REGISTER("tickEntity", CLuaSimulation::tickEntity);
     SOL_REGISTER("skipTime", CLuaSimulation::skipTime);
+    SOL_REGISTER("getSteadyTime", CLuaSimulation::getSteadyTime);
+    SOL_REGISTER("getLogs", CLuaSimulation::getLogs);
     SOL_REGISTER("setVanaTime", CLuaSimulation::setVanaTime);
     SOL_REGISTER("setVanaDay", CLuaSimulation::setVanaDay);
     SOL_REGISTER("skipToNextVanaDay", CLuaSimulation::skipToNextVanaDay);
+    SOL_REGISTER("skipVanaDays", CLuaSimulation::skipVanaDays);
     SOL_REGISTER("setRegionOwner", CLuaSimulation::setRegionOwner);
+    SOL_REGISTER("disembarkAll", CLuaSimulation::disembarkAll);
+    SOL_REGISTER("transportDepart", CLuaSimulation::transportDepart);
     SOL_REGISTER("setSeed", CLuaSimulation::setSeed);
+    SOL_REGISTER("getSetting", CLuaSimulation::getSetting);
+    SOL_REGISTER("setSetting", CLuaSimulation::setSetting);
     SOL_REGISTER("seed", CLuaSimulation::seed);
     SOL_REGISTER("spawnPlayer", CLuaSimulation::spawnPlayer);
     SOL_REGISTER("getSpawnSlot", CLuaSimulation::getSpawnSlot);
+    SOL_REGISTER("setSlotChance", CLuaSimulation::setSlotChance);
 };

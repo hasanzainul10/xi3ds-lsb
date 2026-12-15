@@ -20,7 +20,7 @@
 */
 
 #include "test_suite.h"
-#include "common/logging.h"
+#include "test_common.h"
 #include <format>
 #include <utility>
 
@@ -43,7 +43,7 @@ auto TestSuite::addChildSuite(const std::string& name) -> TestSuite&
 }
 
 // Add a test case to this suite
-auto TestSuite::addTestCase(const std::string& name, std::optional<sol::protected_function> func) -> TestCase&
+auto TestSuite::addTestCase(const std::string& name, Maybe<sol::protected_function> func) -> TestCase&
 {
     testCases_.emplace_back(name, std::move(func), fullPath_);
     return testCases_.back();
@@ -53,10 +53,10 @@ void TestSuite::setHookFunction(sol::protected_function& target, sol::protected_
 {
     if (target.valid())
     {
-        ShowErrorFmt("Test suite '{}' already has a {} function defined. Only one {} function is allowed per suite.",
-                     fullPath_,
-                     hookName,
-                     hookName);
+        TestError("Test suite '{}' already has a {} function defined. Only one {} function is allowed per suite.",
+                  fullPath_,
+                  hookName,
+                  hookName);
         return;
     }
     target = std::move(func);
@@ -104,12 +104,12 @@ auto TestSuite::sourceFile() const -> const std::string&
     return sourceFile_;
 }
 
-auto TestSuite::fullName() const -> std::string
+auto TestSuite::fullName() const -> const std::string&
 {
     return fullPath_;
 }
 
-auto TestSuite::name() const -> std::string
+auto TestSuite::name() const -> const std::string&
 {
     return name_;
 }

@@ -24,21 +24,24 @@
 
 #include "ai/ai_container.h"
 #include "ai/helpers/action_queue.h"
-#include "entities/charentity.h"
-#include "packets/s2c/0x008_enterzone.h"
+#include "entities/char_entity.h"
+#include "lua/luautils.h"
+#include "map_session.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x01c_item_max.h"
 #include "packets/s2c/0x04f_equip_clear.h"
 #include "packets/s2c/0x050_equip_list.h"
 #include "packets/s2c/0x051_grap_list.h"
+#include "transports/ship_handler.h"
 #include "utils/charutils.h"
 #include "utils/gardenutils.h"
 #include "utils/zoneutils.h"
 
 auto GP_CLI_COMMAND_LOGIN::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustEqual(PChar->id, UniqueNo, "Player ID mismatch")
-        .mustNotEqual(PSession->blowfish.status == BLOWFISH_ACCEPTED && PChar->status == STATUS_TYPE::NORMAL, true, "Player already logged in.");
+    return PacketValidator(PChar)
+        .mustEqual(PChar->id, this->UniqueNo, "Player ID mismatch")
+        .mustNotEqual(PSession->blowfish.status == BLOWFISH_ACCEPTED && PChar->status == xi::Status::Normal && PSession->hasDecryptedPacket, true, "Player already logged in.");
 }
 
 void GP_CLI_COMMAND_LOGIN::process(MapSession* PSession, CCharEntity* PChar) const
@@ -54,18 +57,19 @@ void GP_CLI_COMMAND_LOGIN::process(MapSession* PSession, CCharEntity* PChar) con
     //
     if (header.sync > 1)
     {
+        // The client has seen this sync already, so everything from here goes out above it
         PSession->server_packet_id = header.sync;
 
-        // Clear all pending packets for this character.
-        // This incoming 0x00A from the client wants us to set the starting sync count for all new packets to the sync count from 0x02.
-        // If we do not do this, all further packets may be ignored by the client and will result in disconnection from the server.
-        PChar->clearPacketList();
+        // Only the missed reply is replaced. Held packets get their sync when they go out
+        constexpr auto staleReply = std::to_array<uint16>({ 0x00A, 0x01C, 0x04F, 0x050, 0x051 });
+        PChar->erasePacketsOfType(staleReply);
     }
 
     // No real distinction between these two states in the 0x00A handler --
     // Key is already assumed to be incremented correctly,
     // Pending zone is same process transfer, and waiting is new login or different process.
-    if (PSession->blowfish.status == BLOWFISH_PENDING_ZONE || PSession->blowfish.status == BLOWFISH_WAITING) // Call zone in, etc, only once.
+    const auto isFirstZoneIn = PSession->blowfish.status == BLOWFISH_PENDING_ZONE || PSession->blowfish.status == BLOWFISH_WAITING;
+    if (isFirstZoneIn) // Call zone in, etc, only once.
     {
         PSession->blowfish.status = BLOWFISH_ACCEPTED;
         PChar->clearPacketList();
@@ -78,15 +82,13 @@ void GP_CLI_COMMAND_LOGIN::process(MapSession* PSession, CCharEntity* PChar) con
 
         PSession->shuttingDown = 0;
 
-        const uint16 destination = PChar->loc.destination;
-        CZone*       destZone    = zoneutils::GetZone(destination);
+        const auto destination = PChar->loc.destination;
+        CZone*     destZone    = zoneutils::GetZone(destination);
 
-        if (destination >= MAX_ZONEID || destZone == nullptr)
+        // The client gets no reply and times out at the title screen
+        if (static_cast<uint16>(destination) >= MAX_ZONEID || destZone == nullptr)
         {
-            // TODO: work out how to drop player in moghouse that exits them to the zone they were in before this happened, like we used to.
-            ShowWarning("GP_CLI_COMMAND_LOGIN: player tried to enter zone that was invalid or out of range");
-            ShowWarning("GP_CLI_COMMAND_LOGIN: dumping player `%s` to homepoint!", PChar->getName());
-            PChar->requestedWarp = true; // Not a "request" but a demand
+            ShowErrorFmt("GP_CLI_COMMAND_LOGIN: {} can't enter zone {} on this process", PChar->getName(), destination);
 
             // Save pet if any
             if (PChar->shouldPetPersistThroughZoning())
@@ -96,7 +98,42 @@ void GP_CLI_COMMAND_LOGIN::process(MapSession* PSession, CCharEntity* PChar) con
             return;
         }
 
+        // Host closed or left while the visitor was zoning in
+        if (PChar->inMogHouse(xi::MogHouse::Visiting) && PChar->getCharVar("mh-visit-npc") != 0)
+        {
+            const auto* PHost = zoneutils::GetChar(PChar->m_moghouseID);
+            if (PHost == nullptr || PHost->getZone() != destination || !PHost->moghouse().isOpen() || !PHost->inMogHouse(xi::MogHouse::Own))
+            {
+                PChar->m_moghouseID = 0;
+                PChar->loc.p        = {};
+            }
+        }
+
         destZone->IncreaseZoneCounter(PChar);
+
+        if (PChar->loc.zone == nullptr)
+        {
+            ShowErrorFmt("GP_CLI_COMMAND_LOGIN: {} was not placed in zone {}", PChar->getName(), destination);
+            return;
+        }
+
+        if (auto* PHost = PChar->moghouse().host(); PHost != nullptr && PHost != PChar)
+        {
+            PHost->moghouse().addVisitor(PChar);
+        }
+
+        // Save the leg a rider boards, for when they log back in.
+        if (PChar->arrivedByZoning)
+        {
+            const auto maybeDeparture = ShipHandler::getInstance()->departureAt(PChar->loc.zone, earth_time::vanadiel_timestamp());
+            if (maybeDeparture.has_value())
+            {
+                PChar->setCharVar("[transport]departure", static_cast<int32>(*maybeDeparture));
+            }
+        }
+
+        luautils::OnZoneIn(PChar);
+        luautils::OnGameIn(PChar, PChar->arrivedByZoning);
 
         // Current zone could either be current zone or destination
         CZone* currentZone = zoneutils::GetZone(PChar->getZone());
@@ -108,38 +145,50 @@ void GP_CLI_COMMAND_LOGIN::process(MapSession* PSession, CCharEntity* PChar) con
 
         charutils::updateSession(PSession, PChar, currentZone);
         charutils::loadDeathTimestamp(PChar);
-        charutils::loadZoningFlag(PChar);
         charutils::SaveCharPosition(PChar);
         charutils::SaveZonesVisited(PChar);
         charutils::SavePlayTime(PChar);
 
         if (PChar->inMogHouse())
         {
+            charutils::updateMannequins(PChar);
+        }
+
+        if (PChar->inMogHouse(xi::MogHouse::Own))
+        {
             PChar->m_charHistory.mhEntrances++;
 
-            // TODO: Does this even work with Mog House sharing?
-            charutils::updateMannequins(PChar);
             gardenutils::UpdateGardening(PChar, SendPacket::No);
         }
     }
 
-    // Only release client from "Downloading Data" if the packet sequence came in without a drop on 0x00D
-    // It is also possible that the client also never received our packets to release themselves from the loading screen.
-    // TODO: Need further research into the relationship between 0x00D and 0x00A, if any.
+    // The client leaves "Downloading data" on the first S2C 0x00A it accepts, so every retry gets one
     if (PChar->loc.zone != nullptr)
     {
+        // Ahead of anything the zone-in queued, which waits for C2S 0x00C
+        const auto queued = PChar->getPacketCount();
+
         PChar->pushPacket<GP_SERV_COMMAND_EQUIP_CLEAR>();
         PChar->pushPacket<GP_SERV_COMMAND_GRAP_LIST>(PChar);
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
         PChar->pushPacket<GP_SERV_COMMAND_LOGIN>(PChar, PChar->currentEvent);
         for (uint8 i = 0; i < 16; ++i)
         {
-            if (PChar->equip[i] != 0)
+            auto eloc = PChar->equipLocation(i);
+            if (eloc)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_EQUIP_LIST>(PChar->equip[i], static_cast<SLOTTYPE>(i), static_cast<CONTAINER_ID>(PChar->equipLoc[i]));
+                PChar->pushPacket<GP_SERV_COMMAND_EQUIP_LIST>(*eloc, static_cast<SLOTTYPE>(i));
             }
         }
-        PChar->status = STATUS_TYPE::NORMAL;
+
+        PChar->movePacketsToFront(PChar->getPacketCount() - queued);
+
+        // A retry would undo a zone change or logout queued while the client loads
+        if (isFirstZoneIn)
+        {
+            PChar->status = xi::Status::Normal;
+        }
+
         PChar->PAI->QueueAction(queueAction_t(4000ms, false, zoneutils::AfterZoneIn));
     }
 }

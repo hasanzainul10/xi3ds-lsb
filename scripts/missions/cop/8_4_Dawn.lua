@@ -2,7 +2,7 @@
 -- Dawn
 -- Promathia 8-4
 -----------------------------------
--- !addmission 6 828
+-- !addmission 6 840
 -- Hinaree      : !pos -301.535 -10.199 97.698 230
 -- Chipmy-Popmy : !pos -183.02 -2.835 73.905 240
 -- Warmachine   : !pos -345.236 -3.188 -976.563 4
@@ -107,7 +107,7 @@ mission.sections =
                 end,
 
                 [3] = function(player, csid, option, npc)
-                    npcUtil.giveKeyItem(player, xi.ki.TEAR_OF_ALTANA)
+                    npcUtil.giveKeyItem(player, xi.keyItem.TEAR_OF_ALTANA)
                     mission:setVar(player, 'Timer', 1, JstMidnight())
                     mission:setVar(player, 'Option', 31)
                     mission:setVar(player, 'Status', 4)
@@ -197,7 +197,7 @@ mission.sections =
             {
                 [1] = function(player, triggerArea)
                     if mission:getVar(player, 'Status') == 7 then
-                        return mission:progressEvent(116)
+                        return mission:progressCutscene(116)
                     end
                 end,
             },
@@ -320,7 +320,7 @@ mission.sections =
                     then
                         mission:setVar(player, 'coloredDropId', 0)
                     elseif mission:getVar(player, 'CProg') == 1 then
-                        return mission:progressEvent(43)
+                        return mission:progressCutscene(43)
                     end
                 end,
             },
@@ -328,7 +328,7 @@ mission.sections =
             onEventFinish =
             {
                 [43] = function(player, csid, option, npc)
-                    local coloredDropId = xi.item.RED_DROP + math.random(0, 7)
+                    local coloredDropId = xi.item.RED_DROP + math.randomInt(0, 7)
 
                     if not npcUtil.giveItem(player, coloredDropId) then
                         mission:setVar(player, 'coloredDropId', coloredDropId)

@@ -155,20 +155,41 @@ end
 
 local function goToHP(player, choice, index)
     local origin = player:getLocalVar('originIndex')
-    local hasKI  = player:hasKeyItem(xi.ki.RHAPSODY_IN_WHITE)
+    local hasKI  = player:hasKeyItem(xi.keyItem.RHAPSODY_IN_WHITE)
+
+    if homepointData[origin] == nil then
+        return
+    end
 
     if choice == selection.SAME_ZONE then
         -- For zones like Sky and Uleguerand Range, this will force gil deletion
         -- Positioning within same zone handled by client, no need to setPos
         player:delGil(getCost(origin, origin, hasKI))
     elseif choice == selection.TELEPORT then
-        player:delGil(getCost(origin, index, hasKI))
+        if homepointData[index] == nil then
+            return
+        end
+
+        local hpBit = index % 32
+        local hpSet = math.floor(index / 32)
+
+        if not player:hasTeleport(xi.teleport.type.HOMEPOINT, hpBit, hpSet) then
+            return
+        end
+
+        if not player:delGil(getCost(origin, index, hasKI)) then
+            return
+        end
+
         player:setPos(unpack(homepointData[index].dest))
     end
 end
 
 -- Functions called by homepoint scripts.
 xi.homepoint.onTrigger = function(player, csid, index)
+    -- Examine a Home Point (M)
+    xi.roe.onRecordTrigger(player, 3769)
+
     if xi.settings.main.HOMEPOINT_TELEPORT ~= 1 then -- Settings.lua Homepoints disabled
         player:startEvent(csid, 0, 0, 0, 0, 0, player:getGil(), 4095, index)
         return
@@ -184,7 +205,7 @@ xi.homepoint.onTrigger = function(player, csid, index)
         params = bit.bor(params, 0x10000) -- OR in New HP Bit Flag
     end
 
-    if player:hasKeyItem(xi.ki.RHAPSODY_IN_WHITE) then
+    if player:hasKeyItem(xi.keyItem.RHAPSODY_IN_WHITE) then
         -- 'Rhapsody in White' key item reduces teleport fee by 80%
         params = bit.bor(params, 0x20000)
     end
@@ -202,6 +223,10 @@ xi.homepoint.onEventUpdate = function(player, csid, option, npc)
     if xi.settings.main.HOMEPOINT_TELEPORT == 1 then
         if choice >= selection.SET_LAYOUT and choice <= selection.REP_FAVORITE then
             local index = bit.rshift(bit.lshift(option, 8), 24) -- Ret HP #
+
+            if homepointData[index] == nil then
+                return
+            end
 
             if choice == selection.ADD_FAVORITE then
                 local temp = 0
@@ -222,7 +247,12 @@ xi.homepoint.onEventUpdate = function(player, csid, option, npc)
                     end
                 end
             elseif choice == selection.REP_FAVORITE then
-                favs[bit.rshift(option, 24) + 1] = index
+                local slot = bit.rshift(option, 24) + 1
+                if slot < 1 or slot > 9 then
+                    return
+                end
+
+                favs[slot] = index
             elseif choice == selection.SET_LAYOUT then
                 -- 1 = Sort by content/expansion else sort by region
                 favs[10] = bit.rshift(option, 16) == 1 and 1 or 0

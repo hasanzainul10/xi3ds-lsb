@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -22,22 +22,23 @@
 
 #include <cctype>
 #include <chrono>
-#ifndef XI_3DS
+#include <openssl/crypto.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
-#endif
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
+#include "common/synchronized.h"
 #include "common/xirand.h"
 #include "login_helpers.h"
 
 namespace otpHelpers
 {
 
-std::vector<uint8_t> base32Decode(const std::string& base32)
+inline auto base32Decode(const std::string& base32) -> std::vector<uint8_t>
 {
     static const std::array<int8_t, 256> lookup = []
     {
@@ -87,13 +88,8 @@ std::vector<uint8_t> base32Decode(const std::string& base32)
     return bytes;
 }
 
-std::string generateTOTP(const std::string& base32Secret, uint64_t epochSeconds, int digits = 6, int period = 30)
+inline auto generateTOTP(const std::string& base32Secret, uint64_t epochSeconds, int digits = 6, int period = 30) -> std::string
 {
-#ifdef XI_3DS
-    // No OpenSSL on the 3DS, and its local accounts have no one-time codes:
-    // this matches no code a player can type.
-    return "-";
-#else
     std::vector<uint8_t> key     = base32Decode(base32Secret);
     uint64_t             counter = epochSeconds / period;
 
@@ -118,7 +114,6 @@ std::string generateTOTP(const std::string& base32Secret, uint64_t epochSeconds,
     char result[10];
     snprintf(result, sizeof(result), "%0*u", digits, otp);
     return std::string(result);
-#endif
 }
 
 // Base32 used for OTP standard. Doesn't use repeat alike characters such as both O and 0, and opts to use letters over similar numbers.
@@ -131,7 +126,7 @@ static const char BASE32_CHARS[32] = {
 };
 // clang-format on
 
-inline uint64_t getCurrentTime()
+inline auto getCurrentTime() -> uint64_t
 {
     auto now = std::chrono::system_clock::now();
     auto dur = now.time_since_epoch();
@@ -139,21 +134,45 @@ inline uint64_t getCurrentTime()
     return std::chrono::duration_cast<std::chrono::seconds>(dur).count();
 }
 
-inline bool validateTOTP(const std::string& totpCode, const std::string& secret)
+// accepts one 30s step either side of now for clock drift and input delay (RFC 6238 5.2)
+inline auto validateTOTP(uint32 accid, const std::string& totpCode, const std::string& secret) -> bool
 {
-    bool valid = false;
+    // last accepted time step per account, so a code can't be used twice (RFC 6238 5.2)
+    static Synchronized<std::unordered_map<uint32, uint64_t>> lastAcceptedStep;
 
-    auto res = generateTOTP(secret, getCurrentTime());
+    constexpr uint64_t period  = 30;
+    const auto         current = getCurrentTime() / period;
 
-    if (totpCode == res)
+    for (const auto step : { current, current - 1, current + 1 })
     {
-        valid = true;
+        const auto expected = generateTOTP(secret, step * period, 6, period);
+        if (totpCode.size() != expected.size() || CRYPTO_memcmp(totpCode.data(), expected.data(), expected.size()) != 0)
+        {
+            continue;
+        }
+
+        return lastAcceptedStep.write(
+            [&](auto& lastSteps)
+            {
+                auto [it, inserted] = lastSteps.try_emplace(accid, step);
+                if (!inserted)
+                {
+                    if (it->second >= step)
+                    {
+                        return false;
+                    }
+
+                    it->second = step;
+                }
+
+                return true;
+            });
     }
 
-    return valid;
+    return false;
 }
 
-inline std::string getNewBase32Secret()
+inline auto getNewBase32Secret() -> std::string
 {
     constexpr size_t base32Len = 32; // must be % 8 == 0
 
@@ -167,7 +186,7 @@ inline std::string getNewBase32Secret()
     return newSecret;
 }
 
-inline bool doesAccountNeedOTP(uint32 accid, const std::string& secretType)
+inline auto doesAccountNeedOTP(uint32 accid, const std::string& secretType) -> bool
 {
     if (secretType == "TOTP")
     {
@@ -192,12 +211,12 @@ inline bool doesAccountNeedOTP(uint32 accid, const std::string& secretType)
     return false;
 }
 
-inline bool doesAccountNeedOTP(const std::string& account, const std::string& secretType)
+inline auto doesAccountNeedOTP(const std::string& account, const std::string& secretType) -> bool
 {
     return doesAccountNeedOTP(loginHelpers::getAccountId(account), secretType);
 }
 
-inline std::string createAccountSecret(const std::string& account, const std::string& secretType)
+inline auto createAccountSecret(const std::string& account, const std::string& secretType) -> std::string
 {
     if (secretType == "TOTP")
     {
@@ -224,7 +243,7 @@ inline std::string createAccountSecret(const std::string& account, const std::st
     return "";
 }
 
-inline std::string regenerateAccountRecoveryCode(const std::string& account, const std::string& secretType)
+inline auto regenerateAccountRecoveryCode(const std::string& account, const std::string& secretType) -> std::string
 {
     if (secretType == "TOTP")
     {
@@ -249,7 +268,7 @@ inline std::string regenerateAccountRecoveryCode(const std::string& account, con
     return "";
 }
 
-inline std::string getAccountSecret(const std::string& account, const std::string& secretType)
+inline auto getAccountSecret(const std::string& account, const std::string& secretType) -> std::string
 {
     if (secretType == "TOTP")
     {
@@ -266,7 +285,7 @@ inline std::string getAccountSecret(const std::string& account, const std::strin
     return "";
 }
 
-inline std::string getAccountRecoveryCode(const std::string& account, const std::string& secretType)
+inline auto getAccountRecoveryCode(const std::string& account, const std::string& secretType) -> std::string
 {
     if (secretType == "TOTP")
     {
@@ -283,7 +302,7 @@ inline std::string getAccountRecoveryCode(const std::string& account, const std:
     return "";
 }
 
-inline std::string toHexString(const unsigned char* data, size_t len)
+inline auto toHexString(const unsigned char* data, size_t len) -> std::string
 {
     static const char hexChars[] = "0123456789abcdef";
     std::string       result;
@@ -296,7 +315,7 @@ inline std::string toHexString(const unsigned char* data, size_t len)
     return result;
 }
 
-inline bool isValidTrustTokenFormat(const std::string& token)
+inline auto isValidTrustTokenFormat(const std::string& token) -> bool
 {
     if (token.size() != 64)
     {
@@ -312,38 +331,20 @@ inline bool isValidTrustTokenFormat(const std::string& token)
     return true;
 }
 
-inline std::string hashTrustToken(const std::string& token)
+inline auto hashTrustToken(const std::string& token) -> std::string
 {
-#ifdef XI_3DS
-    // Trust tokens go with one-time codes, which the 3DS's local accounts
-    // do not have: a plain hash will do.
-    uint64_t hash = 0xcbf29ce484222325ULL;
-    for (const unsigned char c : token)
-    {
-        hash = (hash ^ c) * 0x100000001b3ULL;
-    }
-    return toHexString(reinterpret_cast<const unsigned char*>(&hash), sizeof(hash));
-#else
     unsigned char hash[SHA256_DIGEST_LENGTH];
     SHA256(reinterpret_cast<const unsigned char*>(token.data()), token.size(), hash);
     return toHexString(hash, SHA256_DIGEST_LENGTH);
-#endif
 }
 
-inline std::string generateTrustToken()
+inline auto generateTrustToken() -> std::string
 {
     unsigned char bytes[32];
-#ifdef XI_3DS
-    for (auto& byte : bytes)
-    {
-        byte = static_cast<unsigned char>(xirand::GetRandomNumber<uint32_t>(0, 255));
-    }
-#else
     if (RAND_bytes(bytes, sizeof(bytes)) != 1)
     {
         throw std::runtime_error("Failed to generate random bytes for trust token");
     }
-#endif
     return toHexString(bytes, sizeof(bytes));
 }
 
@@ -356,7 +357,7 @@ inline void saveTrustToken(uint32 accid, const std::string& token)
     db::preparedStmt("INSERT INTO accounts_trust_tokens (token, accid, expires) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))", hashTrustToken(token), accid);
 }
 
-inline bool validateTrustToken(uint32 accid, const std::string& token)
+inline auto validateTrustToken(uint32 accid, const std::string& token) -> bool
 {
     if (!isValidTrustTokenFormat(token))
     {

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2018 Darkstar Dev Teams
@@ -19,10 +19,7 @@
 ===========================================================================
 */
 
-#ifndef _CENTITYSETNAMEPACKET_H
-#define _CENTITYSETNAMEPACKET_H
-
-#include "common/cbasetypes.h"
+#pragma once
 
 #include "basic.h"
 
@@ -33,5 +30,3 @@ class CEntitySetNamePacket : public CBasicPacket
 public:
     CEntitySetNamePacket(CBaseEntity* PEntity);
 };
-
-#endif // _CENTITYSETNAMEPACKET_H

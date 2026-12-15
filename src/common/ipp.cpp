@@ -26,9 +26,9 @@
 // Converts a network-order IP to a host-order string.
 auto ip2str(uint32 ip) -> std::string
 {
-    char address[INET_ADDRSTRLEN];
+    char address[INET_ADDRSTRLEN]{};
     inet_ntop(AF_INET, &ip, address, INET_ADDRSTRLEN);
-    return asStringFromUntrustedSource(address);
+    return asStringFromUntrustedSource(address, sizeof(address));
 }
 
 // Converts a host-order string to a network-order IP.
@@ -55,9 +55,7 @@ auto sockaddr2hostport(const sockaddr_in& addr) -> uint16
     return ntohs(addr.sin_port);
 }
 
-IPP::IPP()
-{
-}
+IPP::IPP() = default;
 
 IPP::IPP(const uint32 ip, const uint16 port)
 : ip_(ip)
@@ -109,4 +107,9 @@ auto IPP::toZMQMessage() const -> zmq::message_t
 auto IPP::operator<(const IPP& other) const -> bool
 {
     return ip_ < other.ip_ || (ip_ == other.ip_ && port_ < other.port_);
+}
+
+auto IPP::operator==(const IPP& other) const -> bool
+{
+    return ip_ == other.ip_ && port_ == other.port_;
 }

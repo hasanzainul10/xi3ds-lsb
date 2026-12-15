@@ -1,5 +1,6 @@
 -----------------------------------
 -- Crimson Howl
+-- Family: Avatar (Ifrit)
 -----------------------------------
 ---@type TAbilityPet
 local abilityObject = {}
@@ -9,15 +10,16 @@ abilityObject.onAbilityCheck = function(player, target, ability)
 end
 
 abilityObject.onPetAbility = function(target, pet, petskill, summoner, action)
-    local bonusTime = utils.clamp(summoner:getSkillLevel(xi.skill.SUMMONING_MAGIC) - 300, 0, 200)
-    local duration = 60 + bonusTime
+    xi.job_utils.summoner.onUseBloodPact(target, pet, petskill, summoner, action)
 
-    xi.job_utils.summoner.onUseBloodPact(target, petskill, summoner, action)
+    local baseDuration = 60
+    local bonusTime    = utils.clamp(summoner:getSkillLevel(xi.skill.SUMMONING_MAGIC) - 300, 0, 200)
+    local duration     = baseDuration + bonusTime
+    local power        = (math.floor((pet:getMainLvl() / 4) + 4.75) / 256) * 100
 
-    local typeEffect = xi.effect.WARCRY
-    if target:addStatusEffect(typeEffect, 9, 0, duration) then
+    if target:addStatusEffect(xi.effect.WARCRY, { power = power, duration = duration, origin = pet }) then
         if target:getID() == action:getPrimaryTargetID() then
-            petskill:setMsg(xi.msg.basic.SKILL_GAIN_EFFECT_2)
+            petskill:setMsg(xi.msg.basic.USES_ABILITY_GAINS_EFFECT)
         else
             petskill:setMsg(xi.msg.basic.JA_GAIN_EFFECT)
         end
@@ -26,7 +28,7 @@ abilityObject.onPetAbility = function(target, pet, petskill, summoner, action)
         return
     end
 
-    return typeEffect
+    return xi.effect.WARCRY
 end
 
 return abilityObject

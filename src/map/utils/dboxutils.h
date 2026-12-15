@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -21,7 +21,8 @@
 
 #pragma once
 
-#include "common/cbasetypes.h"
+#include <common/cbasetypes.h>
+#include <common/scheduler/scheduler.h>
 
 #include "packets/basic.h"
 
@@ -36,7 +37,7 @@ void AddItemsToBeSent(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t
 void SendConfirmation(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
 void CancelSendingItem(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
 void SendClientNewItemCount(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
-void SendNewItems(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
+void SendNewItems(Scheduler& scheduler, CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
 void RemoveDeliveredItemFromSendingBox(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
 void UpdateDeliveryCellBeforeRemoving(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
 void ReturnToSender(CCharEntity* PChar, GP_CLI_COMMAND_PBX_BOXNO BoxNo, int8_t PostWorkNo);
@@ -51,5 +52,6 @@ void OpenRecvBox(CCharEntity* PChar);
 auto IsSendBoxOpen(const CCharEntity* PChar) -> bool;
 auto IsRecvBoxOpen(const CCharEntity* PChar) -> bool;
 auto IsAnyDeliveryBoxOpen(CCharEntity* PChar) -> bool;
+auto OpenBoxNo(const CCharEntity* PChar) -> GP_CLI_COMMAND_PBX_BOXNO;
 
 }; // namespace dboxutils

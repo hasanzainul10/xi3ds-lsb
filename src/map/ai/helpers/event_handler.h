@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,81 +19,91 @@
 ===========================================================================
 */
 
-#ifndef _EVENT_HANDLER
-#define _EVENT_HANDLER
+#pragma once
+
+#include <common/cbasetypes.h>
+
+#include <common/logging.h>
+#include <common/types/hash_map.h>
+#include <map/lua/sol_bindings.h>
 
 #include <functional>
-#include <unordered_map>
+#include <string>
+#include <utility>
 #include <vector>
-
-#include "common/cbasetypes.h"
-#include "lua/luautils.h"
-
-struct ai_event_t
-{
-    std::string   identifier;
-    sol::function lua_func;
-
-    ai_event_t(const std::string& _ident, sol::function _lua_func)
-    : identifier(_ident)
-    , lua_func(_lua_func)
-    {
-    }
-};
 
 class CAIEventHandler
 {
-public:
-    void addListener(const std::string& eventname, const sol::function& lua_func, const std::string& identifier);
-    void removeListener(const std::string& identifier);
-    bool hasListener(const std::string& eventName);
-
-    // calls event from core
-    template <class... Args>
-    void triggerListener(const std::string& eventname, Args&&... args)
+    struct AIEvent
     {
-        TracyZoneScoped;
-        TracyZoneString(eventname);
+        std::string   identifier_;
+        sol::function luaFunc_;
 
-        // Mark this Event Handler as currently triggering listeners,
-        // this is to prevent removal of listeners during this loop.
-        isTriggeringListeners = true;
-
-        // If we have registered listeners for this event, trigger them.
-        if (eventListeners.count(eventname))
+        AIEvent(std::string identifier, sol::function luaFunc)
+        : identifier_(std::move(identifier))
+        , luaFunc_(std::move(luaFunc))
         {
-            for (const auto& event : eventListeners.at(eventname))
-            {
-                auto result = event.lua_func(std::forward<Args&&>(args)...);
-                if (!result.valid())
-                {
-                    sol::error err = result;
-                    ShowError("Error in listener event %s: %s", eventname, err.what());
-                    isTriggeringListeners = false;
-                }
-            }
         }
+    };
 
-        // removeListener may have been called during the lua_func inside the loop.
-        // We've accumulated any possible removals in eventsToRemove, so we can now
-        // safely remove them from the eventListeners map without invalidating the
-        // inner iterator.
-        for (const auto& identifier : eventsToRemove)
-        {
-            removeFromAllListeners(identifier);
-        }
-        eventsToRemove.clear();
+public:
+    void addListener(const std::string& eventName, const sol::function& luaFunc, const std::string& identifier);
+    void removeListener(const std::string& identifier);
+    auto hasListener(const std::string& eventName) const -> bool;
 
-        isTriggeringListeners = false;
-    }
+    template <class... Args>
+    void triggerListener(const std::string& eventName, Args&&... args) noexcept;
 
 private:
     void removeFromAllListeners(const std::string& identifier);
 
-    bool isTriggeringListeners = false;
+    uint32 triggerDepth_ = 0;
 
-    std::unordered_map<std::string, std::vector<ai_event_t>> eventListeners;
-    std::vector<std::string>                                 eventsToRemove;
+    HashMap<std::string, std::vector<AIEvent>> eventListeners_;
+    std::vector<std::string>                   eventsToRemove_;
 };
 
-#endif
+//
+// Template impls
+//
+
+template <class... Args>
+void CAIEventHandler::triggerListener(const std::string& eventName, Args&&... args) noexcept
+{
+    // No events or events with this name? Bail out
+    auto it = eventListeners_.find(eventName);
+    if (it == eventListeners_.end())
+    {
+        return;
+    }
+
+    // Only report triggers we're actually going to fire
+    TracyZoneScoped;
+    TracyZoneString(eventName);
+
+    // Prevent modification while iterating
+    ++triggerDepth_;
+    {
+        auto& listeners = it->second;
+        for (auto& event : listeners)
+        {
+            auto result = event.luaFunc_(std::decay_t<Args>(args)...);
+            if (!result.valid())
+            {
+                sol::error err = result;
+                ShowErrorFmt("Error in listener event {}: {}", eventName, err.what());
+            }
+        }
+    }
+    --triggerDepth_;
+
+    // Process deferred removals
+    if (!eventsToRemove_.empty())
+    {
+        for (const auto& identifier : eventsToRemove_)
+        {
+            removeFromAllListeners(identifier);
+        }
+        eventsToRemove_.clear();
+    }
+}

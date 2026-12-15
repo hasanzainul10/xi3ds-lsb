@@ -21,7 +21,7 @@
 
 #include "0x08d_job_points.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "job_points.h"
 
 // Constructor for full job point details
@@ -71,7 +71,7 @@ GP_SERV_COMMAND_JOB_POINTS::GP_SERV_COMMAND_JOB_POINTS(CCharEntity* PChar)
 }
 
 // Constructor for single job point update
-GP_SERV_COMMAND_JOB_POINTS::GP_SERV_COMMAND_JOB_POINTS(const CCharEntity* PChar, const JOBPOINT_TYPE jpType)
+GP_SERV_COMMAND_JOB_POINTS::GP_SERV_COMMAND_JOB_POINTS(const CCharEntity* PChar, const xi::JobPoint jpType)
 {
     auto& packet = this->data();
 

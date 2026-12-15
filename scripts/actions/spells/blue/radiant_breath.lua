@@ -19,19 +19,17 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
-    local params = {}
+spellObject.onSpellCast = function(caster, target, spell, action)
+    local params      = {}
     params.ecosystem  = xi.ecosystem.DRAGON
     params.attackType = xi.attackType.BREATH
     params.damageType = xi.damageType.LIGHT
-    params.diff       = 0 -- no stat increases magic accuracy
-    params.skillType  = xi.skill.BLUE_MAGIC
     params.hpMod      = 5
     params.lvlMod     = 0.75
     params.isConal    = true
 
     -- Handle damage.
-    local damage = xi.spells.blue.useBreathSpell(caster, target, spell, params)
+    local damage = xi.spells.blue.useBreathSpell(caster, target, spell, params, action)
 
     if damage <= 0 then
         return damage

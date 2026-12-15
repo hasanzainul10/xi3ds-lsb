@@ -1,19 +1,21 @@
 -----------------------------------
 -- Area: Sacrificial Chamber
--- Name: Tonberrys Elemental
+--  Mob: Tonberry's Elemental
+-----------------------------------
+require('scripts/globals/pets/summon')
 -----------------------------------
 ---@type TMobEntity
 local entity = {}
 
-entity.onMobSpawn = function(mob)
-    local possibleTypes =
-    {
-        [1] = xi.pets.summon.type.FIRE_SPIRIT,
-        [2] = xi.pets.summon.type.WATER_SPIRIT,
-        [3] = xi.pets.summon.type.LIGHT_SPIRIT,
-    }
+local possibleSpirits =
+{
+    xi.pets.summon.type.FIRE_SPIRIT,
+    xi.pets.summon.type.WATER_SPIRIT,
+    xi.pets.summon.type.LIGHT_SPIRIT,
+}
 
-    xi.pets.summon.setupSummon(mob, possibleTypes)
+entity.onMobSpawn = function(mob)
+    xi.pets.summon.setupSummon(mob, possibleSpirits)
 end
 
 return entity

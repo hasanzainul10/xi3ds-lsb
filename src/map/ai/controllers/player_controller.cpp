@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -23,61 +23,61 @@
 
 #include "ability.h"
 #include "ai/ai_container.h"
-#include "ai/states/death_state.h"
-#include "ai/states/inactive_state.h"
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
 #include "items/item_weapon.h"
 #include "latent_effect_container.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x058_assist.h"
 #include "recast_container.h"
-#include "roe.h"
 #include "status_effect_container.h"
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
 #include "weapon_skill.h"
 
-CPlayerController::CPlayerController(CCharEntity* _PChar)
-: CController(_PChar)
+CPlayerController::CPlayerController(CCharEntity* character)
+: CController(character)
 {
 }
 
-void CPlayerController::Tick(timer::time_point /*tick*/)
+CPlayerController::~CPlayerController() = default;
+
+auto CPlayerController::Tick(timer::time_point /*tick*/) -> Task<void>
 {
+    co_return;
 }
 
-bool CPlayerController::Cast(uint16 targid, SpellID spellid)
+auto CPlayerController::Cast(const EntityId target, xi::Spell spellid) -> bool
 {
     auto* PChar = static_cast<CCharEntity*>(POwner);
-    if (canAct() && !PChar->PRecastContainer->HasRecast(RECAST_MAGIC, static_cast<Recast>(spellid), 0s))
+    if (canAct() && !PChar->PRecastContainer->HasRecast(xi::RecastType::Magic, static_cast<xi::Recast>(spellid), 0s))
     {
-        if (auto target = PChar->GetEntity(targid); target && target->PAI->IsUntargetable())
+        if (const auto PTarget = target.resolve<CBattleEntity>(); PTarget && PTarget->PAI->IsUntargetable())
         {
             return false;
         }
-        return CController::Cast(targid, spellid);
+
+        return CController::Cast(target, spellid);
     }
-    else
-    {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_CAST);
-        return false;
-    }
+
+    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToCast);
+    return false;
 }
 
-bool CPlayerController::Engage(uint16 targid)
+auto CPlayerController::Engage(const EntityId& target) -> bool
 {
     // TODO: pet engage/disengage
     std::unique_ptr<CBasicPacket> errMsg;
     auto*                         PChar   = static_cast<CCharEntity*>(POwner);
-    auto*                         PTarget = PChar->IsValidTarget(targid, TARGET_ENEMY, errMsg);
+    auto*                         PTarget = PChar->IsValidTarget(target, xi::TargetType::Enemy, errMsg);
 
     if (PTarget)
     {
         if (distance(PChar->loc.p, PTarget->loc.p) < 30)
         {
-            if (m_lastAttackTime + std::chrono::milliseconds(PChar->GetWeaponDelay(false)) < timer::now())
+            if (timer::now() >= m_engageLockedUntil)
             {
-                if (CController::Engage(targid))
+                if (CController::Engage(target))
                 {
                     PChar->PLatentEffectContainer->CheckLatentsWeaponDraw(true);
                     PChar->pushPacket<GP_SERV_COMMAND_ASSIST>(PChar, PTarget);
@@ -86,12 +86,12 @@ bool CPlayerController::Engage(uint16 targid)
             }
             else
             {
-                errMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, MsgBasic::WAIT_LONGER);
+                errMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, xi::MsgBasic::WaitLonger);
             }
         }
         else
         {
-            errMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, MsgBasic::TOO_FAR_AWAY);
+            errMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, xi::MsgBasic::TooFarAway);
         }
     }
     if (errMsg)
@@ -101,30 +101,108 @@ bool CPlayerController::Engage(uint16 targid)
     return false;
 }
 
-bool CPlayerController::ChangeTarget(uint16 targid)
+auto CPlayerController::ChangeTarget(const EntityId& target) -> bool
 {
-    return CController::ChangeTarget(targid);
+    return CController::ChangeTarget(target);
 }
 
-bool CPlayerController::Disengage()
+auto CPlayerController::Disengage() -> bool
 {
     return CController::Disengage();
 }
 
-bool CPlayerController::Ability(uint16 targid, uint16 abilityid)
+auto CPlayerController::WeaponSkill(EntityId target, uint16 wsid) -> bool
 {
     auto* PChar = static_cast<CCharEntity*>(POwner);
     if (canAct() && PChar->PAI->CanChangeState())
     {
-        CAbility* PAbility = ability::GetAbility(abilityid);
-        if (!PAbility)
+        // TODO: put all this in weaponskill_state
+        CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(wsid);
+
+        if (PWeaponSkill == nullptr)
         {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_JA);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotUseWeaponskill);
             return false;
         }
-        if (PChar->PRecastContainer->HasRecast(RECAST_ABILITY, PAbility->getRecastId(), PAbility->getRecastTime()))
+
+        if (!charutils::hasWeaponSkill(PChar, PWeaponSkill->getID()) || !charutils::canUseWeaponSkill(PChar, wsid))
         {
-            Recast_t* recast = PChar->PRecastContainer->GetRecast(RECAST_ABILITY, PAbility->getRecastId());
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotUseWeaponskill);
+            return false;
+        }
+
+        if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Amnesia) || (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Impairment) && (PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Impairment)->GetPower() == 0x02 || PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Impairment)->GetPower() == 0x03)))
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotUseAnyWeaponskill);
+            return false;
+        }
+
+        if (PChar->health.tp < 1000)
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::NotEnoughTp);
+            return false;
+        }
+
+        if (static_cast<xi::SkillType>(PWeaponSkill->getType()) == xi::SkillType::Archery || static_cast<xi::SkillType>(PWeaponSkill->getType()) == xi::SkillType::Marksmanship)
+        {
+            auto* PItem  = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO));
+            auto* weapon = dynamic_cast<CItemWeapon*>(PChar->m_Weapons[SLOT_RANGED]);
+            auto* ammo   = dynamic_cast<CItemWeapon*>(PChar->m_Weapons[SLOT_AMMO]);
+
+            // before allowing ranged weapon skill...
+            if (PItem == nullptr || !weapon || !weapon->isRanged() || !ammo || !ammo->isRanged() || !PChar->getEquip(SLOT_AMMO))
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::NoRangedWeapon);
+                return false;
+            }
+        }
+
+        std::unique_ptr<CBasicPacket> errMsg;
+
+        auto* PTarget = PChar->IsValidTarget(target, battleutils::isValidSelfTargetWeaponskill(wsid) ? xi::TargetType::Self : xi::TargetType::Enemy, errMsg);
+        if (PTarget)
+        {
+            if (PTarget->PAI->IsUntargetable())
+            {
+                return false;
+            }
+
+            if (!facing(PChar->loc.p, PTarget->loc.p, 64) && PTarget != PChar)
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, xi::MsgBasic::CannotSee);
+                return false;
+            }
+
+            m_lastWeaponSkill = PWeaponSkill;
+
+            return CController::WeaponSkill(target, wsid);
+        }
+        else if (errMsg)
+        {
+            PChar->pushPacket(std::move(errMsg));
+        }
+    }
+    else
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseWeaponskill);
+    }
+    return false;
+}
+
+auto CPlayerController::Ability(EntityId target, const uint16 abilityid) -> bool
+{
+    auto* PChar = static_cast<CCharEntity*>(POwner);
+    if (canAct() && PChar->PAI->CanChangeState())
+    {
+        CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
+        if (!PAbility)
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseJa);
+            return false;
+        }
+        if (PChar->PRecastContainer->HasRecast(xi::RecastType::Ability, PAbility->getRecastId(), PAbility->getRecastTime()))
+        {
+            Recast_t* recast = PChar->PRecastContainer->GetRecast(xi::RecastType::Ability, PAbility->getRecastId());
             // Set recast time to the normal recast time minus any charge time.
             // Abilities without a charge will have zero chargeTime
             timer::duration currentRecast = recast->TimeStamp - timer::now() + recast->RecastTime;
@@ -135,134 +213,56 @@ bool CPlayerController::Ability(uint16 targid, uint16 abilityid)
             }
 
             currentRecast = std::chrono::ceil<std::chrono::seconds>(currentRecast);
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_JA2);
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, static_cast<uint32>(std::max<int64>(timer::count_seconds(currentRecast), 0)), 0, MsgBasic::TIME_LEFT);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseJa2);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, static_cast<uint32>(std::max<int64>(timer::count_seconds(currentRecast), 0)), 0, xi::MsgBasic::TimeLeft);
             return false;
         }
-        if (auto target = PChar->GetEntity(targid); target && target->PAI->IsUntargetable())
+
+        if (const auto PTarget = target.resolve<CBattleEntity>(); PTarget && PTarget->PAI->IsUntargetable())
         {
             return false;
         }
-        return PChar->PAI->Internal_Ability(targid, abilityid);
+
+        return PChar->PAI->Internal_Ability(target, abilityid);
     }
-    else
-    {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_JA);
-        return false;
-    }
+
+    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::UnableToUseJa);
+    return false;
 }
 
-bool CPlayerController::RangedAttack(uint16 targid)
+auto CPlayerController::RangedAttack(const EntityId target) -> bool
 {
     auto* PChar = static_cast<CCharEntity*>(POwner);
     if (canAct() && PChar->PAI->CanChangeState())
     {
-        if (auto target = PChar->GetEntity(targid); target && target->PAI->IsUntargetable())
+        if (const auto PTarget = target.resolve<CBattleEntity>(); PTarget && PTarget->PAI->IsUntargetable())
         {
             return false;
         }
-        return PChar->PAI->Internal_RangedAttack(targid);
+
+        return PChar->PAI->Internal_RangedAttack(target);
     }
-    else
-    {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::WAIT_LONGER);
-    }
+
+    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::WaitLonger);
     return false;
 }
 
-bool CPlayerController::UseItem(uint16 targid, uint8 loc, uint8 slotid)
+auto CPlayerController::UseItem(const EntityId& target, const uint8 loc, const uint8 slotid) -> bool
 {
-    auto* PChar = static_cast<CCharEntity*>(POwner);
+    const auto* PChar = static_cast<CCharEntity*>(POwner);
     if (canAct() && PChar->PAI->CanChangeState())
     {
-        if (auto target = PChar->GetEntity(targid); target && target->PAI->IsUntargetable())
+        if (const auto PTarget = target.resolve<CBattleEntity>(); PTarget && PTarget->PAI->IsUntargetable())
         {
             return false;
         }
-        return PChar->PAI->Internal_UseItem(targid, loc, slotid);
+
+        return PChar->PAI->Internal_UseItem(target, loc, slotid);
     }
     return false;
 }
 
-bool CPlayerController::WeaponSkill(uint16 targid, uint16 wsid)
-{
-    auto* PChar = static_cast<CCharEntity*>(POwner);
-    if (canAct() && PChar->PAI->CanChangeState())
-    {
-        // TODO: put all this in weaponskill_state
-        CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(wsid);
-
-        if (PWeaponSkill == nullptr)
-        {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_WS);
-            return false;
-        }
-
-        if (!charutils::hasWeaponSkill(PChar, PWeaponSkill->getID()) || !charutils::canUseWeaponSkill(PChar, wsid))
-        {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_WS);
-            return false;
-        }
-
-        if (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_AMNESIA) || (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_IMPAIRMENT) && (PChar->StatusEffectContainer->GetStatusEffect(EFFECT_IMPAIRMENT)->GetPower() == 0x02 || PChar->StatusEffectContainer->GetStatusEffect(EFFECT_IMPAIRMENT)->GetPower() == 0x03)))
-        {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_ANY_WS);
-            return false;
-        }
-
-        if (PChar->health.tp < 1000)
-        {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::NOT_ENOUGH_TP);
-            return false;
-        }
-
-        if (PWeaponSkill->getType() == SKILL_ARCHERY || PWeaponSkill->getType() == SKILL_MARKSMANSHIP)
-        {
-            auto* PItem  = dynamic_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO));
-            auto* weapon = dynamic_cast<CItemWeapon*>(PChar->m_Weapons[SLOT_RANGED]);
-            auto* ammo   = dynamic_cast<CItemWeapon*>(PChar->m_Weapons[SLOT_AMMO]);
-
-            // before allowing ranged weapon skill...
-            if (PItem == nullptr || !weapon || !weapon->isRanged() || !ammo || !ammo->isRanged() || PChar->equip[SLOT_AMMO] == 0)
-            {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::NO_RANGED_WEAPON);
-                return false;
-            }
-        }
-
-        std::unique_ptr<CBasicPacket> errMsg;
-
-        auto* PTarget = PChar->IsValidTarget(targid, battleutils::isValidSelfTargetWeaponskill(wsid) ? TARGET_SELF : TARGET_ENEMY, errMsg);
-        if (PTarget)
-        {
-            if (PTarget->PAI->IsUntargetable())
-            {
-                return false;
-            }
-
-            if (!facing(PChar->loc.p, PTarget->loc.p, 64) && PTarget != PChar)
-            {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PTarget, 0, 0, MsgBasic::CANNOT_SEE);
-                return false;
-            }
-
-            m_lastWeaponSkill = PWeaponSkill;
-
-            return CController::WeaponSkill(targid, wsid);
-        }
-        else if (errMsg)
-        {
-            PChar->pushPacket(std::move(errMsg));
-        }
-    }
-    else
-    {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_WS);
-    }
-    return false;
-}
-
-timer::time_point CPlayerController::getLastAttackTime()
+auto CPlayerController::getLastAttackTime() -> timer::time_point
 {
     return m_lastAttackTime;
 }
@@ -272,7 +272,12 @@ void CPlayerController::setLastAttackTime(timer::time_point _lastAttackTime)
     m_lastAttackTime = _lastAttackTime;
 }
 
-timer::time_point CPlayerController::getLastSpellFinishedTime()
+void CPlayerController::setEngageLockedUntil(const timer::time_point engageLockedUntil)
+{
+    m_engageLockedUntil = engageLockedUntil;
+}
+
+auto CPlayerController::getLastSpellFinishedTime() -> timer::time_point
 {
     return m_spellFinishedTime;
 }
@@ -282,17 +287,17 @@ void CPlayerController::setLastSpellFinishedTime(timer::time_point _spellFinishe
     m_spellFinishedTime = _spellFinishedTime;
 }
 
-void CPlayerController::setLastErrMsgTime(timer::time_point _LastErrMsgTime)
+void CPlayerController::setLastErrMsgTime(timer::time_point errMsgTime)
 {
-    m_errMsgTime = _LastErrMsgTime;
+    m_errMsgTime = errMsgTime;
 }
 
-timer::time_point CPlayerController::getLastErrMsgTime()
+auto CPlayerController::getLastErrMsgTime() -> timer::time_point
 {
     return m_errMsgTime;
 }
 
-CWeaponSkill* CPlayerController::getLastWeaponSkill()
+auto CPlayerController::getLastWeaponSkill() -> CWeaponSkill*
 {
     return m_lastWeaponSkill;
 }
@@ -300,7 +305,7 @@ CWeaponSkill* CPlayerController::getLastWeaponSkill()
 // Spells, JAs, ranged attacks and items can't be used instantly after a spell finishes
 // Engaging seems to be immune to this
 // TODO: there seems to be a penalty or rate limit to incoming 0x01As if you act too early
-bool CPlayerController::canAct()
+auto CPlayerController::canAct() -> bool
 {
     auto timeSinceLastSpell = timer::now() - getLastSpellFinishedTime();
 

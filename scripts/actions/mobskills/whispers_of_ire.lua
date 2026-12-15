@@ -22,14 +22,14 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local amount = math.random(1, 6)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local amount = math.randomInt(1, 6)
     local count = 0
     local statsDrained = {}
     local size = amount
 
     while size > 0 do
-        local effectType = math.random(1, 7)
+        local effectType = math.randomInt(1, 7)
         local check = true
 
         for i = 1, amount do

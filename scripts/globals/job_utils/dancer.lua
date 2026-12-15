@@ -1,7 +1,6 @@
 -----------------------------------
 -- Dancer Job Utilities
 -----------------------------------
-require('scripts/globals/jobpoints')
 require('scripts/globals/magic')
 require('scripts/globals/weaponskills')
 -----------------------------------
@@ -91,7 +90,7 @@ local function getStepFinishingMovesBase(player)
     end
 
     -- Terpsichore FM bonus. (Confirmed main-hand only)
-    local mainHandWeapon = player:getEquipID(xi.slot.MAIN)
+    local mainHandWeapon = xi.equipment.getUsableEquipID(player, xi.slot.MAIN)
 
     if terpsichoreTable[mainHandWeapon] then
         numAwardedMoves = numAwardedMoves + player:getMod(xi.mod.STEP_FINISH)
@@ -131,7 +130,7 @@ local function setFinishingMoves(player, numMoves)
             finishingEffect:setDuration(2 * 60 * 60 * 1000)
         end
     else
-        player:addStatusEffectEx(xi.effect.FINISHING_MOVE_1, getFinishingMoveIcon(numMoves), numMoves, 0, 7200)
+        player:addStatusEffect(xi.effect.FINISHING_MOVE_1, { power = numMoves, duration = 7200, origin = player, icon = getFinishingMoveIcon(numMoves) })
     end
 end
 
@@ -267,7 +266,15 @@ xi.job_utils.dancer.useStepAbility = function(player, target, ability, action, s
         player:delTP(100 + player:getMod(xi.mod.STEP_TP_CONSUMED))
     end
 
-    if math.random() <= hitRate then
+    -- TODO: does PD modify the message?
+    if
+        target:hasStatusEffect(xi.effect.PERFECT_DODGE) or
+        target:hasStatusEffect(xi.effect.ALL_MISS)
+    then
+        hitRate = -1
+    end
+
+    if math.randomFloat(0, 1) <= hitRate then
         local maxSteps         = player:getMainJob() == xi.job.DNC and 10 or 5
         local debuffEffect     = target:getStatusEffect(stepEffect)
         local origDebuffStacks = 0
@@ -291,11 +298,8 @@ xi.job_utils.dancer.useStepAbility = function(player, target, ability, action, s
         -- Handle Target Debuffs
         if debuffEffect then
             origDebuffStacks = debuffEffect:getPower()
-            debuffStacks     = debuffStacks + origDebuffStacks
-            debuffDuration   = debuffEffect:getDuration()
-
-            debuffStacks   = math.min(debuffStacks, maxSteps)
-            debuffDuration = math.min(debuffEffect:getDuration() + 30 + stepDurationGift, 120 + stepDurationGift)
+            debuffStacks     = math.min(debuffStacks + origDebuffStacks, maxSteps)
+            debuffDuration   = math.min(math.floor(debuffEffect:getTimeRemaining() / 1000) + 30 + stepDurationGift, 120 + stepDurationGift)
 
             if maxSteps >= origDebuffStacks then
                 target:delStatusEffectSilent(stepEffect)
@@ -303,7 +307,7 @@ xi.job_utils.dancer.useStepAbility = function(player, target, ability, action, s
         end
 
         if maxSteps >= origDebuffStacks then
-            target:addStatusEffect(stepEffect, debuffStacks, 0, debuffDuration)
+            target:addStatusEffect(stepEffect, { power = debuffStacks, duration = debuffDuration, origin = player })
         else
             ability:setMsg(xi.msg.basic.JA_NO_EFFECT)
         end
@@ -332,7 +336,7 @@ xi.job_utils.dancer.useStepAbility = function(player, target, ability, action, s
 end
 
 xi.job_utils.dancer.usePrestoAbility = function(player, target, ability, action)
-    target:addStatusEffect(xi.effect.PRESTO, 19, 3, 30)
+    target:addStatusEffect(xi.effect.PRESTO, { power = 19, duration = 30, origin = player, tick = 3 })
 
     return xi.effect.PRESTO
 end
@@ -383,19 +387,31 @@ xi.job_utils.dancer.useDesperateFlourishAbility = function(player, target, abili
 
     setFinishingMoves(player, numMoves - 1)
 
+    -- TODO: does PD modify the message?
     if
-        math.random() <= xi.weaponskills.getHitRate(player, target, player:getJobPointLevel(xi.jp.FLOURISH_I_EFFECT), xi.attackAnimation.LEFT_ATTACK) or
-        (player:hasStatusEffect(xi.effect.SNEAK_ATTACK) and player:isBehind(target))
+        (not target:hasStatusEffect(xi.effect.PERFECT_DODGE) and
+        not target:hasStatusEffect(xi.effect.ALL_MISS)) and
+        (math.randomFloat(0, 1) <= xi.weaponskills.getHitRate(player, target, player:getJobPointLevel(xi.jp.FLOURISH_I_EFFECT), xi.attackAnimation.LEFT_ATTACK) or
+        (player:hasStatusEffect(xi.effect.SNEAK_ATTACK) and player:isBehind(target)))
     then
         infoValue = actionInfo[ability:getID()][2]
-        local resistRate = xi.combat.magicHitRate.calculateResistRate(player, target, 0, 0, xi.skillRank.A_PLUS, xi.element.WIND, xi.mod.INT, xi.effect.WEIGHT, 0)
+
+        local maccParams =
+        {
+            effectId       = xi.effect.WEIGHT,
+            magicalElement = xi.element.WIND,
+            skillRank      = xi.skillRank.A_PLUS,
+            actorStat      = xi.mod.INT,
+        }
+
+        local resistRate = xi.combat.magicHitRate.calculateResistRate(player, target, maccParams)
 
         if
-            not xi.data.statusEffect.isTargetImmune(target, xi.effect.WEIGHT, xi.element.WIND) and -- Check immunity.
-            not xi.data.statusEffect.isTargetResistant(player, target, xi.effect.WEIGHT) and       -- Check resistance trigger.
-            not xi.data.statusEffect.isEffectNullified(target, xi.effect.WEIGHT, 0) and               -- Check conflicting effect.
-            resistRate > 0.25 and                                                                  -- Check actual resistance.
-            target:addStatusEffect(xi.effect.WEIGHT, 50, 0, 60 * resistRate)                       -- Check effect power.
+            not xi.data.statusEffect.isTargetImmune(target, xi.effect.WEIGHT, xi.element.WIND) and                -- Check immunity.
+            not xi.data.statusEffect.isTargetResistant(player, target, xi.effect.WEIGHT) and                      -- Check resistance trigger.
+            not xi.data.statusEffect.isEffectNullified(target, xi.effect.WEIGHT, 0) and                           -- Check conflicting effect.
+            resistRate > 0.25 and                                                                                 -- Check actual resistance.
+            target:addStatusEffect(xi.effect.WEIGHT, { power = 50, duration = 60 * resistRate, origin = player }) -- Check effect power.
         then
             ability:setMsg(xi.msg.basic.JA_ENFEEB_IS)
         else
@@ -422,7 +438,7 @@ xi.job_utils.dancer.useViolentFlourishAbility = function(player, target, ability
     setFinishingMoves(player, numMoves - 1)
 
     if
-        math.random() <= hitRate or
+        math.randomFloat(0, 1) <= hitRate or
         (player:hasStatusEffect(xi.effect.SNEAK_ATTACK) and player:isBehind(target))
     then
         infoValue          = actionInfo[ability:getID()][2]
@@ -437,16 +453,24 @@ xi.job_utils.dancer.useViolentFlourishAbility = function(player, target, ability
         local applyLevelCorrection = xi.data.levelCorrection.isLevelCorrectedZone(player)
         local baseDmg              = weaponDamage + xi.combat.physical.calculateMeleeStatFactor(player, target)
         local pdif                 = xi.combat.physical.calculateMeleePDIF(player, target, weaponType, 1.0, false, applyLevelCorrection, false, 0.0, false, xi.slot.MAIN, false)
-        local dmg                  = baseDmg * pdif
+        local dmg                  = math.floor(baseDmg * pdif)
 
-        dmg = utils.handleStoneskin(target, dmg)
+        dmg = utils.handleStoneskin(target, dmg, xi.attackType.PHYSICAL)
         target:takeDamage(dmg, player, xi.attackType.PHYSICAL, player:getWeaponDamageType(xi.slot.MAIN))
         target:updateEnmityFromDamage(player, dmg)
         action:recordDamage(target, xi.attackType.PHYSICAL, dmg)
 
         -- Effect
-        local bonusMacc  = player:getMod(xi.mod.VFLOURISH_MACC)
-        local resistRate = xi.combat.magicHitRate.calculateResistRate(player, target, 0, 0, xi.skillRank.A_PLUS, xi.element.THUNDER, xi.mod.INT, xi.effect.STUN, bonusMacc)
+        local maccParams =
+        {
+            effectId       = xi.effect.STUN,
+            magicalElement = xi.element.THUNDER,
+            skillRank      = xi.skillRank.A_PLUS,
+            actorStat      = xi.mod.INT,
+            bonusMacc      = player:getMod(xi.mod.VFLOURISH_MACC),
+        }
+
+        local resistRate = xi.combat.magicHitRate.calculateResistRate(player, target, maccParams)
 
         if
             not xi.data.statusEffect.isTargetImmune(target, xi.effect.STUN, xi.element.THUNDER) and -- Check immunity.
@@ -454,7 +478,7 @@ xi.job_utils.dancer.useViolentFlourishAbility = function(player, target, ability
             not xi.data.statusEffect.isEffectNullified(target, xi.effect.STUN, 0) and               -- check conflicting effect.
             xi.data.statusEffect.isResistRateSuccessfull(xi.effect.STUN, resistRate, 0)             -- Check actual resistance.
         then
-            target:addStatusEffect(xi.effect.STUN, 1, 0, 2)
+            target:addStatusEffect(xi.effect.STUN, { power = 1, duration = 2, origin = player })
         else
             ability:setMsg(xi.msg.basic.JA_DAMAGE)
         end
@@ -477,7 +501,7 @@ xi.job_utils.dancer.useBuildingFlourishAbility = function(player, target, abilit
     local availableMoves = player:getStatusEffect(xi.effect.FINISHING_MOVE_1):getPower()
     local power          = utils.clamp(availableMoves, 0, 3)
 
-    player:addStatusEffect(xi.effect.BUILDING_FLOURISH, power, 0, 60, 0, flourishMerits)
+    player:addStatusEffect(xi.effect.BUILDING_FLOURISH, { power = power, duration = 60, origin = player, subPower = flourishMerits })
     setFinishingMoves(player, availableMoves - power)
 end
 
@@ -491,7 +515,7 @@ xi.job_utils.dancer.useWildFlourishAbility = function(player, target, ability, a
         not target:hasStatusEffect(xi.effect.SKILLCHAIN, 0)
     then
         infoValue = actionInfo[ability:getID()][2]
-        target:addStatusEffectEx(xi.effect.CHAINBOUND, 0, 1, 0, 10, 0, 1)
+        target:addStatusEffect(xi.effect.CHAINBOUND, { power = 1, duration = 10, origin = player, icon = 0, subPower = 1 })
     else
         ability:setMsg(xi.msg.basic.JA_NO_EFFECT)
     end
@@ -504,7 +528,7 @@ xi.job_utils.dancer.useWildFlourishAbility = function(player, target, ability, a
 end
 
 xi.job_utils.dancer.useContradanceAbility = function(player, target, ability)
-    player:addStatusEffect(xi.effect.CONTRADANCE, 0, 0, 60)
+    player:addStatusEffect(xi.effect.CONTRADANCE, { duration = 60, origin = player })
 
     return xi.effect.CONTRADANCE
 end

@@ -4,7 +4,11 @@
 -- BCNM : Kindred Spirits
 -- Job  : Summoner
 -----------------------------------
-mixins = { require('scripts/mixins/job_special') }
+mixins =
+{
+    require('scripts/mixins/job_special'),
+    require('scripts/mixins/pet_resummon'),
+}
 -----------------------------------
 ---@type TMobEntity
 local entity = {}
@@ -14,10 +18,6 @@ entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.ASTRAL_PET_OFFSET, 3)
     mob:setMod(xi.mod.DARK_SLEEP_RES_RANK, 6)
     mob:setMod(xi.mod.LIGHT_SLEEP_RES_RANK, 7)
-    mob:setMobMod(xi.mobMod.SUPERLINK, 1)
-end
-
-entity.onMobSpawn = function(mob)
 end
 
 entity.onMobDeath = function(mob, player, optParams)

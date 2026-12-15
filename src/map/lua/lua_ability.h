@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,14 +19,28 @@
 ===========================================================================
 */
 
-#ifndef _LUAABILITY_H
-#define _LUAABILITY_H
+#pragma once
 
 #include "common/cbasetypes.h"
-#include "luautils.h"
 
+#include <sol/forward.hpp>
+
+#include <string>
+
+enum class ActionAnimation : uint16_t;
 class CAbility;
+
+namespace xi
+{
+
+enum class AbilityAddType : uint16_t;
+enum class JobAbility : uint16_t;
+enum class MsgBasic : uint16_t;
 enum class Recast : uint16_t;
+enum class StatusEffect : uint16_t;
+
+} // namespace xi
+
 class CLuaAbility
 {
     CAbility* m_PLuaAbility;
@@ -34,40 +48,38 @@ class CLuaAbility
 public:
     CLuaAbility(CAbility*);
 
-    CAbility* GetAbility() const
+    auto GetAbility() const -> CAbility*
     {
         return m_PLuaAbility;
     }
 
-    friend std::ostream& operator<<(std::ostream& out, const CLuaAbility& ability);
+    friend auto operator<<(std::ostream& out, const CLuaAbility& ability) -> std::ostream&;
 
-    uint16 getID();
-    auto   getMsg() -> MsgBasic;
-    uint16 getRecast();
-    auto   getRecastID() const -> Recast;
-    auto   getRange() -> uint16;
-    auto   getRadius() const -> uint8;
-    auto   getAOE() const -> uint8;
-    auto   getName() -> const std::string&;
-    auto   getAnimation() -> ActionAnimation;
-    uint16 getAddType(); // see map/ability.h for definitions. These can tell if the ability is a Merit ability, Astral Flow only ability, etc
+    auto getID() -> xi::JobAbility;
+    auto getMsg() -> xi::MsgBasic;
+    auto getRecast() -> uint16;
+    auto getRecastID() const -> xi::Recast;
+    auto getRange() -> uint16;
+    auto getRadius() const -> uint8;
+    auto getAOE() const -> uint8;
+    auto getName() -> const std::string&;
+    auto getAnimation() -> ActionAnimation;
+    auto getAddType() -> xi::AbilityAddType;
 
-    void  setMsg(MsgBasic messageID);
-    void  setAnimation(uint16 animationID);
-    void  setRecast(uint16 recastTime);
-    int32 getCE();
-    void  setCE(int32 ce);
-    int32 getVE();
-    void  setVE(int32 ve);
-    void  setRange(float range);
-    void  setPostActionCleanupEffect(EFFECT effectToCleanup);
+    void setMsg(xi::MsgBasic messageID);
+    void setAnimation(uint16 animationID);
+    void setRecast(uint16 recastTime);
+    auto getCE() -> int32;
+    void setCE(int32 ce);
+    auto getVE() -> int32;
+    void setVE(int32 ve);
+    void setRange(float range);
+    void setPostActionCleanupEffect(xi::StatusEffect effectToCleanup);
 
-    bool operator==(const CLuaAbility& other) const
+    auto operator==(const CLuaAbility& other) const -> bool
     {
         return this->m_PLuaAbility == other.m_PLuaAbility;
     }
 
     static void Register();
 };
-
-#endif

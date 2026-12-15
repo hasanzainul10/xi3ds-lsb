@@ -10,7 +10,6 @@ entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
     mob:setMobMod(xi.mobMod.MAGIC_COOL, 60)
-    mob:setMobMod(xi.mobMod.SUPERLINK, 1)
 end
 
 entity.onMobFight = function(mob, target)
@@ -55,7 +54,7 @@ entity.onMobSpellChoose = function(mob, target, spellId)
         xi.magic.spell.ABSORB_MND,
     }
 
-    return spellList[math.random(1, #spellList)]
+    return spellList[math.randomInt(1, #spellList)]
 end
 
 entity.onMobDeath = function(mob, player, optParams)

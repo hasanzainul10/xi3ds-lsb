@@ -3,7 +3,6 @@
 --  Mob: Molech
 -- Note: PH for Magnotaur
 -----------------------------------
-local ID = zones[xi.zone.ULEGUERAND_RANGE]
 mixins = { require('scripts/mixins/families/tauri') }
 -----------------------------------
 ---@type TMobEntity
@@ -23,15 +22,7 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
         table.insert(tpMoves, xi.mobSkill.MORTAL_RAY_1)
     end
 
-    return tpMoves[math.random(1, #tpMoves)]
-end
-
-entity.onMobDeath = function(mob, player, optParams)
-end
-
-entity.onMobDespawn = function(mob)
-    local params = { }
-    xi.mob.phOnDespawn(mob, ID.mob.MAGNOTAUR, 10, 3600, params) -- 1 hour
+    return tpMoves[math.randomInt(1, #tpMoves)]
 end
 
 return entity

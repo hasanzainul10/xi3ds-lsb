@@ -66,9 +66,7 @@ local function addGearPenalty(mob)
 
     -- Time penalty.
     if penalty == xi.nyzul.penalty.TIME then
-        local timeLimit = instance:getTimeLimit() * 60
-
-        instance:setTimeLimit(timeLimit - 60)
+        instance:setTimeLimit(instance:getTimeLimit() - 60)
 
         for _, players in pairs(chars) do
             players:messageSpecial(ID.text.MALFUNCTION)
@@ -101,7 +99,7 @@ local function addGearPenalty(mob)
 
         -- Pick a random pathos to apply from the available pathos table.
         if #availablePathos > 0 then -- Failsafe in case all 17 are applied. Unlikely, but just in case.
-            local randomEffect = availablePathos[math.random(1, #availablePathos)]
+            local randomEffect = availablePathos[math.randomInt(1, #availablePathos)]
 
             instance:setLocalVar('floorPathos', utils.mask.setBit(pathos, randomEffect, true))
             pathos = xi.nyzul.pathos[randomEffect]
@@ -122,14 +120,14 @@ local function addGearPenalty(mob)
                     end
                 end
 
-                player:addStatusEffect(effect, power, 0, 0)
+                player:addStatusEffect(effect, { power = power, origin = player })
                 handlePathosEffectFlags(player, effect)
                 player:messageSpecial(ID.text.MALFUNCTION)
                 player:messageSpecial(pathos.textId)
 
                 if player:hasPet() then
                     local pet = player:getPet()
-                    pet:addStatusEffectEx(effect, effect, power, 0, 0)
+                    pet:addStatusEffect(effect, { power = power, origin = player })
                     handlePathosEffectFlags(pet, effect)
                 end
             end
@@ -144,7 +142,7 @@ xi.nyzul.removePathos = function(instance)
     if instance:getLocalVar('floorPathos') > 0 then
         for i = 1, #xi.nyzul.pathos do
             if utils.mask.getBit(instance:getLocalVar('floorPathos'), i) then
-                local removeMessage = xi.nyzul.pathos[i].ID
+                local removeMessage = xi.nyzul.pathos[i].textId
                 local chars         = instance:getChars()
 
                 for _, players in pairs(chars) do
@@ -175,7 +173,7 @@ xi.nyzul.addFloorPathos = function(instance)
 
         for _, player in pairs(chars) do
             -- Player pathos addition.
-            player:addStatusEffect(pathos.effect, pathos.power, 0, 0)
+            player:addStatusEffect(pathos.effect, { power = pathos.power, origin = player })
             handlePathosEffectFlags(player, pathos.effect)
 
             player:messageSpecial(pathos.textId)
@@ -184,7 +182,7 @@ xi.nyzul.addFloorPathos = function(instance)
             if player:hasPet() then
                 local pet = player:getPet()
 
-                pet:addStatusEffectEx(pathos.effect, pathos.effect, pathos.power, 0, 0)
+                pet:addStatusEffect(pathos.effect, { power = pathos.power, origin = player })
                 handlePathosEffectFlags(pet, pathos.effect)
             end
         end
@@ -202,7 +200,7 @@ xi.nyzul.addPetSpawnPathos = function(player)
         if utils.mask.getBit(floorPathos, i) then
             local pathos = xi.nyzul.pathos[i]
 
-            pet:addStatusEffectEx(pathos.effect, pathos.effect, pathos.power, 0, 0)
+            pet:addStatusEffect(pathos.effect, { power = pathos.power, origin = player })
             handlePathosEffectFlags(pet, pathos.effect)
         end
     end

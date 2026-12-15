@@ -11,7 +11,7 @@ local content = Battlefield:new({
     canLoseExp    = false,
     allowTrusts   = true,
     maxPlayers    = 18,
-    levelCap      = 99,
+    levelCap      = xi.settings.main.MAX_LEVEL,
     timeLimit     = utils.minutes(30),
     index         = 5,
     entryNpcs     = { 'qm1_1', 'qm1_2', 'qm1_3', 'qm1_4', 'qm1_5' },
@@ -19,9 +19,10 @@ local content = Battlefield:new({
     requiredItems = { xi.item.ARK_PENTASPHERE, wearMessage = laLoffID.text.THE_SEAL_FADES, wornMessage = { laLoffID.text.INK_HAS_FADED, xi.item.ARK_PENTASPHERE } },
 })
 
+-- Players must be on the quest or have completed the quest to enter the battlefield.
 function content:entryRequirement(player, npc, isRegistrant, trade)
-    return player:getQuestStatus(xi.questLog.OUTLANDS, xi.quest.id.outlands.DIVINE_MIGHT) == xi.questStatus.QUEST_ACCEPTED or
-        player:getQuestStatus(xi.questLog.OUTLANDS, xi.quest.id.outlands.DIVINE_MIGHT_REPEAT) == xi.questStatus.QUEST_ACCEPTED
+    return player:getQuestStatus(xi.questLog.OUTLANDS, xi.quest.id.outlands.DIVINE_MIGHT) >= xi.questStatus.QUEST_ACCEPTED or
+        player:getQuestStatus(xi.questLog.OUTLANDS, xi.quest.id.outlands.DIVINE_MIGHT_REPEAT) >= xi.questStatus.QUEST_ACCEPTED
 end
 
 content.groups =
@@ -54,6 +55,7 @@ content.groups =
             },
         },
 
+        superlink = true,
         allDeath = function(battlefield, mob)
             battlefield:setStatus(xi.battlefield.status.WON)
         end,

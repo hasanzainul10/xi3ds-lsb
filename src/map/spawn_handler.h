@@ -21,42 +21,66 @@
 
 #pragma once
 
-#include "common/cbasetypes.h"
-#include "common/timer.h"
-#include "common/vana_time.h"
+#include <common/cbasetypes.h>
+#include <common/macros.h>
+#include <common/timer.h>
+#include <common/types/maybe.h>
+#include <common/vana_time.h>
+
+#include <common/types/flat_hash_map.h>
+
 #include "map_constants.h"
 
-#include <optional>
-#include <unordered_map>
+#include <map>
+#include <memory>
 
-enum class Weather : uint16_t;
+#include "data/enums/weather.h"
+#include "entities/entity_id.h"
 
 class CMobEntity;
 class CZone;
 class SpawnSlot;
 
+struct PendingRespawn
+{
+    EntityId          entityId;
+    timer::time_point respawnAt;
+};
+
 struct PendingSlotRespawn
 {
-    timer::time_point     respawnAt;
-    std::optional<uint32> specificMobId;
+    timer::time_point respawnAt;
+    Maybe<uint32>     specificMobId;
 };
 
 class SpawnHandler
 {
 public:
     explicit SpawnHandler(CZone* PZone);
+    ~SpawnHandler(); // out-of-line: spawnSlots_ holds unique_ptr to (here) incomplete SpawnSlot
+
+    DISALLOW_COPY_AND_MOVE(SpawnHandler);
+
+    // Get the spawn slot for slotId, creating it if it doesn't exist yet.
+    auto getOrCreateSpawnSlot(uint32_t slotId) -> SpawnSlot*;
+
+    // Get the spawn slot for slotId, or nullptr if none exists.
+    auto getSpawnSlot(uint32_t slotId) const -> SpawnSlot*;
 
     void Tick(timer::time_point now);
-    void registerForRespawn(CMobEntity* PMob, std::optional<timer::duration> respawnTime = std::nullopt);
+    void registerForRespawn(CMobEntity* PMob, Maybe<timer::duration> respawnTime = std::nullopt);
+    void unregister(CMobEntity* PMob);
     auto isRegistered(CMobEntity* PMob) const -> bool;
-    void onTOTDChange(vanadiel_time::TOTD totd) const;
-    void onWeatherChange(Weather weather) const;
+    auto getRemainingRespawnTime(CMobEntity* PMob) const -> Maybe<timer::duration>;
+    void onGameHour(uint32 hour) const;
+    void onWeatherChange(xi::Weather weather) const;
     auto canSpawnNow(const CMobEntity* PMob) const -> bool;
 
 private:
     CZone* zone_;
 
-    timer::duration                                    spawnWindow_{ kSpawnHandlerWindow };
-    std::unordered_map<uint32, timer::time_point>      pendingRespawns_;     // Non-slotted mobs: mobId -> respawnAt timestamp
-    std::unordered_map<SpawnSlot*, PendingSlotRespawn> pendingSlotRespawns_; // Slotted mobs: slot pointer -> respawn info
+    timer::duration                                spawnWindow_{ kSpawnHandlerWindow };
+    FlatHashMap<uint64, PendingRespawn>            pendingRespawns_;     // Non-slotted mobs: respawn key -> respawn info
+    FlatHashMap<SpawnSlot*, PendingSlotRespawn>    pendingSlotRespawns_; // Slotted mobs: slot pointer -> respawn info
+    std::map<uint32_t, std::unique_ptr<SpawnSlot>> spawnSlots_;          // Owns this zone's spawn slots, keyed by slot id
 };

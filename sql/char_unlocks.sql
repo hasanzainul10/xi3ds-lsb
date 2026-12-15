@@ -13,12 +13,14 @@ CREATE TABLE `char_unlocks` (
   `campaign_windy` int(10) unsigned NOT NULL DEFAULT 0,
   `homepoints` blob DEFAULT NULL,
   `survivals` blob DEFAULT NULL,
-  `traverser_start` TIMESTAMP DEFAULT 0,
+  `traverser_start` TIMESTAMP NULL DEFAULT NULL,
   `traverser_claimed` int(10) unsigned NOT NULL DEFAULT 0,
   `abyssea_conflux` blob DEFAULT NULL,
   `waypoints` blob DEFAULT NULL,
   `eschan_portals` blob DEFAULT NULL,
   `claimed_deeds` blob DEFAULT NULL,
   `unique_event` blob DEFAULT NULL,
+  `maze_vouchers` blob DEFAULT NULL,
+  `maze_runes` blob DEFAULT NULL,
   PRIMARY KEY (`charid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

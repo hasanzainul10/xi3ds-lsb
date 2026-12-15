@@ -4,8 +4,6 @@
 -- What is known is that they roughly follow player Weaponskill calculations (pDIF, dMOD, ratio, etc) so this is what
 -- this set of functions emulates.
 -----------------------------------
-require('scripts/globals/combat/magic_hit_rate')
-require('scripts/globals/magicburst')
 require('scripts/globals/magic')
 require('scripts/globals/spells/damage_spell')
 -----------------------------------
@@ -29,392 +27,1232 @@ xi.mobskills.shadowBehavior =
     NUMSHADOWS_2   = 2,
     NUMSHADOWS_3   = 3,
     NUMSHADOWS_4   = 4,
+    NUMSHADOWS_5   = 5,
+    NUMSHADOWS_6   = 6,
+    NUMSHADOWS_7   = 7,
+    NUMSHADOWS_8   = 8,
+    NUMSHADOWS_9   = 9,
     WIPE_SHADOWS   = 999,
 }
 
----@enum xi.mobskills.physicalTpBonus
-xi.mobskills.physicalTpBonus =
-{
-    NO_EFFECT   = 0,
-    ACC_VARIES  = 1, -- Not implemented
-    ATK_VARIES  = 2,
-    DMG_VARIES  = 3, -- Damage formula incorrect
-    CRIT_VARIES = 4, -- Deprecated, pending removal from mob skills
-}
+-- LLS definitions for normalizePhysicalSkillParams()
+--- @class physicalSkillParams
+--- @field baseDamage         number|nil
+--- @field numHits            integer
+--- @field fTP                number[]
+--- @field fTPSubsequentHits  number[]
+--- @field fTPBonus           number
+--- @field attackMultiplier   number[]
+--- @field accuracyModifier   number[]
+--- @field guaranteedFirstHit boolean
+--- @field canCrit            boolean
+--- @field criticalChance     number[]
+--- @field ignoreDefense      number[]
+--- @field isCannonball       boolean
+--- @field attackType         xi.attackType
+--- @field damageType         xi.damageType
+--- @field hybridSkill        boolean
+--- @field hybridSkillElement xi.element
+--- @field hybridAttackType   xi.attackType
+--- @field hybridDamageType   xi.damageType
+--- @field shadowBehavior     xi.mobskills.shadowBehavior
+--- @field skipStoneskin      boolean
+--- @field skipYaegasumi      boolean
+--- @field skipFSTR           boolean
+--- @field skipPDIF           boolean
+--- @field skipParry          boolean
+--- @field skipGuard          boolean
+--- @field skipBlock          boolean
+--- @field terminateOnMiss    boolean
+--- @field primaryMessage     xi.msg.basic
 
----@enum xi.mobskills.magicalTpBonus
-xi.mobskills.magicalTpBonus =
-{
-    NO_EFFECT  = 0,
-    MACC_BONUS = 1, -- Not implemented
-    MAB_BONUS  = 2, -- Not implemented
-    DMG_BONUS  = 3, -- Damage formula incorrect
-}
+--- Table of default skill params shared by physical/ranged mobskills.
+--- Sets default values if the params are not explicitly defined in the mobskill script.
+--- @param skillParams physicalSkillParams
+--- @return physicalSkillParams
+local function normalizePhysicalSkillParams(skillParams)
+    local defaults =
+    {
+        baseDamage         = nil, -- handled separately
+        numHits            = 1,
+        fTP                = { 1.00, 1.00, 1.00 },
+        fTPSubsequentHits  = { 1.00, 1.00, 1.00 },
+        fTPBonus           = 0,
+        attackMultiplier   = { 1.00, 1.00, 1.00 },
+        accuracyModifier   = { 0, 0, 0 },
+        guaranteedFirstHit = false,
+        canCrit            = false,
+        criticalChance     = { 0.00, 0.00, 0.00 },
+        ignoreDefense      = { 0.00, 0.00, 0.00 },
+        isCannonball       = false,
+        attackType         = xi.attackType.PHYSICAL,
+        damageType         = xi.damageType.SLASHING,
+        hybridSkill        = false,
+        hybridSkillElement = xi.element.NONE,
+        hybridAttackType   = xi.attackType.MAGICAL,
+        hybridDamageType   = xi.damageType.ELEMENTAL,
+        shadowBehavior     = xi.mobskills.shadowBehavior.NUMSHADOWS_1,
+        skipStoneskin      = false,
+        skipYaegasumi      = false,
+        skipFSTR           = false,
+        skipPDIF           = false,
+        skipParry          = false,
+        skipGuard          = false,
+        skipBlock          = false,
+        terminateOnMiss    = false,
+        primaryMessage     = xi.msg.basic.DAMAGE,
+    }
 
-local burstMultipliersByTier =
-{
-    [0] = 1.0,
-    [1] = 1.3,
-    [2] = 1.35,
-    [3] = 1.40,
-    [4] = 1.45,
-    [5] = 1.5,
-}
+    local result = {}
 
-local function calculateMobMagicBurst(caster, ele, target)
-    local burstMultiplier = 1.0
-    local skillchainTier, skillchainCount = xi.magicburst.formMagicBurst(target, ele)
-
-    if skillchainTier > 0 then
-        burstMultiplier = burstMultipliersByTier[skillchainCount]
+    for paramName, defaultValue in pairs(defaults) do
+        result[paramName] = utils.defaultIfNil(skillParams[paramName], defaultValue)
     end
 
-    return burstMultiplier
+    result.baseDamage = skillParams.baseDamage
+
+    return result
 end
 
-local function fTP(tp, ftp1, ftp2, ftp3)
-    tp = math.max(tp, 1000)
+-- Helper function to store default physical hit information before being modified.
+---@class physicalHitInfo
+---@field hitNumber integer The index of the hit in a multi-hit attack.
+---@field hitLanded boolean Whether the hit connected with the target.
+---@field hitYaegasumi boolean Whether the hit was absorbed by Yaegasumi.
+---@field hitAnticipated boolean Whether the hit was anticipated (e.g. by an ability).
+---@field hitParried boolean Whether the hit was parried.
+---@field hitGuarded boolean Whether the hit was guarded.
+---@field hitAbsorbed boolean Whether the hit was absorbed.
+---@field hitBlocked boolean Whether the hit was blocked.
+---@field isCritical boolean Whether the hit was a critical strike.
+---@field pDif number The pDIF multiplier used for damage calculation.
+---@field missType string|nil The type of miss, or nil if the hit landed.
+---@field hitDamage integer The amount of damage dealt by the hit.
+---@field shadowsConsumed integer The number of Utsusemi shadows consumed.
 
-    if tp >= 1000 and tp < 1500 then
-        return ftp1 + (((ftp2 - ftp1) / 500) * (tp - 1000))
-    elseif tp >= 1500 and tp <= 3000 then
-        -- generate a straight line between ftp2 and ftp3 and find point @ tp
-        return ftp2 + (((ftp3 - ftp2) / 1500) * (tp - 1500))
+---Creates a default HitInfo table for a physical hit before damage resolution.
+---@param hitNumber integer The index of this hit in a multi-hit attack sequence.
+---@return physicalHitInfo
+xi.mobskills.defaultHitInfo = function(hitNumber)
+    return {
+        hitNumber       = hitNumber,
+        hitLanded       = false,
+        hitYaegasumi    = false,
+        hitAnticipated  = false,
+        hitParried      = false,
+        hitGuarded      = false,
+        hitAbsorbed     = false,
+        hitBlocked      = false,
+        isCritical      = false,
+        pDif            = 0,
+        missType        = nil,
+        hitDamage       = 0,
+        shadowsConsumed = 0,
+    }
+end
+
+---Tallies the results of all hits from a physical mob skill into aggregate values.
+---@param hitData physicalHitInfo[] List of hit result tables from `returnInfo.hitData`
+---@return number totalDamage Sum of damage dealt across all landed hits
+---@return number hitsLanded Count of hits that successfully dealt damage
+---@return boolean hitsYaegasumi True if any hit was evaded by Yaegasumi
+---@return boolean hitsAnticipated True if any hit was blocked by Third Eye anticipation
+---@return number hitsAbsorbed Count of hits absorbed by shadows (Utsusemi/Blink)
+---@return number shadowsAbsorbed Total number of shadow images consumed across all absorbed hits
+---@return boolean anyCrit True if any landed hit was a critical strike
+xi.mobskills.tallyHitResults = function(hitData)
+    local totalDamage     = 0
+    local hitsLanded      = 0
+    local hitsYaegasumi   = false
+    local hitsAnticipated = false
+    local shadowsAbsorbed = 0
+    local hitsAbsorbed    = 0
+    local anyCrit         = false
+
+    for _, hit in ipairs(hitData) do
+        if hit.hitLanded then
+            hitsLanded  = hitsLanded + 1
+            totalDamage = totalDamage + hit.hitDamage
+            anyCrit     = anyCrit or hit.isCritical
+        end
+
+        if hit.hitYaegasumi then
+            hitsYaegasumi = true
+        end
+
+        if hit.hitAnticipated then
+            hitsAnticipated = true
+        end
+
+        if hit.hitAbsorbed then
+            hitsAbsorbed    = hitsAbsorbed + 1
+            shadowsAbsorbed = shadowsAbsorbed + hit.shadowsConsumed
+        end
     end
 
-    return 1 -- no ftp mod
+    return totalDamage, hitsLanded, hitsYaegasumi, hitsAnticipated, hitsAbsorbed, shadowsAbsorbed, anyCrit
 end
 
----@param mob CBaseEntity
+---@param skill CPetSkill|CMobSkill
+---@param hitsLanded integer
+---@param hitsYaegasumi boolean
+---@param hitsAnticipated boolean
+---@param hitsAbsorbed integer
+---@param shadowsAbsorbed integer
+---@param primaryMessage xi.msg.basic
+---@param totalDamage integer
+---@return integer
+local function resolveMissMessage(skill, hitsLanded, hitsYaegasumi, hitsAnticipated, hitsAbsorbed, shadowsAbsorbed, primaryMessage, totalDamage)
+    if hitsLanded == 0 and hitsYaegasumi then
+        -- Yaegasumi
+        -- TODO: Get captures of Yaegasumi ability and confirm.
+        skill:setMsg(xi.msg.basic.TARGET_EVADES)
+    elseif hitsLanded == 0 and hitsAnticipated then
+        -- Third Eye
+        skill:setMsg(xi.msg.basic.TARGET_ANTICIPATES)
+    elseif hitsLanded == 0 and hitsAbsorbed > 0 then
+        -- Utsusemi and Blink
+        skill:setMsg(xi.msg.basic.SHADOW_ABSORB)
+        totalDamage = shadowsAbsorbed
+    elseif hitsLanded == 0 then
+        if primaryMessage == xi.msg.basic.RANGED_ATTACK_HIT then
+            skill:setMsg(xi.msg.basic.RANGED_ATTACK_MISS)
+        elseif primaryMessage == xi.msg.basic.HIT_DMG then
+            skill:setMsg(xi.msg.basic.ATTACK_MISSES)
+        elseif primaryMessage == xi.msg.basic.USES_JA_TAKE_DAMAGE then
+            skill:setMsg(xi.msg.basic.JA_MISS_2)
+        else
+            skill:setMsg(xi.msg.basic.SKILL_MISS)
+        end
+
+        totalDamage = 0
+    end
+
+    return totalDamage
+end
+
+-- TODO: Check / Research Multi-Hit AOE Abilities - They seem to follow different rules than Single-target Multi-Hit Abilities
 ---@param target CBaseEntity
 ---@param skill CPetSkill|CMobSkill
----@param numberofhits number
----@param accmod number?
----@param ftp number
----@param tpEffect xi.mobskills.physicalTpBonus?
----@param mtp000 number?
----@param mtp150 number?
----@param mtp300 number?
----@param params physicalMobSkillParam?
----@return physicalMobSkillRetVal
-xi.mobskills.mobRangedMove = function(mob, target, skill, numberofhits, accmod, ftp, tpEffect, mtp000, mtp150, mtp300, params)
-    -- TODO: Replace this with ranged attack code
-    params = params or {}
-    params.isRanged = true
-    return xi.mobskills.mobPhysicalMove(mob, target, skill, numberofhits, accmod, ftp, tpEffect, mtp000, mtp150, mtp300, params)
+---@param params physicalSkillParams
+---@return xi.mobskills.shadowBehavior
+local function getShadowsToRemove(target, skill, params)
+    local targetShadows = math.max(target:getMod(xi.mod.UTSUSEMI), target:getMod(xi.mod.BLINK))
+
+    if
+        skill:isSingle() and
+        params.numHits > 1 and
+        params.shadowBehavior ~= xi.mobskills.shadowBehavior.WIPE_SHADOWS and
+        targetShadows < params.shadowBehavior
+    then
+        -- 1 Shadow removed per hit
+        return xi.mobskills.shadowBehavior.NUMSHADOWS_1
+    end
+
+    return params.shadowBehavior
 end
+
+-- passed to handleSinglePhysicalHit() inside xi.mobskills.mobPhysicalMove() and handleSingleRangedHit() inside xi.mobskills.mobRangedMove()
+---@class physicalMobSkillHitParams
+---@field hitNumber number
+---@field attackType xi.attackType
+---@field damageType xi.damageType
+---@field shadowsToRemove number
+---@field skipStoneskin boolean
+---@field canCrit boolean
+---@field weaponType xi.skill
+---@field tpValue number
+---@field attackMultiplier number
+---@field critModTable table
+---@field applyLevelCorrection boolean
+---@field isCannonball boolean
+---@field ignoreDefense boolean
+---@field ignoreDefenseFactor number
+---@field skipPDIF boolean
+---@field skipParry boolean
+---@field skipGuard boolean
+---@field skipBlock boolean
 
 -- helper function to handle a single hit and check for parrying, guarding, and blocking
 ---@param mob CBaseEntity
 ---@param target CBaseEntity
----@param hitdamage number
----@param hitslanded number
----@param finaldmg number
+---@param baseHitDamage number
 ---@param params physicalMobSkillHitParams
----@return integer, integer, boolean
-local function handleSinglePhysicalHit(mob, target, hitdamage, hitslanded, finaldmg, params)
-    -- Determine if this hit is critical
-    -- TODO: Remove CRIT_VARIES from existing mob skills and replace with params.canCrit
-    local isCritical = false
-    if
-        params.canCrit or
-        params.tpEffect == xi.mobskills.physicalTpBonus.CRIT_VARIES
-    then
-        local critRate = xi.combat.physical.calculateSwingCriticalRate(mob, target, mob:getTP(), xi.slot.MAIN)
-        isCritical = math.random(1, 1000) <= critRate * 1000
+---@param action CAction
+---@return physicalHitInfo
+local function handleSinglePhysicalHit(mob, target, baseHitDamage, params, action)
+    local hitNumber                = params.hitNumber
+    local hitParried               = not params.skipParry and xi.combat.physical.isParried(target, mob)
+    local hitGuarded               = not params.skipGuard and xi.combat.physical.isGuarded(target, mob)
+    local isCritical               = false
+    local hitBlocked               = false
+    local blockedWithShieldMastery = false
+    local hitInfo                  = xi.mobskills.defaultHitInfo(hitNumber)
+
+    ----------------------------------
+    -- Parry / Guard
+    ----------------------------------
+    if hitParried then
+        hitInfo.hitParried = true
+        hitInfo.missType   = 'Parried'
+
+        return hitInfo
     end
 
-    -- Calculate PDIF with critical flag for this specific hit
-    local pDif = 0
-    if params.isRanged then
-        pDif = xi.combat.physical.calculateRangedPDIF(mob, target, params.weaponType, params.attMod, isCritical, params.applyLevelCorrection, false, 0, false, 0)
-    else
-        pDif = xi.combat.physical.calculateMeleePDIF(mob, target, params.weaponType, params.attMod, isCritical, params.applyLevelCorrection, false, 0, false, xi.slot.MAIN, params.isCannonball)
+    if hitGuarded then
+        hitInfo.hitGuarded = true
+        hitInfo.missType   = 'Guarded'
+
+        return hitInfo
     end
 
-    hitdamage = hitdamage * pDif
+    ----------------------------------
+    -- Critical Check
+    ----------------------------------
+    if params.canCrit then
+        local critRate = xi.combat.physical.calculateSwingCriticalRate(mob, target, params.tpValue, xi.slot.MAIN, params.critModTable)
 
-    -- if a ranged physical mobskill then cannot be parried or guarded
+        isCritical = math.randomInt(1, 1000) <= critRate * 1000
+    end
+
+    ----------------------------------
+    -- PDIF + Damage
+    ----------------------------------
+    local pDif      = 1
+    local hitDamage = 0
+
+    if not params.skipPDIF then
+        pDif = xi.combat.physical.calculateMeleePDIF(mob, target, params.weaponType, params.attackMultiplier, isCritical, params.applyLevelCorrection, params.ignoreDefense, params.ignoreDefenseFactor, false, xi.slot.MAIN, params.isCannonball)
+    end
+
+    hitDamage = math.floor(baseHitDamage * pDif)
+
     if
-        params.isRanged or
-        (not xi.combat.physical.isParried(target, mob) and
-        not xi.combat.physical.isGuarded(target, mob))
+        not params.skipBlock and
+        xi.combat.physical.isBlocked(target, mob)
     then
-        -- also handle blocking
-        local blockedWithShieldMastery = false
+        hitBlocked = true
 
-        -- TODO: we took damage, so handle stoneskin and phalanx here
-        -- TODO: apply PDT/DT/damage resistance/absorption here
+        hitDamage = hitDamage - xi.combat.physical.getDamageReductionForBlock(target, mob, hitDamage)
 
-        -- What is the correct order of operations for SS, Phalanx and Block reduction?
-        if not params.isRanged and xi.combat.physical.isBlocked(target, mob) then
-            hitdamage = hitdamage - xi.combat.physical.getDamageReductionForBlock(target, mob, hitdamage)
-
-            if target:hasTrait(xi.trait.SHIELD_MASTERY) then
-                blockedWithShieldMastery = true
-            end
+        if target:getMod(xi.mod.SHIELD_MASTERY_TP) > 0 then
+            blockedWithShieldMastery = true
         end
 
-        -- Reduce HP of target
+        action:resolution(target:getID(), xi.action.resolution.BLOCK)
+    end
 
-        -- if this individual hit landed and > 0 damage was taken, try to interrupt
-        if
-            hitdamage > 0 and
-            not blockedWithShieldMastery and
-            not params.isRanged
-        then
+    hitDamage = math.floor(hitDamage * xi.combat.damage.physicalElementSDT(target, params.damageType))
+    hitDamage = math.floor(hitDamage * xi.combat.damage.calculateDamageAdjustment(target, true, false, false, false))
+
+    if mob:isAvatar() then
+        hitDamage = math.floor(hitDamage + hitDamage * mob:getMod(xi.mod.BP_DAMAGE) / 100)
+    end
+
+    hitDamage = xi.automaton.handleEqualizer(target, hitDamage)
+
+    -- TODO: Need captures for different severe damage mechanics. Do they proc per hit or per skill
+    hitDamage = math.floor(target:handleSevereDamage(hitDamage, true))
+
+    -- TODO: Convert Damage to MP + Cover Bonus
+
+    -- TODO: Fan Dance Reduction
+
+    -- Pre phalanx check - if stoneskin breaks we can get TP from shield mastery
+    if blockedWithShieldMastery then
+        local stoneskin      = target:getStatusEffect(xi.effect.STONESKIN)
+        local stoneskinPower = 0
+        if stoneskin then
+            stoneskinPower = stoneskin:getPower()
+        end
+
+        if hitDamage - stoneskinPower > 0 then
+            target:addTP(target:getMod(xi.mod.SHIELD_MASTERY_TP))
+        end
+    end
+
+    hitDamage = utils.handlePhalanx(target, hitDamage)
+
+    if not params.skipStoneskin then
+        hitDamage = utils.handleStoneskin(target, hitDamage, xi.attackType.PHYSICAL)
+    end
+
+    hitDamage = math.floor(target:checkDamageCap(hitDamage))
+
+    if hitDamage > 0 then
+        target:trySkillUp(xi.skill.EVASION, mob:getMainLvl())
+
+        if not blockedWithShieldMastery then
             target:tryHitInterrupt(mob)
         end
-
-        -- update the hitslanded and finaldmg
-        hitslanded = hitslanded + 1
-        finaldmg = finaldmg + hitdamage
     end
 
-    return hitslanded, finaldmg, isCritical
+    ----------------------------------
+    -- Successful Hit
+    ----------------------------------
+    hitInfo.hitLanded  = true
+    hitInfo.hitDamage  = hitDamage
+    hitInfo.hitBlocked = hitBlocked
+    hitInfo.isCritical = isCritical
+    hitInfo.pDif       = pDif
+
+    return hitInfo
 end
 
--- input to xi.mobskills.mobPhysicalMove
----@alias physicalMobSkillParam { canCrit: boolean?, isCannonball: boolean?, isRanged: boolean?}
+-- helper function to handle a single ranged hit and check for parrying, guarding, and blocking
+---@param mob CBaseEntity
+---@param target CBaseEntity
+---@param baseHitDamage number
+---@param params physicalMobSkillHitParams
+---@return physicalHitInfo
+local function handleSingleRangedHit(mob, target, baseHitDamage, params)
+    local hitNumber                = params.hitNumber
+    local hitParried               = not params.skipParry and xi.combat.physical.isParried(target, mob)
+    local hitGuarded               = not params.skipGuard and xi.combat.physical.isGuarded(target, mob)
+    local isCritical               = false
+    local hitBlocked               = false
+    local hitInfo                  = xi.mobskills.defaultHitInfo(hitNumber)
 
--- return value of xi.mobskills.mobPhysicalMove
----@alias physicalMobSkillRetVal { damage: number, hitslanded: number, isCritical: boolean}
+    ----------------------------------
+    -- Parry / Guard
+    ----------------------------------
+    if hitParried then
+        hitInfo.hitParried = true
+        hitInfo.missType   = 'Parried'
 
--- passed to handleSinglePhysicalHit inside xi.mobskills.mobPhysicalMove
----@alias physicalMobSkillHitParams { canCrit: boolean, tpEffect: xi.mobskills.physicalTpBonus, weaponType: xi.skill, attMod: number, applyLevelCorrection: boolean, isCannonball: boolean, isRanged: boolean}
+        return hitInfo
+    end
 
--- TODO: accMod currently does nothing
------------------------------------
--- Mob Physical Abilities
--- accMod     : linear multiplier for accuracy (1 default)
--- ftp        : linear multiplier for damage (1 default)
--- tpEffect   : Defined in xi.mobskills.physicalTpBonus
--- params     : optional table for additional parameters { canCrit = true, isCannonball = true, isRanged = true }
------------------------------------
+    if hitGuarded then
+        hitInfo.hitGuarded = true
+        hitInfo.missType   = 'Guarded'
+
+        return hitInfo
+    end
+
+    ----------------------------------
+    -- Critical Check
+    ----------------------------------
+    if params.canCrit then
+        local critRate = xi.combat.physical.calculateRangedCriticalRate(mob, target, params.tpValue, xi.slot.MAIN, params.critModTable)
+
+        isCritical = math.randomInt(1, 1000) <= critRate * 1000
+    end
+
+    ----------------------------------
+    -- PDIF + Damage
+    ----------------------------------
+    local pDif      = 1
+    local hitDamage = 0
+
+    if not params.skipPDIF then
+        pDif = xi.combat.physical.calculateRangedPDIF(mob, target, params.weaponType, params.attackMultiplier, isCritical, params.applyLevelCorrection, params.ignoreDefense, params.ignoreDefenseFactor, false, 0)
+    end
+
+    hitDamage = math.floor(baseHitDamage * pDif)
+
+    if
+        not params.skipBlock and
+        xi.combat.physical.isBlocked(target, mob)
+    then
+        hitBlocked = true
+
+        hitDamage = hitDamage - xi.combat.physical.getDamageReductionForBlock(target, mob, hitDamage)
+    end
+
+    hitDamage = math.floor(hitDamage * xi.combat.damage.physicalElementSDT(target, params.damageType))
+    hitDamage = math.floor(hitDamage * xi.combat.damage.calculateDamageAdjustment(target, true, false, true, false))
+
+    hitDamage = xi.automaton.handleEqualizer(target, hitDamage)
+
+    -- TODO: Need captures for different severe damage mechanics. Do they proc per hit or per skill
+    hitDamage = math.floor(target:handleSevereDamage(hitDamage, true))
+
+    -- TODO: Convert Damage to MP + Cover Bonus
+
+    -- TODO: Fan Dance Reduction
+
+    hitDamage = math.floor(target:checkDamageCap(hitDamage))
+    hitDamage = utils.handlePhalanx(target, hitDamage)
+
+    if not params.skipStoneskin then
+        hitDamage = utils.handleStoneskin(target, hitDamage, xi.attackType.RANGED)
+    end
+
+    if hitDamage > 0 then
+        target:trySkillUp(xi.skill.EVASION, mob:getMainLvl())
+    end
+
+    ----------------------------------
+    -- Successful Hit
+    ----------------------------------
+    hitInfo.hitLanded  = true
+    hitInfo.hitDamage  = hitDamage
+    hitInfo.hitBlocked = hitBlocked
+    hitInfo.isCritical = isCritical
+    hitInfo.pDif       = pDif
+
+    return hitInfo
+end
+
+---@alias rangedMobSkillRetVal { damage: number, hybridDamage: number, hitsLanded: number, attackType: xi.attackType, damageType: xi.damageType, hybridAttackType: xi.attackType, hybridDamageType: xi.damageType, isCritical: boolean, hitData: table }
+
 ---@param mob CBaseEntity
 ---@param target CBaseEntity
 ---@param skill CPetSkill|CMobSkill
----@param numHits number
----@param accMod number?
----@param ftp number
----@param tpEffect xi.mobskills.physicalTpBonus?
----@param mtp000 number?
----@param mtp150 number?
----@param mtp300 number?
----@param params physicalMobSkillParam?
----@return physicalMobSkillRetVal
-xi.mobskills.mobPhysicalMove = function(mob, target, skill, numHits, accMod, ftp, tpEffect, mtp000, mtp150, mtp300, params)
-    params           = params or {}
-    local returninfo =
-    {
-        damage = 0,
-        hitslanded = 0,
-        isCritical = false,
-    }
+---@param action CAction
+---@param skillParams table
+---@return rangedMobSkillRetVal
+xi.mobskills.mobRangedMove = function(mob, target, skill, action, skillParams)
+    local returnInfo = {}
 
-    -- mobs use fSTR (but with special calculation in the called function)
-    local fSTR = xi.combat.physical.calculateMeleeStatFactor(mob, target)
-    if params.isRanged then
+    -- Sanitizes skillParams and sets defaults for any params not explicitly set in mob skill scripts.
+    local params = normalizePhysicalSkillParams(skillParams)
+
+    local damage = params.baseDamage or mob:getRangedDmg()
+
+    -- Initialize return structure
+    returnInfo.damage           = 0
+    returnInfo.hybridDamage     = 0
+    returnInfo.hitsLanded       = 0
+    returnInfo.attackType       = params.attackType
+    returnInfo.damageType       = params.damageType
+    returnInfo.hybridAttackType = params.hybridAttackType
+    returnInfo.hybridDamageType = params.hybridDamageType
+    returnInfo.isCritical       = false
+    returnInfo.hitData          = {}
+
+    skill:setMsg(params.primaryMessage)
+
+    ----------------------------------
+    -- Base Damage Calculation
+    ----------------------------------
+    local fSTR       = 0
+    local wscMods    = xi.combat.physical.calculateWSC(mob, skillParams.str_wSC, skillParams.dex_wSC, skillParams.vit_wSC, skillParams.agi_wSC, skillParams.int_wSC, skillParams.mnd_wSC, skillParams.chr_wSC)
+    local bonusTP    = mob:getMod(xi.mod.TP_BONUS) + params.fTPBonus
+    local skillTP    = math.max(1000, skill:getTP())
+    local tpValue    = math.min(skillTP + bonusTP, 3000)
+    local basefTP    = xi.combat.physical.calculateTPfactor(tpValue, params.fTP)
+    local baseDamage = 0
+
+    if not params.skipFSTR then
         fSTR = xi.combat.physical.calculateRangedStatFactor(mob, target)
     end
 
-    --work out the base damage for a single hit
-    local hitdamage = math.max(1, mob:getWeaponDmg() + fSTR) * ftp
+    baseDamage = math.max(1, math.floor((damage + fSTR + wscMods) * basefTP))
 
-    -- TODO: Remove this and use a scalable function for a single FTP value
-    if tpEffect == xi.mobskills.physicalTpBonus.DMG_VARIES then
-        hitdamage = hitdamage * fTP(skill:getTP(), mtp000, mtp150, mtp300)
+    local subsequentDamage = baseDamage
+    if params.fTPSubsequentHits then
+        subsequentDamage = math.floor((damage + fSTR + wscMods) * xi.combat.physical.calculateTPfactor(tpValue, params.fTPSubsequentHits))
     end
 
-    local attMod = 1
-
-    if tpEffect == xi.mobskills.physicalTpBonus.ATK_VARIES then
-        attMod = fTP(skill:getTP(), mtp000, mtp150, mtp300)
+    ----------------------------------
+    -- Calculate Skill Params To Pass To hitParams.
+    ----------------------------------
+    -- targetSpecialAttackEvasion gets transformed to a negative number since its a modifier on the target affecting the attacker's accuracy.
+    local targetSpecialAttackEvasion = target:getMod(xi.mod.SPECIAL_ATTACK_EVASION) * -1
+    local accuracyModifier           = 0
+    if params.accuracyModifier then
+        accuracyModifier = xi.combat.physical.calculateTPfactor(tpValue, params.accuracyModifier)
     end
 
-    -- Get base hit damage calculation setup
-    local applyLevelCorrection = xi.data.levelCorrection.isLevelCorrectedZone(mob)
-    local canCrit              = params.canCrit or false
-    local isCannonball         = params.isCannonball or false
-    local isRanged             = params.isRanged or false
-    local hitParams            =
+    local attackMultiplier = 1
+    if params.attackMultiplier then
+        attackMultiplier = xi.combat.physical.calculateTPfactor(tpValue, params.attackMultiplier)
+    end
+
+    local ignoreDefenseFactor = 0
+    local hitIgnoreDefense    = false
+    if params.ignoreDefense then
+        ignoreDefenseFactor = xi.combat.physical.calculateTPfactor(tpValue, params.ignoreDefense)
+        hitIgnoreDefense    = true
+    end
+
+    ----------------------------------
+    -- Params for the individual hits
+    ----------------------------------
+    local hitParams =
     {
-        canCrit = canCrit,
-        tpEffect = tpEffect,
-        weaponType = xi.skill.NONE, -- use NONE for mobs
-        attMod = attMod,
-        applyLevelCorrection = applyLevelCorrection,
-        isCannonball = isCannonball,
-        isRanged = isRanged,
+        hitNumber            = 0,
+        attackType           = params.attackType,
+        damageType           = params.damageType,
+        skipStoneskin        = params.skipStoneskin,
+        canCrit              = params.canCrit,
+        weaponType           = xi.skill.NONE,
+        tpValue              = tpValue,
+        attackMultiplier     = attackMultiplier,
+        critModTable         = params.criticalChance,
+        applyLevelCorrection = xi.data.levelCorrection.isLevelCorrectedZone(mob),
+        isCannonball         = params.isCannonball,
+        ignoreDefense        = hitIgnoreDefense,
+        ignoreDefenseFactor  = ignoreDefenseFactor, -- If the table exists, it ignores defense
+        skipPDIF             = params.skipPDIF,
+        skipParry            = params.skipParry,
+        skipGuard            = params.skipGuard,
+        skipBlock            = params.skipBlock,
     }
 
-    -- start the hits
-    local finaldmg   = 0
-    local hitsdone   = 1
-    local hitslanded = 0
-    local hitCrit    = false
+    ----------------------------------
+    -- Calculate the hits
+    ----------------------------------
+    local shadowsToRemove = getShadowsToRemove(target, skill, params)
 
-    local targetSpecialAttackEvasion = target:getMod(xi.mod.SPECIAL_ATTACK_EVASION)
+    for hitNumber = 1, params.numHits do
+        local hitInfo           = nil
+        local hitChance         = 0
+        local shadowsConsumed   = 0
+        local hitAbsorbed       = false
+        local attackAnticipated = false
+        local attackYaegasumi   = false
+        local attackMissed      = false
 
-    -- Not sure if this first hit bonus is real. Needs verification.
-    local firstHitBonus = 100
+        ----------------------------------
+        -- Handle Utsusemi and Blink
+        ----------------------------------
+        hitAbsorbed, shadowsConsumed = xi.mobskills.handleShadowConsumption(mob, target, skill, params, shadowsToRemove)
 
-    if params.isRanged then
-        firstHitBonus = 40
-    end
-
-    local firstHitChance = xi.combat.physicalHitRate.getPhysicalHitRate(mob, target, targetSpecialAttackEvasion * -1 + firstHitBonus, xi.attackAnimation.RIGHT_ATTACK, false)
-    local hitrate        = xi.combat.physicalHitRate.getPhysicalHitRate(mob, target, targetSpecialAttackEvasion * -1, xi.attackAnimation.RIGHT_ATTACK, false)
-
-    -- TODO: handle Blink/Utsusemi/PD/etc
-    if math.random() <= firstHitChance then
-        local isCritical = false
-        -- use helper function check for parry guard and blocking and handle the hit
-        hitslanded, finaldmg, isCritical = handleSinglePhysicalHit(mob, target, hitdamage, hitslanded, finaldmg, hitParams)
-
-        hitCrit = isCritical or hitCrit -- set crit flag, might be used in WS messaging
-    end
-
-    -- TODO: handle Blink/Utsusemi/PD/etc
-    while hitsdone < numHits do
-        local isCritical = false
-        if math.random() <= hitrate then --it hit
-            hitslanded, finaldmg, isCritical = handleSinglePhysicalHit(mob, target, hitdamage, hitslanded, finaldmg, hitParams)
+        ----------------------------------
+        -- Calculate Hit Rate
+        ----------------------------------
+        if params.guaranteedFirstHit and hitNumber == 1 then
+            hitChance = 1
+        elseif hitNumber == 1 then
+            -- First hit gets bonus accuracy. TODO: Confirm this and the amount if true.
+            hitChance = xi.combat.physicalHitRate.getRangedHitRate(mob, target, 100 + accuracyModifier + targetSpecialAttackEvasion, false)
+        else
+            hitChance = xi.combat.physicalHitRate.getRangedHitRate(mob, target, accuracyModifier + targetSpecialAttackEvasion, false)
         end
 
-        hitCrit = isCritical or hitCrit -- set crit flag, might be used in WS messaging
-        hitsdone = hitsdone + 1
+        if not hitInfo then
+            -- If the skill did not penetrate and deal damage through the target's shadows, record hit as absorbed.
+            if hitAbsorbed then
+                hitInfo                  = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.hitAbsorbed      = true
+                hitInfo.missType         = 'Shadow'
+                hitInfo.shadowsConsumed  = shadowsConsumed or 0
+            elseif
+                not params.skipYaegasumi and
+                target:hasStatusEffect(xi.effect.YAEGASUMI)
+                -- TODO: Fully implement mechanics of this ability (TP Return to the target evading, WS damage bonus)
+                -- TODO: How does this interact with shadows/third eye? Do they overwrite? If they coexist, which takes priority?
+            then
+                attackYaegasumi      = true -- TODO: Assuming this acts like Third Eye for now in that it blocks all hits.
+                hitInfo              = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.hitYaegasumi = true
+                hitInfo.missType     = 'Yaegasumi Evade'
+            elseif xi.combat.physicalHitRate.checkAnticipated(mob, target) then
+                attackAnticipated      = true -- We use this below to break the attack loop since Third Eye blocks the whole skill.
+                hitInfo                = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.hitAnticipated = true
+                hitInfo.missType       = 'Anticipated'
+            elseif math.randomInt(1, 100) <= hitChance * 100 then
+                hitParams.hitNumber = hitNumber
+
+                local damageForThisHit = (hitNumber == 1) and baseDamage or subsequentDamage
+
+                hitInfo = handleSingleRangedHit(mob, target, damageForThisHit, hitParams)
+
+                hitInfo.shadowsConsumed = shadowsConsumed
+            else
+                hitInfo          = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.missType = 'Evaded / Missed'
+                attackMissed     = true
+            end
+        end
+
+        -- Debugging
+        if not hitInfo then
+            error('hitInfo was not assigned for hit #' .. tostring(hitNumber))
+        end
+
+        -- Record the individual hit into hitData table.
+        table.insert(returnInfo.hitData, hitInfo)
+
+        -- Third Eye treats multi hit attacks as a single hit.
+        -- Exit early if there are remaining hits after the anticipated hit.
+        if
+            (hitAbsorbed and
+            shadowsToRemove == params.shadowBehavior) or
+            attackAnticipated or
+            attackYaegasumi or
+            (params.terminateOnMiss and attackMissed)
+        then
+            break
+        end
     end
 
-    -- if an attack landed it must do at least 1 damage
-    if hitslanded >= 1 and finaldmg < 1 then
-        finaldmg = 1
+    ----------------------------------
+    -- Tally All Hit Results
+    ----------------------------------
+    local totalDamage, hitsLanded, hitsYaegasumi, hitsAnticipated, hitsAbsorbed, shadowsAbsorbed, anyCrit = xi.mobskills.tallyHitResults(returnInfo.hitData)
+
+    ----------------------------------
+    -- Handle Automaton Analyzer Attachment
+    ----------------------------------
+    totalDamage = math.floor(utils.handleAutomatonAutoAnalyzer(target, skill, totalDamage))
+
+    ----------------------------------
+    -- Handle Hybrid Skill Magic Damage
+    ----------------------------------
+    local magicDamage = 0
+
+    -- TODO: Need more research on hybrid skills. Is the magical damage strictly reliant on the physical hit doing damage?
+    --       How does xi.mod.MAGIC_DAMAGE and MAB interact with this?
+    if params.hybridSkill then
+        magicDamage = xi.mobskills.handleHybridDamage(mob, target, totalDamage, params.hybridSkillElement)
     end
 
-    -- all hits missed
-    if hitslanded == 0 or finaldmg == 0 then
-        finaldmg   = 0
-        hitslanded = 0
-        skill:setMsg(xi.msg.basic.SKILL_MISS)
-    -- calculate tp return of mob skill and add if hit primary target
-    elseif skill:getPrimaryTargetID() == target:getID() then
-        local tpReturn = xi.combat.tp.getSingleMeleeHitTPReturn(mob, false)
-        tpReturn = tpReturn + 10 * (hitslanded - 1) -- extra hits give 10 TP each
-        mob:addTP(tpReturn)
-    end
+    ----------------------------------
+    -- Handle Miss Messaging
+    ----------------------------------
+    totalDamage = resolveMissMessage(skill, hitsLanded, hitsYaegasumi, hitsAnticipated, hitsAbsorbed, shadowsAbsorbed, params.primaryMessage, totalDamage)
 
-    returninfo.damage     = finaldmg
-    returninfo.hitslanded = hitslanded
-    returninfo.isCritical = hitCrit
+    -- Mob only gets TP for hitting the initial target. AOE hits do not count.
+    xi.mobskills.calculateSkillTPReturn(totalDamage, mob, skill, target, params.attackType, hitsLanded)
+
+    returnInfo.damage       = totalDamage
+    returnInfo.hybridDamage = magicDamage
+    returnInfo.hitsLanded   = hitsLanded
+    returnInfo.isCritical   = anyCrit
 
     skill:setAttackType(xi.attackType.PHYSICAL)
-    skill:setCritical(returninfo.isCritical)
+    skill:setCritical(anyCrit)
 
-    return returninfo
+    return returnInfo
 end
 
--- MAGICAL MOVE
--- Call this on every magical move!
--- mob/target/skill should be passed from onMobWeaponSkill.
--- dmg is the base damage (V value), accmod is a multiplier for accuracy (1 default, more than 1 = higher macc for mob),
--- ditto for dmg mod but more damage >1 (equivalent of M value)
--- tpeffect is an enum from one of:
--- 0 = xi.mobskills.magicalTpBonus.NO_EFFECT
--- 1 = xi.mobskills.magicalTpBonus.MACC_BONUS
--- 2 = xi.mobskills.magicalTpBonus.MAB_BONUS
--- 3 = xi.mobskills.magicalTpBonus.DMG_BONUS
--- tpvalue affects the strength of having more TP along the following lines:
--- xi.mobskills.magicalTpBonus.NO_EFFECT -> tpvalue has no xi.effect.
--- xi.mobskills.magicalTpBonus.MACC_BONUS -> direct multiplier to macc (1 for default)
--- xi.mobskills.magicalTpBonus.MAB_BONUS -> direct multiplier to mab (1 for default)
--- xi.mobskills.magicalTpBonus.DMG_BONUS -> direct multiplier to damage (V+dINT) (1 for default)
---Examples:
--- xi.mobskills.magicalTpBonus.DMG_BONUS and TP = 100, tpvalue = 1, assume V=150  --> damage is now 150*(TP*1) / 100 = 150
--- xi.mobskills.magicalTpBonus.DMG_BONUS and TP = 200, tpvalue = 1, assume V=150  --> damage is now 150*(TP*1) / 100 = 300
--- xi.mobskills.magicalTpBonus.DMG_BONUS and TP = 100, tpvalue = 2, assume V=150  --> damage is now 150*(TP*2) / 100 = 300
--- xi.mobskills.magicalTpBonus.DMG_BONUS and TP = 200, tpvalue = 2, assume V=150  --> damage is now 150*(TP*2) / 100 = 600
+---@alias physicalMobSkillRetVal { damage: number, hybridDamage: number, hitsLanded: number, attackType: xi.attackType, damageType: xi.damageType, hybridAttackType: xi.attackType, hybridDamageType: xi.damageType, isCritical: boolean, hitData: table }
 
--- return value of xi.mobskills.mobMagicalMove
----@alias magicalMobSkillRetVal { damage: number }
-
----@param actor CBaseEntity
+---@param mob CBaseEntity
 ---@param target CBaseEntity
----@param action CPetSkill|CMobSkill
----@param baseDamage number
----@param actionElement number
----@param damageModifier number
----@param tpEffect xi.mobskills.magicalTpBonus?
----@param tpMultiplier number?
----@return magicalMobSkillRetVal
-xi.mobskills.mobMagicalMove = function(actor, target, action, baseDamage, actionElement, damageModifier, tpEffect, tpMultiplier)
-    local finalDamage = baseDamage
-
-    -- Base damage
-    if tpEffect == xi.mobskills.magicalTpBonus.DMG_BONUS then
-        local multiplier = tpMultiplier or 1000
-        finalDamage = math.floor(finalDamage * action:getTP() * multiplier / 1000)
-    end
-
-    -- Get bonus macc.
-    local petAccBonus = 0
-    if actor:isPet() and actor:getMaster() ~= nil then
-        local master = actor:getMaster()
-        if master and actor:isAvatar() then
-            petAccBonus = utils.clamp(master:getSkillLevel(xi.skill.SUMMONING_MAGIC) - master:getMaxSkillLevel(actor:getMainLvl(), xi.job.SMN, xi.skill.SUMMONING_MAGIC), 0, 200)
-        end
-
-        local skillchainTier, _ = xi.magicburst.formMagicBurst(target, actionElement)
-        if
-            actor:getPetID() > 0 and
-            skillchainTier > 0
-        then
-            petAccBonus = petAccBonus + 25
-        end
-    end
-
-    -- Multipliers.
-    local sdt            = xi.combat.damage.magicalElementSDT(target, actionElement)
-    local resistRate     = xi.combat.magicHitRate.calculateResistRate(actor, target, 0, 0, 0, actionElement, xi.mod.INT, 0, petAccBonus)
-    local dayAndWeather  = xi.spells.damage.calculateDayAndWeather(actor, actionElement, false)
-    local magicBonusDiff = xi.spells.damage.calculateMagicBonusDiff(actor, target, 0, 0, actionElement)
-
-    -- Calculate final damage.
-    finalDamage = math.floor(finalDamage * sdt)
-    finalDamage = math.floor(finalDamage * resistRate)
-    finalDamage = math.floor(finalDamage * dayAndWeather)
-    finalDamage = math.floor(finalDamage * magicBonusDiff)
-    finalDamage = math.floor(finalDamage * damageModifier)
-
-    -- magical mob skills are single hit so provide single Melee hit TP return if primary target
-    -- TODO: This should probably be moved to AFTER all damage is calculated, since this is not the final step.
-    if finalDamage > 0 and action:getPrimaryTargetID() == target:getID() then
-        local tpReturn = xi.combat.tp.getSingleMeleeHitTPReturn(actor, false)
-        actor:addTP(tpReturn)
-    end
-
-    return { damage = finalDamage }
-end
-
----@param actor CBaseEntity
----@param target CBaseEntity
----@param damage number
----@param element xi.element
 ---@param skill CPetSkill|CMobSkill
----@return number
-xi.mobskills.mobAddBonuses = function(actor, target, damage, element, skill) -- used for SMN magical bloodpacts, despite the name.
-    local burst = calculateMobMagicBurst(actor, element, target)
+---@param action CAction
+---@param skillParams table
+---@return physicalMobSkillRetVal
+xi.mobskills.mobPhysicalMove = function(mob, target, skill, action, skillParams)
+    local returnInfo = {}
 
-    if
-        skill and
-        burst > 1 and
-        actor:getPetID() > 0 -- all pets except charmed pets can get magic burst message, but only with petskill action
-    then
-        skill:setMsg(xi.msg.basic.JA_MAGIC_BURST)
+    -- Sanitizes skillParams and sets defaults for any params not explicitly set in mob skill scripts.
+    local params = normalizePhysicalSkillParams(skillParams)
+
+    local damage = params.baseDamage or mob:getWeaponDmg()
+
+    -- Initialize return structure
+    returnInfo.damage           = 0
+    returnInfo.hybridDamage     = 0
+    returnInfo.hitsLanded       = 0
+    returnInfo.attackType       = params.attackType
+    returnInfo.damageType       = params.damageType
+    returnInfo.hybridAttackType = params.hybridAttackType
+    returnInfo.hybridDamageType = params.hybridDamageType
+    returnInfo.isCritical       = false
+    returnInfo.hitData          = {}
+
+    skill:setMsg(params.primaryMessage)
+
+    ----------------------------------
+    -- Base Damage Calculation
+    ----------------------------------
+    local fSTR       = 0
+    local wscMods    = xi.combat.physical.calculateWSC(mob, skillParams.str_wSC, skillParams.dex_wSC, skillParams.vit_wSC, skillParams.agi_wSC, skillParams.int_wSC, skillParams.mnd_wSC, skillParams.chr_wSC)
+    local bonusTP    = mob:getMod(xi.mod.TP_BONUS) + params.fTPBonus
+    local skillTP    = math.max(1000, skill:getTP())
+    local tpValue    = math.min(skillTP + bonusTP, 3000)
+    local basefTP    = xi.combat.physical.calculateTPfactor(tpValue, params.fTP)
+    local baseDamage = 0
+
+    if not params.skipFSTR then
+        fSTR = xi.combat.physical.calculateMeleeStatFactor(mob, target)
     end
 
-    damage = math.floor(damage * burst)
+    baseDamage = math.max(1, math.floor((damage + fSTR + wscMods) * basefTP))
 
-    return damage
+    local subsequentDamage = baseDamage
+
+    if params.fTPSubsequentHits then
+        subsequentDamage = math.floor((damage + fSTR + wscMods) * xi.combat.physical.calculateTPfactor(tpValue, params.fTPSubsequentHits))
+    end
+
+    ----------------------------------
+    -- Calculate Skill Params To Pass To hitParams.
+    ----------------------------------
+    -- Mobs seem to not usually use TP moves during Mighty Strikes but if forced to by a script, the hits will crit.
+    if mob:hasStatusEffect(xi.effect.MIGHTY_STRIKES) then
+        params.canCrit = true
+        params.criticalChance = { 1.00, 1.00, 1.00 }
+    end
+
+    -- targetSpecialAttackEvasion gets transformed to a negative number since its a modifier on the target affecting the attacker's accuracy.
+    local targetSpecialAttackEvasion = target:getMod(xi.mod.SPECIAL_ATTACK_EVASION) * -1
+    local accuracyModifier           = 0
+    local petAccuracyBonus           = xi.mobskills.calculatePetMagicAccuracyBonus(mob)
+
+    if params.accuracyModifier then
+        accuracyModifier = xi.combat.physical.calculateTPfactor(tpValue, params.accuracyModifier)
+    end
+
+    local attackMultiplier = 1
+    if params.attackMultiplier then
+        attackMultiplier = xi.combat.physical.calculateTPfactor(tpValue, params.attackMultiplier)
+    end
+
+    local ignoreDefenseFactor = 0
+    local hitIgnoreDefense    = false
+    if params.ignoreDefense then
+        ignoreDefenseFactor = xi.combat.physical.calculateTPfactor(tpValue, params.ignoreDefense)
+        hitIgnoreDefense    = true
+    end
+
+    accuracyModifier = accuracyModifier + petAccuracyBonus + targetSpecialAttackEvasion
+
+    ----------------------------------
+    -- Params for the individual hits
+    ----------------------------------
+    local hitParams =
+    {
+        hitNumber            = 0,
+        attackType           = params.attackType,
+        damageType           = params.damageType,
+        skipStoneskin        = params.skipStoneskin,
+        canCrit              = params.canCrit,
+        weaponType           = xi.skill.NONE,
+        tpValue              = tpValue,
+        attackMultiplier     = attackMultiplier,
+        critModTable         = params.criticalChance,
+        applyLevelCorrection = xi.data.levelCorrection.isLevelCorrectedZone(mob),
+        isCannonball         = params.isCannonball,
+        ignoreDefense        = hitIgnoreDefense,
+        ignoreDefenseFactor  = ignoreDefenseFactor, -- If the table exists, it ignores defense
+        skipPDIF             = params.skipPDIF,
+        skipParry            = params.skipParry,
+        skipGuard            = params.skipGuard,
+        skipBlock            = params.skipBlock,
+    }
+
+    ----------------------------------
+    -- Calculate the hits
+    ----------------------------------
+
+    -- TODO: Implement multi attack procs with a param to enable them.
+    -- Need research to see if bloodpacts/pets skills can multi attack.
+    -- If so, do they carry fTP over from the first hit into subsequent hits?
+
+    local shadowsToRemove = getShadowsToRemove(target, skill, params)
+
+    for hitNumber = 1, params.numHits do
+        local hitInfo           = nil
+        local hitChance         = 0
+        local shadowsConsumed   = 0
+        local hitAbsorbed       = false
+        local attackAnticipated = false
+        local attackYaegasumi   = false
+
+        ----------------------------------
+        -- Handle Utsusemi and Blink
+        ----------------------------------
+        hitAbsorbed, shadowsConsumed = xi.mobskills.handleShadowConsumption(mob, target, skill, params, shadowsToRemove)
+
+        ----------------------------------
+        -- Calculate Hit Rate
+        ----------------------------------
+        if
+            target:hasStatusEffect(xi.effect.PERFECT_DODGE) or
+            target:hasStatusEffect(xi.effect.ALL_MISS)
+        then
+            hitChance = 0
+        elseif params.guaranteedFirstHit and hitNumber == 1 then
+            hitChance = 1
+        elseif hitNumber == 1 then
+            -- First hit gets bonus accuracy. TODO: Confirm this and the amount if true.
+            hitChance = xi.combat.physicalHitRate.getPhysicalHitRate(mob, target, 100 + accuracyModifier, xi.attackAnimation.RIGHT_ATTACK, false)
+        else
+            hitChance = xi.combat.physicalHitRate.getPhysicalHitRate(mob, target, accuracyModifier, xi.attackAnimation.RIGHT_ATTACK, false)
+        end
+
+        if not hitInfo then
+            -- If the skill did not penetrate and deal damage through the target's shadows, record hit as absorbed.
+            if hitAbsorbed then
+                hitInfo                  = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.hitAbsorbed      = true
+                hitInfo.missType         = 'Shadow'
+                hitInfo.shadowsConsumed  = shadowsConsumed or 0
+            elseif
+                not params.skipYaegasumi and
+                target:hasStatusEffect(xi.effect.YAEGASUMI)
+                -- TODO: Fully implement mechanics of this ability (TP Return to target evading, WS damage bonus)
+                -- TODO: How does this interact with shadows/third eye? Do they overwrite? If they coexist, which takes priority?
+            then
+                attackYaegasumi      = true -- TODO: Assuming this acts like Third Eye for now in that it blocks all hits.
+                hitInfo              = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.hitYaegasumi = true
+                hitInfo.missType     = 'Yaegasumi Evade'
+            elseif xi.combat.physicalHitRate.checkAnticipated(mob, target) then
+                attackAnticipated      = true -- We use this below to break the attack loop since Third Eye blocks the whole skill.
+                hitInfo                = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.hitAnticipated = true
+                hitInfo.missType       = 'Anticipated'
+            elseif math.randomInt(1, 100) <= hitChance * 100 then
+                hitParams.hitNumber = hitNumber
+
+                local damageForThisHit = (hitNumber == 1) and baseDamage or subsequentDamage
+
+                hitInfo = handleSinglePhysicalHit(mob, target, damageForThisHit, hitParams, action)
+
+                hitInfo.shadowsConsumed  = shadowsConsumed
+            else
+                hitInfo          = xi.mobskills.defaultHitInfo(hitNumber)
+                hitInfo.missType = 'Evaded / Missed'
+            end
+        end
+
+        -- Debugging
+        if not hitInfo then
+            error('hitInfo was never assigned for hit #' .. tostring(hitNumber))
+        end
+
+        -- Record the individual hit into hitData table.
+        table.insert(returnInfo.hitData, hitInfo)
+
+        -- Some trusts with SA/TA pipe through here so catch that edge case
+        if hitNumber == 1 then
+            mob:delStatusEffect(xi.effect.SNEAK_ATTACK)
+            mob:delStatusEffect(xi.effect.TRICK_ATTACK)
+        end
+
+        -- Third Eye treats multi hit attacks as a single hit.
+        -- Exit early if there are remaining hits after the anticipated hit.
+        if
+            (hitAbsorbed and
+            shadowsToRemove == params.shadowBehavior) or
+            attackAnticipated or
+            attackYaegasumi
+        then
+            break
+        end
+    end
+
+    -- Remove boost after all hits landed
+    mob:delStatusEffect(xi.effect.BOOST)
+
+    ----------------------------------
+    -- Tally All Hit Results
+    ----------------------------------
+    local totalDamage, hitsLanded, hitsYaegasumi, hitsAnticipated, hitsAbsorbed, shadowsAbsorbed, anyCrit = xi.mobskills.tallyHitResults(returnInfo.hitData)
+
+    ----------------------------------
+    -- Handle Automaton Analyzer Attachment
+    ----------------------------------
+    totalDamage = math.floor(utils.handleAutomatonAutoAnalyzer(target, skill, totalDamage))
+
+    ----------------------------------
+    -- Handle Hybrid Skill Magic Damage
+    ----------------------------------
+    local magicDamage = 0
+
+    -- TODO: Need more research on hybrid skills. Is the magical damage strictly reliant on the physical hit doing damage?
+    --       How does xi.mod.MAGIC_DAMAGE and MAB interact with this?
+    if params.hybridSkill then
+        magicDamage = xi.mobskills.handleHybridDamage(mob, target, totalDamage, params.hybridSkillElement)
+    end
+
+    ----------------------------------
+    -- Handle Miss Messaging
+    ----------------------------------
+    totalDamage = resolveMissMessage(skill, hitsLanded, hitsYaegasumi, hitsAnticipated, hitsAbsorbed, shadowsAbsorbed, params.primaryMessage, totalDamage)
+
+    ----------------------------------
+    -- Handle TP Returns
+    ----------------------------------
+    xi.mobskills.calculateSkillTPReturn(totalDamage, mob, skill, target, params.attackType, hitsLanded)
+
+    returnInfo.damage       = totalDamage
+    returnInfo.hybridDamage = magicDamage
+    returnInfo.hitsLanded   = hitsLanded
+    returnInfo.isCritical   = anyCrit
+
+    skill:setAttackType(xi.attackType.PHYSICAL)
+    skill:setCritical(anyCrit)
+
+    return returnInfo
+end
+
+-- LLS definitions for normalizeMagicalSkillParams()
+--- @class magicalSkillParams
+--- @field baseDamage           number|nil
+--- @field additiveDamage       number[]
+--- @field fTP                  number[]
+--- @field fTPBonus             number
+--- @field element              xi.element
+--- @field attackType           xi.attackType
+--- @field damageType           xi.damageType
+--- @field shadowBehavior       xi.mobskills.shadowBehavior
+--- @field mATTBonus            number[]
+--- @field mACCBonus            number[]
+--- @field skipDamageAdjustment boolean
+--- @field skipMagicBonusDiff   boolean
+--- @field skipStoneskin        boolean
+--- @field skipYaegasumi        boolean
+--- @field resistTierOverride   number
+--- @field dStatMultiplier      number
+--- @field dStatAttackerMod     xi.mod
+--- @field dStatDefenderMod     xi.mod
+--- @field canMagicBurst        boolean
+--- @field primaryMessage       xi.msg.basic
+
+--- Table of default skill params used by magical mobskills
+--- Sets default values if the params are not explicitly defined in the mobskill script.
+--- @param skillParams magicalSkillParams
+--- @return magicalSkillParams
+local function normalizeMagicalSkillParams(skillParams)
+    local defaults =
+    {
+        baseDamage           = nil, -- handled separately
+        additiveDamage       = { 0.00, 0.00, 0.00 },
+        fTP                  = { 1.00, 1.00, 1.00 },
+        fTPBonus             = 0,
+        element              = xi.element.NONE,
+        attackType           = xi.attackType.MAGICAL,
+        damageType           = xi.damageType.ELEMENTAL,
+        shadowBehavior       = xi.mobskills.shadowBehavior.NUMSHADOWS_1,
+        mATTBonus            = { 0.00, 0.00, 0.00 },
+        mACCBonus            = { 0.00, 0.00, 0.00 },
+        skipDamageAdjustment = false,
+        skipMagicBonusDiff   = false,
+        skipStoneskin        = false,
+        skipYaegasumi        = false,
+        resistTierOverride   = nil,
+        dStatMultiplier      = 0,
+        dStatAttackerMod     = xi.mod.INT,
+        dStatDefenderMod     = xi.mod.INT,
+        canMagicBurst        = false,
+        primaryMessage       = xi.msg.basic.DAMAGE,
+    }
+
+    local result = {}
+
+    for paramName, defaultValue in pairs(defaults) do
+        result[paramName] = utils.defaultIfNil(skillParams[paramName], defaultValue)
+    end
+
+    result.baseDamage         = skillParams.baseDamage
+    result.resistTierOverride = skillParams.resistTierOverride
+
+    return result
+end
+
+---@alias magicalMobSkillRetVal { damage: number, hitsLanded: number, attackType: xi.attackType, damageType: xi.damageType }
+
+---@param mob CBaseEntity
+---@param target CBaseEntity
+---@param skill CPetSkill|CMobSkill
+---@param action CAction
+---@param skillParams table
+---@return magicalMobSkillRetVal
+xi.mobskills.mobMagicalMove = function(mob, target, skill, action, skillParams)
+    local returnInfo = {}
+
+    -- Sanitize skillParams and sets defaults for any params not explicitly set in mob skill scripts.
+    local params = normalizeMagicalSkillParams(skillParams)
+
+    local damage = params.baseDamage or mob:getMainLvl() + 2
+
+    -- Initialize returnInfo params
+    returnInfo.damage     = 0
+    returnInfo.hitsLanded = 0
+    returnInfo.attackType = params.attackType
+    returnInfo.damageType = params.damageType
+
+    -- Set skill's default message.
+    skill:setMsg(params.primaryMessage)
+
+    if mob:hasStatusEffect(xi.effect.HYSTERIA) then
+        skill:setMsg(xi.msg.basic.NONE)
+
+        return returnInfo
+    end
+
+    ----------------------------------
+    -- Calculate Base Damage
+    ----------------------------------
+    local wscMods = xi.combat.physical.calculateWSC(mob, skillParams.str_wSC, skillParams.dex_wSC, skillParams.vit_wSC, skillParams.agi_wSC, skillParams.int_wSC, skillParams.mnd_wSC, skillParams.chr_wSC)
+
+    -- TODO: Do mobs benefit from Fencer job trait's TP_BONUS?
+    -- Best way to test will likely be to find a mob that uses a magical skill with fTP scaling and has varying jobs to compare (WAR 45 min for Fencer, 80 BST, 85 BRD).
+    local bonusTP             = mob:getMod(xi.mod.TP_BONUS) + params.fTPBonus
+    local tpValue             = math.min(skill:getTP() + bonusTP, 3000)
+    local baseDamagefTPMult   = xi.combat.physical.calculateTPfactor(tpValue, params.fTP)
+    local additiveBonusDamage = math.floor(xi.combat.physical.calculateTPfactor(tpValue, params.additiveDamage))
+
+    -- dStat Multiplier is usually 1, 1.5, 2 depending on skill.
+    -- Negative dStat subtracts 0.5 from the multiplier.
+    -- https://docs.google.com/spreadsheets/d/1YBoveP-weMdidrirY-vPDzHyxbEI2ryECINlfCnFkLI/edit?pli=1&gid=57955395#gid=57955395&range=D8
+    local dStat           = 0
+    local dStatMultiplier = params.dStatMultiplier
+
+    if skillParams.dStatMultiplier then
+        dStat = mob:getStat(params.dStatAttackerMod) - target:getStat(params.dStatDefenderMod)
+
+        if not mob:isAvatar() then
+            -- TODO: Does this apply to jug pets and avatars?
+            if dStat < 0 then
+                dStatMultiplier = dStatMultiplier - 0.5
+
+                if dStatMultiplier < 1 then
+                    dStat = -1
+                end
+            end
+        end
+
+        dStat = math.floor(dStat * dStatMultiplier)
+        dStat = utils.clamp(dStat, -65, 999)
+    end
+
+    damage = math.floor((damage + mob:getMod(xi.mod.MAGIC_DAMAGE) + wscMods) * baseDamagefTPMult + dStat + additiveBonusDamage)
+    damage = math.max(0, damage)
+
+    local hitsLanded      = 1 -- Magic skills can't miss in the same way as physical skills so assume 1 hit landed for calculations.
+    local hitAbsorbed     = false
+    local shadowsConsumed = 0
+
+    -- TODO: SAM Yaegasumi ability.
+
+    hitAbsorbed, shadowsConsumed = xi.mobskills.handleShadowConsumption(mob, target, skill, params, params.shadowBehavior)
+
+    if hitAbsorbed then
+        skill:setMsg(xi.msg.basic.SHADOW_ABSORB)
+
+        returnInfo.damage     = shadowsConsumed
+        returnInfo.hitsLanded = 0
+
+        return returnInfo
+    end
+
+    -- Calculate if skill will be absorbed or nullified.
+    local nullifyDamage = xi.spells.damage.calculateNullification(target, params.element, false, params.attackType == xi.attackType.MAGICAL, false, params.attackType == xi.attackType.BREATH)
+    if nullifyDamage == 0 then
+        -- Note: Nullification takes precedence over elemental absorption.
+        -- Note: We still count nullifies as a "hit" since additional status effects tied to the skill itself will still apply.
+        returnInfo.damage     = 0
+        returnInfo.hitsLanded = hitsLanded
+
+        return returnInfo
+    end
+
+    local absorbDamage = xi.spells.damage.calculateAbsorption(target, params.element, false, params.attackType == xi.attackType.MAGICAL, false, params.attackType == xi.attackType.BREATH)
+
+    ----------------------------------
+    -- Calculate MACC/Resists/Damage Adjustments
+    ----------------------------------
+    local mAccuracyBonus = 0
+    local mAttackBonus   = 0
+
+    -- Flat MACC bonus based on fTP scale
+    mAccuracyBonus = xi.combat.physical.calculateTPfactor(tpValue, params.mACCBonus)
+
+    -- Flat MATT bonus based on fTP scale
+    mAttackBonus = xi.combat.physical.calculateTPfactor(tpValue, params.mATTBonus)
+
+    -- Calculate bonus magic accuracy for pets
+    local petAccuracyBonus = xi.mobskills.calculatePetMagicAccuracyBonus(mob)
+
+    -- Add all magic accuracy values together.
+    mAccuracyBonus = mAccuracyBonus + petAccuracyBonus
+
+    -- Damage Multipliers.
+    local sdt                   = xi.combat.damage.magicalElementSDT(target, params.element)
+    local resistTier            = 1
+    local dayAndWeather         = xi.spells.damage.calculateDayAndWeather(mob, params.element, false)
+    local steamJacketMultiplier = xi.combat.damage.steamJacketMultiplier(target, params.element)
+    local magicBonusDiff        = 1
+    local magicDamageAdjustment = 1
+    local bloodPactMultiplier   = 1
+    local magicBurst            = 1
+    local magicBurstBonus       = 1
+
+    -- If skill was not absorbed, calculate resist and damage adjustments.
+    -- Note: Elemental absorb mechanics such as Liement are calculated BEFORE resist/damage adjustments (such as shell/magic bursts).
+    if absorbDamage > 0 then
+        local skillchainCount = params.canMagicBurst and xi.combat.magicBurst.getMagicBurstTier(target, params.element) or 0
+
+        local maccParams =
+        {
+            magicalElement = params.element,
+            magicBurstTier = skillchainCount,
+            actorStat      = params.dStatAttackerMod,
+            targetStat     = params.dStatDefenderMod,
+            bonusMacc      = mAccuracyBonus,
+        }
+
+        resistTier = xi.combat.magicHitRate.calculateResistRate(mob, target, maccParams)
+
+        if mob:isAvatar() then
+            bloodPactMultiplier = 1 + mob:getMod(xi.mod.BP_DAMAGE) / 100
+        end
+
+        if not params.skipDamageAdjustment then
+            magicDamageAdjustment = xi.combat.damage.calculateDamageAdjustment(target, false, params.attackType == xi.attackType.MAGICAL, false, params.attackType == xi.attackType.BREATH)
+        end
+
+        if skillchainCount > 0 then
+            -- TODO: Glyphic Bracers magic burst modifiers. https://www.bg-wiki.com/ffxi/Glyphic_Bracers
+            magicBurst      = xi.spells.damage.calculateIfMagicBurst(mob, target, params.element, skillchainCount)
+            magicBurstBonus = xi.spells.damage.calculateIfMagicBurstBonus(mob, target, 0, 0, params.element)
+
+            -- TODO: petskills currently seem to be searching for a mobskillID rather than the petskill ID which causes the magic burst to display the wrong message. Use JA_MAGIC_BURST for now.
+            -- skill:setMsg(xi.msg.basic.PET_MAGIC_BURST)
+            skill:setMsg(xi.msg.basic.JA_MAGIC_BURST)
+        end
+    end
+
+    if not params.skipMagicBonusDiff then
+        magicBonusDiff = xi.spells.damage.calculateMagicBonusDiff(mob, target, 0, 0, params.element, mAttackBonus)
+    end
+
+    -- Force a resist tier if defined.
+    if params.resistTierOverride then
+        resistTier = params.resistTierOverride
+    end
+
+    damage = math.floor(damage * sdt)
+    damage = math.floor(damage * resistTier)
+    damage = math.floor(damage * dayAndWeather)
+    damage = math.floor(damage * steamJacketMultiplier)
+    damage = math.floor(damage * magicBonusDiff)
+    damage = math.floor(damage * magicDamageAdjustment)
+    damage = math.floor(damage * bloodPactMultiplier)
+    damage = math.floor(damage * absorbDamage)
+    damage = math.floor(damage * magicBurst)
+    damage = math.floor(damage * magicBurstBonus)
+
+    -- If we absorbed, then return early as the rest is not needed.
+    if absorbDamage < 0  then
+        -- Messaging is handled in core. Returning a negative damage value automatically sets the absorb message.
+        -- Note: We still count absorbs as a "hit" since additional status effects tied to the skill itself will still apply even if absorbed.
+        returnInfo.damage     = damage
+        returnInfo.hitsLanded = hitsLanded
+
+        return returnInfo
+    end
+
+    damage = math.floor(target:handleSevereDamage(damage, false))
+    damage = math.floor(target:checkDamageCap(damage))
+    damage = math.floor(utils.handleAutomatonAutoAnalyzer(target, skill, damage))
+    damage = utils.handlePhalanx(target, damage)
+    damage = utils.handleOneForAll(target, damage)
+
+    if not params.skipStoneskin then
+        damage = utils.handleStoneskin(target, damage, params.attackType)
+    end
+
+    target:handleAfflatusMiseryDamage(damage)
+
+    -- Calculate TP return of the mob skill.
+    xi.mobskills.calculateSkillTPReturn(damage, mob, skill, target, params.attackType, hitsLanded)
+
+    returnInfo.damage     = damage
+    returnInfo.hitsLanded = hitsLanded
+
+    return returnInfo
 end
 
 -----------------------------------
@@ -479,18 +1317,19 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
     end
 
     -- Calculate base damage
-    local damage     = math.floor(mobCurrentHP * percentMultipier + bonusDamage)
-    local hitsLanded = 1
+    local damage          = math.floor(mobCurrentHP * percentMultipier + bonusDamage)
+    local hitsLanded      = 1
+    local hitAbsorbed     = false
+    local shadowsConsumed = 0
 
     -- TODO: SAM Yaegasumi ability.
 
-    -- Handle Shadows (Utsusemi, Blink, etc.)
-    damage = xi.mobskills.handleShadows(mob, target, skill, damage, attackType, shadowsToRemove)
+    hitAbsorbed, shadowsConsumed = xi.mobskills.handleShadowConsumption(mob, target, skill, skillParams, shadowsToRemove)
 
-    if skill:getMsg() == xi.msg.basic.SHADOW_ABSORB then
-        -- Note: Damage in this case equals the amount of shadows consumed for the purpose of messaging.
-        --       takeDamage() is gated by returnInfo.hitsLanded being greater than 0 to prevent chip damage through shadows.
-        returnInfo.damage     = damage
+    if hitAbsorbed then
+        skill:setMsg(xi.msg.basic.SHADOW_ABSORB)
+
+        returnInfo.damage     = shadowsConsumed
         returnInfo.hitsLanded = 0
 
         return returnInfo
@@ -500,7 +1339,7 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
     local absorbDamage  = 1
     local nullifyDamage = 1
 
-    nullifyDamage = xi.spells.damage.calculateNullification(target, actionElement, false, true)
+    nullifyDamage = xi.spells.damage.calculateNullification(target, actionElement, false, false, false, true)
 
     if nullifyDamage == 0 then
         -- Note: Nullification takes precedence over elemental absorption.
@@ -511,7 +1350,7 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
         return returnInfo
     end
 
-    absorbDamage = xi.spells.damage.calculateAbsorption(target, actionElement, false)
+    absorbDamage = xi.spells.damage.calculateAbsorption(target, actionElement, false, false, false, true)
 
     -- Calulate TP and TP_BONUS if applicable.
     -- TODO: Do mobs benefit from Fencer job trait's TP_BONUS?
@@ -525,10 +1364,11 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
     mAccuracyBonus = xi.combat.physical.calculateTPfactor(tpValue, mAccuracyBonusfTP)
 
     -- Damage Multipliers
-    local systemBonus            = 1 -- 1 + utils.getEcosystemStrengthBonus(mob:getEcosystem(), target:getEcosystem()) / 4
-    local elementalSDT           = 1
+    local systemBonus            = xi.combat.damage.ecosystemMultiplier(mob, target, mob:getEcosystem())
+    local elementalSDT           = xi.combat.damage.magicalElementSDT(target, actionElement)
     local resistRate             = 1
-    local dayAndWeather          = 1
+    local dayAndWeather          = xi.spells.damage.calculateDayAndWeather(mob, actionElement, false)
+    local steamJacketMultiplier  = xi.combat.damage.steamJacketMultiplier(target, actionElement)
     local breathDamageAdjustment = 1
     local magicBurst             = 1
     local magicBurstBonus        = 1
@@ -536,40 +1376,47 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
     -- If skill was not absorbed, calculate resist and damage adjustments.
     -- Note: Elemental absorb mechanics such as Liement are calculated BEFORE resist/damage adjustments (such as shell/magic bursts).
     if absorbDamage > 0 then
-        if canMagicBurst then
-            local _, skillchainCount = xi.magicburst.formMagicBurst(target, actionElement)
+        local skillchainCount = canMagicBurst and xi.combat.magicBurst.getMagicBurstTier(target, actionElement) or 0
 
-            if skillchainCount > 0 then
-                if mob:isPet() and mob:getMaster() ~= nil then
-                    mAccuracyBonus = mAccuracyBonus + 25 -- TODO: This is based off a previous function. Would eventually like to get a capture for this.
+        if skillchainCount > 0 then
+            if mob:isPet() and mob:getMaster() ~= nil then
+                mAccuracyBonus = mAccuracyBonus + 25 -- TODO: This is based off a previous function. Would eventually like to get a capture for this.
 
-                    -- TODO: Do jug pet breaths gain damage or only an accuracy bonus?
-                    -- magicBurst      = calculateMobMagicBurst(target, actionElement, skillchainCount)
-                    -- magicBurstBonus = xi.spells.damage.calculateIfMagicBurstBonus(mob, target, 0, 0, actionElement)
+                -- TODO: Do jug pet breaths gain damage or only an accuracy bonus?
+                -- magicBurst      = xi.spells.damage.calculateIfMagicBurst(mob, target, actionElement, skillchainCount)
+                -- magicBurstBonus = xi.spells.damage.calculateIfMagicBurstBonus(mob, target, 0, 0, actionElement)
 
-                    skill:setMsg(xi.msg.basic.PET_MAGIC_BURST)
-                end
+                skill:setMsg(xi.msg.basic.PET_MAGIC_BURST)
             end
         end
 
-        resistRate             = xi.combat.magicHitRate.calculateResistRate(mob, target, 0, 0, xi.skillRank.A_PLUS, actionElement, resistStat, 0, mAccuracyBonus)
+        local maccParams =
+        {
+            magicalElement = actionElement,
+            magicBurstTier = skillchainCount,
+            actorStat      = resistStat,
+            skillRank      = xi.skillRank.A_PLUS,
+            bonusMacc      = mAccuracyBonus,
+        }
+
+        resistRate             = xi.combat.magicHitRate.calculateResistRate(mob, target, maccParams)
         breathDamageAdjustment = xi.combat.damage.calculateDamageAdjustment(target, false, false, false, true)
     end
 
     -- TODO: Need more research about monster correlation.
-    -- local systemBonus     = 1 + utils.getEcosystemStrengthBonus(mob:getEcosystem(), target:getEcosystem()) / 4
-    elementalSDT  = xi.combat.damage.magicalElementSDT(target, actionElement)
-    dayAndWeather = xi.spells.damage.calculateDayAndWeather(mob, actionElement, false)
+    -- local systemBonus     = xi.combat.damage.ecosystemMultiplier(mob, target, mob:getEcosystem())
 
     damage = math.floor(damage * systemBonus)
     damage = math.floor(damage * elementalSDT)
     damage = math.floor(damage * resistRate)
     damage = math.floor(damage * dayAndWeather)
+    damage = math.floor(damage * steamJacketMultiplier)
     damage = math.floor(damage * breathDamageAdjustment)
-    damage = utils.clamp(damage, 0, breathSkillDamageCap)
     damage = math.floor(damage * absorbDamage)
     damage = math.floor(damage * magicBurst)
     damage = math.floor(damage * magicBurstBonus)
+
+    damage = utils.clamp(damage, 0, breathSkillDamageCap)
 
     -- If we absorbed, then return early as the rest is not needed.
     if absorbDamage < 0  then
@@ -589,11 +1436,9 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
     damage = utils.handleOneForAll(target, damage)
 
     if not skipStoneskin then
-        -- TODO: Some Stoneskin effects only absorb certain damage types.
-        damage = utils.handleStoneskin(target, damage)
+        damage = utils.handleStoneskin(target, damage, attackType)
     end
 
-    target:updateEnmityFromDamage(mob, damage)
     target:handleAfflatusMiseryDamage(damage)
 
     -- Calculate TP return of the mob skill.
@@ -605,160 +1450,8 @@ xi.mobskills.mobBreathMove = function(mob, target, skill, action, skillParams)
     return returnInfo
 end
 
----@param info magicalMobSkillRetVal|physicalMobSkillRetVal
----@param mob CBaseEntity
----@param skill CPetSkill|CMobSkill
----@param target CBaseEntity
----@param attackType xi.attackType
----@param damageType xi.damageType
----@param shadowsToRemove xi.mobskills.shadowBehavior|integer?
----@param hitsLanded number?
----@return number
-xi.mobskills.mobFinalAdjustments = function(info, mob, skill, target, attackType, damageType, shadowsToRemove, hitsLanded)
-    if hitsLanded == nil then
-        hitsLanded = 0
-    end
-
-    local damage = info.damage
-
-    -- If target has Hysteria, no message skip rest
-    -- TODO: Need to also handle in core to interrupt the mobskill. Proper behavior is: Mob will attempt to use a skill but it will not fire off.
-    if mob:hasStatusEffect(xi.effect.HYSTERIA) then
-        skill:setMsg(xi.msg.basic.NONE)
-        return 0
-    end
-
-    -- Physical attack missed, skip rest.
-    if skill:hasMissMsg() then
-        return 0
-    end
-
-    -- Handle Perfect Dodge
-    if
-        (target:hasStatusEffect(xi.effect.PERFECT_DODGE) or
-        target:hasStatusEffect(xi.effect.ALL_MISS)) and
-        attackType == xi.attackType.PHYSICAL
-    then
-        skill:setMsg(xi.msg.basic.SKILL_MISS)
-        return 0
-    end
-
-    -- TODO: SAM Yaegasumi ability.
-
-    -- TODO: Messaging for missed skill attacks (Mobskills that replace a mob's auto attacks).
-
-    -- Set message to damage
-    -- This is for AoE because its only set once
-    if mob:getCurrentAction() == xi.action.category.PET_MOBABILITY_FINISH then
-        if skill:getMsg() ~= xi.msg.basic.JA_MAGIC_BURST then
-            skill:setMsg(xi.msg.basic.USES_JA_TAKE_DAMAGE)
-        end
-    -- TODO: Move messaging from mobskill script to here.
-    else
-        skill:setMsg(xi.msg.basic.DAMAGE)
-    end
-
-    -- Handle shadows depending on shadow behavior / attackType
-    if
-        shadowsToRemove ~= nil and
-        shadowsToRemove ~= xi.mobskills.shadowBehavior.WIPE_SHADOWS and
-        shadowsToRemove ~= xi.mobskills.shadowBehavior.IGNORE_SHADOWS
-    then
-        -- Handle Utsusemi preservation mechanic to reduce shadow consumption.
-        -- This is usually for AOE physical attacks(AOE Magic usually wipes shadows).
-        if
-            skill:isAoE() or
-            skill:isConal()
-        then
-            shadowsToRemove = utils.attemptShadowMitigation(target, shadowsToRemove)
-        end
-
-        -- Remove shadows
-        local shadowsUsed = 0
-        damage, shadowsUsed = utils.takeShadows(target, damage, shadowsToRemove)
-
-        -- Dealt zero damage, so shadows took all hits.
-        if damage == 0 then
-            skill:setMsg(xi.msg.basic.SHADOW_ABSORB)
-
-            return shadowsUsed
-        end
-
-    elseif shadowsToRemove == xi.mobskills.shadowBehavior.WIPE_SHADOWS then -- Remove all shadows
-        target:delStatusEffect(xi.effect.COPY_IMAGE)
-        target:delStatusEffect(xi.effect.BLINK)
-        target:delStatusEffect(xi.effect.THIRD_EYE)
-    end
-
-    if
-        attackType == xi.attackType.PHYSICAL or
-        attackType == xi.attackType.RANGED
-    then
-        if not skill:isSingle() then -- Remove Third Eye. Third eye does not block AOE attacks.
-            target:delStatusEffect(xi.effect.THIRD_EYE)
-        end
-
-        -- Handle Third Eye using shadowbehav as a guide.
-        if xi.combat.physicalHitRate.checkAnticipated(mob, target) then
-            skill:setMsg(xi.msg.basic.ANTICIPATE)
-            return 0
-        end
-    end
-
-    -- Handle Automaton Analyzer which decreases damage from successive special attacks
-    utils.handleAutomatonAutoAnalyzer(target, skill, damage)
-
-    if attackType == xi.attackType.PHYSICAL then
-        damage = damage * xi.combat.damage.physicalElementSDT(target, damageType)
-        damage = target:physicalDmgTaken(damage, damageType)
-    elseif attackType == xi.attackType.MAGICAL then
-        local element = utils.clamp(damageType - 5, xi.element.NONE, xi.element.DARK) -- Transform damage type to element
-        damage = math.floor(damage * xi.combat.damage.calculateDamageAdjustment(target, false, true, false, false))
-        damage = math.floor(damage * xi.spells.damage.calculateAbsorption(target, element, true))
-        damage = math.floor(damage * xi.spells.damage.calculateNullification(target, element, true, false))
-        damage = math.floor(target:handleSevereDamage(damage, false))
-    elseif attackType == xi.attackType.BREATH then
-        -- Handle absorb messaging
-        if damage < 0 then
-            -- TODO: Handle Curse II HP/MP Nullification.
-            damage = target:addHP(-damage)
-            skill:setMsg(xi.msg.basic.SKILL_RECOVERS_HP)
-
-            return damage
-        end
-
-        damage = math.floor(target:handleSevereDamage(damage, false))
-        damage = math.floor(target:checkDamageCap(damage))
-    elseif attackType == xi.attackType.RANGED then
-        damage = damage * xi.combat.damage.physicalElementSDT(target, damageType)
-        damage = target:rangedDmgTaken(damage)
-    end
-
-    if damage < 0 then
-        return damage
-    end
-
-    damage = utils.handlePhalanx(target, damage)
-
-    if attackType == xi.attackType.MAGICAL then
-        damage = utils.handleOneForAll(target, damage)
-    end
-
-    damage = utils.handleStoneskin(target, damage)
-
-    if damage > 0 then
-        target:updateEnmityFromDamage(mob, damage)
-        target:handleAfflatusMiseryDamage(damage)
-    end
-
-    -- Calculate TP return of the mob skill.
-    xi.mobskills.calculateSkillTPReturn(damage, mob, skill, target, attackType, hitsLanded)
-
-    return damage
-end
-
 xi.mobskills.calculateSkillTPReturn = function(damage, mob, skill, target, attackType, hitsLanded)
-        -- Calculate TP return of the mob skill.
+    -- Calculate TP return of the mob skill.
     if
         hitsLanded > 0 and
         damage > 0
@@ -766,10 +1459,18 @@ xi.mobskills.calculateSkillTPReturn = function(damage, mob, skill, target, attac
         local mobTPReturn    = 0
         local targetTPReturn = 0
 
-        if attackType == xi.attackType.BREATH then
+        if attackType == xi.attackType.PHYSICAL then
             mobTPReturn    = xi.combat.tp.getSingleMeleeHitTPReturn(mob, false)
             targetTPReturn = xi.combat.tp.calculateTPGainOnPhysicalDamage(mob, target, damage, mob:getBaseDelay())
-            -- TODO: Add TP return for MAGICAL, PHYSICAL, RANGED once added in future PRs.
+        elseif attackType == xi.attackType.RANGED then
+            mobTPReturn    = xi.combat.tp.getSingleRangedHitTPReturn(mob)
+            targetTPReturn = xi.combat.tp.calculateTPGainOnPhysicalDamage(mob, target, damage, mob:getBaseRangedDelay())
+        elseif
+            attackType == xi.attackType.BREATH or
+            attackType == xi.attackType.MAGICAL
+        then
+            mobTPReturn    = xi.combat.tp.getSingleMeleeHitTPReturn(mob, false)
+            targetTPReturn = xi.combat.tp.calculateTPGainOnPhysicalDamage(mob, target, damage, mob:getBaseDelay())
         end
 
         -- Handle additional hit TP return for mob.
@@ -783,7 +1484,13 @@ xi.mobskills.calculateSkillTPReturn = function(damage, mob, skill, target, attac
         -- Targets hit gain TP
         target:addTP(targetTPReturn)
 
-        -- TODO: SAVETP Mod
+        local saveTPModifier = mob:getMod(xi.mod.SAVETP)
+        if
+            saveTPModifier > 0 and
+            mob:getTP() < saveTPModifier
+        then
+            mob:setTP(saveTPModifier)
+        end
     end
 end
 
@@ -796,64 +1503,51 @@ end
 -- Used as a conditional filter for target:takeDamage so the target doesn't take chip damage through shadows.
 xi.mobskills.processDamage = function(actor, target, skill, action, info)
     if info.hitsLanded > 0 then
+        target:updateEnmityFromDamage(actor, info.damage)
+
         return true
     end
 
     return false
 end
 
--- returns true if mob attack hit
--- used to stop tp move status effects
-xi.mobskills.mobPhysicalHit = function(skill)
-    -- if message is not the default. Then there was a miss, shadow taken etc
-    return skill:hasMissMsg() == false
-end
-
 xi.mobskills.mobDrainMove = function(mob, target, drainType, drain, attackType, damageType)
-    if not target:isUndead() then
-        if drainType == xi.mobskills.drainType.MP then
-            drain = math.min(drain, target:getMP())
+    -- TODO: We clamp the drain in this function so the drain can not be more than what the target has.
+    -- Is this also reflected in the damage messaging on retail?
+    -- Currently we do not return the clamped drain afterwards so the damage messaging will not be updated to reflect this.
 
+    if drainType == xi.mobskills.drainType.HP then
+        drain = math.min(drain, target:getHP())
+
+        -- Drains on undead still do damage but will not add HP to the caster.
+        -- Uses standard mobskill damage message when used on undead.
+        target:takeDamage(drain, mob, attackType, damageType)
+
+        if not target:isUndead() then
+            mob:addHP(drain)
+
+            return xi.msg.basic.USES_SKILL_HP_DRAINED
+        end
+
+        return xi.msg.basic.DAMAGE
+    elseif drainType == xi.mobskills.drainType.MP then
+        if not target:isUndead() then
+            drain = math.min(drain, target:getMP())
             target:delMP(drain)
             mob:addMP(drain)
 
             return xi.msg.basic.SKILL_DRAIN_MP
-        elseif drainType == xi.mobskills.drainType.TP then
-            drain = math.min(drain, target:getTP())
-
-            target:delTP(drain)
-            mob:addTP(drain)
-
-            return xi.msg.basic.SKILL_DRAIN_TP
-        elseif drainType == xi.mobskills.drainType.HP then
-            drain = math.min(drain, target:getHP())
-
-            target:takeDamage(drain, mob, attackType, damageType)
-            mob:addHP(drain)
-
-            return xi.msg.basic.SKILL_DRAIN_HP
         end
-    else
-        drain = math.min(drain, target:getHP())
+    -- TP Drain Kiss (Mobskill) DOES work on undead targets.
+    elseif drainType == xi.mobskills.drainType.TP then
+        drain = math.min(drain, target:getTP())
+        target:delTP(drain)
+        mob:addTP(drain)
 
-        target:takeDamage(drain, mob, attackType, damageType)
-        return xi.msg.basic.DAMAGE
+        return xi.msg.basic.USES_SKILL_TP_DRAINED
     end
 
     return xi.msg.basic.SKILL_NO_EFFECT
-end
-
-xi.mobskills.mobPhysicalDrainMove = function(mob, target, skill, drainType, drain)
-    -- If target has Hysteria, no message skip rest
-    if mob:hasStatusEffect(xi.effect.HYSTERIA) then
-        return xi.msg.basic.NONE
-    end
-
-    if xi.mobskills.mobPhysicalHit(skill) then
-        return xi.mobskills.mobDrainMove(mob, target, drainType, drain)
-    end
-
-    return xi.msg.basic.SKILL_MISS
 end
 
 local drainEffectCorrelation =
@@ -875,7 +1569,7 @@ xi.mobskills.mobDrainAttribute = function(mob, target, typeEffect, power, tick, 
     local results = xi.mobskills.mobStatusEffectMove(mob, target, typeEffect, power, tick, duration)
 
     if results == xi.msg.basic.SKILL_ENFEEB_IS then
-        mob:addStatusEffect(drainEffectCorrelation[typeEffect], power, tick, duration)
+        mob:addStatusEffect(drainEffectCorrelation[typeEffect], { power = power, duration = duration, origin = mob, tick = tick })
 
         return xi.msg.basic.ATTR_DRAINED
     end
@@ -917,10 +1611,18 @@ xi.mobskills.mobStatusEffectMove = function(mob, target, typeEffect, power, tick
         end
 
         local element    = mob:getStatusEffectElement(typeEffect) -- TODO: Do something.
-        local resistRate = xi.combat.magicHitRate.calculateResistRate(mob, target, 0, 0, 0, element, xi.mod.INT, typeEffect, 0)
+
+        local maccParams =
+        {
+            effectId       = typeEffect,
+            magicalElement = element,
+            actorStat      = xi.mod.INT,
+        }
+
+        local resistRate = xi.combat.magicHitRate.calculateResistRate(mob, target, maccParams)
         if resistRate >= 0.25 then
             local totalDuration = math.floor(duration * resistRate)
-            target:addStatusEffect(typeEffect, power, tick, totalDuration, subType, subPower, tier)
+            target:addStatusEffect(typeEffect, { power = power, duration = totalDuration, origin = mob, tick = tick, subType = subType, subPower = subPower, tier = tier })
 
             return xi.msg.basic.SKILL_ENFEEB_IS
         end
@@ -929,15 +1631,6 @@ xi.mobskills.mobStatusEffectMove = function(mob, target, typeEffect, power, tick
     end
 
     return xi.msg.basic.SKILL_NO_EFFECT -- no effect
-end
-
--- similar to status effect move except, this will not land if the attack missed
-xi.mobskills.mobPhysicalStatusEffectMove = function(mob, target, skill, typeEffect, power, tick, duration)
-    if xi.mobskills.mobPhysicalHit(skill) then
-        return xi.mobskills.mobStatusEffectMove(mob, target, typeEffect, power, tick, duration)
-    end
-
-    return xi.msg.basic.SKILL_MISS
 end
 
 -- similar to statuseffect move except it will only take effect if facing
@@ -953,14 +1646,73 @@ xi.mobskills.mobGazeMove = function(mob, target, typeEffect, power, tick, durati
 end
 
 xi.mobskills.mobBuffMove = function(mob, typeEffect, power, tick, duration, subType, subPower)
-    if mob:addStatusEffect(typeEffect, power, tick, duration, subType, subPower) then
+    if mob:addStatusEffect(typeEffect, { power = power, duration = duration, origin = mob, tick = tick, subType = subType, subPower = subPower }) then
         return xi.msg.basic.SKILL_GAIN_EFFECT
     end
 
     return xi.msg.basic.SKILL_NO_EFFECT
 end
 
-xi.mobskills.mobHealMove = function(target, healAmount)
+-- LLS definitions for normalizeHealSkillParams()
+--- @class healSkillParams
+--- @field baseHeal       number
+--- @field additiveHeal   number
+--- @field str_wSC        number
+--- @field dex_wSC        number
+--- @field vit_wSC        number
+--- @field agi_wSC        number
+--- @field int_wSC        number
+--- @field mnd_wSC        number
+--- @field chr_wSC        number
+--- @field fTP            number[]
+--- @field fTPBonus       number
+--- @field primaryMessage xi.msg.basic
+--- @field messageBypass  boolean
+
+--- Table of default skill params shared by healing mobskills.
+--- Sets default values if the params are not explicitly defined in the mobskill script.
+--- @param fedData healSkillParams
+--- @return healSkillParams
+local function validateHealSkillParameters(fedData)
+    local params = {}
+
+    params.baseHeal       = fedData.baseHeal or 0
+    params.additiveHeal   = fedData.additiveHeal or 0
+    params.str_wSC        = fedData.str_wSC or 0
+    params.dex_wSC        = fedData.dex_wSC or 0
+    params.vit_wSC        = fedData.vit_wSC or 0
+    params.agi_wSC        = fedData.agi_wSC or 0
+    params.int_wSC        = fedData.int_wSC or 0
+    params.mnd_wSC        = fedData.mnd_wSC or 0
+    params.chr_wSC        = fedData.chr_wSC or 0
+    params.fTP            = fedData.fTP or { { tp = 1000, modifier = 1.0 }, { tp = 2000, modifier = 1.0 }, { tp = 3000, modifier = 1.0 } }
+    params.fTPBonus       = fedData.fTPBonus or 0
+    params.primaryMessage = fedData.primaryMessage or xi.msg.basic.USES_SKILL_RECOVERS_HP_AREA_OF_EFFECT
+    params.messageBypass  = fedData.messageBypass or false
+
+    return params
+end
+
+xi.mobskills.mobHealMove = function(mob, target, skill, action, fedData)
+    -- Sanitizes skillParams and sets defaults for any params not explicitly set in mob skill scripts.
+    local params = validateHealSkillParameters(fedData)
+
+    if not params.messageBypass then
+        skill:setMsg(params.primaryMessage)
+    end
+
+    local healAmount = 0
+    local wscMods    = xi.combat.physical.calculateWSC(mob, params.str_wSC, params.dex_wSC, params.vit_wSC, params.agi_wSC, params.int_wSC, params.mnd_wSC, params.chr_wSC)
+    local tpValue    = skill:getTP() + mob:getMod(xi.mod.TP_BONUS) + params.fTPBonus
+    local basefTP    = xi.combat.physical.calculateTPScaling(tpValue, params.fTP)
+    -- TODO: Check/capture if weather/day has any influence on healing power (Avatars, etc.)
+
+    -- TODO: Handle Curse II effect (Sometimes refered to as "Zombie")
+    -- https://www.bg-wiki.com/ffxi/Curse_(Recovery)
+
+    healAmount = math.floor((params.baseHeal + wscMods) * basefTP) + params.additiveHeal
+
+    -- TODO: Handle Cure Potency/Cure Potency Received modifiers (See: Leviathan's Soothing Current)
     healAmount = math.min(healAmount, target:getMaxHP() - target:getHP())
 
     target:wakeUp()
@@ -970,72 +1722,174 @@ xi.mobskills.mobHealMove = function(target, healAmount)
 end
 
 xi.mobskills.calculateDuration = function(tp, minimum, maximum)
-    if tp <= 1000 then
-        return minimum
+    local midpoint = (minimum + maximum) / 2
+    local duration = minimum + (midpoint - minimum) * (tp - 1000) / 1000
+
+    return utils.clamp(duration, minimum, maximum)
+end
+
+-- Used for mobskills that remove player equipment.
+-- Removes items from randomly chosen equipment slots.
+---@param target CBaseEntity
+---@param numberToUnequip number
+xi.mobskills.unequipRandomSlots = function(target, numberToUnequip)
+    local slots = {}
+
+    -- Collect only slots that actually have something equipped
+    for i = xi.slot.MAIN, xi.slot.BACK do
+        local itemID = target:getEquipID(i)
+        if itemID and itemID ~= 0 then
+            table.insert(slots, i)
+        end
     end
 
-    return minimum + (maximum - minimum) * (tp - 1000) / 1000
+    for _ = 1, math.min(numberToUnequip, #slots) do
+        local index = math.randomInt(1, #slots)
+        target:unequipItem(table.remove(slots, index))
+    end
 end
 
+---@param mob CBaseEntity
 ---@param target CBaseEntity
----@param attacker CBaseEntity
----@param skill CMobSkill
----@param action CAction
----@return xi.action.knockback
-xi.mobskills.calculateKnockback = function(target, attacker, skill, action)
-    return utils.clamp(skill:getKnockback() - target:getMod(xi.mod.KNOCKBACK_REDUCTION), xi.action.knockback.NONE, xi.action.knockback.LEVEL7)
-end
+---@param skill CMobSkill|CPetSkill|CSpell
+---@param params table
+---@param shadowsToRemove xi.mobskills.shadowBehavior | integer
+xi.mobskills.handleShadowConsumption = function(mob, target, skill, params, shadowsToRemove)
+    local shadowsConsumed  = 0
+    local shadowsMitigated = 0
+    local hitAbsorbed      = false
 
----@param actor CBaseEntity
----@param target CBaseEntity
----@param skill CMobSkill|CPetSkill
----@param damage integer
----@param attackType xi.attackType
----@param shadowsToRemove xi.mobskills.shadowBehavior|integer?
-xi.mobskills.handleShadows = function(actor, target, skill, damage, attackType, shadowsToRemove)
-    -- Handle shadows depending on shadow behavior / attackType
-    if
-        shadowsToRemove ~= nil and
-        shadowsToRemove ~= xi.mobskills.shadowBehavior.WIPE_SHADOWS and
-        shadowsToRemove ~= xi.mobskills.shadowBehavior.IGNORE_SHADOWS
-    then
-        -- Utsusemi preservation (mostly AoE physical)
-        if skill:isAoE() or skill:isConal() then
-            shadowsToRemove = utils.attemptShadowMitigation(target, shadowsToRemove)
-        end
+    local isAoE   = skill:isAoE()
+    local isConal = skill:isConal()
 
-        local shadowsUsed = 0
-        damage, shadowsUsed = utils.takeShadows(target, damage, shadowsToRemove)
-
-        -- Shadows absorbed everything
-        if damage == 0 then
-            skill:setMsg(xi.msg.basic.SHADOW_ABSORB)
-
-            return shadowsUsed
-        end
-
-    elseif shadowsToRemove == xi.mobskills.shadowBehavior.WIPE_SHADOWS then
+    ----------------------------------
+    -- Wipe all shadows
+    ----------------------------------
+    if shadowsToRemove == xi.mobskills.shadowBehavior.WIPE_SHADOWS then
         target:delStatusEffect(xi.effect.COPY_IMAGE)
         target:delStatusEffect(xi.effect.BLINK)
-        target:delStatusEffect(xi.effect.THIRD_EYE)
+
+        -- Magical skills do not interact with Third Eye
+        if
+            params.attackType == xi.attackType.PHYSICAL or
+            params.attackType == xi.attackType.RANGED
+        then
+            target:delStatusEffect(xi.effect.THIRD_EYE)
+        end
     end
 
-    -- Physical / Ranged handling
+    ----------------------------------
+    -- AoE physical skills remove Third Eye and Blink.
+    -- Magical skills do not interact with Third Eye.
+    ----------------------------------
     if
-        attackType == xi.attackType.PHYSICAL or
-        attackType == xi.attackType.RANGED
+        isAoE or
+        isConal
     then
-        -- Third Eye does not block AoE attacks
-        if not skill:isSingle() then
+        if
+            params.attackType == xi.attackType.PHYSICAL or
+            params.attackType == xi.attackType.RANGED
+        then
             target:delStatusEffect(xi.effect.THIRD_EYE)
         end
 
-        -- Anticipate check (Third Eye)
-        if xi.combat.physicalHitRate.checkAnticipated(actor, target) then
-            skill:setMsg(xi.msg.basic.ANTICIPATE)
-            return 0
+        target:delStatusEffect(xi.effect.BLINK)
+    end
+
+    ----------------------------------
+    -- Standard shadow handling
+    ----------------------------------
+    if
+        shadowsToRemove ~= xi.mobskills.shadowBehavior.WIPE_SHADOWS and
+        shadowsToRemove ~= xi.mobskills.shadowBehavior.IGNORE_SHADOWS
+    then
+        local attemptedShadowRemoval = shadowsToRemove
+
+        if
+            (isAoE or isConal) and
+            (params.attackType == xi.attackType.PHYSICAL or params.attackType == xi.attackType.RANGED)
+        then
+            shadowsMitigated = utils.attemptShadowMitigation(target, attemptedShadowRemoval)
+        end
+
+        local finalRemoval = attemptedShadowRemoval - shadowsMitigated
+        local hadUtsusemi  = target:getMod(xi.mod.UTSUSEMI) > 0
+
+        hitAbsorbed, shadowsConsumed = utils.shadowAbsorb(target, finalRemoval)
+
+        -- Player loses 25 CE per shadow image created by Utsusemi that is absorbed by an attack.
+        -- https://www.playonline.com/pcd/update/ff11us/20050715Pm01B1/detail.html
+        if
+            hadUtsusemi and
+            shadowsConsumed > 0 and
+            target:isPC()
+        then
+            target:addEnmity(mob, -25 * shadowsConsumed, 0)
         end
     end
 
-    return damage
+    return hitAbsorbed, shadowsConsumed
+end
+
+xi.mobskills.calculatePetMagicAccuracyBonus = function(mob)
+    if not mob:isPet() then
+        return 0
+    end
+
+    if not mob:isAvatar() then
+        return 0
+    end
+
+    local master = mob:getMaster()
+    if not mob:getMaster() then
+        return 0
+    end
+
+    local masterSkillLevel    = master:getSkillLevel(xi.skill.SUMMONING_MAGIC)
+    local masterMaxSkillLevel = master:getMaxSkillLevel(mob:getMainLvl(), xi.job.SMN, xi.skill.SUMMONING_MAGIC)
+
+    return utils.clamp(masterSkillLevel - masterMaxSkillLevel, 0, 200)
+end
+
+xi.mobskills.handleHybridDamage = function(mob, target, physicalDamage, element)
+    local magicDamage = math.floor(physicalDamage)
+
+    -- Multipliers.
+    local nullifyDamage         = xi.spells.damage.calculateNullification(target, element, false, true, false, false)
+    local absorbDamage          = xi.spells.damage.calculateAbsorption(target, element, false, true, false, false)
+    local sdt                   = 1
+    local resist                = 1
+    local magicDamageAdjustment = 1
+    local dayAndWeather         = xi.spells.damage.calculateDayAndWeather(mob, element, false)
+    local magicBonusDiff        = xi.spells.damage.calculateMagicBonusDiff(mob, target, 0, 0, element, 0)
+    local petAccBonus           = xi.mobskills.calculatePetMagicAccuracyBonus(mob)
+    -- Note: Elemental absorb mechanics such as Liement are calculated BEFORE resist/damage adjustments (such as shell/magic bursts).
+
+    if absorbDamage > 0 then
+        local maccParams =
+        {
+            magicalElement = element,
+            actorStat      = xi.mod.INT,
+            bonusMacc      = petAccBonus,
+        }
+
+        resist                = xi.combat.magicHitRate.calculateResistRate(mob, target, maccParams)
+        sdt                   = xi.combat.damage.magicalElementSDT(target, element)
+        magicDamageAdjustment = xi.combat.damage.calculateDamageAdjustment(target, false, true, false, false)
+    end
+
+    -- Calculate final damage.
+    magicDamage = math.floor(magicDamage * sdt)
+    magicDamage = math.floor(magicDamage * resist)
+    magicDamage = math.floor(magicDamage * dayAndWeather)
+    magicDamage = math.floor(magicDamage * magicBonusDiff)
+    magicDamage = math.floor(magicDamage * magicDamageAdjustment)
+    magicDamage = math.floor(magicDamage * absorbDamage)
+    magicDamage = math.floor(magicDamage * nullifyDamage)
+    magicDamage = math.floor(magicDamage * 0.5)
+
+    magicDamage = utils.handleOneForAll(target, magicDamage)
+    magicDamage = utils.handleStoneskin(target, magicDamage, xi.attackType.MAGICAL)
+
+    return magicDamage
 end

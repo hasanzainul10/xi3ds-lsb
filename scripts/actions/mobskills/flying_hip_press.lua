@@ -1,9 +1,8 @@
 -----------------------------------
---  Flying Hip Press
---  Description: Deals Wind damage to enemies within area of effect.
---  Type: Magical
---  Utsusemi/Blink absorb: Ignores shadows
---  Range: 15' radial
+-- Flying Hip Press
+-- Family: Bugbears
+-- Description: Deals Wind damage to enemies within area of effect.
+-- Note: Mob version of this skill is NOT a HP based breath attack like the BLU spell is.
 -----------------------------------
 ---@type TMobSkill
 local mobskillObject = {}
@@ -12,23 +11,23 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local fTP = 2.0
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local params = {}
 
-    if mob:getPool() == xi.mobPool.BUGBOY then
-        fTP = 7.0
+    params.baseDamage     = mob:getMainLvl() + 2
+    params.fTP            = mob:getfTPModifierOverride(skill:getID()) or { 2.0, 2.0, 2.0 }
+    params.element        = xi.element.WIND
+    params.attackType     = xi.attackType.MAGICAL
+    params.damageType     = xi.damageType.WIND
+    params.shadowBehavior = xi.mobskills.shadowBehavior.IGNORE_SHADOWS
+
+    local info = xi.mobskills.mobMagicalMove(mob, target, skill, action, params)
+
+    if xi.mobskills.processDamage(mob, target, skill, action, info) then
+        target:takeDamage(info.damage, mob, info.attackType, info.damageType)
     end
 
-    if mob:getPool() == xi.mobPool.BUGBEAR_MATMAN then
-        fTP = 10.0
-    end
-
-    local info = xi.mobskills.mobMagicalMove(mob, target, skill, mob:getMainLvl() + 2, xi.element.WIND, fTP, xi.mobskills.magicalTpBonus.NO_EFFECT, 0)
-    local damage = xi.mobskills.mobFinalAdjustments(info, mob, skill, target, xi.attackType.MAGICAL, xi.damageType.WIND, xi.mobskills.shadowBehavior.IGNORE_SHADOWS)
-
-    target:takeDamage(damage, mob, xi.attackType.MAGICAL, xi.damageType.WIND)
-
-    return damage
+    return info.damage
 end
 
 return mobskillObject

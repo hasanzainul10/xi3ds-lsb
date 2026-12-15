@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -24,22 +24,23 @@
 #include "common/logging.h"
 #include "common/vana_time.h"
 
-#include "daily_system.h"
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "latent_effect_container.h"
 #include "lua/luautils.h"
-#include "map_constants.h"
 #include "roe.h"
+#include "spawn_handler.h"
 #include "timetriggers.h"
-#include "transport.h"
 #include "utils/guildutils.h"
 #include "utils/instanceutils.h"
 #include "utils/moduleutils.h"
 #include "utils/zoneutils.h"
 
-int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
+auto time_server(Scheduler& scheduler, MapConfig config) -> Task<void>
 {
     TracyZoneScoped;
+
+    auto tick = timer::now();
+
     // Track elapsed ticks.
     static auto tickNum = 0;
     ++tickNum;
@@ -48,9 +49,10 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
     // Uses the JST equivalent of the current timer tick. (steady_clock -> system_clock)
 
     // Earth time points
-    const auto jstTime    = earth_time::time_point(timer::to_utc(tick));
-    const auto jstHour    = earth_time::jst::get_hour(jstTime);
-    const auto jstWeekday = earth_time::jst::get_weekday(jstTime);
+    const auto jstTime     = earth_time::time_point(timer::to_utc(tick));
+    const auto jstHour     = earth_time::jst::get_hour(jstTime);
+    const auto jstWeekday  = earth_time::jst::get_weekday(jstTime);
+    const auto jstMonthday = earth_time::jst::get_monthday(jstTime);
 
     // Static variable for the next tick
     static auto nextHourlyTick = std::chrono::ceil<std::chrono::hours>(jstTime);
@@ -69,6 +71,12 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
                 roeutils::CycleWeeklyRecords();
                 roeutils::CycleUnityRankings();
             }
+
+            if (jstMonthday == 1)
+            {
+                roeutils::CycleMonthlyRecords();
+            }
+
             roeutils::CycleDailyRecords();
             guildutils::UpdateGuildPointsPattern();
             luautils::OnJSTMidnight();
@@ -112,14 +120,23 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
     {
         // Vana'diel Hour
         zoneutils::ForEachZone(
-            [](CZone* PZone)
+            [vanaHour](CZone* PZone)
             {
                 luautils::OnGameHour(PZone);
+                PZone->spawnHandler().onGameHour(vanaHour);
                 PZone->ForEachChar(
                     [](CCharEntity* PChar)
                     {
                         PChar->PLatentEffectContainer->CheckLatentsHours();
                         PChar->PLatentEffectContainer->CheckLatentsMoonPhase();
+
+                        if (PChar->guildShopNpc_.UniqueNo != 0)
+                        {
+                            if (auto* PNpc = zoneutils::GetEntity(PChar->guildShopNpc_.UniqueNo, TYPE_NPC))
+                            {
+                                luautils::callGlobal<void>("xi.guildShops.onGameHour", PChar, PNpc);
+                            }
+                        }
                     });
             });
 
@@ -127,6 +144,7 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
         {
             // Vana'diel Day
             TracyZoneScoped;
+
             ShowDebugFmt("Vana'diel day tick... (current tick: {})", tickNum);
 
             zoneutils::ForEachZone(
@@ -140,7 +158,6 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
                         });
                 });
 
-            guildutils::UpdateGuildsStock();
             zoneutils::SavePlayTime();
         }
 
@@ -148,8 +165,8 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
         {
             // MIDNIGHT -> NEWDAY -> DAWN -> DAY -> DUSK -> EVENING -> NIGHT
             TracyZoneScoped;
+
             zoneutils::TOTDChange(vanaTotd);
-            fishingutils::RestockFishingAreas();
 
             zoneutils::ForEachZone(
                 [](CZone* PZone)
@@ -169,13 +186,11 @@ int32 time_server(timer::time_point tick, CTaskManager::CTask* PTask)
     }
 
     CTriggerHandler::getInstance()->triggerTimer();
-    CTransportHandler::getInstance()->TransportTimer();
-    instanceutils::CheckInstance();
-    zoneutils::ProcessLoadQueue();
+    co_await instanceutils::CheckInstance(scheduler, config);
+    co_await zoneutils::ProcessLoadQueue(scheduler, config);
     luautils::OnTimeServerTick();
     luautils::TryReloadFilewatchList();
     moduleutils::OnTimeServerTick();
 
     TracyFrameMark;
-    return 0;
 }

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,13 +19,11 @@
 ===========================================================================
 */
 
-#ifndef _CHARRECASTCONTAINER_H
-#define _CHARRECASTCONTAINER_H
+#pragma once
 
 #include "common/cbasetypes.h"
+#include "common/macros.h"
 #include "recast_container.h"
-
-#include <vector>
 
 class CCharEntity;
 
@@ -33,17 +31,19 @@ class CCharRecastContainer : public CRecastContainer
 {
 public:
     CCharRecastContainer(CCharEntity*);
-    virtual ~CCharRecastContainer()
-    {
-    }
-    virtual void          Check() override;
-    virtual void          Add(RECASTTYPE type, Recast id, timer::duration duration, timer::duration chargeTime, uint8 maxCharges) override;
-    virtual void          Del(RECASTTYPE type) override;
-    virtual void          Del(RECASTTYPE type, Recast id) override;
-    virtual void          DeleteByIndex(RECASTTYPE type, uint8 index) override;
-    virtual void          ResetAbilities() override;
-    virtual RecastList_t* GetRecastList(RECASTTYPE type) override;
-    virtual void          ChangeJob() override;
+
+    ~CCharRecastContainer() override = default;
+
+    DISALLOW_COPY_AND_MOVE(CCharRecastContainer);
+
+    void Check() override;
+    void Add(xi::RecastType type, xi::Recast id, timer::duration duration, timer::duration chargeTime, uint8 maxCharges) override;
+    void Del(xi::RecastType type) override;
+    void Del(xi::RecastType type, xi::Recast id) override;
+    void DeleteByIndex(xi::RecastType type, uint8 index) override;
+    void ResetAbilities() override;
+    auto GetRecastList(xi::RecastType type) -> RecastList_t* override;
+    void ChangeJob() override;
 
 protected:
     RecastList_t RecastItemList;
@@ -52,5 +52,3 @@ protected:
 private:
     CCharEntity* m_PChar;
 };
-
-#endif

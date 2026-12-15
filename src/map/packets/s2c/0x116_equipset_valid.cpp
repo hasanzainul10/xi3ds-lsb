@@ -41,10 +41,10 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
 {
     auto& packet = this->data();
 
-    CItemEquipment* equipSet[16]         = {};
-    uint8           equipSetBag[16]      = {};
-    uint8           equipSetBagIndex[16] = {};
-    bool            equipSetDisabled[16] = {};
+    const CItemEquipment* equipSet[16]         = {};
+    uint8                 equipSetBag[16]      = {};
+    uint8                 equipSetBagIndex[16] = {};
+    bool                  equipSetDisabled[16] = {};
 
     const uint8  equippedIndex       = data.EquipKind;                // Where packet claims the new item is going
     const bool   newItemSlotDisabled = data.ItemChange.RemoveItemFlg; // single bit, indicates this slot is intentionally disabled
@@ -63,7 +63,7 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
         // Retail doesn't do strict checking on items already in the set
         // This is probably due to the fact you can move items later
         // The actual equip command should handle erroneous input and/or missing items
-        auto* PItem = dynamic_cast<CItemEquipment*>(itemutils::GetItemPointer(itemID));
+        auto* PItem = xi::items::lookup<CItemEquipment>(itemID);
 
         equipSet[i]         = PItem;
         equipSetBag[i]      = bag;
@@ -71,7 +71,7 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
         equipSetDisabled[i] = slotDisabled;
     }
 
-    auto* newItem = dynamic_cast<CItemEquipment*>(PChar->getStorage(newItemBag)->GetItem(newItemBagIndex));
+    auto* newItem = dynamic_cast<CItemEquipment*>(PChar->getStorage(static_cast<xi::Container>(newItemBag))->GetItem(newItemBagIndex));
     // check for bad packet
     if (newItem && ((newItem->getEquipSlotId() & (1 << equippedIndex)) == 0 || newItemID != newItem->getID()))
     {
@@ -83,7 +83,7 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
         // Check if we need to remove stuff
         const auto removeSlotID = newItem->getRemoveSlotId();
 
-        for (uint8 i = 0; i < sizeof(removeSlotID) * 8; ++i)
+        for (size_t i = 0; i < sizeof(removeSlotID) * 8; ++i)
         {
             // Remove things this item should remove
             if (removeSlotID & (1 << i))
@@ -101,10 +101,10 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
             }
         }
 
-        const CItemWeapon* PWeapon = dynamic_cast<CItemWeapon*>(equipSet[SLOT_MAIN]);
-        const CItemWeapon* PSub    = dynamic_cast<CItemWeapon*>(equipSet[SLOT_SUB]);
-        const CItemWeapon* PRanged = dynamic_cast<CItemWeapon*>(equipSet[SLOT_RANGED]);
-        const CItemWeapon* PAmmo   = dynamic_cast<CItemWeapon*>(equipSet[SLOT_AMMO]);
+        const CItemWeapon* PWeapon = dynamic_cast<const CItemWeapon*>(equipSet[SLOT_MAIN]);
+        const CItemWeapon* PSub    = dynamic_cast<const CItemWeapon*>(equipSet[SLOT_SUB]);
+        const CItemWeapon* PRanged = dynamic_cast<const CItemWeapon*>(equipSet[SLOT_RANGED]);
+        const CItemWeapon* PAmmo   = dynamic_cast<const CItemWeapon*>(equipSet[SLOT_AMMO]);
 
         if (const CItemWeapon* newItemWeapon = dynamic_cast<CItemWeapon*>(newItem))
         {
@@ -117,7 +117,7 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
             // Remove one handed weapons or shield from sub if new item is two handed
             if (newItemWeapon->isTwoHanded())
             {
-                if ((PSub && PSub->getSkillType() != SKILL_NONE) || (equipSet[SLOT_SUB] && equipSet[SLOT_SUB]->IsShield()))
+                if ((PSub && PSub->getSkillType() != xi::SkillType::None) || (equipSet[SLOT_SUB] && equipSet[SLOT_SUB]->IsShield()))
                 {
                     equipSet[SLOT_SUB] = nullptr;
                 }
@@ -137,7 +137,7 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
             }
 
             // Equipping grip, remove non-2h weapon
-            if (newItemWeapon->getSkillType() == SKILL_NONE && newItemWeapon->getEquipSlotId() & 0x02)
+            if (newItemWeapon->getSkillType() == xi::SkillType::None && newItemWeapon->getEquipSlotId() & 0x02)
             {
                 if (PWeapon && !PWeapon->isTwoHanded())
                 {
@@ -148,7 +148,7 @@ GP_SERV_COMMAND_EQUIPSET_VALID::GP_SERV_COMMAND_EQUIPSET_VALID(const CCharEntity
             // Equipping 1h item in main slot with grip in sub
             if (equippedIndex == SLOT_MAIN && !newItemWeapon->isHandToHand() && !newItemWeapon->isTwoHanded())
             {
-                if (PSub && PSub->getSkillType() == SKILL_NONE)
+                if (PSub && PSub->getSkillType() == xi::SkillType::None)
                 {
                     equipSet[SLOT_SUB] = nullptr;
                 }

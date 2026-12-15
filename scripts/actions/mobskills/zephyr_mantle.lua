@@ -10,8 +10,8 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local base = math.random(4, 10)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local base = math.randomInt(4, 10)
 
     skill:setMsg(xi.mobskills.mobBuffMove(mob, xi.effect.BLINK, base, 0, 180))
     return xi.effect.BLINK

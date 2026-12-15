@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2024 LandSandBoat Dev Teams
@@ -23,13 +23,9 @@
 
 #include <algorithm>
 #include <cstring>
-#include <time.h>
 
-#include "common/vana_time.h"
 #include "lua/luautils.h"
 #include "utils/charutils.h"
-#include "utils/itemutils.h"
-#include "utils/zoneutils.h"
 
 namespace
 {
@@ -77,10 +73,15 @@ void SetContestStartTime(uint32 startTime)
     CurrentFishingContest.startTime = startTime;
 }
 
+namespace
+{
+
 void SetContestChangeTime(uint32 changeTime)
 {
     CurrentFishingContest.changeTime = changeTime;
 }
+
+} // namespace
 
 // Contest Data: Gets
 auto GetContestStatus() -> FISHING_CONTEST_STATUS
@@ -98,17 +99,17 @@ auto GetContestMeasure() -> FISHING_CONTEST_MEASURE
     return CurrentFishingContest.measure;
 }
 
-uint16 GetContestFish()
+auto GetContestFish() -> uint16
 {
     return CurrentFishingContest.fishId;
 }
 
-uint32 GetContestStartTime()
+auto GetContestStartTime() -> uint32
 {
     return CurrentFishingContest.startTime;
 }
 
-uint32 GetContestChangeTime()
+auto GetContestChangeTime() -> uint32
 {
     return CurrentFishingContest.changeTime;
 }
@@ -203,33 +204,30 @@ void UpdateRankingHistory()
             // Set the rank value
             if (rankGroup > 0)
             {
-                const auto getQuery = [&]() -> std::string
+                const auto query = [&]
                 {
                     switch (rankGroup)
                     {
                         case 1:
-                            return ("INSERT INTO char_fishing_contest_history (charid, contest_rank_1) "
-                                    "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_1 = contest_rank_1 + 1");
-                            break;
+                            return db::Query(
+                                "INSERT INTO char_fishing_contest_history (charid, contest_rank_1) "
+                                "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_1 = contest_rank_1 + 1");
                         case 2:
-                            return "INSERT INTO char_fishing_contest_history (charid, contest_rank_2) "
-                                   "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_2 = contest_rank_2 + 1";
-                            break;
+                            return db::Query(
+                                "INSERT INTO char_fishing_contest_history (charid, contest_rank_2) "
+                                "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_2 = contest_rank_2 + 1");
                         case 3:
-                            return "INSERT INTO char_fishing_contest_history (charid, contest_rank_3) "
-                                   "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_3 = contest_rank_3 + 1";
-                            break;
-                        case 4:
-                            return "INSERT INTO char_fishing_contest_history (charid, contest_rank_4) "
-                                   "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_4 = contest_rank_4 + 1";
-                            break;
+                            return db::Query(
+                                "INSERT INTO char_fishing_contest_history (charid, contest_rank_3) "
+                                "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_3 = contest_rank_3 + 1");
                         default:
-                            return "";
-                            break;
+                            return db::Query(
+                                "INSERT INTO char_fishing_contest_history (charid, contest_rank_4) "
+                                "VALUES (?, 1) ON DUPLICATE KEY UPDATE contest_rank_4 = contest_rank_4 + 1");
                     }
-                };
+                }();
 
-                const auto rset = db::preparedStmt(getQuery(), charID);
+                const auto rset = db::preparedStmt(db::selected(query), charID);
                 if (!rset)
                 {
                     ShowWarning("Unable to update player [%s] fishing reward history.", entry.name);
@@ -244,19 +242,18 @@ void ScoreContest()
     TracyZoneScoped;
 
     // Sort the list first
-    // clang-format off
-        std::sort(FishingContestEntries.begin(), FishingContestEntries.end(), [](auto&& a, auto&& b) -> bool
-        {
-            if (CurrentFishingContest.measure == FISHING_CONTEST_MEASURE::GREATEST)
-            {
-                return a.score == b.score ? a.submitTime < b.submitTime : a.score > b.score;
-            }
-            else
-            {
-                return a.score == b.score ? a.submitTime < b.submitTime : b.score > a.score;
-            }
-        });
-    // clang-format on
+    std::ranges::sort(FishingContestEntries,
+                      [](const auto& a, const auto& b)
+                      {
+                          if (CurrentFishingContest.measure == FISHING_CONTEST_MEASURE::GREATEST)
+                          {
+                              return a.score == b.score ? a.submitTime < b.submitTime : a.score > b.score;
+                          }
+                          else
+                          {
+                              return a.score == b.score ? a.submitTime < b.submitTime : b.score > a.score;
+                          }
+                      });
 
     // Apply Rankings
     // Iterate over the vector and apply the contestRank value
@@ -279,12 +276,7 @@ void ScoreContest()
         }
 
         // Set the number of times the score appears and copy it to dataset a and b
-        // clang-format off
-            entry.share   = std::count_if(FishingContestEntries.begin(), FishingContestEntries.end(), [&score](auto& a) -> bool
-            {
-                return a.score == score;
-            });
-        // clang-format on
+        entry.share = std::ranges::count(FishingContestEntries, score, &FishingContestEntry::score);
 
         entry.dataset_b   = entry.share; // Duplicated.  Uncertain as to definition
         entry.resultCount = FishingRankEntryCount();
@@ -295,7 +287,7 @@ void ScoreContest()
     }
 }
 
-uint32 GetStageChangeTime(FISHING_CONTEST_STATUS stage, uint32 stageStartTime)
+auto GetStageChangeTime(FISHING_CONTEST_STATUS stage, uint32 stageStartTime) -> uint32
 {
     auto getStageTime = lua["xi"]["fishingContest"]["getStageChangeTime"];
     if (!getStageTime.valid())
@@ -317,7 +309,7 @@ uint32 GetStageChangeTime(FISHING_CONTEST_STATUS stage, uint32 stageStartTime)
 }
 
 // Contest Entries
-FishingContestEntry* GetFishRankEntry(uint8 position)
+auto GetFishRankEntry(uint8 position) -> FishingContestEntry*
 {
     // We should only return a valid entry to a player if the contest is in a state of releasing results
     // But we can also return them for GMs or support requests if we want to see the current table entries
@@ -338,12 +330,12 @@ FishingContestEntry* GetFishRankEntry(uint8 position)
     return nullptr;
 }
 
-FishingContestEntry* GetPlayerEntry(CCharEntity* PChar)
+auto GetPlayerEntry(CCharEntity* PChar) -> FishingContestEntry*
 {
     for (auto&& entry : FishingContestEntries)
     {
         // Set the rank value
-        if (strcmp(PChar->name.c_str(), entry.name) == 0)
+        if (PChar->name == entry.name)
         {
             return &entry;
         }
@@ -352,14 +344,14 @@ FishingContestEntry* GetPlayerEntry(CCharEntity* PChar)
     return nullptr;
 }
 
-uint8 FishingRankEntryCount()
+auto FishingRankEntryCount() -> uint8
 {
     // Client allows for viewing of a max of 100 entries.
     return std::min(static_cast<int>(FishingContestEntries.size()), 100);
 }
 
 // Data storage
-bool WriteContestData()
+auto WriteContestData() -> bool
 {
     // If any criteria are invalid, then do not update the db
     if (!CurrentFishingContest.isValid())
@@ -369,16 +361,17 @@ bool WriteContestData()
     }
 
     // Update the DB with the current contest data (in case the contest is changed)
-    const char* Query = "UPDATE `fishing_contest` SET "
-                        "status = ?, "       // Status
-                        "criteria = ?, "     // Criteria
-                        "measure = ?, "      // Measure
-                        "fishid = ?, "       // Fish ID
-                        "starttime = ?, "    // Start Time
-                        "nextstagetime = ?"; // Stage Change Time
+    constexpr auto query = db::Query(
+        "UPDATE `fishing_contest` SET "
+        "status = ?, "        // Status
+        "criteria = ?, "      // Criteria
+        "measure = ?, "       // Measure
+        "fishid = ?, "        // Fish ID
+        "starttime = ?, "     // Start Time
+        "nextstagetime = ?"); // Stage Change Time
 
     auto rset = db::preparedStmt(
-        Query,
+        query,
         static_cast<uint8>(CurrentFishingContest.status),
         static_cast<uint8>(CurrentFishingContest.criteria),
         static_cast<uint8>(CurrentFishingContest.measure),
@@ -395,7 +388,7 @@ bool WriteContestData()
     return true;
 }
 
-bool WriteInitialContestData()
+auto WriteInitialContestData() -> bool
 {
     // If any criteria are invalid, then do not update the db
     if (!CurrentFishingContest.isValid())
@@ -405,16 +398,17 @@ bool WriteInitialContestData()
     }
 
     // Update the DB with the current contest data (in case the contest is changed)
-    std::string Query = "INSERT INTO `fishing_contest` VALUES ("
-                        "?, " // Status
-                        "?, " // Criteria
-                        "?, " // Measure
-                        "?, " // Fish ID
-                        "?, " // Start Time
-                        "?)"; // Stage Change Time
+    constexpr auto query = db::Query(
+        "INSERT INTO `fishing_contest` VALUES ("
+        "?, "  // Status
+        "?, "  // Criteria
+        "?, "  // Measure
+        "?, "  // Fish ID
+        "?, "  // Start Time
+        "?)"); // Stage Change Time
 
     auto rset = db::preparedStmt(
-        Query,
+        query,
         static_cast<uint8>(CurrentFishingContest.status),
         static_cast<uint8>(CurrentFishingContest.criteria),
         static_cast<uint8>(CurrentFishingContest.measure),
@@ -431,7 +425,7 @@ bool WriteInitialContestData()
     return true;
 }
 
-bool WriteContestEntryData(FishingContestEntry* entry)
+auto WriteContestEntryData(FishingContestEntry* entry) -> bool
 {
     if (entry == nullptr)
     {
@@ -446,26 +440,64 @@ bool WriteContestEntryData(FishingContestEntry* entry)
         return false;
     }
 
-    // Update the DB with the current contest entries
-    const auto rset = db::preparedStmt("REPLACE INTO `fishing_contest_entries` "
-                                       "(charid, mjob, sjob, mlevel, slevel, race, allegiance, fishRank, score, submitTime, contestRank, share) "
-                                       "SELECT charid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
-                                       "FROM chars WHERE charname = ?",
-                                       entry->mjob,
-                                       entry->sjob,
-                                       entry->mlvl,
-                                       entry->slvl,
-                                       entry->race,
-                                       entry->allegiance,
-                                       entry->fishRank,
-                                       entry->score,
-                                       entry->submitTime,
-                                       entry->contestRank,
-                                       entry->share,
-                                       entry->name);
+    const auto maybeCharId = [&]() -> Maybe<uint32>
+    {
+        const auto rset = db::preparedStmt("SELECT charid FROM chars WHERE charname = ?", entry->name);
+        FOR_DB_SINGLE_RESULT(rset)
+        {
+            return rset->get<uint32>("charid");
+        }
+        return std::nullopt;
+    }();
+    if (!maybeCharId)
+    {
+        ShowErrorFmt("Failed to look up {}", entry->name);
+        return false;
+    }
+    const auto charid = *maybeCharId;
+
+    const auto rset = db::preparedStmt(
+        "INSERT INTO fishing_contest_entries SET "
+        "charid = ?, "
+        "mjob = ?, "
+        "sjob = ?, "
+        "mlevel = ?, "
+        "slevel = ?, "
+        "race = ?, "
+        "allegiance = ?, "
+        "fishRank = ?, "
+        "score = ?, "
+        "submitTime = ?, "
+        "contestRank = ?, "
+        "share = ? "
+        "ON DUPLICATE KEY UPDATE "
+        "mjob = VALUES(mjob), "
+        "sjob = VALUES(sjob), "
+        "mlevel = VALUES(mlevel), "
+        "slevel = VALUES(slevel), "
+        "race = VALUES(race), "
+        "allegiance = VALUES(allegiance), "
+        "fishRank = VALUES(fishRank), "
+        "score = VALUES(score), "
+        "submitTime = VALUES(submitTime), "
+        "contestRank = VALUES(contestRank), "
+        "share = VALUES(share)",
+        charid,
+        entry->mjob,
+        entry->sjob,
+        entry->mlvl,
+        entry->slvl,
+        entry->race,
+        entry->allegiance,
+        entry->fishRank,
+        entry->score,
+        entry->submitTime,
+        entry->contestRank,
+        entry->share);
+
     if (!rset)
     {
-        ShowDebug("Error writing fishing contest data to database.");
+        ShowErrorFmt("Error writing fishing contest data to database {} ({}).", entry->name, charid);
         return false;
     }
 
@@ -473,12 +505,12 @@ bool WriteContestEntryData(FishingContestEntry* entry)
 }
 
 // Player Utils
-bool SubmitFish(CCharEntity* PChar, uint32 score)
+auto SubmitFish(CCharEntity* PChar, uint32 score) -> bool
 {
     // Check to see if the player has already submitted a fish
     for (int it = 0; it < (int)FishingContestEntries.size(); it++)
     {
-        if (std::strcmp(PChar->name.c_str(), FishingContestEntries[it].name) == 0)
+        if (PChar->name == FishingContestEntries[it].name)
         {
             FishingContestEntries.erase(FishingContestEntries.begin() + it);
             break;
@@ -488,14 +520,14 @@ bool SubmitFish(CCharEntity* PChar, uint32 score)
     // Fill out the entry with the current data
     FishingContestEntry entry;
 
-    std::strncpy(entry.name, PChar->name.c_str(), PChar->name.size());
+    PChar->name.copy(entry.name, sizeof(entry.name) - 1);
     entry.mjob        = (uint8)PChar->GetMJob();
     entry.sjob        = (uint8)PChar->GetSJob();
     entry.mlvl        = PChar->GetMLevel();
     entry.slvl        = PChar->GetSLevel();
     entry.race        = PChar->mainlook.race;
     entry.allegiance  = (uint8)PChar->allegiance;
-    entry.fishRank    = PChar->RealSkills.rank[SKILLTYPE::SKILL_FISHING];
+    entry.fishRank    = PChar->RealSkills.rank[static_cast<uint8>(xi::SkillType::Fishing)];
     entry.score       = score;
     entry.submitTime  = earth_time::vanadiel_timestamp();
     entry.contestRank = 0;
@@ -512,7 +544,7 @@ bool SubmitFish(CCharEntity* PChar, uint32 score)
     return false;
 }
 
-bool WithdrawFish(CCharEntity* PChar)
+auto WithdrawFish(CCharEntity* PChar) -> bool
 {
     FishingContestEntry* PEntry = GetPlayerEntry(PChar);
 
@@ -527,12 +559,11 @@ bool WithdrawFish(CCharEntity* PChar)
         }
 
         // Remove from the in-memory vector
-        // clang-format off
-            auto it = std::find_if(FishingContestEntries.begin(), FishingContestEntries.end(), [&PChar](auto&& e) -> bool
-            {
-                return std::strcmp(PChar->name.c_str(), e.name) == 0;
-            });
-        // clang-format on
+        auto it = std::ranges::find_if(FishingContestEntries,
+                                       [&PChar](auto&& e) -> bool
+                                       {
+                                           return PChar->name == e.name;
+                                       });
 
         if (it != FishingContestEntries.end())
         {
@@ -545,7 +576,7 @@ bool WithdrawFish(CCharEntity* PChar)
     return false;
 }
 
-bool ClaimContestReward(CCharEntity* PChar)
+auto ClaimContestReward(CCharEntity* PChar) -> bool
 {
     if (PChar == nullptr)
     {
@@ -559,11 +590,12 @@ bool ClaimContestReward(CCharEntity* PChar)
         return false;
     }
 
-    std::string Query = "UPDATE fishing_contest_entries "
-                        "SET claimed = 1 "
-                        "WHERE charid = ?";
+    constexpr auto query = db::Query(
+        "UPDATE fishing_contest_entries "
+        "SET claimed = 1 "
+        "WHERE charid = ?");
 
-    auto rset = db::preparedStmt(Query, PChar->id);
+    const auto rset = db::preparedStmt(query, PChar->id);
     if (!rset)
     {
         ShowDebug("Unable to remove award on fishing contest for player %s.", PChar->getName());
@@ -584,10 +616,11 @@ auto GetFishingContestHistory(CCharEntity* PChar) -> FishingContestHistory
         return history;
     }
 
-    std::string Query = "SELECT contest_rank_1, contest_rank_2, contest_rank_3, contest_rank_4 "
-                        "FROM char_fishing_contest_history "
-                        "WHERE charid = ?";
-    auto        rset  = db::preparedStmt(Query, PChar->id);
+    constexpr auto query = db::Query(
+        "SELECT contest_rank_1, contest_rank_2, contest_rank_3, contest_rank_4 "
+        "FROM char_fishing_contest_history "
+        "WHERE charid = ?");
+    const auto rset = db::preparedStmt(query, PChar->id);
 
     if (rset && rset->rowsCount() > 0 && rset->next())
     {
@@ -671,10 +704,11 @@ void InitNewContest(uint16 fishId, FISHING_CONTEST_CRITERIA criteria, FISHING_CO
 void LoadContestParameters()
 {
     // load the overhead contest parameters
-    std::string Query = "SELECT status, criteria, measure, fishid, starttime, nextstagetime "
-                        "FROM fishing_contest";
+    constexpr auto query = db::Query(
+        "SELECT status, criteria, measure, fishid, starttime, nextstagetime "
+        "FROM fishing_contest");
 
-    auto rset = db::preparedStmt(Query);
+    const auto rset = db::preparedStmt(query);
 
     if (rset && rset->rowsCount() > 0 && rset->next())
     {
@@ -696,25 +730,26 @@ void LoadContestParameters()
 void LoadContestEntries()
 {
     // load the current entry pool
-    std::string Query = "SELECT "
-                        "c.charname AS charname, "
-                        "e.mjob AS mjob, "
-                        "e.sjob AS sjob, "
-                        "e.mlevel AS mlevel, "
-                        "e.slevel AS slevel, "
-                        "e.race AS race, "
-                        "e.allegiance AS allegiance, "
-                        "e.fishRank AS fishRank, "
-                        "e.score AS score, "
-                        "e.submitTime AS submitTime, "
-                        "e.contestRank AS contestRank, "
-                        "e.share AS share "
-                        "FROM fishing_contest_entries e "
-                        "LEFT JOIN chars c "
-                        "ON c.charid = e.charid "
-                        "ORDER BY contestRank";
+    constexpr auto query = db::Query(
+        "SELECT "
+        "c.charname AS charname, "
+        "e.mjob AS mjob, "
+        "e.sjob AS sjob, "
+        "e.mlevel AS mlevel, "
+        "e.slevel AS slevel, "
+        "e.race AS race, "
+        "e.allegiance AS allegiance, "
+        "e.fishRank AS fishRank, "
+        "e.score AS score, "
+        "e.submitTime AS submitTime, "
+        "e.contestRank AS contestRank, "
+        "e.share AS share "
+        "FROM fishing_contest_entries e "
+        "LEFT JOIN chars c "
+        "ON c.charid = e.charid "
+        "ORDER BY contestRank");
 
-    auto rset = db::preparedStmt(Query);
+    const auto rset = db::preparedStmt(query);
 
     if (rset && rset->rowsCount() > 0)
     {
@@ -725,7 +760,7 @@ void LoadContestEntries()
         {
             FishingContestEntry entry;
 
-            std::strncpy(entry.name, rset->get<std::string>("charname").c_str(), rset->get<std::string>("charname").size());
+            rset->get<std::string>("charname").copy(entry.name, sizeof(entry.name) - 1);
 
             entry.mjob        = rset->get<uint8>("mjob");
             entry.sjob        = rset->get<uint8>("sjob");
@@ -778,7 +813,7 @@ void BuildPlaceholderEntries()
         // Build the entry based on generated data
         std::string fakeName = fmt::format(" SmallFisher{:02d} ", fakeEntryNumber);
 
-        std::strncpy(fakeEntry.name, fakeName.c_str(), fakeName.size());
+        fakeName.copy(fakeEntry.name, sizeof(fakeEntry.name) - 1);
         fakeEntry.mjob        = ((fakeEntryNumber - 1) % 18) + 1;
         fakeEntry.sjob        = 0;
         fakeEntry.mlvl        = jobLevels[(fakeEntryNumber - 1) % 5];

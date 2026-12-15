@@ -20,7 +20,7 @@ entity.onMobInitialize = function(mob)
 end
 
 entity.onMobSpawn = function(mob)
-    mob:setLocalVar('everyonesRancorHPP', math.random(20, 30))
+    mob:setLocalVar('everyonesRancorHPP', math.randomInt(20, 30))
 end
 
 entity.onMobFight = function(mob, target)
@@ -29,15 +29,12 @@ entity.onMobFight = function(mob, target)
         mob:getHPP() <= mob:getLocalVar('everyonesRancorHPP')
     then
         mob:setLocalVar('everyonesRancorUsed', 1)
-        mob:useMobAbility(921)
+        mob:useMobAbility(xi.mobSkill.EVERYONES_RANCOR)
     end
 end
 
 entity.onMobDisengage = function(mob)
     mob:setLocalVar('everyonesRancorUsed', 0)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

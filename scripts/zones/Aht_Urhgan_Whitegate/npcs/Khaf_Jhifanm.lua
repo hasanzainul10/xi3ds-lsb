@@ -10,16 +10,16 @@ local entity = {}
 entity.onTrigger = function(player, npc)
     local stock =
     {
-        { 5567,   200, }, -- Dried Date
-        { 5576,   800, }, -- Ayran
-        { 5590,  3750, }, -- Balik Sandvici
-        { 2235,   320, }, -- Wildgrass Seeds
-        { 5075,  4400, }, -- Scroll of Raptor Mazurka
-        { 2872, 10000, }, -- Empire Waystone
+        { xi.item.DRIED_DATE,                 200, astralCandescence = false },
+        { xi.item.FLASK_OF_AYRAN,             800, astralCandescence = true  },
+        { xi.item.BALIK_SANDVICI,            3750, astralCandescence = true  },
+        { xi.item.BAG_OF_WILDGRASS_SEEDS,     320, astralCandescence = false },
+        { xi.item.SCROLL_OF_RAPTOR_MAZURKA,  4400, astralCandescence = false },
+        { xi.item.EMPIRE_WAYSTONE,          10000, astralCandescence = false },
     }
 
     player:showText(npc, ID.text.KHAFJHIFANM_SHOP_DIALOG)
-    xi.shop.general(player, stock)
+    xi.besieged.shop(player, stock)
 end
 
 return entity

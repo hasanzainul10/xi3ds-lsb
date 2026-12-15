@@ -96,7 +96,7 @@ local function onAddRoam(jarl, mob)
 
     if despawnTime >= GetSystemTime() and not mob:isFollowingPath() then
         local pos = mob:getPos()
-        mob:pathTo(pos.x + math.random(-30, 30), pos.y, pos.z + math.random(-30, 30), bit.bor(xi.pathflag.RUN, xi.pathflag.SCRIPT))
+        mob:pathTo(pos.x + math.randomInt(-30, 30), pos.y, pos.z + math.randomInt(-30, 30), bit.bor(xi.pathflag.RUN, xi.pathflag.SCRIPT))
         return
     end
 
@@ -162,7 +162,6 @@ entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.GRAVITY)
     mob:addImmunity(xi.immunity.SILENCE)
 
-    mob:setMobMod(xi.mobMod.MAGIC_DELAY, 0)
     mob:setMobMod(xi.mobMod.MAGIC_COOL, 30)
 end
 
@@ -182,7 +181,7 @@ end
 entity.onMobFight = checkReappear
 entity.onMobRoam  = checkReappear
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     -- If Nocturnal Servitude and timer is up, spawn a random set of adds
     if
         skill:getID() == xi.mobSkill.NOCTURNAL_SERVITUDE and
@@ -190,7 +189,7 @@ entity.onMobWeaponSkill = function(target, mob, skill)
     then
         local selectedMobs
         vanish(mob)
-        if math.random(1, 2) == 1 then
+        if math.randomInt(1, 2) == 1 then
             selectedMobs = vampyrBats
             mob:setLocalVar('addsFamily', 1)
         else

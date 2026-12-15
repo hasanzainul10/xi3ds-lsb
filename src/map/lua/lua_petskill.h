@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Team
@@ -19,13 +19,21 @@
 ===========================================================================
 */
 
-#ifndef _LUAPETSKILL_H
-#define _LUAPETSKILL_H
+#pragma once
 
 #include "common/cbasetypes.h"
-#include "luautils.h"
+
+#include <sol/forward.hpp>
 
 class CPetSkill;
+
+namespace xi
+{
+
+enum class AttackType : uint8_t;
+enum class MsgBasic : uint16_t;
+
+} // namespace xi
 
 class CLuaPetSkill
 {
@@ -34,38 +42,36 @@ class CLuaPetSkill
 public:
     CLuaPetSkill(CPetSkill*);
 
-    CPetSkill* GetMobSkill() const
+    auto GetMobSkill() const -> CPetSkill*
     {
         return m_PLuaPetSkill;
     }
 
-    friend std::ostream& operator<<(std::ostream& out, const CLuaPetSkill& mobskill);
+    friend auto operator<<(std::ostream& out, const CLuaPetSkill& mobskill) -> std::ostream&;
 
-    float  getTP();
-    auto   getMobHP() const -> uint8;
-    uint8  getMobHPP();
-    uint16 getID();
-    int16  getParam();
-    bool   isAoE();
-    bool   isConal();
-    bool   isSingle();
-    bool   hasMissMsg();
-    void   setMsg(MsgBasic message);
-    auto   getMsg() -> MsgBasic;
-    uint16 getTotalTargets();
-    uint32 getPrimaryTargetID();
-    void   setFinalAnimationSub(uint8 newAnimationSub);
-    auto   getAttackType() const -> ATTACK_TYPE;
-    void   setAttackType(ATTACK_TYPE attackType) const;
-    auto   isCritical() const -> bool;
-    void   setCritical(bool isCritical) const;
+    auto getTP() -> float;
+    auto getMobHP() const -> int32;
+    auto getMobHPP() -> uint8;
+    auto getID() -> uint16;
+    auto getParam() -> int16;
+    auto isAoE() -> bool;
+    auto isConal() -> bool;
+    auto isSingle() -> bool;
+    auto hasMissMsg() -> bool;
+    void setMsg(xi::MsgBasic message);
+    auto getMsg() -> xi::MsgBasic;
+    auto getTotalTargets() -> uint16;
+    auto getPrimaryTargetID() -> uint32;
+    void setFinalAnimationSub(uint8 newAnimationSub);
+    auto getAttackType() const -> xi::AttackType;
+    void setAttackType(xi::AttackType attackType) const;
+    auto isCritical() const -> bool;
+    void setCritical(bool isCritical) const;
 
-    bool operator==(const CLuaPetSkill& other) const
+    auto operator==(const CLuaPetSkill& other) const -> bool
     {
         return this->m_PLuaPetSkill == other.m_PLuaPetSkill;
     }
 
     static void Register();
 };
-
-#endif

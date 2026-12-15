@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,19 +22,35 @@
 #pragma once
 
 #include "common/cbasetypes.h"
+#include "common/types/flag.h"
+#include "data/enums/quest_log.h"
+#include "data/enums/title.h"
 
-#include "entities/charentity.h"
-#include "items/item_equipment.h"
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "entities/char_entity.h"
+#include "persist_batch.h"
 #include "zone.h"
+
+using Recalculate       = xi::Flag<struct RecalculateTag>;
+using IncludeRecycleBin = xi::Flag<struct IncludeRecycleBinTag>;
+
+namespace xi
+{
+
+enum class KeyItem : uint16_t;
+
+}
 
 struct Charge_t;
 enum class MissionLog : uint8_t;
-enum class QuestLog : uint8_t;
-enum class KeyItem : uint16_t;
 class CPetEntity;
 class CMobEntity;
-class CMeritPoints;
 class CAbility;
+class CItemWeapon;
 
 /**
  * @enum EMobDifficulty
@@ -70,14 +86,16 @@ namespace charutils
 {
 
 void LoadExpTable();
+void SetExpDifficultyCurve(std::vector<std::pair<uint16, EMobDifficulty>>& curve, std::pair<uint16, uint8>& incrediblyEasyPreyData);
 auto LoadChar(uint32 charId) -> std::unique_ptr<CCharEntity>;
-void LoadSpells(CCharEntity* PChar);
+void LoadFromCharSpellsSQL(CCharEntity* PChar);
 void LoadInventory(CCharEntity* PChar);
 void LoadEquip(CCharEntity* PChar);
+void SetRaceHitbox(CCharEntity* PChar);
 
 void SendQuestMissionLog(CCharEntity* PChar);
 void SendPartialMissionLog(CCharEntity* PChar, MissionLog log, bool completed);
-void SendPartialQuestLog(CCharEntity* PChar, QuestLog log, bool completed);
+void SendPartialQuestLog(CCharEntity* PChar, xi::QuestLog log, bool completed);
 void SendRecordsOfEminenceLog(CCharEntity* PChar);
 void SendKeyItems(CCharEntity* PChar);
 void SendInventory(CCharEntity* PChar);
@@ -90,107 +108,109 @@ void UpdateSubJob(CCharEntity* PChar);
 
 void SetLevelRestriction(CCharEntity* PChar, uint8 lvl);
 
-EMobDifficulty CheckMob(uint8 charlvl, uint8 moblvl);
+auto CheckMob(uint8 charlvl, CBattleEntity* PMob) -> EMobDifficulty;
 
-uint32 GetBaseExp(uint8 charlvl, uint8 moblvl);
-uint32 GetExpNEXTLevel(uint8 charlvl);
+auto GetBaseExp(uint8 charlvl, int16 moblvl) -> uint32;
+auto GetExpNEXTLevel(uint8 charlvl) -> uint32;
+auto GetExpNEXTLevelForChar(const CCharEntity* PChar, uint8 charlvl) -> uint32;
+auto GetExpLevel(CBattleEntity* PMember) -> uint8;
 
 void DelExperiencePoints(CCharEntity* PChar, float retainpct, uint16 forcedXpLoss);
 void DistributeExperiencePoints(CCharEntity* PChar, CMobEntity* PMob);
 void DistributeGil(CCharEntity* PChar, CMobEntity* PMob);
 void DistributeItem(CCharEntity* PChar, CBaseEntity* PEntity, uint16 itemid, uint16 droprate);
-void AddExperiencePoints(bool expFromRaise, CCharEntity* PChar, CBaseEntity* PMob, uint32 exp, EMobDifficulty mobCheck = EMobDifficulty::TooWeak, bool isexpchain = false);
+void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScripts, CCharEntity* PChar, CBaseEntity* PMob, uint32 exp, EMobDifficulty mobCheck = EMobDifficulty::TooWeak, bool isexpchain = false, bool allowLimitPoints = true);
 
-uint16 AddCapacityBonus(CCharEntity* PChar, uint16 capacityPoints);
-void   AddCapacityPoints(CCharEntity* PChar, CBaseEntity* PMob, uint32 capacityPoints, int16 levelDiff = 0, bool isCapacityChain = false);
-void   DistributeCapacityPoints(CCharEntity* PChar, CMobEntity* PMob);
+auto AddCapacityBonus(CCharEntity* PChar, uint16 capacityPoints) -> uint16;
+void AddCapacityPoints(CCharEntity* PChar, CBaseEntity* PMob, uint32 capacityPoints, int16 levelDiff = 0, bool isCapacityChain = false);
+void DistributeCapacityPoints(CCharEntity* PChar, CMobEntity* PMob);
 
-void  TrySkillUP(CCharEntity* PChar, SKILLTYPE SkillID, uint8 lvl, bool forceSkillUp = false, bool useSubSkill = false);
-bool  isArtsBonusActive(CCharEntity* PChar, SKILLTYPE SkillID);
-int16 ArtsBonusSkill(CCharEntity* PChar, SKILLTYPE SkillID);
-void  BuildingCharSkillsTable(CCharEntity* PChar);
-void  BuildingCharWeaponSkills(CCharEntity* PChar);
-void  BuildingCharAbilityTable(CCharEntity* PChar);
-void  BuildingCharTraitsTable(CCharEntity* PChar);
-void  BuildingCharPetAbilityTable(CCharEntity* PChar, CPetEntity* PPet, uint32 PetID);
+void TrySkillUP(CCharEntity* PChar, xi::SkillType SkillID, uint8 lvl, bool forceSkillUp = false, bool useSubSkill = false);
+void TrackArrowUsageForScavenge(CCharEntity* PChar, CItemWeapon* PAmmo);
+auto isArtsBonusActive(CCharEntity* PChar, xi::SkillType SkillID) -> bool;
+auto ArtsBonusSkill(CCharEntity* PChar, xi::SkillType SkillID) -> int16;
+void BuildingCharSkillsTable(CCharEntity* PChar);
+void BuildingCharWeaponSkills(CCharEntity* PChar);
+void BuildingCharAbilityTable(CCharEntity* PChar);
+void BuildingCharTraitsTable(CCharEntity* PChar);
+void BuildingCharPetAbilityTable(CCharEntity* PChar, CPetEntity* PPet, uint32 PetID);
 
-void DoTrade(CCharEntity* PChar, CCharEntity* PTarget);
-bool CanTrade(CCharEntity* PChar, CCharEntity* PTarget);
+void CheckWeaponSkill(CCharEntity* PChar, uint8 skill);
+auto HasItem(CCharEntity* PChar, uint16 ItemID, IncludeRecycleBin includeRecycleBin = IncludeRecycleBin::Yes) -> bool;
+auto getItemCount(CCharEntity* PChar, uint16 ItemID) -> uint32;
+auto MoveItem(CCharEntity* PChar, xi::Container LocationID, uint8 SlotID, uint8 NewSlotID) -> uint8;
 
-void   CheckWeaponSkill(CCharEntity* PChar, uint8 skill);
-bool   HasItem(CCharEntity* PChar, uint16 ItemID);
-uint32 getItemCount(CCharEntity* PChar, uint16 ItemID);
-uint8  AddItem(CCharEntity* PChar, uint8 LocationID, CItem* PItem, bool silence = false);
-uint8  AddItem(CCharEntity* PChar, uint8 LocationID, uint16 itemID, uint32 quantity = 1, bool silence = false);
-uint8  MoveItem(CCharEntity* PChar, uint8 LocationID, uint8 SlotID, uint8 NewSlotID);
-uint32 UpdateItem(CCharEntity* PChar, uint8 LocationID, uint8 slotID, int32 quantity, bool force = false);
-void   DropItem(CCharEntity* PChar, uint8 container, uint8 slotID, int32 quantity, uint16 ItemID);
-void   CheckValidEquipment(CCharEntity* PChar);
-void   CheckEquipLogic(CCharEntity* PChar, SCRIPTTYPE ScriptType, uint32 param);
-void   SaveJobChangeGear(CCharEntity* PChar);
-void   LoadJobChangeGear(CCharEntity* PChar);
-void   EquipItem(CCharEntity* PChar, uint8 slotID, uint8 equipSlotID, uint8 containerID);
-void   UnequipItem(CCharEntity* PChar, uint8 equipSlotID,
-                   bool update = true); // call with update == false to prevent calls to UpdateHealth() - used for correct handling of stats on armor swaps
-bool   hasSlotEquipped(CCharEntity* PChar, uint8 equipSlotID);
-void   RemoveSub(CCharEntity* PChar);
-bool   EquipArmor(CCharEntity* PChar, uint8 slotID, uint8 equipSlotID, uint8 containerID);
-void   CheckUnarmedWeapon(CCharEntity* PChar);
-void   SetStyleLock(CCharEntity* PChar, bool isStyleLocked);
-void   UpdateWeaponStyle(CCharEntity* PChar, uint8 equipSlotID, CItemEquipment* PItem);
-void   UpdateArmorStyle(CCharEntity* PChar, uint8 equipSlotID);
-void   UpdateRemovedSlotsLookForLockStyle(CCharEntity* PChar);
-void   UpdateRemovedSlotsLook(CCharEntity* PChar);
-void   AddItemToRecycleBin(CCharEntity* PChar, uint32 container, uint8 slotID, uint8 quantity);
-void   EmptyRecycleBin(CCharEntity* PChar);
+void DropItem(CCharEntity* PChar, xi::Container container, uint8 slotID, int32 quantity, uint16 ItemID);
+void CheckValidEquipment(CCharEntity* PChar, bool isDelevel = false);
+void SaveJobChangeGear(CCharEntity* PChar);
+void LoadJobChangeGear(CCharEntity* PChar);
+void EquipItem(CCharEntity* PChar, uint8 slotID, uint8 equipSlotID, xi::Container containerID);
+void UnequipItem(CCharEntity* PChar, uint8 equipSlotID, xi::Flag<struct RecalculateTag> recalculate = Recalculate::Yes, bool isDelevel = false);
+auto hasSlotEquipped(CCharEntity* PChar, uint8 equipSlotID) -> bool;
+void RemoveSub(CCharEntity* PChar);
+auto EquipArmor(CCharEntity* PChar, uint8 slotID, uint8 equipSlotID, xi::Container containerID) -> bool;
+void CheckUnarmedWeapon(CCharEntity* PChar);
+void SetStyleLock(CCharEntity* PChar, bool isStyleLocked);
+void UpdateWeaponStyle(CCharEntity* PChar, uint8 equipSlotID, CItemEquipment* PItem);
+void UpdateArmorStyle(CCharEntity* PChar, uint8 equipSlotID);
+auto canEquipItemOnAnyJob(CCharEntity* PChar, const CItemEquipment* PItem) -> bool;
+auto hasValidStyle(CCharEntity* PChar, const CItemEquipment* PItem, const CItemEquipment* AItem) -> bool;
+void UpdateRemovedSlotsLookForLockStyle(CCharEntity* PChar);
+void UpdateRemovedSlotsLook(CCharEntity* PChar);
+void AddItemToRecycleBin(CCharEntity* PChar, uint32 container, uint8 slotID, uint8 quantity);
+void EmptyRecycleBin(CCharEntity* PChar);
 
-auto hasKeyItem(const CCharEntity* PChar, KeyItem keyItemId) -> bool; // checking the presence of a key item
-auto seenKeyItem(CCharEntity* PChar, KeyItem keyItemId) -> bool;      // checking whether the description of the key item has been read
-void markSeenKeyItem(CCharEntity* PChar, KeyItem keyItemId);          // mark key item as seen (description read)
-void unseenKeyItem(CCharEntity* PChar, KeyItem keyItemId);            // attempt to remove keyitem from seen list
-void addKeyItem(CCharEntity* PChar, KeyItem keyItemId);               // add a key item
-void delKeyItem(CCharEntity* PChar, KeyItem keyItemId);               // delete a key item
+auto hasKeyItem(const CCharEntity* PChar, xi::KeyItem keyItemId) -> bool; // checking the presence of a key item
+auto seenKeyItem(CCharEntity* PChar, xi::KeyItem keyItemId) -> bool;      // checking whether the description of the key item has been read
+void markSeenKeyItem(CCharEntity* PChar, xi::KeyItem keyItemId);          // mark key item as seen (description read)
+void unseenKeyItem(CCharEntity* PChar, xi::KeyItem keyItemId);            // attempt to remove keyitem from seen list
+void addKeyItem(CCharEntity* PChar, xi::KeyItem keyItemId);               // add a key item
+void delKeyItem(CCharEntity* PChar, xi::KeyItem keyItemId);               // delete a key item
 
-int32 hasSpell(CCharEntity* PChar, uint16 SpellID); // checking for the presence of a spell
-int32 addSpell(CCharEntity* PChar, uint16 SpellID); // add a spell
-int32 delSpell(CCharEntity* PChar, uint16 SpellID); // delete a spell
+auto hasSpell(CCharEntity* PChar, uint16 spellId) -> int32; // checking for the presence of a spell
+auto addSpell(CCharEntity* PChar, uint16 spellId) -> int32; // add a spell
+auto delSpell(CCharEntity* PChar, uint16 spellId) -> int32; // delete a spell
 
-int32 hasLearnedAbility(CCharEntity* PChar, uint16 AbilityID); // checking for the presence of a learned ability
-int32 addLearnedAbility(CCharEntity* PChar, uint16 AbilityID); // add a learned ability
-int32 delLearnedAbility(CCharEntity* PChar, uint16 AbilityID); // delete a learned ability
+auto hasLearnedAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // checking for the presence of a learned ability
+auto addLearnedAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // add a learned ability
+auto delLearnedAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // delete a learned ability
 
-bool hasLearnedWeaponskill(CCharEntity* PChar, uint8 wsUnlockId);
+auto hasLearnedWeaponskill(CCharEntity* PChar, uint8 wsUnlockId) -> bool;
 void addLearnedWeaponskill(CCharEntity* PChar, uint8 wsUnlockId);
 void delLearnedWeaponskill(CCharEntity* PChar, uint8 wsUnlockId);
 
-int32 hasAbility(CCharEntity* PChar, uint16 AbilityID); // checking the presence of an ability
-int32 addAbility(CCharEntity* PChar, uint16 AbilityID); // add an ability
-int32 delAbility(CCharEntity* PChar, uint16 AbilityID); // delete an ability
+auto hasAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // checking the presence of an ability
+auto addAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // add an ability
+auto delAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // delete an ability
 
-int32 hasTitle(CCharEntity* PChar, uint16 Title);
-int32 addTitle(CCharEntity* PChar, uint16 Title);
-int32 delTitle(CCharEntity* PChar, uint16 Title);
-void  setTitle(CCharEntity* PChar, uint16 Title); // set title if not, save and update player
+auto hasTitle(CCharEntity* PChar, xi::Title Title) -> int32;
+auto addTitle(CCharEntity* PChar, xi::Title Title) -> int32;
+auto delTitle(CCharEntity* PChar, xi::Title Title) -> int32;
+void setTitle(CCharEntity* PChar, xi::Title Title); // set title if not, save and update player
 
-int32 hasPetAbility(CCharEntity* PChar, uint16 AbilityID); // same as Ability but for pet commands (e.g. Healing Ruby)
-int32 addPetAbility(CCharEntity* PChar, uint16 AbilityID);
-int32 delPetAbility(CCharEntity* PChar, uint16 AbilityID);
+auto hasPetAbility(CCharEntity* PChar, uint16 AbilityID) -> int32; // same as Ability but for pet commands (e.g. Healing Ruby)
+auto addPetAbility(CCharEntity* PChar, uint16 AbilityID) -> int32;
+auto delPetAbility(CCharEntity* PChar, uint16 AbilityID) -> int32;
 
-int32 hasTrait(CCharEntity* PChar, uint16 TraitID); // check if pchar has trait by traitid and jobid
-int32 addTrait(CCharEntity* PChar, uint16 TraitID); // add trait by traitid and jobid
-int32 delTrait(CCharEntity* PChar, uint16 TraitID); // delete trait by traitid and jobid
+auto hasTrait(CCharEntity* PChar, xi::Trait trait) -> int32;
+auto addTrait(CCharEntity* PChar, xi::Trait trait) -> int32;
+auto delTrait(CCharEntity* PChar, xi::Trait trait) -> int32;
 
-int32 addWeaponSkill(CCharEntity* PChar, uint16 WeaponSkillID); // declaration of function to add weapon skill
-int32 hasWeaponSkill(CCharEntity* PChar, uint16 WeaponSkillID); // declaration of function to check for weapon skill
-int32 delWeaponSkill(CCharEntity* PChar, uint16 WeaponSkillID); // declaration of function to delete weapon skill
-bool  canUseWeaponSkill(CCharEntity* PChar, uint16 wsid);
+auto addWeaponSkill(CCharEntity* PChar, uint16 WeaponSkillID) -> int32; // declaration of function to add weapon skill
+auto hasWeaponSkill(CCharEntity* PChar, uint16 WeaponSkillID) -> int32; // declaration of function to check for weapon skill
+auto delWeaponSkill(CCharEntity* PChar, uint16 WeaponSkillID) -> int32; // declaration of function to delete weapon skill
+auto canUseWeaponSkill(CCharEntity* PChar, uint16 wsid) -> bool;
 
-void SaveCharJob(const CCharEntity* PChar, JOBTYPE job); // save the level for the selected character's jobs
-void SaveCharExp(const CCharEntity* PChar, JOBTYPE job); // save experience for the selected character’s chosen job
+void SaveCharJob(const CCharEntity* PChar, xi::Job job); // save the level for the selected character's jobs
+void SaveCharExp(const CCharEntity* PChar, xi::Job job); // save experience for the selected character’s chosen job
 void SaveCharEquip(CCharEntity* PChar);                  // preserve the character’s equipment and appearance
-void SaveCharLook(CCharEntity* PChar);                   // saves a character's appearance based on style locking
 void SaveCharPosition(CCharEntity* PChar);               // save the character's position (x/y/z)
-// void SaveCharLinkshells(CCharEntity* PChar);     // TODO: save the character's linkshells
+void SaveCharPositions(const std::vector<CharPosition>& rows);
+void SaveCharEquips(const std::vector<uint32>& replaceFor, const std::vector<CharEquipSlot>& rows);
+void SaveCharAppearances(const std::vector<CharAppearance>& rows);
+void PersistCharVars(const std::vector<CharVarChange>& rows);
+auto BuildCharEquipSlots(const CCharEntity* PChar) -> std::vector<CharEquipSlot>;
+auto BuildCharAppearance(const CCharEntity* PChar) -> CharAppearance;
 void SaveMissionsList(CCharEntity* PChar);          // save the missions list
 void SaveEminenceData(CCharEntity* PChar);          // save Eminence Record (RoE) data
 void SaveQuestsList(CCharEntity* PChar);            // save the list of quests
@@ -214,23 +234,22 @@ void SaveCampaignAllegiance(const CCharEntity* PChar);          // save the char
 void SaveCharMoghancement(const CCharEntity* PChar);            // save the character's current moghancement
 void SaveCharSkills(const CCharEntity* PChar, uint8 skillID);   // save the character's skills
 void SaveTeleport(CCharEntity* PChar, TELEPORT_TYPE type);      // save the character's teleports (homepoints, outposts, maws, etc)
+void SaveMazeUnlocks(CCharEntity* PChar);                       // save the character's learned Moblin Maze Mongers vouchers and runes
 void SaveDeathTime(CCharEntity* PChar);                         // save when this character last died
 void SavePlayTime(CCharEntity* PChar);                          // save this character's total play time
 void SaveLastLogout(const CCharEntity* PChar);                  // save the last logout time of this character
 void SavePrevZoneLineID(CCharEntity* PChar, uint32 ZoneLineID); // save the last zoneline the player crossed.
-bool hasMogLockerAccess(const CCharEntity* PChar);              // true if have access, false otherwise
+auto hasMogLockerAccess(const CCharEntity* PChar) -> bool;      // true if have access, false otherwise
 
-uint8 getQuestStatus(CCharEntity* PChar, uint8 log, uint8 quest); // Get Quest status (used in FishingUtils.cpp, allows to fish quest specific mobs, like PLD AF NM)
-
-float AddExpBonus(CCharEntity* PChar, float exp);
+auto getQuestStatus(CCharEntity* PChar, uint8 log, uint8 quest) -> uint8; // Get Quest status (used in FishingUtils.cpp, allows to fish quest specific mobs, like PLD AF NM)
 
 void RemoveAllEquipment(CCharEntity* PChar);
 
 void OpenSendBox(CCharEntity* PChar, uint8 action, uint8 boxtype);
 void OpenRecvBox(CCharEntity* PChar, uint8 action, uint8 boxtype);
-bool isSendBoxOpen(CCharEntity* PChar);
-bool isRecvBoxOpen(CCharEntity* PChar);
-bool isAnyDeliveryBoxOpen(CCharEntity* PChar);
+auto isSendBoxOpen(CCharEntity* PChar) -> bool;
+auto isRecvBoxOpen(CCharEntity* PChar) -> bool;
+auto isAnyDeliveryBoxOpen(CCharEntity* PChar) -> bool;
 
 auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool;
 
@@ -241,56 +260,59 @@ void RemoveAllEquipMods(CCharEntity* PChar);
 void ApplyAllEquipMods(CCharEntity* PChar);
 
 void ClearTempItems(CCharEntity* PChar);
+void LeaveParty(CCharEntity* PChar);
 void ReloadParty(CCharEntity* PChar);
+void RemoveSeekFlag(CCharEntity* PChar);
 
-bool IsAidBlocked(CCharEntity* PInitiator, CCharEntity* PTarget);
+auto IsAidBlocked(CCharEntity* PInitiator, CCharEntity* PTarget) -> bool;
 
-void  AddPoints(CCharEntity* PChar, const char* type, int32 amount, int32 max = INT32_MAX);
-void  SetPoints(CCharEntity* PChar, const char* type, int32 amount);
-int32 GetPoints(CCharEntity* PChar, const char* type);
-void  SetUnityLeader(CCharEntity* PChar, uint8 leaderID);
-auto  GetConquestPointsName(CCharEntity* PChar) -> std::string;
-void  SendToZone(CCharEntity* PChar, uint16 zoneId);
-void  SendDisconnect(CCharEntity* PChar);
-void  ForceLogout(CCharEntity* PChar);
-void  ForceRezone(CCharEntity* PChar);
-void  HomePoint(CCharEntity* PChar, bool resetHPMP);
-bool  AddWeaponSkillPoints(CCharEntity*, SLOTTYPE, int);
+void AddPoints(CCharEntity* PChar, const char* type, int32 amount, int32 max = INT32_MAX);
+void SetPoints(CCharEntity* PChar, const char* type, int32 amount);
+auto GetPoints(CCharEntity* PChar, const char* type) -> int32;
+void CheckCharPointsQueries();
+void SetUnityLeader(CCharEntity* PChar, uint8 leaderID);
+auto GetConquestPointsName(CCharEntity* PChar) -> std::string;
+auto SendToZone(CCharEntity* PChar, xi::ZoneId zoneId) -> bool;
+void SendDisconnect(CCharEntity* PChar);
+void ForceLogout(CCharEntity* PChar);
+void ForceRezone(CCharEntity* PChar);
+auto HomePoint(CCharEntity* PChar, bool resetHPMP) -> bool;
+auto AddWeaponSkillPoints(CCharEntity*, SLOTTYPE, int) -> bool;
 
-int32 GetCharVar(CCharEntity* PChar, const std::string& var);
-void  SetCharVar(uint32 charId, const std::string& var, int32 value, uint32 expiry = 0);
-void  SetCharVar(CCharEntity* PChar, const std::string& var, int32 value, uint32 expiry = 0);
-int32 ClearCharVarsWithPrefix(CCharEntity* PChar, const std::string& prefix);
-void  ClearCharVarFromAll(const std::string& varName, bool localOnly = false);
-void  IncrementCharVar(uint32 charId, const std::string& var, int32 value);
-void  IncrementCharVar(CCharEntity* PChar, const std::string& var, int32 value);
+auto GetCharVar(CCharEntity* PChar, const std::string& var) -> int32;
+void SetCharVar(uint32 charId, const std::string& var, int32 value, uint32 expiry = 0);
+void SetCharVar(CCharEntity* PChar, const std::string& var, int32 value, uint32 expiry = 0);
+auto ClearCharVarsWithPrefix(CCharEntity* PChar, const std::string& prefix) -> int32;
+void ClearCharVarFromAll(const std::string& varName, bool localOnly = false);
+void IncrementCharVar(uint32 charId, const std::string& var, int32 value);
+void IncrementCharVar(CCharEntity* PChar, const std::string& var, int32 value);
 
 auto FetchCharVar(uint32 charId, const std::string& var) -> std::pair<int32, uint32>;
 void PersistCharVar(uint32 charId, const std::string& var, int32 value, uint32 expiry = 0);
 
-uint16 getWideScanRange(JOBTYPE job, uint8 level);
-uint16 getWideScanRange(CCharEntity* PChar);
+auto getWideScanRange(xi::Job job, uint8 level) -> uint16;
+auto getWideScanRange(CCharEntity* PChar) -> uint16;
 
 void SendTimerPacket(CCharEntity* PChar, uint32 seconds);
 void SendTimerPacket(CCharEntity* PChar, timer::duration dur);
 void SendClearTimerPacket(CCharEntity* PChar);
 
-earth_time::time_point getTraverserEpoch(CCharEntity* PChar);
-void                   setTraverserEpoch(CCharEntity* PChar);
-uint32                 getClaimedTraverserStones(CCharEntity* PChar);
-void                   addClaimedTraverserStones(CCharEntity* PChar, uint16 numStones);
-void                   setClaimedTraverserStones(CCharEntity* PChar, uint16 stoneTotal);
-uint32                 getAvailableTraverserStones(CCharEntity* PChar);
+auto getTraverserEpoch(CCharEntity* PChar) -> earth_time::time_point;
+void setTraverserEpoch(CCharEntity* PChar);
+auto getClaimedTraverserStones(CCharEntity* PChar) -> uint32;
+void addClaimedTraverserStones(CCharEntity* PChar, uint16 numStones);
+void setClaimedTraverserStones(CCharEntity* PChar, uint16 stoneTotal);
+auto getAvailableTraverserStones(CCharEntity* PChar) -> uint32;
 
 void ReadHistory(CCharEntity* PChar);
 void WriteHistory(const CCharEntity* PChar);
 
-uint8 getMaxItemLevel(CCharEntity* PChar);
-uint8 getItemLevelDifference(CCharEntity* PChar);
-uint8 getMainhandItemLevel(CCharEntity* PChar);
-uint8 getRangedItemLevel(CCharEntity* PChar);
+auto getMaxItemLevel(CCharEntity* PChar) -> uint8;
+auto getItemLevelDifference(CCharEntity* PChar) -> uint8;
+auto getMainhandItemLevel(CCharEntity* PChar) -> uint8;
+auto getRangedItemLevel(CCharEntity* PChar) -> uint8;
 
-bool hasEntitySpawned(CCharEntity* PChar, CBaseEntity* entity);
+auto hasEntitySpawned(CCharEntity* PChar, CBaseEntity* entity) -> bool;
 
 auto getCharIdFromName(const std::string& name) -> uint32;
 auto getAccountIdFromName(const std::string& name) -> uint32;
@@ -304,10 +326,11 @@ void updateSession(MapSession* PSession, CCharEntity* PChar, CZone* currentZone)
 void loadDeathTimestamp(CCharEntity* PChar);
 void loadZoningFlag(CCharEntity* PChar);
 
-bool isOrchestrionPlaced(CCharEntity* PChar);
+auto IsHomeNation(xi::Nation nation, xi::Region region) -> bool;
+auto isOrchestrionPlaced(CCharEntity* PChar) -> bool;
 void updateMannequins(CCharEntity* PChar);
 
-bool raceChange(CCharEntity* PChar, CharRace newRace, CharFace newFace, CharSize newSize);
+auto raceChange(CCharEntity* PChar, CharRace newRace, CharFace newFace, CharSize newSize) -> bool;
 
 void ApplyAbilityRecast(CCharEntity* PChar, const CAbility* PAbility, const Charge_t* charge, timer::duration baseChargeTime, timer::duration recastTime);
 

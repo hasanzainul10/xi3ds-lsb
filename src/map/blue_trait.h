@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,8 +19,7 @@
 ===========================================================================
 */
 
-#ifndef _CBLUETRAIT_H
-#define _CBLUETRAIT_H
+#pragma once
 
 #include "trait.h"
 
@@ -31,14 +30,12 @@ public:
 
     void setPoints(uint8 points);
 
-    uint8 getCategory() const;
-    uint8 getPoints() const;
-    uint8 getJobPointsOnly() const;
+    auto getCategory() const -> uint8;
+    auto getPoints() const -> uint8;
+    auto getJobPointsOnly() const -> uint8;
 
 private:
     uint8 m_points;
     uint8 m_category;
     bool  m_jobPointsOnly;
 };
-
-#endif

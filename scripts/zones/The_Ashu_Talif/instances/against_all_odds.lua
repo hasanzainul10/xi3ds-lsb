@@ -1,5 +1,4 @@
------------------------------------
--- COR AF2: Against All Odds
+-- COR AF3: Against All Odds
 -- !instance 6001
 -----------------------------------
 local ID = zones[xi.zone.THE_ASHU_TALIF]
@@ -13,8 +12,9 @@ local mobTable =
 }
 
 instanceObject.registryRequirements = function(player)
-    return player:hasKeyItem(xi.ki.LIFE_FLOAT) and
-        player:getCharVar('AgainstAllOdds') == 2
+    return player:hasKeyItem(xi.keyItem.LIFE_FLOAT) and
+        player:getQuestStatus(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS) == xi.questStatus.QUEST_ACCEPTED and
+        xi.quest.getVar(player, xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS, 'Prog') == 1
 end
 
 instanceObject.entryRequirements = function(player)
@@ -33,9 +33,9 @@ end
 
 instanceObject.afterInstanceRegister = function(player)
     local instance = player:getInstance()
-    player:messageSpecial(ID.text.FADES_INTO_NOTHINGNESS, xi.ki.LIFE_FLOAT)
-    player:delKeyItem(xi.ki.LIFE_FLOAT)
-    player:messageSpecial(ID.text.TIME_TO_COMPLETE, instance:getTimeLimit())
+    player:messageSpecial(ID.text.FADES_INTO_NOTHINGNESS, xi.keyItem.LIFE_FLOAT)
+    player:delKeyItem(xi.keyItem.LIFE_FLOAT)
+    player:messageSpecial(ID.text.TIME_TO_COMPLETE, instance:getTimeLimit() / 60)
 end
 
 instanceObject.onInstanceTimeUpdate = function(instance, elapsed)
@@ -59,9 +59,12 @@ end
 instanceObject.onInstanceComplete = function(instance)
     local chars = instance:getChars()
     for i, v in pairs(chars) do
-        if v:getCharVar('AgainstAllOdds') == 2 then
-            v:setCharVar('AgainstAllOdds', 3)
-            v:setCharVar('AgainstAllOddsTimer', 0)
+        if
+            v:getQuestStatus(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS) == xi.questStatus.QUEST_ACCEPTED and
+            xi.quest.getVar(v, xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS, 'Prog') == 1
+        then
+            xi.quest.setVar(v, xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS, 'Prog', 2)
+            xi.quest.setVar(v, xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.AGAINST_ALL_ODDS, 'Wait', 0)
         end
 
         v:startEvent(102)

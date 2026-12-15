@@ -23,7 +23,6 @@
 
 #include <chrono>
 
-#include "cbasetypes.h"
 #include "earth_time.h"
 
 namespace xi
@@ -57,7 +56,7 @@ public:
     using time_point            = std::chrono::time_point<vanadiel_clock>;
     static const bool is_steady = false;
 
-    static time_point now() noexcept
+    static auto now() noexcept -> time_point
     {
         return time_point{ std::chrono::duration_cast<duration>(earth_time::now() - earth_time::vanadiel_epoch) };
     }

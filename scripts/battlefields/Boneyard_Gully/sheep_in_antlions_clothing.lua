@@ -14,7 +14,7 @@ local content = Battlefield:new({
     index            = 2,
     entryNpc         = '_081',
     exitNpcs         = { '_082', '_084', '_086' },
-    requiredKeyItems = { xi.ki.MIASMA_FILTER },
+    requiredKeyItems = { xi.keyItem.MIASMA_FILTER },
     armouryCrates    =
     {
         boneyardGullyID.mob.TUCHULCHA + 4,
@@ -61,7 +61,8 @@ content.groups =
 }
 
 -- Possible Swift, Armored, and Shrewd Hunter Antlion spawn positions as well as possible Sandpit locations for Tuchulcha.
-local antlionPositions =
+-- Tuchulcha.lua reads this table when he burrows.
+content.antlionPositions =
 {
     [1] =
     {
@@ -80,38 +81,38 @@ local antlionPositions =
 
     [2] =
     {
-        { 43,  0.0,  40, 7 },
-        { 27,  0.2,  99, 7 },
-        { 7,   2.2, 117, 7 },
-        { -11, 3.4,  96, 7 },
-        { -30, 0.2,  76, 7 },
-        { 32,  0.2,  89, 7 },
-        { 29,  0.3,  82, 7 },
-        { -15, 0.6,  82, 7 },
-        { -1,  0.0,  84, 7 },
-        { -37, 0.2,  82, 7 },
-        { -11, 3.0, 127, 7 },
+        { 43,   0.0,  40, 7 },
+        { 27,   0.2,  99, 7 },
+        { 7,    2.2, 117, 7 },
+        { -11, -3.4,  96, 7 },
+        { -30,  0.2,  76, 7 },
+        { 32,   0.2,  89, 7 },
+        { 29,   0.3,  82, 7 },
+        { -15,  0.6,  82, 7 },
+        { -1,   0.0,  84, 7 },
+        { -37,  0.2,  82, 7 },
+        { -11,  3.0, 127, 7 },
     },
 
     [3] =
     {
-        { 522,  0.0, 528, 240 },
-        { 505,  0.2, 585, 240 },
-        { 486,  2.2, 605, 240 },
-        { 468,  3.4, 575, 240 },
-        { 449,  0.2, 555, 240 },
-        { 511,  0.2, 568, 240 },
-        { 508,  0.3, 561, 240 },
-        { 464,  0.6, 561, 240 },
-        { 478,  0.0, 563, 240 },
-        { 442,  0.2, 561, 240 },
-        { 468,  3.0, 606, 240 },
+        { 522,   0.0, 528, 240 },
+        { 505,   0.2, 585, 240 },
+        { 486,   2.2, 605, 240 },
+        { 468,  -3.4, 575, 240 },
+        { 449,   0.2, 555, 240 },
+        { 511,   0.2, 568, 240 },
+        { 508,   0.3, 561, 240 },
+        { 464,   0.6, 561, 240 },
+        { 478,   0.0, 563, 240 },
+        { 442,   0.2, 561, 240 },
+        { 468,   3.0, 606, 240 },
     },
 }
 
 function content:setupBattlefield(battlefield)
-    local area = battlefield:getArea()
-    local positions = antlionPositions[area]
+    local area      = battlefield:getArea()
+    local positions = content.antlionPositions[area]
     if not positions then
         return
     end
@@ -139,23 +140,23 @@ end
 content.loot =
 {
     {
-        { itemId = xi.item.NONE,                   weight = 950 },
-        { itemId = xi.item.CLOUD_EVOKER,           weight =  50 },
+        { itemId = xi.item.NONE,                   weight = 9750 },
+        { itemId = xi.item.CLOUD_EVOKER,           weight =  250 },
     },
     {
-        { itemId = xi.item.NONE,                   weight = 150 },
-        { itemId = xi.item.SQUARE_OF_GALATEIA,     weight = 250 },
-        { itemId = xi.item.SQUARE_OF_KEJUSU_SATIN, weight = 250 },
-        { itemId = xi.item.POT_OF_VIRIDIAN_URUSHI, weight = 350 },
+        { itemId = xi.item.NONE,                   weight = 1500 },
+        { itemId = xi.item.SQUARE_OF_GALATEIA,     weight = 2500 },
+        { itemId = xi.item.SQUARE_OF_KEJUSU_SATIN, weight = 2500 },
+        { itemId = xi.item.POT_OF_VIRIDIAN_URUSHI, weight = 3500 },
     },
     {
         quantity = 2,
-        { itemId = xi.item.NONE,                   weight = 750 },
-        { itemId = xi.item.HAGUN,                  weight =  50 },
-        { itemId = xi.item.MARTIAL_AXE,            weight =  50 },
-        { itemId = xi.item.MARTIAL_WAND,           weight =  50 },
-        { itemId = xi.item.FORAGERS_MANTLE,        weight =  50 },
-        { itemId = xi.item.HARMONIAS_TORQUE,       weight =  50 },
+        { itemId = xi.item.NONE,                   weight = 7500 },
+        { itemId = xi.item.HAGUN,                  weight =  500 },
+        { itemId = xi.item.MARTIAL_AXE,            weight =  500 },
+        { itemId = xi.item.MARTIAL_WAND,           weight =  500 },
+        { itemId = xi.item.FORAGERS_MANTLE,        weight =  500 },
+        { itemId = xi.item.HARMONIAS_TORQUE,       weight =  500 },
     },
 }
 

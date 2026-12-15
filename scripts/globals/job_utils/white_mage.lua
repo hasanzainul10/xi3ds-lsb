@@ -59,7 +59,7 @@ end
 xi.job_utils.white_mage.useAfflatusMisery = function(player, target, ability)
     target:delStatusEffect(xi.effect.AFFLATUS_SOLACE)
     target:delStatusEffect(xi.effect.AFFLATUS_MISERY)
-    target:addStatusEffect(xi.effect.AFFLATUS_MISERY, 8, 0, 7200)
+    target:addStatusEffect(xi.effect.AFFLATUS_MISERY, { power = 8, duration = 7200, origin = player })
 
     return xi.effect.AFFLATUS_MISERY
 end
@@ -67,13 +67,13 @@ end
 xi.job_utils.white_mage.useAfflatusSolace = function(player, target, ability)
     target:delStatusEffect(xi.effect.AFFLATUS_SOLACE)
     target:delStatusEffect(xi.effect.AFFLATUS_MISERY)
-    target:addStatusEffect(xi.effect.AFFLATUS_SOLACE, 8, 0, 7200)
+    target:addStatusEffect(xi.effect.AFFLATUS_SOLACE, { power = 8, duration = 7200, origin = player })
 
     return xi.effect.AFFLATUS_SOLACE
 end
 
 xi.job_utils.white_mage.useAsylum = function(player, target, ability)
-    target:addStatusEffect(xi.effect.ASYLUM, 3, 0, 30)
+    target:addStatusEffect(xi.effect.ASYLUM, { power = 3, duration = 30, origin = player })
 
     return xi.effect.ASYLUM
 end
@@ -96,7 +96,10 @@ xi.job_utils.white_mage.useBenediction = function(player, target, ability)
 
     local power = 33 --chance to remove Doom. Basing off of Holy Water?
 
-    if target:hasStatusEffect(xi.effect.DOOM) and power > math.random(1, 100) then
+    if
+        target:hasStatusEffect(xi.effect.DOOM) and
+        power > math.randomInt(1, 100)
+    then
         target:delStatusEffect(xi.effect.DOOM)
     end
 
@@ -114,7 +117,7 @@ xi.job_utils.white_mage.useDevotion = function(player, target, ability, action)
     local damageHP   = math.floor(player:getHP() * 0.25)
 
     -- If stoneskin is present, it should absorb damage
-    damageHP = utils.handleStoneskin(player, damageHP)
+    damageHP = utils.handleStoneskin(player, damageHP, xi.attackType.MAGICAL)
 
     local healMP = player:getHP() * mpPercent
     healMP = utils.clamp(healMP, 0, target:getMaxMP() - target:getMP())
@@ -126,13 +129,13 @@ xi.job_utils.white_mage.useDevotion = function(player, target, ability, action)
 end
 
 xi.job_utils.white_mage.useDivineCaress = function(player, target, ability)
-    player:addStatusEffect(xi.effect.DIVINE_CARESS_I, 3, 0, 60)
+    player:addStatusEffect(xi.effect.DIVINE_CARESS_I, { power = 3, duration = 60, origin = player })
 
     return xi.effect.DIVINE_CARESS_I
 end
 
 xi.job_utils.white_mage.useDivineSeal = function(player, target, ability)
-    player:addStatusEffect(xi.effect.DIVINE_SEAL, 1, 0, 60)
+    player:addStatusEffect(xi.effect.DIVINE_SEAL, { power = 1, duration = 60, origin = player })
 
     return xi.effect.DIVINE_SEAL
 end
@@ -150,7 +153,7 @@ xi.job_utils.white_mage.useMartyr = function(player, target, ability, action)
     healHP = utils.clamp(healHP, 0, target:getMaxHP() - target:getHP())
 
     -- If stoneskin is present, it should absorb damage
-    damageHP = utils.handleStoneskin(player, damageHP)
+    damageHP = utils.handleStoneskin(player, damageHP, xi.attackType.MAGICAL)
     player:delHP(damageHP)
     target:addHP(healHP)
 
@@ -158,7 +161,7 @@ xi.job_utils.white_mage.useMartyr = function(player, target, ability, action)
 end
 
 xi.job_utils.white_mage.useSacrosanctity = function(player, target, ability)
-    target:addStatusEffect(xi.effect.SACROSANCTITY, 3, 0, 60)
+    target:addStatusEffect(xi.effect.SACROSANCTITY, { power = 3, duration = 60, origin = player })
 
     return xi.effect.SACROSANCTITY
 end

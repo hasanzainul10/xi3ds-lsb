@@ -24,7 +24,6 @@
 #include "cbasetypes.h"
 
 #include <zmq.hpp>
-#include <zmq_addon.hpp>
 
 #ifdef _WIN32
 #include <io.h>
@@ -45,12 +44,10 @@
 #include <unistd.h>
 #endif
 
-#include <array>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
+#include <type_traits>
 
 auto ip2str(uint32 ip) -> std::string;
 auto str2ip(const std::string& ip_str) -> uint32;
@@ -60,11 +57,14 @@ auto sockaddr2hostport(const sockaddr_in& addr) -> uint16;
 //
 // An IP-Port Pair
 //
+// Even though this is a very simple type, cppcheck is unhappy if you pass it around by value,
+// so pass it around by reference :(
+//
 class IPP final
 {
 public:
     IPP();
-    explicit IPP(const uint32 ip, const uint16 port);
+    explicit IPP(uint32 ip, uint16 port);
     explicit IPP(const uint64& ipp);
     explicit IPP(const zmq::message_t& message);
 
@@ -81,6 +81,7 @@ public:
     //
 
     auto operator<(const IPP& other) const -> bool;
+    auto operator==(const IPP& other) const -> bool;
 
 private:
     // IP is always stored and used in network byte order.
@@ -89,3 +90,19 @@ private:
     // Port is always stored and used in host byte order (human-readable).
     uint16 port_{};
 };
+
+static_assert(std::is_standard_layout_v<IPP>, "IPP must be standard-layout");
+
+namespace std
+{
+
+template <>
+struct hash<IPP>
+{
+    auto operator()(const IPP& ipp) const noexcept -> size_t
+    {
+        return hash<uint64>{}(ipp.getRawIPP());
+    }
+};
+
+} // namespace std

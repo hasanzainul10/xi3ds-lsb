@@ -1,18 +1,58 @@
 set(COMMON_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/channel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/endpoint.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/endpoint.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/router_endpoint.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/router_endpoint.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/dealer_endpoint.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/dealer_endpoint.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/zmq_service.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/zmq/zmq_service.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/application.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/application.h
     ${CMAKE_CURRENT_SOURCE_DIR}/arguments.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arguments.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/async.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/async.h
     ${CMAKE_CURRENT_SOURCE_DIR}/blowfish.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/blowfish.h
     ${CMAKE_CURRENT_SOURCE_DIR}/cbasetypes.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/enum_traits.h
     ${CMAKE_CURRENT_SOURCE_DIR}/console_service.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/console_service.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/database.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/database.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/active_database.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/binding.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/blob.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/blob.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/bound_value.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/caching_database.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/caching_database.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/connection.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/database.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/database.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/prepared_statement.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/query.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/query_validation.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/result_set.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/result_set.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/traits.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_connection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_connection.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_include.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_database.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_database.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_prepared_statement.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_prepared_statement.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_result_set.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/database/libmariadb/libmariadb_result_set.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/error_or.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/flat_hash_map.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/hash_map.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/position.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/heap.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/maybe.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/types/variant.h
     ${CMAKE_CURRENT_SOURCE_DIR}/debug.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/debug.cpp
     $<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/debug_linux.cpp>
     $<$<PLATFORM_ID:Darwin>:${CMAKE_CURRENT_SOURCE_DIR}/debug_osx.cpp>
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/debug_windows.cpp>
@@ -22,20 +62,27 @@ set(COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/engine.h
     ${CMAKE_CURRENT_SOURCE_DIR}/filewatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/filewatcher.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/huffman.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/huffman.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/ipp_message.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ipp.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ipp.h
     ${CMAKE_CURRENT_SOURCE_DIR}/logging.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/logging.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/lua.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/logging_context.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/logging_context.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/logging_json.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/lua.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/md52.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/md52.h
     ${CMAKE_CURRENT_SOURCE_DIR}/mmo.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/no_destructor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/settings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/settings.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/task_manager.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/task_manager.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/scheduler/task_utils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timer.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tombstone.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tombstone.h
     ${CMAKE_CURRENT_SOURCE_DIR}/tracy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tracy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/xirand.h
@@ -45,13 +92,20 @@ set(COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/uuid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/uuid.h
     ${CMAKE_CURRENT_SOURCE_DIR}/vana_time.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/version.cpp # auto-generated
+    ${CMAKE_BINARY_DIR}/generated/version.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/version.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/watchdog.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/watchdog.h
-    $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/WheatyExceptionReport.cpp>
-    $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/WheatyExceptionReport.h>
-    ${CMAKE_CURRENT_SOURCE_DIR}/zlib.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/zlib.h
-    PARENT_SCOPE
 )
+
+xi_add_library(xi_common ${COMMON_SOURCES})
+add_dependencies(xi_common enum_codegen)
+add_dependencies(xi_common xi_version) # refreshes generated/version.cpp
+target_link_libraries(xi_common
+    PUBLIC
+        xi_ext_shared
+        project_options
+)
+
+# tracy.cpp replaces global operator new/delete, so every consumer must agree on Tracy.
+if(TRACY_ENABLE)
+    target_link_libraries(xi_common PUBLIC TracyClient)
+endif()

@@ -1,15 +1,13 @@
 -----------------------------------
--- Area: Mamool Ja Training Grounds (Imperial Agent Rescue)
---  MOB: Mamool Ja Lizard
+-- Area: Mamool Ja Training Grounds
+--  Mob: Mamool Ja's Lizard
+-- Involved in Assault: Imperial Agent Rescue
 -----------------------------------
 ---@type TMobEntity
 local entity = {}
 
 entity.onMobSpawn = function(mob)
     xi.assault.adjustMobLevel(mob)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

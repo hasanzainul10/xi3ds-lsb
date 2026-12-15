@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,11 +19,12 @@
 ===========================================================================
 */
 
-#ifndef _CONTROLLER_H
-#define _CONTROLLER_H
+#pragma once
 
 #include "common/cbasetypes.h"
+#include "common/macros.h"
 #include "common/mmo.h"
+#include "common/scheduler/scheduler.h"
 #include "common/timer.h"
 #include "spell.h"
 
@@ -34,28 +35,30 @@ class CController
 public:
     using IgnoreRecastsAndCosts = xi::Flag<struct IgnoreRecastsAndCostsTag>;
 
-    CController(CBattleEntity* _POwner);
-    virtual ~CController()
-    {
-    }
-    virtual void Tick(timer::time_point tick) = 0;
+    CController(CBattleEntity* owner);
+
+    virtual ~CController();
+
+    DISALLOW_COPY_AND_MOVE(CController);
+
+    virtual auto Tick(timer::time_point tick) -> Task<void> = 0;
     virtual void Despawn();
     virtual void Reset();
-    virtual bool Cast(uint16 targid, SpellID spellid);
-    virtual bool Engage(uint16 targid);
-    virtual bool ChangeTarget(uint16 targid);
-    virtual bool Disengage();
-    virtual bool WeaponSkill(uint16 targid, uint16 wsid);
-    virtual bool Ability(uint16 targid, uint16 abilityid)
-    {
-        return false;
-    }
+    virtual auto Cast(EntityId target, xi::Spell spellid) -> bool;
+    virtual auto Engage(const EntityId& target) -> bool;
+    virtual auto ChangeTarget(const EntityId& target) -> bool;
+    virtual auto Disengage() -> bool;
+    virtual auto WeaponSkill(EntityId target, uint16 wsid) -> bool;
+    virtual auto RangedAttack(EntityId target) -> bool;
+    virtual auto Ability(EntityId target, uint16 abilityid) -> bool;
 
-    bool IsAutoAttackEnabled() const;
+    auto IsAutoAttackEnabled() const -> bool;
     void SetAutoAttackEnabled(bool);
-    bool IsWeaponSkillEnabled() const;
+    auto IsRangedAttackEnabled() const -> bool;
+    void SetRangedAttackEnabled(bool);
+    auto IsWeaponSkillEnabled() const -> bool;
     void SetWeaponSkillEnabled(bool);
-    bool IsMagicCastingEnabled() const;
+    auto IsMagicCastingEnabled() const -> bool;
     void SetMagicCastingEnabled(bool);
 
     bool canUpdate{ true };
@@ -64,8 +67,7 @@ protected:
     timer::time_point m_Tick;
     CBattleEntity*    POwner;
     bool              m_AutoAttackEnabled{ true };
+    bool              m_RangedAttackEnabled{ false };
     bool              m_WeaponSkillEnabled{ true };
     bool              m_MagicCastingEnabled{ true };
 };
-
-#endif

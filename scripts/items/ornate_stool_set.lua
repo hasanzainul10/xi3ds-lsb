@@ -6,9 +6,9 @@
 ---@type TItem
 local itemObject = {}
 
-local keyItemId = xi.ki.ORNATE_STOOL
+local keyItemId = xi.keyItem.ORNATE_STOOL
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     if target:hasKeyItem(keyItemId) then
         return xi.msg.basic.ALREADY_HAVE_KEY_ITEM, 0, keyItemId
     end

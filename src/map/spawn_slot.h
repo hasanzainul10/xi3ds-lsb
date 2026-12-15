@@ -16,31 +16,42 @@
 
 #pragma once
 
-#include "common/cbasetypes.h"
-
-#include <optional>
+#include <common/cbasetypes.h>
+#include <common/timer.h>
+#include <common/types/maybe.h>
 
 class CMobEntity;
 
 struct SpawnSlotEntry
 {
-    CMobEntity* mob;
+    CMobEntity* mob{};
 
     // Chance out of 100 of this mob spawning out of the mobs sharing the slot.
     // If not all mobs in the slot have a chance defined, then the ones without it
     // will be rolled between equally, if none of the ones with a specified chance succeeds.
     uint8 spawnChance{ 0 };
+
+    // How long this mob sits out the roll after it is killed.
+    timer::duration   cooldown{};
+    timer::time_point readyAt{};
 };
 
 class SpawnSlot
 {
 public:
-    void AddMob(CMobEntity* mob, uint8 spawnChance);
+    void AddMob(CMobEntity* mob, uint8 spawnChance, timer::duration cooldown);
     void RemoveMob(const CMobEntity* mob);
-    auto TrySpawn(std::optional<uint32> specificMobId = std::nullopt) -> bool;
+    auto TrySpawn(Maybe<uint32> specificMobId = std::nullopt) -> bool;
     auto IsEmpty() const -> bool;
     auto GetEntries() const -> const std::vector<SpawnSlotEntry>&;
+    void OnKill(const CMobEntity* mob);
+
+    // Test hook for xi_test only.
+    void SetChance(const CMobEntity* mob, uint8 spawnChance);
 
 private:
     std::vector<SpawnSlotEntry> entries;
+
+    // Set by a kill and cleared when the slot fills, so a restart or a spawn window opening brings a placeholder back.
+    bool lotteryOpen{ false };
 };

@@ -21,58 +21,63 @@
 
 #include "ability.h"
 
-#include "common/database.h"
-#include "enums/recast.h"
-
+#include "data/datasets/abilities/dataset.h"
+#include "data/enums/msg_basic.h"
+#include "data/enums/recast.h"
 #include "lua/luautils.h"
+#include "utils/dataset_loader.h"
 
+#include <algorithm>
+#include <array>
 #include <map>
+#include <stdexcept>
+#include <utility>
+#include <variant>
 
-CAbility::CAbility(uint16 id)
+CAbility::CAbility(xi::JobAbility id)
 : m_ID(id)
-, m_Job(JOB_NON)
+, m_Job(xi::Job::NONE)
 , m_level(0)
 , m_animationID(0)
 , m_range(0)
 , m_aoe(0)
-, m_validTarget(0)
-, m_addType(0)
-, m_message(MsgBasic::NONE)
+, m_validTarget(xi::TargetType::None)
+, m_message(xi::MsgBasic::None)
 , m_recastTime(0s)
-, m_recastId(Recast::Special)
+, m_recastId(xi::Recast::Special)
 , m_CE(0)
 , m_VE(0)
 , m_meritModID(0)
 {
 }
 
-bool CAbility::isPetAbility() const
+auto CAbility::isPetAbility() const -> bool
 {
-    return ((getID() >= ABILITY_CONCENTRIC_PULSE && getID() <= ABILITY_RADIAL_ARCANA) || getID() >= ABILITY_HEALING_RUBY);
+    return ((getID() >= xi::JobAbility::ConcentricPulse && getID() <= xi::JobAbility::RadialArcana) || getID() >= xi::JobAbility::HealingRuby);
 }
 
-bool CAbility::isAoE() const
+auto CAbility::isAoE() const -> bool
 {
     return m_aoe == 1;
 }
 
-bool CAbility::isConal()
+auto CAbility::isConal() -> bool
 {
     // no abilities are conal?
     return false;
 }
 
-void CAbility::setID(uint16 id)
+void CAbility::setID(xi::JobAbility id)
 {
     m_ID = id;
 }
 
-uint16 CAbility::getID() const
+auto CAbility::getID() const -> xi::JobAbility
 {
     return m_ID;
 }
 
-void CAbility::setJob(JOBTYPE Job)
+void CAbility::setJob(xi::Job Job)
 {
     m_Job = Job;
 }
@@ -82,17 +87,17 @@ void CAbility::setMeritModID(uint16 value)
     m_meritModID = value;
 }
 
-void CAbility::setActionType(const ActionCategory type)
+void CAbility::setActionType(const xi::ActionCategory type)
 {
     m_actionType = type;
 }
 
-void CAbility::setPostActionEffectCleanup(EFFECT effectToCleanup)
+void CAbility::setPostActionEffectCleanup(xi::StatusEffect effectToCleanup)
 {
     m_cleanupEffect = effectToCleanup;
 }
 
-JOBTYPE CAbility::getJob()
+auto CAbility::getJob() -> xi::Job
 {
     return m_Job;
 }
@@ -102,7 +107,7 @@ void CAbility::setLevel(uint8 level)
     m_level = level;
 }
 
-uint8 CAbility::getLevel() const
+auto CAbility::getLevel() const -> uint8
 {
     return m_level;
 }
@@ -112,7 +117,7 @@ void CAbility::setRange(float range)
     m_range = range;
 }
 
-float CAbility::getRange() const
+auto CAbility::getRange() const -> float
 {
     return m_range;
 }
@@ -122,7 +127,7 @@ void CAbility::setAOE(uint8 aoe)
     m_aoe = aoe;
 }
 
-uint8 CAbility::getAOE() const
+auto CAbility::getAOE() const -> uint8
 {
     return m_aoe;
 }
@@ -132,7 +137,7 @@ void CAbility::setRadius(uint8 radius)
     m_radius = radius;
 }
 
-uint8 CAbility::getRadius() const
+auto CAbility::getRadius() const -> uint8
 {
     return m_radius;
 }
@@ -140,11 +145,6 @@ uint8 CAbility::getRadius() const
 void CAbility::setAnimationID(uint16 animationID)
 {
     m_animationID = animationID;
-}
-
-void CAbility::setAnimationTime(timer::duration time)
-{
-    m_animationTime = time;
 }
 
 void CAbility::setCastTime(timer::duration time)
@@ -157,12 +157,7 @@ auto CAbility::getAnimationID() const -> ActionAnimation
     return static_cast<ActionAnimation>(m_animationID);
 }
 
-timer::duration CAbility::getAnimationTime()
-{
-    return m_animationTime;
-}
-
-timer::duration CAbility::getCastTime()
+auto CAbility::getCastTime() -> timer::duration
 {
     return m_castTime;
 }
@@ -172,47 +167,52 @@ void CAbility::setRecastTime(timer::duration recastTime)
     m_recastTime = std::chrono::floor<std::chrono::milliseconds>(recastTime * settings::get<float>("map.ABILITY_RECAST_MULTIPLIER"));
 }
 
-timer::duration CAbility::getRecastTime() const
+auto CAbility::getRecastTime() const -> timer::duration
 {
     return m_recastTime;
 }
 
-uint16 CAbility::getMeritModID() const
+auto CAbility::getMeritModID() const -> uint16
 {
     return m_meritModID;
 }
 
-auto CAbility::getActionType() const -> ActionCategory
+auto CAbility::getActionType() const -> xi::ActionCategory
 {
     return m_actionType;
 }
 
-EFFECT CAbility::getPostActionEffectCleanup()
+auto CAbility::getPostActionEffectCleanup() -> xi::StatusEffect
 {
     return m_cleanupEffect;
 }
 
-void CAbility::setValidTarget(uint16 validTarget)
+void CAbility::setValidTarget(xi::TargetType validTarget)
 {
     m_validTarget = validTarget;
 }
 
-uint16 CAbility::getValidTarget() const
+auto CAbility::getValidTarget() const -> xi::TargetType
 {
     return m_validTarget;
 }
 
-uint16 CAbility::getAddType() const
+auto CAbility::getAddType() const -> xi::AbilityAddType
 {
     return m_addType;
 }
 
-void CAbility::setAddType(uint16 addType)
+auto CAbility::hasAddType(const xi::AbilityAddType addType) const -> bool
+{
+    return (m_addType & addType) != xi::AbilityAddType::None;
+}
+
+void CAbility::setAddType(xi::AbilityAddType addType)
 {
     m_addType = addType;
 }
 
-const std::string& CAbility::getName()
+auto CAbility::getName() -> const std::string&
 {
     return m_name;
 }
@@ -222,12 +222,12 @@ void CAbility::setName(const std::string& name)
     m_name = name;
 }
 
-auto CAbility::getRecastId() const -> Recast
+auto CAbility::getRecastId() const -> xi::Recast
 {
     return m_recastId;
 }
 
-void CAbility::setRecastId(const Recast recastId)
+void CAbility::setRecastId(const xi::Recast recastId)
 {
     m_recastId = recastId;
 }
@@ -237,7 +237,7 @@ void CAbility::setCE(int32 CE)
     m_CE = CE;
 }
 
-int32 CAbility::getCE() const
+auto CAbility::getCE() const -> int32
 {
     return m_CE;
 }
@@ -247,7 +247,7 @@ void CAbility::setVE(int32 VE)
     m_VE = VE;
 }
 
-int32 CAbility::getVE() const
+auto CAbility::getVE() const -> int32
 {
     return m_VE;
 }
@@ -258,12 +258,12 @@ int32 CAbility::getVE() const
  *                                                                       *
  ************************************************************************/
 
-auto CAbility::getMessage() const -> MsgBasic
+auto CAbility::getMessage() const -> xi::MsgBasic
 {
     return m_message;
 }
 
-void CAbility::setMessage(MsgBasic message)
+void CAbility::setMessage(xi::MsgBasic message)
 {
     m_message = message;
 }
@@ -277,108 +277,115 @@ void CAbility::setMessage(MsgBasic message)
 namespace ability
 {
 
-std::map<uint16, std::unique_ptr<CAbility>> PAbilityList;    // Complete Abilities List
-std::map<JOBTYPE, std::vector<CAbility*>>   PAbilitiesByJob; // Abilities by Job
-std::vector<std::unique_ptr<Charge_t>>      PChargesList;    // Abilities with charges
+namespace
+{
+
+std::map<xi::JobAbility, std::unique_ptr<CAbility>> PAbilityList;    // Complete Abilities List
+std::map<xi::Job, std::vector<CAbility*>>           PAbilitiesByJob; // Abilities by Job
+std::vector<std::unique_ptr<Charge_t>>              PChargesList;    // Abilities with charges
+
+auto toTargetType(const xi::ActionTarget targets, const std::string_view name) -> xi::TargetType
+{
+    constexpr std::array mapping{
+        std::pair{ xi::ActionTarget::Self, xi::TargetType::Self },
+        std::pair{ xi::ActionTarget::Pet, xi::TargetType::Pet },
+        std::pair{ xi::ActionTarget::Party, xi::TargetType::PlayerParty },
+        std::pair{ xi::ActionTarget::Alliance, xi::TargetType::PlayerAlliance },
+        std::pair{ xi::ActionTarget::Friendly, xi::TargetType::Player },
+        std::pair{ xi::ActionTarget::Hostile, xi::TargetType::Enemy },
+        std::pair{ xi::ActionTarget::Dead, xi::TargetType::PlayerDead },
+    };
+
+    auto result  = xi::TargetType::None;
+    auto pending = targets;
+    for (const auto& [target, type] : mapping)
+    {
+        if ((targets & target) != xi::ActionTarget::None)
+        {
+            result |= type;
+            pending = pending & ~target;
+        }
+    }
+
+    if (pending != xi::ActionTarget::None)
+    {
+        throw std::runtime_error(fmt::format("{} has an unsupported target", name));
+    }
+
+    return result;
+}
+
+} // namespace
 
 /************************************************************************
  *                                                                       *
- *  Load Abilities from Database                                         *
+ *  Load Abilities from data/abilities.yaml                              *
  *                                                                       *
  ************************************************************************/
 
 void LoadAbilitiesList()
 {
-    // TODO: Add message field to table
+    auto abilities = xi::data::loadDataset<xi::data::datasets::abilities::Dataset>();
 
-    const auto rset = db::preparedStmt("SELECT "
-                                       "abilityId, "
-                                       "name, "
-                                       "job, "
-                                       "level, "
-                                       "validTarget, "
-                                       "recastTime, "
-                                       "message1, "
-                                       "message2, "
-                                       "animation, "
-                                       "animationTime, "
-                                       "castTime, "
-                                       "actionType, "
-                                       "`range`, "
-                                       "isAOE, "
-                                       "radius, "
-                                       "recastId, "
-                                       "CE, "
-                                       "VE, "
-                                       "meritModID, "
-                                       "addType, "
-                                       "content_tag "
-                                       "FROM abilities "
-                                       "WHERE job < ? AND abilityId < ? "
-                                       "ORDER BY job, level ASC",
-                                       MAX_JOBTYPE,
-                                       MAX_ABILITY_ID);
+    // Abilities by job, lowest level first
+    std::ranges::stable_sort(abilities, {}, &xi::data::AbilityData::Level);
+    std::ranges::stable_sort(abilities, {}, &xi::data::AbilityData::Job);
 
-    if (rset && rset->rowsCount())
+    for (const auto& entry : abilities)
     {
-        while (rset->next())
+        if (entry.Charges)
         {
-            const auto contentTag = rset->getOrDefault<std::string>("content_tag", "");
-            if (!luautils::IsContentEnabled(contentTag))
+            const auto& charges = *entry.Charges;
+            for (const auto& tier : charges.Tiers)
             {
-                continue;
+                PChargesList.emplace_back(std::make_unique<Charge_t>(Charge_t{
+                    .ID         = charges.RecastId,
+                    .job        = entry.Job,
+                    .level      = tier.Level,
+                    .maxCharges = tier.MaxCharges,
+                    .chargeTime = std::chrono::seconds(tier.ChargeTime),
+                    .merit      = std::to_underlying(tier.Merit),
+                }));
             }
-
-            const auto abilityId    = rset->get<uint16>("abilityId");
-            PAbilityList[abilityId] = std::make_unique<CAbility>(abilityId);
-            const auto& PAbility    = PAbilityList[abilityId];
-
-            PAbility->setName(rset->get<std::string>("name"));
-            PAbility->setJob(rset->get<JOBTYPE>("job"));
-            PAbility->setLevel(rset->get<uint8>("level"));
-            PAbility->setValidTarget(rset->get<uint16>("validTarget"));
-            PAbility->setRecastTime(std::chrono::seconds(rset->get<uint16>("recastTime")));
-            PAbility->setMessage(rset->get<MsgBasic>("message1"));
-            // Unused - message2
-            PAbility->setAnimationID(rset->get<uint16>("animation"));
-            PAbility->setAnimationTime(std::chrono::milliseconds(rset->get<uint16>("animationTime")));
-            PAbility->setCastTime(std::chrono::milliseconds(rset->get<uint16>("castTime")));
-            PAbility->setActionType(rset->get<ActionCategory>("actionType"));
-            PAbility->setRange(rset->get<float>("range"));
-            PAbility->setAOE(rset->get<uint8>("isAOE"));
-            PAbility->setRadius(rset->get<uint8>("radius"));
-            PAbility->setRecastId(rset->get<Recast>("recastId"));
-            PAbility->setCE(rset->get<int32>("CE"));
-            PAbility->setVE(rset->get<int32>("VE"));
-            PAbility->setMeritModID(rset->get<uint16>("meritModID"));
-            PAbility->setAddType(rset->get<uint16>("addType"));
-
-            PAbilitiesByJob[PAbility->getJob()].emplace_back(PAbility.get());
-
-            auto filename = fmt::format("./scripts/actions/abilities/{}.lua", PAbility->getName());
-            if (PAbility->isPetAbility())
-            {
-                filename = fmt::format("./scripts/actions/abilities/pets/{}.lua", PAbility->getName());
-            }
-            luautils::CacheLuaObjectFromFile(filename);
         }
-    }
 
-    const auto rset2 = db::preparedStmt("SELECT recastId, job, level, maxCharges, chargeTime, meritModId FROM abilities_charges ORDER BY job, level ASC");
-    if (rset2 && rset2->rowsCount())
-    {
-        while (rset2->next())
+        if (!luautils::IsContentEnabled(entry.Content))
         {
-            auto PCharge        = std::make_unique<Charge_t>();
-            PCharge->ID         = rset2->get<uint16>("recastId");
-            PCharge->job        = static_cast<JOBTYPE>(rset2->get<uint8>("job"));
-            PCharge->level      = rset2->get<uint8>("level");
-            PCharge->maxCharges = rset2->get<uint8>("maxCharges");
-            PCharge->chargeTime = std::chrono::seconds(rset2->get<uint32>("chargeTime"));
-            PCharge->merit      = rset2->get<uint16>("meritModId");
-
-            PChargesList.emplace_back(std::move(PCharge));
+            continue;
         }
+
+        auto PAbility = std::make_unique<CAbility>(entry.Id);
+        PAbility->setName(entry.Name);
+        PAbility->setJob(entry.Job);
+        PAbility->setLevel(entry.Level);
+        PAbility->setValidTarget(toTargetType(entry.Target, entry.Name));
+        PAbility->setRecastTime(std::chrono::seconds(entry.Recast));
+        PAbility->setMessage(entry.Message);
+        PAbility->setAnimationID(entry.Animation);
+        PAbility->setCastTime(entry.CastTime);
+        PAbility->setActionType(entry.Category);
+        PAbility->setRange(entry.Range);
+        PAbility->setRecastId(static_cast<xi::Recast>(entry.RecastId));
+        PAbility->setCE(entry.CE);
+        PAbility->setVE(entry.VE);
+        PAbility->setMeritModID(std::to_underlying(entry.Merit));
+        PAbility->setAddType(entry.AddType);
+
+        if (const auto& aoe = entry.Aoe)
+        {
+            PAbility->setAOE(1);
+            PAbility->setRadius(static_cast<uint8>(std::get<xi::data::AoeSphereData>(aoe->Shape).Radius));
+        }
+
+        auto filename = fmt::format("./scripts/actions/abilities/{}.lua", PAbility->getName());
+        if (PAbility->isPetAbility())
+        {
+            filename = fmt::format("./scripts/actions/abilities/pets/{}.lua", PAbility->getName());
+        }
+        luautils::LoadLuaObjectFromFile(filename);
+
+        PAbilitiesByJob[PAbility->getJob()].emplace_back(PAbility.get());
+        PAbilityList[entry.Id] = std::move(PAbility);
     }
 }
 
@@ -388,13 +395,13 @@ void LoadAbilitiesList()
  *                                                                       *
  ************************************************************************/
 
-CAbility* GetAbility(uint16 AbilityID)
+auto GetAbility(xi::JobAbility AbilityID) -> CAbility*
 {
     if (auto itr = PAbilityList.find(AbilityID); itr != PAbilityList.end())
     {
         return itr->second.get();
     }
-    ShowDebug("Unable to look up ability %d", AbilityID);
+    ShowDebug("Unable to look up ability %d", std::to_underlying(AbilityID));
     return nullptr;
 }
 
@@ -404,94 +411,94 @@ CAbility* GetAbility(uint16 AbilityID)
  *                                                                       *
  ************************************************************************/
 
-CAbility* GetTwoHourAbility(JOBTYPE JobID)
+auto GetTwoHourAbility(xi::Job JobID) -> CAbility*
 {
-    if (JobID >= JOB_WAR || JobID <= MAX_JOBTYPE)
+    if (static_cast<uint8>(JobID) >= static_cast<uint8>(xi::Job::WAR) || static_cast<uint8>(JobID) <= MAX_JOBTYPE)
     {
         switch (JobID)
         {
-            case JOB_WAR:
-                return GetAbility(ABILITY_MIGHTY_STRIKES);
+            case xi::Job::WAR:
+                return GetAbility(xi::JobAbility::MightyStrikes);
                 break;
-            case JOB_MNK:
-                return GetAbility(ABILITY_HUNDRED_FISTS);
+            case xi::Job::MNK:
+                return GetAbility(xi::JobAbility::HundredFists);
                 break;
-            case JOB_WHM:
-                return GetAbility(ABILITY_BENEDICTION);
+            case xi::Job::WHM:
+                return GetAbility(xi::JobAbility::Benediction);
                 break;
-            case JOB_BLM:
-                return GetAbility(ABILITY_MANAFONT);
+            case xi::Job::BLM:
+                return GetAbility(xi::JobAbility::Manafont);
                 break;
-            case JOB_RDM:
-                return GetAbility(ABILITY_CHAINSPELL);
+            case xi::Job::RDM:
+                return GetAbility(xi::JobAbility::Chainspell);
                 break;
-            case JOB_THF:
-                return GetAbility(ABILITY_PERFECT_DODGE);
+            case xi::Job::THF:
+                return GetAbility(xi::JobAbility::PerfectDodge);
                 break;
-            case JOB_PLD:
-                return GetAbility(ABILITY_INVINCIBLE);
+            case xi::Job::PLD:
+                return GetAbility(xi::JobAbility::Invincible);
                 break;
-            case JOB_DRK:
-                return GetAbility(ABILITY_BLOOD_WEAPON);
+            case xi::Job::DRK:
+                return GetAbility(xi::JobAbility::BloodWeapon);
                 break;
-            case JOB_BST:
-                return GetAbility(ABILITY_FAMILIAR);
+            case xi::Job::BST:
+                return GetAbility(xi::JobAbility::Familiar);
                 break;
-            case JOB_BRD:
-                return GetAbility(ABILITY_SOUL_VOICE);
+            case xi::Job::BRD:
+                return GetAbility(xi::JobAbility::SoulVoice);
                 break;
-            case JOB_RNG:
-                return GetAbility(ABILITY_EAGLE_EYE_SHOT);
+            case xi::Job::RNG:
+                return GetAbility(xi::JobAbility::EagleEyeShot);
                 break;
-            case JOB_SAM:
-                return GetAbility(ABILITY_MEIKYO_SHISUI);
+            case xi::Job::SAM:
+                return GetAbility(xi::JobAbility::MeikyoShisui);
                 break;
-            case JOB_NIN:
-                return GetAbility(ABILITY_MIJIN_GAKURE);
+            case xi::Job::NIN:
+                return GetAbility(xi::JobAbility::MijinGakure);
                 break;
-            case JOB_DRG:
-                return GetAbility(ABILITY_SPIRIT_SURGE);
+            case xi::Job::DRG:
+                return GetAbility(xi::JobAbility::SpiritSurge);
                 break;
-            case JOB_SMN:
-                return GetAbility(ABILITY_ASTRAL_FLOW);
+            case xi::Job::SMN:
+                return GetAbility(xi::JobAbility::AstralFlow);
                 break;
-            case JOB_BLU:
-                return GetAbility(ABILITY_AZURE_LORE);
+            case xi::Job::BLU:
+                return GetAbility(xi::JobAbility::AzureLore);
                 break;
-            case JOB_COR:
-                return GetAbility(ABILITY_WILD_CARD);
+            case xi::Job::COR:
+                return GetAbility(xi::JobAbility::WildCard);
                 break;
-            case JOB_PUP:
-                return GetAbility(ABILITY_OVERDRIVE);
+            case xi::Job::PUP:
+                return GetAbility(xi::JobAbility::Overdrive);
                 break;
-            case JOB_DNC:
-                return GetAbility(ABILITY_TRANCE);
+            case xi::Job::DNC:
+                return GetAbility(xi::JobAbility::Trance);
                 break;
-            case JOB_SCH:
-                return GetAbility(ABILITY_TABULA_RASA);
+            case xi::Job::SCH:
+                return GetAbility(xi::JobAbility::TabulaRasa);
                 break;
-            case JOB_GEO:
-                return GetAbility(ABILITY_BOLSTER);
+            case xi::Job::GEO:
+                return GetAbility(xi::JobAbility::Bolster);
                 break;
-            case JOB_RUN:
-                return GetAbility(ABILITY_ELEMENTAL_SFORZO);
+            case xi::Job::RUN:
+                return GetAbility(xi::JobAbility::ElementalSforzo);
                 break;
             default:
                 break;
         }
     }
 
-    ShowWarning("Attempt to get two hour ability with invalid JOBTYPE %d.", JobID);
+    ShowWarning("Attempt to get two hour ability with invalid JOBTYPE %d.", static_cast<uint8>(JobID));
     return nullptr;
 }
 
-bool CanLearnAbility(CBattleEntity* PUser, uint16 AbilityID)
+auto CanLearnAbility(CBattleEntity* PUser, uint16 AbilityID) -> bool
 {
-    auto* PAbility = GetAbility(AbilityID);
+    auto* PAbility = GetAbility(static_cast<xi::JobAbility>(AbilityID));
     if (PAbility)
     {
-        uint8 Job    = PAbility->getJob();
-        uint8 JobLvl = PAbility->getLevel();
+        const auto Job    = PAbility->getJob();
+        uint8      JobLvl = PAbility->getLevel();
 
         return ((PUser->GetMJob() == Job && PUser->GetMLevel() >= JobLvl) || (PUser->GetSJob() == Job && PUser->GetSLevel() >= JobLvl));
     }
@@ -504,12 +511,12 @@ bool CanLearnAbility(CBattleEntity* PUser, uint16 AbilityID)
  *                                                                       *
  ************************************************************************/
 
-std::vector<CAbility*> GetAbilities(JOBTYPE JobID)
+auto GetAbilities(xi::Job JobID) -> std::vector<CAbility*>
 {
     return PAbilitiesByJob[JobID];
 }
 
-Charge_t* GetCharge(CBattleEntity* PUser, uint16 chargeID)
+auto GetCharge(CBattleEntity* PUser, uint16 chargeID) -> Charge_t*
 {
     Charge_t* charge = nullptr;
     for (auto& PCharge : PChargesList)

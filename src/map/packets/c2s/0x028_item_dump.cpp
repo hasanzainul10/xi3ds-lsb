@@ -21,11 +21,12 @@
 
 #include "0x028_item_dump.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "enums/msg_std.h"
 #include "items.h"
 #include "items/item_linkshell.h"
 #include "linkshell.h"
+#include "packets/c2s/validation.h"
 #include "utils/charutils.h"
 
 namespace
@@ -33,54 +34,55 @@ namespace
 
 // Retail honors _every_ container but Recycle Bin, even if you do not presently have access.
 const std::set validContainers = {
-    LOC_INVENTORY,
-    LOC_MOGSAFE,
-    LOC_MOGSAFE2,
-    LOC_STORAGE,
-    LOC_TEMPITEMS,
-    LOC_MOGLOCKER,
-    LOC_MOGSATCHEL,
-    LOC_MOGSACK,
-    LOC_MOGCASE,
-    LOC_WARDROBE,
-    LOC_WARDROBE2,
-    LOC_WARDROBE3,
-    LOC_WARDROBE4,
-    LOC_WARDROBE5,
-    LOC_WARDROBE6,
-    LOC_WARDROBE7,
-    LOC_WARDROBE8,
+    xi::Container::Inventory,
+    xi::Container::MogSafe,
+    xi::Container::MogSafe2,
+    xi::Container::Storage,
+    xi::Container::TempItems,
+    xi::Container::MogLocker,
+    xi::Container::MogSatchel,
+    xi::Container::MogSack,
+    xi::Container::MogCase,
+    xi::Container::Wardrobe,
+    xi::Container::Wardrobe2,
+    xi::Container::Wardrobe3,
+    xi::Container::Wardrobe4,
+    xi::Container::Wardrobe5,
+    xi::Container::Wardrobe6,
+    xi::Container::Wardrobe7,
+    xi::Container::Wardrobe8,
 };
 
 } // namespace
 
 auto GP_CLI_COMMAND_ITEM_DUMP::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .oneOf("Category", static_cast<CONTAINER_ID>(Category), validContainers)
-        .range("ItemNum", ItemNum, 0, 99); // Retail honors 0 quantity.
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .oneOf("Category", static_cast<xi::Container>(this->Category), validContainers)
+        .range("ItemNum", this->ItemNum, 0, 99); // Retail honors 0 quantity.
 }
 
 void GP_CLI_COMMAND_ITEM_DUMP::process(MapSession* PSession, CCharEntity* PChar) const
 {
     // Gil cannot be dropped.
-    if (Category == LOC_INVENTORY && ItemIndex == 0)
+    if (this->Category == static_cast<uint8>(xi::Container::Inventory) && this->ItemIndex == 0)
     {
         PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(ITEMID::GIL, MsgStd::UnableToThrowAway);
         return;
     }
 
-    CItem* PItem = PChar->getStorage(Category)->GetItem(ItemIndex);
+    CItem* PItem = PChar->getStorage(static_cast<xi::Container>(this->Category))->GetItem(this->ItemIndex);
 
-    if (!PItem || PItem->isSubType(ITEM_LOCKED))
+    if (!PItem || PItem->isBusy())
     {
-        ShowWarning("GP_CLI_COMMAND_ITEM_DUMP: Attempt of removal of invalid item from slot %u", ItemIndex);
+        ShowWarning("GP_CLI_COMMAND_ITEM_DUMP: Attempt of removal of invalid item from slot %u", this->ItemIndex);
         return;
     }
 
-    if (PItem->getQuantity() - PItem->getReserve() < ItemNum)
+    if (PItem->getQuantity() < this->ItemNum)
     {
-        ShowWarning("GP_CLI_COMMAND_ITEM_DUMP: Trying to drop too much quantity from location %u slot %u", Category, ItemIndex);
+        ShowWarning("GP_CLI_COMMAND_ITEM_DUMP: Trying to drop too much quantity from location %u slot %u", this->Category, this->ItemIndex);
         return;
     }
 
@@ -116,15 +118,15 @@ void GP_CLI_COMMAND_ITEM_DUMP::process(MapSession* PSession, CCharEntity* PChar)
         }
     }
 
-    // Linkshells (other than Linkpearls and Pearlsacks) cannot be stored in the Recycle Bin.
     // Retail accurate: Any item dropped from a container other than inventory skips the recycle bin.
-    if (!settings::get<bool>("map.ENABLE_ITEM_RECYCLE_BIN") || PItem->getID() == ITEMID::LINKSHELL || Category != CONTAINER_ID::LOC_INVENTORY)
+    // Items with the NoRecycle flag bypass the recycle bin entirely (e.g. linkshells).
+    if (!settings::get<bool>("map.ENABLE_ITEM_RECYCLE_BIN") || this->Category != static_cast<uint8>(xi::Container::Inventory) || PItem->hasFlag(xi::ItemFlag::NoRecycle))
     {
-        charutils::DropItem(PChar, Category, ItemIndex, ItemNum, PItem->getID());
+        charutils::DropItem(PChar, static_cast<xi::Container>(this->Category), this->ItemIndex, this->ItemNum, PItem->getID());
         return;
     }
 
     // Otherwise, to the recycle bin!
     // Note: AddItemToRecycleBin moves the whole item without using ItemNum which is not retail accurate.
-    charutils::AddItemToRecycleBin(PChar, Category, ItemIndex, ItemNum);
+    charutils::AddItemToRecycleBin(PChar, this->Category, this->ItemIndex, this->ItemNum);
 }

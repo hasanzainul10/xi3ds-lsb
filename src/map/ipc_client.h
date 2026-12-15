@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -23,9 +23,8 @@
 
 #include "common/cbasetypes.h"
 #include "common/ipc.h"
-#include "common/lua.h"
 #include "common/mmo.h"
-#include "common/zmq_dealer_wrapper.h"
+#include "common/zmq/zmq_service.h"
 
 #include <atomic>
 #include <thread>
@@ -38,7 +37,7 @@ class MapNetworking;
 class IPCClient final : public ipc::IPCMessageHandlerBase<IPCClient>
 {
 public:
-    IPCClient(MapNetworking& networking);
+    IPCClient(MapNetworking& networking, ZMQService& zmqService);
 
     auto getZMQEndpointString() -> std::string;
     auto getZMQRoutingId() -> uint64;
@@ -67,6 +66,7 @@ public:
     void handleMessage_ChatMessageCustom(const IPP& ipp, const ipc::ChatMessageCustom& message);
     void handleMessage_PartyInvite(const IPP& ipp, const ipc::PartyInvite& message);
     void handleMessage_PartyInviteResponse(const IPP& ipp, const ipc::PartyInviteResponse& message);
+    void handleMessage_PartyRequest(const IPP& ipp, const ipc::PartyRequest& message);
     void handleMessage_PartyReload(const IPP& ipp, const ipc::PartyReload& message);
     void handleMessage_PartyDisband(const IPP& ipp, const ipc::PartyDisband& message);
     void handleMessage_AllianceReload(const IPP& ipp, const ipc::AllianceReload& message);
@@ -87,12 +87,15 @@ public:
     void handleMessage_EntityInformationResponse(const IPP& ipp, const ipc::EntityInformationResponse& message);
     void handleMessage_SendPlayerToLocation(const IPP& ipp, const ipc::SendPlayerToLocation& message);
     void handleMessage_AssistChannelEvent(const IPP& ipp, const ipc::AssistChannelEvent& message) const;
+    void handleMessage_GMCallRequest(const IPP& ipp, const ipc::GMCallRequest& message);
+    void handleMessage_GMCallResponse(const IPP& ipp, const ipc::GMCallResponse& message);
 
-    void handleUnknownMessage(const IPP& ipp, const std::span<uint8_t> message);
+    void handleUnknownMessage(const IPP& ipp, std::span<uint8_t> message);
 
 private:
-    MapNetworking&   networking_;
-    ZMQDealerWrapper zmqDealerWrapper_;
+    MapNetworking& networking_;
+
+    ipc::Channel<zmq::message_t> channel_;
 };
 
 //
@@ -109,25 +112,31 @@ void IPCClient::sendMessage(const T& message)
     DebugIPCFmt("Sending message: {}", ipc::toStringV<T>);
 
     const auto bytes = ipc::toBytesWithHeader<T>(message);
-    zmqDealerWrapper_.outgoingQueue_.enqueue(zmq::message_t(bytes));
+    channel_.send(zmq::message_t(bytes));
 }
 
 //
 // Convenience namespace
 //
 
-// TODO: Don't do this
-extern std::unique_ptr<IPCClient> ipcClient_;
-
 namespace message
 {
 
-void init(MapNetworking& networking);
+// TODO: For convenience, we bind the IPCClient to this global namespace, but we should
+// pipe things properly through to the places that want them.
+void init(IPCClient& client);
+
+namespace detail
+{
+
+auto client() -> IPCClient&;
+
+} // namespace detail
 
 template <typename T>
 void send(const T& message)
 {
-    ipcClient_->sendMessage(message);
+    detail::client().sendMessage(message);
 }
 
 void handle_incoming();

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -24,14 +24,15 @@
 
 #include "ai/ai_container.h"
 #include "battlefield.h"
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
-#include "entities/npcentity.h"
-#include "entities/trustentity.h"
-#include "lua_baseentity.h"
+#include "common/lua.h"
+#include "data/enums/mob_mod.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
+#include "entities/npc_entity.h"
+#include "entities/trust_entity.h"
+#include "lua/luautils.h"
+#include "lua_base_entity.h"
 #include "lua_battlefield.h"
-#include "mob_modifier.h"
-#include "status_effect_container.h"
 #include "utils/mobutils.h"
 #include "utils/zoneutils.h"
 
@@ -44,62 +45,52 @@ CLuaBattlefield::CLuaBattlefield(CBattlefield* PBattlefield)
     }
 }
 
-uint16 CLuaBattlefield::getID()
+auto CLuaBattlefield::getID() -> uint16
 {
     return m_PLuaBattlefield->GetID();
 }
 
-uint16 CLuaBattlefield::getZoneID()
+auto CLuaBattlefield::getZoneID() -> xi::ZoneId
 {
     return m_PLuaBattlefield->GetZoneID();
 }
 
-uint8 CLuaBattlefield::getArea()
+auto CLuaBattlefield::getArea() -> uint8
 {
     return m_PLuaBattlefield->GetArea();
 }
 
-uint32 CLuaBattlefield::getTimeLimit()
+auto CLuaBattlefield::getTimeLimit() -> uint32
 {
     return static_cast<uint32>(timer::count_seconds(m_PLuaBattlefield->GetTimeLimit()));
 }
 
-uint32 CLuaBattlefield::getTimeInside()
+auto CLuaBattlefield::getTimeInside() -> uint32
 {
     return static_cast<uint32>(timer::count_seconds(m_PLuaBattlefield->GetTimeInside()));
 }
 
-uint32 CLuaBattlefield::getRemainingTime()
+auto CLuaBattlefield::getRemainingTime() -> uint32
 {
     return static_cast<uint32>(timer::count_seconds(m_PLuaBattlefield->GetRemainingTime()));
 }
 
-uint32 CLuaBattlefield::getFightTick()
-{
-    return static_cast<uint32>(timer::count_seconds(m_PLuaBattlefield->GetFightTime() - m_PLuaBattlefield->GetStartTime()));
-}
-
-uint32 CLuaBattlefield::getWipeTime()
+auto CLuaBattlefield::getWipeTime() -> uint32
 {
     return static_cast<uint32>(timer::count_seconds(m_PLuaBattlefield->GetWipeTime() - timer::start_time));
 }
 
-uint32 CLuaBattlefield::getFightTime()
-{
-    return static_cast<uint32>(timer::count_seconds(timer::start_time - m_PLuaBattlefield->GetFightTime()));
-}
-
-uint32 CLuaBattlefield::getMaxParticipants()
+auto CLuaBattlefield::getMaxParticipants() -> uint32
 {
     return static_cast<uint32>(m_PLuaBattlefield->GetMaxParticipants());
 }
 
-uint32 CLuaBattlefield::getPlayerCount()
+auto CLuaBattlefield::getPlayerCount() -> uint32
 {
     return static_cast<uint32>(m_PLuaBattlefield->GetPlayerCount());
 }
 
-sol::table CLuaBattlefield::getPlayers()
+auto CLuaBattlefield::getPlayers() -> sol::table
 {
     auto table = lua.create_table();
     // clang-format off
@@ -114,7 +105,7 @@ sol::table CLuaBattlefield::getPlayers()
     return table;
 }
 
-sol::table CLuaBattlefield::getPlayersAndTrusts()
+auto CLuaBattlefield::getPlayersAndTrusts() -> sol::table
 {
     auto table = lua.create_table();
     // clang-format off
@@ -133,7 +124,7 @@ sol::table CLuaBattlefield::getPlayersAndTrusts()
     return table;
 }
 
-sol::table CLuaBattlefield::getMobs(bool required, bool adds)
+auto CLuaBattlefield::getMobs(bool required, bool adds) -> sol::table
 {
     auto table = lua.create_table();
 
@@ -162,7 +153,7 @@ sol::table CLuaBattlefield::getMobs(bool required, bool adds)
     return table;
 }
 
-sol::table CLuaBattlefield::getNPCs()
+auto CLuaBattlefield::getNPCs() -> sol::table
 {
     auto table = lua.create_table();
     // clang-format off
@@ -175,7 +166,7 @@ sol::table CLuaBattlefield::getNPCs()
     return table;
 }
 
-sol::table CLuaBattlefield::getAllies()
+auto CLuaBattlefield::getAllies() -> sol::table
 {
     auto table = lua.create_table();
     // clang-format off
@@ -188,7 +179,7 @@ sol::table CLuaBattlefield::getAllies()
     return table;
 }
 
-std::tuple<std::string, uint32, uint32> CLuaBattlefield::getRecord()
+auto CLuaBattlefield::getRecord() -> std::tuple<std::string, uint32, uint32>
 {
     const auto& record = m_PLuaBattlefield->GetRecord();
 
@@ -199,29 +190,29 @@ std::tuple<std::string, uint32, uint32> CLuaBattlefield::getRecord()
     return std::make_tuple(name, time, size);
 }
 
-uint8 CLuaBattlefield::getStatus()
+auto CLuaBattlefield::getStatus() -> uint8
 {
     return m_PLuaBattlefield->GetStatus();
 }
 
-uint64_t CLuaBattlefield::getLocalVar(const std::string& name)
+auto CLuaBattlefield::getLocalVar(const std::string& name) -> uint64_t
 {
     return m_PLuaBattlefield->GetLocalVar(name);
 }
 
-uint32 CLuaBattlefield::getLastTimeUpdate()
+auto CLuaBattlefield::getLastTimeUpdate() -> uint32
 {
     auto count = timer::count_seconds(m_PLuaBattlefield->GetLastTimeUpdate());
     return count;
 }
 
-std::pair<uint32, std::string> CLuaBattlefield::getInitiator()
+auto CLuaBattlefield::getInitiator() -> std::pair<uint32, std::string>
 {
     const auto& initiator = m_PLuaBattlefield->GetInitiator();
     return std::make_pair(initiator.id, initiator.name);
 }
 
-uint32 CLuaBattlefield::getArmouryCrate()
+auto CLuaBattlefield::getArmouryCrate() -> uint32
 {
     return m_PLuaBattlefield->GetArmouryCrate();
 }
@@ -273,7 +264,7 @@ auto CLuaBattlefield::insertEntity(uint16 targid, bool ally, bool inBattlefield)
     return nullptr;
 }
 
-bool CLuaBattlefield::cleanup(bool cleanup)
+auto CLuaBattlefield::cleanup(bool cleanup) -> bool
 {
     return m_PLuaBattlefield->CanCleanup(cleanup);
 }
@@ -330,7 +321,7 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
 
         if (!entityIds.empty())
         {
-            uint32 stride = uint32(entityIds.size()) / m_PLuaBattlefield->GetZone()->m_BattlefieldHandler->MaxBattlefieldAreas();
+            uint32 stride = uint32(entityIds.size()) / m_PLuaBattlefield->GetZone()->battlefieldHandler()->MaxBattlefieldAreas();
 
             // Look to see if there's an Armoury Crate within the group of monsters
             static const std::string ARMOURY_CRATE = "Armoury_Crate";
@@ -368,6 +359,7 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
     // The entities to be added to the battlefield
     std::set<uint32> entities;
     std::set<uint32> spawnedEntities;
+    std::set<uint32> explicitPartyEntities;
 
     std::vector<BattlefieldGroup> battlefieldGroups;
     for (const auto& entry : groups)
@@ -389,7 +381,7 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
                     if (entity->id >= lowestId && entity->id <= highestId)
                     {
                         groupEntities.emplace_back(entity);
-                        if (entities.find(entity->id) == entities.end())
+                        if (!entities.contains(entity->id))
                         {
                             m_PLuaBattlefield->InsertEntity(entity, true);
                             entities.insert(entity->id);
@@ -411,7 +403,7 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
                     if (entity != nullptr)
                     {
                         groupEntities.emplace_back(entity);
-                        if (entities.find(entity->id) == entities.end())
+                        if (!entities.contains(entity->id))
                         {
                             m_PLuaBattlefield->InsertEntity(entity, true);
                             entities.insert(entity->id);
@@ -490,6 +482,8 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
                 {
                     party->AddMember(PMob);
                 }
+
+                explicitPartyEntities.insert(entity->id);
             }
         }
 
@@ -528,7 +522,7 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
                     return;
                 }
 
-                PMob->setMobMod(MOBMOD_SUPERLINK, superlinkId);
+                PMob->setMobMod(xi::MobMod::Superlink, superlinkId);
                 PMob->saveMobModifiers();
             }
         }
@@ -545,9 +539,9 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
                     return;
                 }
 
-                PMob->setMobMod(MOBMOD_ROAM_RESET_FACING, 1);
+                PMob->setMobMod(xi::MobMod::RoamResetFacing, 1);
                 PMob->m_maxRoamDistance = 0.5f;
-                PMob->m_roamFlags |= ROAMFLAG_SCRIPTED;
+                PMob->m_roamFlags |= xi::RoamFlag::Scripted;
                 PMob->saveMobModifiers();
             }
         }
@@ -566,7 +560,7 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
 
                 for (const auto& modifier : mods.get<sol::table>())
                 {
-                    PMob->setModifier(modifier.first.as<Mod>(), modifier.second.as<uint16>());
+                    PMob->setModifier(modifier.first.as<xi::Mod>(), modifier.second.as<uint16>());
                 }
                 PMob->saveModifiers();
             }
@@ -586,7 +580,8 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
 
                 for (const auto& modifier : mobMods.get<sol::table>())
                 {
-                    PMob->setMobMod(modifier.first.as<uint16>(), modifier.second.as<uint16>());
+                    const auto mobMod = modifier.first.as<uint16>();
+                    PMob->setMobMod(static_cast<xi::MobMod>(mobMod), modifier.second.as<uint16>());
                 }
                 PMob->saveMobModifiers();
             }
@@ -680,12 +675,43 @@ void CLuaBattlefield::addGroups(const sol::table& groups, bool hasMultipleArenas
         m_PLuaBattlefield->addGroup(group);
     }
 
+    // Rebuild party links after all the battlefield groups have their modifiers applied
+    // This avoids ordering bugs when SUPERLINK/SUBLINK or other link-affecting state
+    // are assigned after the zone-load party pass.
+    for (uint32 entityID : entities)
+    {
+        if (explicitPartyEntities.contains(entityID))
+        {
+            continue;
+        }
+
+        auto* PMob = dynamic_cast<CMobEntity*>(zoneutils::GetEntity(entityID, TYPE_MOB));
+        if (PMob != nullptr && PMob->PParty != nullptr)
+        {
+            PMob->PParty->RemoveMember(PMob);
+        }
+    }
+
+    for (uint32 entityID : entities)
+    {
+        if (explicitPartyEntities.contains(entityID))
+        {
+            continue;
+        }
+
+        CBaseEntity* entity = zoneutils::GetEntity(entityID, TYPE_MOB);
+        if (entity != nullptr)
+        {
+            m_PLuaBattlefield->GetZone()->FindPartyForMob(entity);
+        }
+    }
+
     if (m_PLuaBattlefield->GetArmouryCrate() != 0)
     {
         if (auto* entity = dynamic_cast<CNpcEntity*>(zoneutils::GetEntity(m_PLuaBattlefield->GetArmouryCrate(), TYPE_NPC)))
         {
             m_PLuaBattlefield->InsertEntity(entity, true, CONDITION_DISAPPEAR_AT_START);
-            entity->SetUntargetable(true);
+            entity->setUntargetable(true);
             entity->ResetLocalVars();
             entity->PAI->EventHandler.removeListener("TRIGGER_CRATE");
         }
@@ -703,9 +729,7 @@ void CLuaBattlefield::Register()
     SOL_REGISTER("getTimeLimit", CLuaBattlefield::getTimeLimit);
     SOL_REGISTER("getRemainingTime", CLuaBattlefield::getRemainingTime);
     SOL_REGISTER("getTimeInside", CLuaBattlefield::getTimeInside);
-    SOL_REGISTER("getFightTick", CLuaBattlefield::getFightTick);
     SOL_REGISTER("getWipeTime", CLuaBattlefield::getWipeTime);
-    SOL_REGISTER("getFightTime", CLuaBattlefield::getFightTime);
     SOL_REGISTER("getMaxParticipants", CLuaBattlefield::getMaxParticipants);
     SOL_REGISTER("getPlayerCount", CLuaBattlefield::getPlayerCount);
     SOL_REGISTER("getPlayers", CLuaBattlefield::getPlayers);
@@ -732,7 +756,7 @@ void CLuaBattlefield::Register()
     SOL_REGISTER("addGroups", CLuaBattlefield::addGroups);
 };
 
-std::ostream& operator<<(std::ostream& os, const CLuaBattlefield& battlefield)
+auto operator<<(std::ostream& os, const CLuaBattlefield& battlefield) -> std::ostream&
 {
     std::string id = battlefield.m_PLuaBattlefield ? std::to_string(battlefield.m_PLuaBattlefield->GetID()) : "nullptr";
     return os << "CLuaBattlefield(" << id << ")";

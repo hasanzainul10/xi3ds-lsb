@@ -118,6 +118,27 @@ local function doStatusBreath(target, player)
     return false
 end
 
+-- NOTE: Called from petutils.cpp
+-- Acts as a hook for functions.
+-- Runs everytime a pet's stats are rebuilt/recalculated.
+---@param master CBaseEntity
+---@param pet CBaseEntity
+xi.pets.wyvern.onPetStatCalculate = function(master, pet)
+    -- NOTE: In 2014, Wyvern base damage was increased by an unknown amount(Needs retail captures).
+    -- https://wiki.ffo.jp/html/30566.html
+    -- Before 2014, Wyvern base damage is Level / 2 + offset. Once researched, a module can be made for pre 2014 damage.
+    pet:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 50)
+    pet:setMobMod(xi.mobMod.DAMAGE_OFFSET, 3)
+    pet:setMobMod(xi.mobMod.CAN_PARRY, 1) -- Wyverns CAN parry
+    pet:setMod(xi.mod.SUBTLE_BLOW, 40)    -- TODO: Capture current retail value and possibly research videos for older values.
+
+    -- https://www.bg-wiki.com/ffxi/Wyvern_(Dragoon_Pet)#Combat_Stats
+    -- innate -40 % DT, which does not contribute to the -50 % cap (this is a unique attribute to pets having a "higher" DT cap)
+    -- Note: This was added in the September 20, 2011 Patch
+    -- https://wiki.ffo.jp/html/24823.html
+    pet:setMod(xi.mod.DMG, -4000) -- TODO: Needs to be Uncapped damage reduction. Needs a "UDMG" modifier implemented.
+end
+
 xi.pets.wyvern.onMobSpawn = function(mob)
     local master = mob:getMaster()
 
@@ -128,7 +149,7 @@ xi.pets.wyvern.onMobSpawn = function(mob)
     local wyvernType = wyvernTypes[master:getSubJob()]
 
     if wyvernType == wyvernCapabilities.DEFENSIVE then
-        master:addListener('WEAPONSKILL_USE', 'PET_WYVERN_WS', function(player, target, skillid)
+        master:addListener('WEAPONSKILL_USE', 'PET_WYVERN_WS', function(player, target, skill, tp, action, damage)
             if not doStatusBreath(player, player) then
                 local party = player:getParty()
                 for _, member in pairs(party) do
@@ -152,7 +173,7 @@ xi.pets.wyvern.onMobSpawn = function(mob)
         wyvernType == wyvernCapabilities.OFFENSIVE or
         wyvernType == wyvernCapabilities.MULTI
     then
-        master:addListener('WEAPONSKILL_USE', 'PET_WYVERN_WS', function(player, target, skillid)
+        master:addListener('WEAPONSKILL_USE', 'PET_WYVERN_WS', function(player, target, skill, tp, action, damage)
             xi.job_utils.dragoon.pickAndUseDamageBreath(player, target)
         end)
     end
@@ -186,7 +207,7 @@ xi.pets.wyvern.onMobSpawn = function(mob)
     end)
 end
 
-local function removeWyvernLevels(mob)
+xi.pets.wyvern.removeWyvernLevels = function(mob)
     local master  = mob:getMaster()
     local numLvls = mob:getLocalVar('level_Ups')
 
@@ -205,7 +226,7 @@ local function removeWyvernLevels(mob)
 end
 
 xi.pets.wyvern.onMobDeath = function(mob, player)
-    removeWyvernLevels(mob)
+    xi.pets.wyvern.removeWyvernLevels(mob)
 
     local master  = mob:getMaster()
     master:removeListener('PET_WYVERN_WS')
@@ -216,7 +237,7 @@ xi.pets.wyvern.onMobDeath = function(mob, player)
 end
 
 xi.pets.wyvern.onPetLevelRestriction = function(pet)
-    removeWyvernLevels(pet)
+    xi.pets.wyvern.removeWyvernLevels(pet)
     pet:setLocalVar('wyvern_exp', 0)
     pet:setLocalVar('level_Ups', 0)
 end

@@ -16,7 +16,7 @@ local weaponskillObject = {}
 
 weaponskillObject.onUseWeaponSkill = function(player, target, wsID, tp, primary, action, taChar)
     local params = {}
-    params.ftpMod  = { 0.0625, 0.1875, 0.46875 } -- https://www.bg-wiki.com/index.php?title=Spirits_Within&oldid=269806
+    params.ftpMod  = { 0.125, 0.1875, 0.46875 } -- http://robonosto.blogspot.com/2010/06/tp-bonus-of-fencer.html (32/256, 48/256, 120/256)
 
     local attack =
     {
@@ -30,6 +30,7 @@ weaponskillObject.onUseWeaponSkill = function(player, target, wsID, tp, primary,
     {
         wsID = wsID, -- need 'calcParams.wsID' passed to global
         criticalHit = false,
+        hitsLanded = 1,
         tpHitsLanded = 0,
         extraHitsLanded = 0,
         shadowsAbsorbed = 0,
@@ -48,8 +49,8 @@ weaponskillObject.onUseWeaponSkill = function(player, target, wsID, tp, primary,
 
     local damage = dmg
     damage = math.floor(damage * xi.combat.damage.calculateDamageAdjustment(target, false, false, false, true))
-    damage = math.floor(damage * xi.spells.damage.calculateAbsorption(target, xi.element.NONE, false))
-    damage = math.floor(damage * xi.spells.damage.calculateNullification(target, xi.element.NONE, false, true))
+    damage = math.floor(damage * xi.spells.damage.calculateAbsorption(target, xi.element.NONE, false, false, false, true))
+    damage = math.floor(damage * xi.spells.damage.calculateNullification(target, xi.element.NONE, false, false, false, true))
     damage = math.floor(target:handleSevereDamage(damage, false))
 
     if damage > 0 then

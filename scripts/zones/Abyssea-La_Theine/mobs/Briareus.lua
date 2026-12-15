@@ -8,7 +8,7 @@ mixins = { require('scripts/mixins/rage') }
 local entity = {}
 
 local useMeikyoShisui = function(mob)
-    mob:useMobAbility(xi.jsa.MEIKYO_SHISUI)
+    mob:useMobAbility(xi.mobSkill.MEIKYO_SHISUI_1)
 end
 
 local mercurialEffects =
@@ -57,12 +57,6 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
     end
 
     return cueMove
-end
-
-entity.onMobDeath = function(mob, player, optParams)
-    if player then
-        player:addTitle(xi.title.BRIAREUS_FELLER)
-    end
 end
 
 return entity

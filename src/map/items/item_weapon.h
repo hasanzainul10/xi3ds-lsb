@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,11 +19,10 @@
 ===========================================================================
 */
 
-#ifndef _CITEMWEAPON_H
-#define _CITEMWEAPON_H
+#pragma once
 
 #include "common/cbasetypes.h"
-#include "entities/battleentity.h"
+#include "entities/battle_entity.h"
 
 #include "item_equipment.h"
 
@@ -31,34 +30,38 @@ class CItemWeapon : public CItemEquipment
 {
 public:
     CItemWeapon(uint16);
-    virtual ~CItemWeapon();
+    CItemWeapon(const CItemWeapon& other);
+    auto operator=(const CItemWeapon&) -> CItemWeapon& = delete;
+    CItemWeapon(CItemWeapon&&)                         = delete;
+    auto operator=(CItemWeapon&&) -> CItemWeapon&      = delete;
+    ~CItemWeapon() override;
 
-    uint8       getSkillType() const;
-    uint8       getSubSkillType() const;
-    uint16      getILvlSkill() const;
-    uint16      getILvlParry() const;
-    uint16      getILvlMacc() const;
-    uint16      getDelay() const;
-    uint16      getBaseDelay() const;
-    uint16      getDamage() const;
-    DAMAGE_TYPE getDmgType();
-    uint8       getAdditionalEffect() const;
-    uint8       getHitCount() const;
-    double      getDPS() const;
-    uint16      getTotalUnlockPointsNeeded() const;
-    uint16      getCurrentUnlockPoints();
-    void        resetDelay();
-    bool        addWsPoints(uint16 points);
+    auto getSkillType() const -> xi::SkillType;
+    auto getSubSkillType() const -> uint8;
+    auto getILvlSkill() const -> uint16;
+    auto getILvlParry() const -> uint16;
+    auto getILvlMacc() const -> uint16;
+    auto getDelay() const -> uint16;
+    auto getBaseDelay() const -> uint16;
+    auto getDamage() const -> uint16;
+    auto getDmgType() -> xi::DamageType;
+    auto getAdditionalEffect() const -> uint8;
+    auto getHitCount() const -> uint8;
+    auto getDPS() const -> double;
+    auto getTotalUnlockPointsNeeded() const -> uint16;
+    auto getCurrentUnlockPoints() const -> uint16;
+    void resetDelay();
+    auto addWsPoints(uint16 points) -> bool;
 
-    bool isRanged() const;
-    bool isThrowing() const;
-    bool isShuriken() const;
-    bool isTwoHanded() const;
-    bool isHandToHand() const;
-    bool isUnlockable() const;
-    bool isUnlocked();
+    auto isRanged() const -> bool;
+    auto isThrowing() const -> bool;
+    auto isShuriken() const -> bool;
+    auto isTwoHanded() const -> bool;
+    auto isHandToHand() const -> bool;
+    auto isUnlockable() const -> bool;
+    auto isUnlocked() const -> bool;
 
-    void setSkillType(uint8 skillType);
+    void setSkillType(xi::SkillType skillType);
     void setSubSkillType(uint8 subSkillType);
     void setILvlSkill(uint16 skill);
     void setILvlParry(uint16 parry);
@@ -67,7 +70,7 @@ public:
     void setBaseDelay(uint16 delay); // Set by zoneutils for mobs, set by itemutils for weapons
     void setRodNumber(uint16 number);
     void setDamage(uint16 damage);
-    void setDmgType(DAMAGE_TYPE dmgType);
+    void setDmgType(xi::DamageType dmgType);
     void setAdditionalEffect(uint8 effect);
     void setMaxHit(uint8 hit);
     void setDPS(double dps);
@@ -75,22 +78,21 @@ public:
     void setCurrentUnlockPoints(uint16 points);
 
 private:
-    uint8       m_skillType;
-    uint8       m_subSkillType; // gun vs crossbow, any other exclusives
-    uint16      m_iLvlSkill;
-    uint16      m_iLvlParry;
-    uint16      m_iLvlMacc;
-    uint16      m_damage;
-    uint16      m_delay;
-    uint16      m_baseDelay;
-    DAMAGE_TYPE m_dmgType;
-    uint8       m_effect;
-    uint8       m_maxHit;
-    double      m_DPS;
+    xi::SkillType  m_skillType{ xi::SkillType::None };
+    uint8          m_subSkillType{ SUBSKILL_XBOW_SHORTBOW }; // gun vs crossbow, any other exclusives
+    uint16         m_iLvlSkill{};
+    uint16         m_iLvlParry{};
+    uint16         m_iLvlMacc{};
+    uint16         m_damage{};
+    uint16         m_delay{ 8000 };
+    uint16         m_baseDelay{ 480 }; // this should only be needed for mobs (specifically mnks)
+    xi::DamageType m_dmgType{ xi::DamageType::None };
+    uint8          m_effect{};
+    uint8          m_maxHit{};
+    double         m_DPS{};
 
-    uint16 m_wsunlockpoints;
+    uint16 m_wsunlockpoints{};
 
-    bool m_ranged;
-    bool m_twoHanded;
+    bool m_ranged{};
+    bool m_twoHanded{};
 };
-#endif

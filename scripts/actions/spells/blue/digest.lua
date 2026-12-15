@@ -19,16 +19,15 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
-    local params = {}
-    params.ecosystem = xi.ecosystem.AMORPH
+spellObject.onSpellCast = function(caster, target, spell, action)
+    local params      = {}
+    params.ecosystem  = xi.ecosystem.AMORPH
     params.attackType = xi.attackType.MAGICAL
     params.damageType = xi.damageType.DARK
-    params.diff = 0 -- no stat increases magic accuracy
-    params.skillType = xi.skill.BLUE_MAGIC
+
     params.dmgMultiplier = 5
 
-    return xi.spells.blue.useDrainSpell(caster, target, spell, params, 0, false)
+    return xi.spells.blue.useDrainSpell(caster, target, spell, params, 0, false, action)
 end
 
 return spellObject

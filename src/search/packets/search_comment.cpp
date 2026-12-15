@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2021 Eden Dev Teams
@@ -21,10 +21,11 @@
 
 #include "search_comment.h"
 
-#include "common/logging.h"
 #include "common/utils.h"
 
-SearchCommentPacket::SearchCommentPacket(uint32 playerId, const std::string& comment)
+#include <algorithm>
+
+SearchCommentPacket::SearchCommentPacket(const uint32 playerId, const std::string& comment)
 {
     ref<uint8>(data, 0x08) = 154;  // Search comment packet size
     ref<uint8>(data, 0x0A) = 0x80; // Search server packet
@@ -36,22 +37,24 @@ SearchCommentPacket::SearchCommentPacket(uint32 playerId, const std::string& com
 
     ref<uint16>(data, 0x1C) = 124; // Comment length
 
+    const auto length = std::min<std::size_t>(comment.length(), 123);
+
     // Add comment bytes
-    std::memcpy(&data[0x1E], comment.c_str(), comment.length());
+    std::memcpy(&data[0x1E], comment.c_str(), length);
 
     // Fill rest with whitespace
-    std::memset(&data[0x1E + comment.length()], ' ', 123 - comment.length());
+    std::memset(&data[0x1E + length], ' ', 123 - length);
 
     // End comment with 0 byte
     data[0x9A] = 0;
 }
 
-uint8* SearchCommentPacket::GetData()
+auto SearchCommentPacket::GetData() -> uint8*
 {
     return data;
 }
 
-uint16 SearchCommentPacket::GetSize()
+auto SearchCommentPacket::GetSize() const -> uint16
 {
     return 204;
 }

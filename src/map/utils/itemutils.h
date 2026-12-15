@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,11 +21,40 @@
 
 #pragma once
 
+#include <common/types/fn.h>
+#include <common/types/maybe.h>
+
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "items/item.h"
 #include "items/item_currency.h"
 #include "items/item_weapon.h"
+#include "packets/c2s/0x02b_translate.h"
+
+namespace xi::items
+{
+
+auto lookup(uint16 itemId) -> const CItem*;
+
+// Reverse of lookup(), for data that names items instead of numbering them. Names are not unique yet, so a shared one resolves to the lower id.
+auto lookupIdByName(std::string_view name) -> Maybe<uint16>;
+
+template <typename T>
+auto lookup(const uint16 itemId) -> const T*
+{
+    static_assert(std::is_base_of_v<CItem, T>, "T must derive from CItem");
+    return dynamic_cast<const T*>(lookup(itemId));
+}
+
+auto spawn(uint16 itemId) -> std::unique_ptr<CItem>;
+auto clone(const CItem& source) -> std::unique_ptr<CItem>;
+
+auto unarmed() -> CItemWeapon*;
+auto unarmedH2H() -> CItemWeapon*;
+
+} // namespace xi::items
 
 #define MAX_ITEMID        32768
 #define MAX_DROPID        5000
@@ -73,18 +102,18 @@ struct LootItem_t
     uint8  LootGroupId;
 };
 
-typedef std::vector<LootItem_t> LootList_t;
+using LootList_t = std::vector<LootItem_t>;
 
 struct LootContainer
 {
-    LootContainer(DropList_t* dropList);
+    LootContainer(const DropList_t* dropList);
     DropList_t drops;
 
-    void ForEachGroup(const std::function<void(const DropGroup_t&)>& func);
-    void ForEachItem(const std::function<void(const DropItem_t&)>& func);
+    void ForEachGroup(FnRef<void(const DropGroup_t&)> func);
+    void ForEachItem(FnRef<void(const DropItem_t&)> func);
 
 private:
-    DropList_t* dropList;
+    const DropList_t* dropList;
 };
 
 /************************************************************************
@@ -99,14 +128,8 @@ namespace itemutils
 void Initialize();
 void FreeItemList();
 
-CItem* GetItem(CItem* PItem);
-CItem* GetItem(uint16 ItemID);
-CItem* GetItemPointer(uint16 ItemID);
-bool   IsItemPointer(CItem* item);
+auto GetDropList(uint16 DropID) -> DropList_t*;
 
-CItemWeapon* GetUnarmedItem();
-CItemWeapon* GetUnarmedH2HItem();
-
-DropList_t* GetDropList(uint16 DropID);
+auto TranslateItemName(GP_CLI_COMMAND_TRANSLATE_INDEX fromLang, GP_CLI_COMMAND_TRANSLATE_INDEX toLang, const std::string& name) -> Maybe<std::pair<uint16, std::string>>;
 
 }; // namespace itemutils

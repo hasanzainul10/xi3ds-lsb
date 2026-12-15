@@ -12,8 +12,10 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    skill:setMsg(xi.mobskills.mobBuffMove(mob, xi.effect.BOOST, 400, 0, 5))
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local subPower = 1
+
+    skill:setMsg(xi.mobskills.mobBuffMove(mob, xi.effect.BOOST, 400, 0, 180, nil, subPower))
 
     return xi.effect.BOOST
 end

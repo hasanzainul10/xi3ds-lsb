@@ -21,14 +21,18 @@
 
 #include "0x015_pos.h"
 
-#include "entities/charentity.h"
+#include <cmath>
+
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x0f5_tracking_pos.h"
+#include "zone.h"
 
 auto GP_CLI_COMMAND_POS::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustNotEqual(PChar->status, STATUS_TYPE::DISAPPEAR, "Character is disappearing")
-        .mustNotEqual(PChar->status, STATUS_TYPE::SHUTDOWN, "Character is shutting down");
+    return PacketValidator(PChar)
+        .mustNotEqual(PChar->status, xi::Status::Disappear, "Character is disappearing")
+        .mustNotEqual(PChar->status, xi::Status::Shutdown, "Character is shutting down");
 }
 
 void GP_CLI_COMMAND_POS::process(MapSession* PSession, CCharEntity* PChar) const
@@ -38,11 +42,16 @@ void GP_CLI_COMMAND_POS::process(MapSession* PSession, CCharEntity* PChar) const
         return;
     }
 
-    const float  newX        = x;
-    const float  newY        = z; // Not a typo.
-    const float  newZ        = y; // Not a typo.
-    const uint16 newTargID   = facetarget;
-    const uint8  newRotation = dir;
+    if (!std::isfinite(this->x) || !std::isfinite(this->y) || !std::isfinite(this->z))
+    {
+        return;
+    }
+
+    const float  newX        = this->x;
+    const float  newY        = this->z; // Not a typo.
+    const float  newZ        = this->y; // Not a typo.
+    const uint16 newTargID   = this->facetarget;
+    const uint8  newRotation = this->dir;
 
     // clang-format off
     const bool moved =
@@ -62,15 +71,24 @@ void GP_CLI_COMMAND_POS::process(MapSession* PSession, CCharEntity* PChar) const
         PChar->loc.p.y = newY;
         PChar->loc.p.z = newZ;
 
-        PChar->loc.p.moving   = MoveFlame;
+        PChar->loc.p.moving   = this->MoveFlame;
         PChar->loc.p.rotation = newRotation;
 
         PChar->m_TargID = newTargID;
+
+        PChar->m_lastMoveDistance = distance(PChar->m_previousLocation.p, PChar->loc.p, true);
     }
 
     if (moved)
     {
         PChar->updatemask |= UPDATE_POS; // Indicate that we want to update this PChar's PChar->loc or targID
+
+        PChar->setPersist(CharPersist::Position);
+
+        if (PChar->loc.zone != nullptr)
+        {
+            PChar->loc.zone->onEntityMoved(PChar);
+        }
 
         // Calculate rough amount of steps taken
         if (PChar->m_previousLocation.zone->GetID() == PChar->loc.zone->GetID())
@@ -87,22 +105,22 @@ void GP_CLI_COMMAND_POS::process(MapSession* PSession, CCharEntity* PChar) const
     PChar->loc.zone->SpawnTRUSTs(PChar);
     PChar->requestedInfoSync = true; // Ask to update PCs during CZoneEntities::ZoneServer
 
-    // clang-format off
-    PChar->WideScanTarget.apply([&](const auto& wideScanTarget)
-    {
-        if (const auto* PWideScanEntity = PChar->GetEntity(wideScanTarget.targid, TYPE_MOB | TYPE_NPC))
+    applyTo(
+        PChar->WideScanTarget,
+        [&](const auto& wideScanTarget)
         {
-            PChar->pushPacket<GP_SERV_COMMAND_TRACKING_POS>(PWideScanEntity);
+            if (const auto* PWideScanEntity = wideScanTarget.resolve())
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_TRACKING_POS>(PWideScanEntity);
 
-            if (PWideScanEntity->status == STATUS_TYPE::DISAPPEAR)
+                if (PWideScanEntity->status == xi::Status::Disappear)
+                {
+                    PChar->WideScanTarget = std::nullopt;
+                }
+            }
+            else
             {
                 PChar->WideScanTarget = std::nullopt;
             }
-        }
-        else
-        {
-            PChar->WideScanTarget = std::nullopt;
-        }
-    });
-    // clang-format on
+        });
 }

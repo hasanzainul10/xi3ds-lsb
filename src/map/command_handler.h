@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,16 +19,19 @@
 ===========================================================================
 */
 
-#ifndef _COMMAND_HANDLER_H
-#define _COMMAND_HANDLER_H
+#pragma once
 
-#include "common/cbasetypes.h"
-#include "common/logging.h"
+#include <common/cbasetypes.h>
+#include <common/scheduler/scheduler.h>
 
-#include <list>
 #include <string>
 
+//
+// Forward declarations
+//
+
 class CCharEntity;
+
 namespace sol
 {
 
@@ -36,10 +39,14 @@ class state;
 
 }
 
+enum class CommandResult : uint8
+{
+    Success,
+    Failure,
+};
+
 class CCommandHandler
 {
 public:
-    static int32 call(sol::state& lua, CCharEntity* PChar, const std::string& commandline);
+    static auto call(Scheduler& scheduler, sol::state& lua, CCharEntity* PChar, const std::string& commandline) -> CommandResult;
 };
-
-#endif // _COMMAND_HANDLER_H

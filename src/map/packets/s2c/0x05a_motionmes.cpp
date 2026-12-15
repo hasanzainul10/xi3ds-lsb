@@ -21,12 +21,11 @@
 
 #include "0x05a_motionmes.h"
 
-#include "entities/charentity.h"
-#include "entities/npcentity.h"
-#include "item_container.h"
+#include "entities/char_entity.h"
+#include "entities/npc_entity.h"
 #include "items/item_weapon.h"
 
-GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, const uint32 targetId, const uint16 targetIndex, Emote emoteId, EmoteMode emoteMode, const uint16 extra)
+GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, const uint32 targetId, const uint16 targetIndex, const xi::Emote emoteId, xi::EmoteMode emoteMode, const uint16 extra)
 {
     auto& packet = this->data();
 
@@ -34,33 +33,33 @@ GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, c
     packet.CasActIndex = PChar->targid;
     packet.TarUniqueNo = targetId;
     packet.TarActIndex = targetIndex;
-    packet.MesNum      = emoteId == Emote::Job ? static_cast<uint8>(emoteId) + (extra - 0x1F) : static_cast<uint8>(emoteId);
+    packet.MesNum      = emoteId == xi::Emote::Job ? static_cast<uint8>(emoteId) + (extra - 0x1F) : static_cast<uint8>(emoteId);
 
-    if (emoteId == Emote::Salute)
+    if (emoteId == xi::Emote::Salute)
     {
-        packet.Param = PChar->profile.nation;
+        packet.Param = static_cast<uint8>(PChar->profile.nation);
     }
-    else if (emoteId == Emote::Hurray)
+    else if (emoteId == xi::Emote::Hurray)
     {
-        const auto* PWeapon = PChar->getStorage(PChar->equipLoc[SLOT_MAIN])->GetItem(PChar->equip[SLOT_MAIN]);
+        const auto* PWeapon = PChar->getEquip(SLOT_MAIN);
         if (PWeapon && PWeapon->getID() != 65535)
         {
             packet.Param = PWeapon->getID();
         }
     }
-    else if (emoteId == Emote::Aim)
+    else if (emoteId == xi::Emote::Aim)
     {
         packet.Param               = 65535;
-        const CItemWeapon* PWeapon = static_cast<CItemWeapon*>(PChar->getStorage(PChar->equipLoc[SLOT_RANGED])->GetItem(PChar->equip[SLOT_RANGED]));
+        const CItemWeapon* PWeapon = static_cast<CItemWeapon*>(PChar->getEquip(SLOT_RANGED));
         if (PWeapon && PWeapon->getID() != 65535)
         {
-            if (PWeapon->getSkillType() == SKILL_THROWING)
+            if (PWeapon->getSkillType() == xi::SkillType::Throwing)
             {
                 packet.Param = PWeapon->getID();
             }
-            else if (PWeapon->getSkillType() == SKILL_MARKSMANSHIP || PWeapon->getSkillType() == SKILL_ARCHERY)
+            else if (PWeapon->getSkillType() == xi::SkillType::Marksmanship || PWeapon->getSkillType() == xi::SkillType::Archery)
             {
-                const CItemWeapon* PAmmo = static_cast<CItemWeapon*>(PChar->getStorage(PChar->equipLoc[SLOT_AMMO])->GetItem(PChar->equip[SLOT_AMMO]));
+                const CItemWeapon* PAmmo = static_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO));
                 if (PAmmo && PAmmo->getID() != 65535)
                 {
                     packet.Param = PWeapon->getID();
@@ -68,14 +67,14 @@ GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, c
             }
         }
     }
-    else if (emoteId == Emote::Bell)
+    else if (emoteId == xi::Emote::Bell)
     {
         // No emote text for /bell
-        emoteMode = EmoteMode::Motion;
+        emoteMode = xi::EmoteMode::Motion;
 
         packet.Param = (extra - 0x06);
     }
-    else if (emoteId == Emote::Job)
+    else if (emoteId == xi::Emote::Job)
     {
         packet.Param = (extra - 0x1F);
     }
@@ -83,7 +82,7 @@ GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, c
     packet.Mode = emoteMode;
 }
 
-GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CNpcEntity* PEntity, const uint32 targetId, const uint16 targetIndex, Emote emoteId, EmoteMode emoteMode)
+GP_SERV_COMMAND_MOTIONMES::GP_SERV_COMMAND_MOTIONMES(const CNpcEntity* PEntity, const uint32 targetId, const uint16 targetIndex, const xi::Emote emoteId, const xi::EmoteMode emoteMode)
 {
     auto& packet = this->data();
 

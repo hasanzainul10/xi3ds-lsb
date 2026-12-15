@@ -11,10 +11,13 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    skill:setMsg(xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.PARALYSIS, 20, 0, 180))
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local effectTable =
+    {
+        [1] = { effectId = xi.effect.PARALYSIS, power = 20, duration = 180 }, -- TODO: Capture power.
+    }
 
-    return xi.effect.PARALYSIS
+    return xi.combat.action.executeMobskillStatusEffect(mob, target, skill, effectTable, {})
 end
 
 return mobskillObject

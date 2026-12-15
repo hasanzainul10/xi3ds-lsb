@@ -50,7 +50,7 @@ auto CLuaSpy::original() const -> sol::object
     return original_;
 }
 
-auto CLuaSpy::path() const -> std::string
+auto CLuaSpy::path() const -> const std::string&
 {
     return path_;
 }
@@ -257,7 +257,7 @@ void CLuaSpy::calledWith(sol::variadic_args expected) const
     error << "Spy '" << path_ << "' was not called with expected arguments\n";
     error << "Expected: " << formatArgs(expected) << "\n";
 
-    if (calls_.size() == 0)
+    if (calls_.empty())
     {
         error << "Function was never called";
     }

@@ -37,6 +37,9 @@ xi.settings.logging =
     --]]
     PATTERN = '[%D %T:%e][%&]%^[%n]%$ %v (%!:%#)',
 
+    -- Emit JSON instead of PATTERN.
+    JSON_ENABLED = false,
+
     -- Enable/Disable these logging types globally
     LOG_DEBUG   = true,
     LOG_INFO    = true,
@@ -58,8 +61,12 @@ xi.settings.logging =
     DEBUG_BAZAARS        = false, -- Additional debug logs for bazaar interactions in packet_system.cpp
     DEBUG_PERFORMANCE    = false, -- Calls in C++: DebugPerformance(...)
     DEBUG_TEST           = false, -- Calls in C++: DebugTest(...)
+    DEBUG_IRC            = false, -- Calls in C++: DebugIRC(...)
+    DEBUG_PROFILE        = false, -- Calls in C++: DebugProfile(...)
 
     SQL_SLOW_QUERY_LOG_ENABLE   = true, -- true/false. If true, slow SQL queries will generate warning or error logs if they exceed the durations listed below.
     SQL_SLOW_QUERY_WARNING_TIME = 100,  -- uint (milliseconds).
     SQL_SLOW_QUERY_ERROR_TIME   = 250,  -- uint (milliseconds).
+
+    PACKET_CAPTURE_DIR = './log/packets', -- Output folder for the packetcap module (modules/tools/packetcap)
 }

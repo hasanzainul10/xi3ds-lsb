@@ -22,15 +22,18 @@
 #include "test_char.h"
 
 #include "common/cbasetypes.h"
-#include "common/database.h"
-#include "common/lua.h"
 #include "login/login_helpers.h"
-#include "lua/lua_spy.h"
-#include "map/entities/baseentity.h"
-#include "map/entities/charentity.h"
-#include "test_common.h"
+#include "map/entities/base_entity.h"
+#include "map/entities/char_entity.h"
+#include "zone.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <format>
+#include <limits>
+#include <stdexcept>
+#include <utility>
 
 #include <bcrypt/BCrypt.hpp>
 
@@ -40,146 +43,197 @@ namespace
 constexpr uint32 MinTestCharId = 20000000;
 constexpr uint32 MinTestAccId  = 20000000;
 
-std::vector<std::string> charIdTables = {
-    "chars",
-    "char_chocobos",
-    "char_effects",
-    "char_equip",
-    "char_equip_saved",
-    "char_exp",
-    "char_flags",
-    "char_history",
-    "char_inventory",
-    "char_job_points",
-    "char_jobs",
-    "char_look",
-    "char_merit",
-    "char_monstrosity",
-    "char_pet",
-    "char_points",
-    "char_profile",
-    "char_recast",
-    "char_skills",
-    "char_spells",
-    "char_stats",
-    "char_storage",
-    "char_style",
-    "char_unlocks",
-    "char_vars",
-
-    "accounts_parties",
-    "accounts_sessions",
-};
-
-} // namespace
-
-// Cleans the given character ID or all characters with IDs >= MinTestCharId.
-void TestChar::clean(uint32 charId /* = 0 */)
+void cleanCharacters(const std::pair<uint32, uint32> accountIds, const std::pair<uint32, uint32> ids)
 {
-    std::string matchingCondition = std::format(">= {}", MinTestCharId);
-    if (charId > 0)
+    constexpr auto accountQuery = db::Query("DELETE FROM accounts WHERE id BETWEEN ? AND ?");
+    if (!db::preparedStmt(accountQuery, accountIds.first, accountIds.second))
     {
-        matchingCondition = std::format("= {}", charId);
+        ShowErrorFmt("Failed to execute cleanup query: {}", accountQuery);
     }
 
-    std::vector cleanupQueries = {
-        std::format("DELETE FROM accounts WHERE id {}", matchingCondition),
-        std::format("DELETE FROM auction_house WHERE seller {}", matchingCondition),
-        std::format("DELETE FROM delivery_box WHERE charid {} OR senderid {}", matchingCondition, matchingCondition),
-        std::format("DELETE FROM audit_bazaar WHERE seller {} OR purchaser {}", matchingCondition, matchingCondition),
-        std::format("DELETE FROM audit_trade WHERE sender {} OR receiver {}", matchingCondition, matchingCondition),
-        std::format("DELETE FROM audit_vendor WHERE seller {}", matchingCondition),
+    constexpr auto oneIdColumn = std::to_array<db::Query>({
+        "DELETE FROM auction_house WHERE seller BETWEEN ? AND ?",
+        "DELETE FROM audit_vendor WHERE seller BETWEEN ? AND ?",
+    });
+
+    constexpr auto twoIdColumns = std::to_array<db::Query>({
+        "DELETE FROM delivery_box WHERE charid BETWEEN ? AND ? OR senderid BETWEEN ? AND ?",
+        "DELETE FROM audit_bazaar WHERE seller BETWEEN ? AND ? OR purchaser BETWEEN ? AND ?",
+        "DELETE FROM audit_trade WHERE sender BETWEEN ? AND ? OR receiver BETWEEN ? AND ?",
+    });
+
+    constexpr auto charIdColumn = std::to_array<db::Query>({
+        "DELETE FROM chars WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_chocobos WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_effects WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_equip WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_equip_saved WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_exp WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_flags WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_history WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_inventory WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_job_points WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_jobs WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_look WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_merit WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_monstrosity WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_pet WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_points WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_profile WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_recast WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_skills WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_spells WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_stats WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_storage WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_style WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_unlocks WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM char_vars WHERE charid BETWEEN ? AND ?",
+
+        "DELETE FROM accounts_parties WHERE charid BETWEEN ? AND ?",
+        "DELETE FROM accounts_sessions WHERE charid BETWEEN ? AND ?",
+
+        "DELETE FROM audit_craft WHERE charid BETWEEN ? AND ?",
+    });
+
+    constexpr auto placeholdersAre = [](const std::size_t count)
+    {
+        return [count](const db::Query query)
+        {
+            return query.placeholders() == count;
+        };
     };
 
-    for (auto& tableName : charIdTables)
+    static_assert(std::ranges::all_of(oneIdColumn, placeholdersAre(2)));
+    static_assert(std::ranges::all_of(twoIdColumns, placeholdersAre(4)));
+    static_assert(std::ranges::all_of(charIdColumn, placeholdersAre(2)));
+
+    for (const auto query : oneIdColumn)
     {
-        cleanupQueries.emplace_back(std::format("DELETE FROM {} WHERE charid {}", tableName, matchingCondition));
+        if (!db::preparedStmt(db::selected(query), ids.first, ids.second))
+        {
+            ShowErrorFmt("Failed to execute cleanup query: {}", query);
+        }
     }
 
-    for (auto& query : cleanupQueries)
+    for (const auto query : twoIdColumns)
     {
-        if (const auto rset = db::preparedStmt(query); !rset)
+        if (!db::preparedStmt(db::selected(query), ids.first, ids.second, ids.first, ids.second))
         {
-            ShowErrorFmt("Failed to execute cleanup query: {}", query.c_str());
+            ShowErrorFmt("Failed to execute cleanup query: {}", query);
+        }
+    }
+
+    for (const auto query : charIdColumn)
+    {
+        if (!db::preparedStmt(db::selected(query), ids.first, ids.second))
+        {
+            ShowErrorFmt("Failed to execute cleanup query: {}", query);
         }
     }
 }
 
-auto TestChar::create(const uint16_t zoneId) -> std::unique_ptr<TestChar>
+} // namespace
+
+void TestChar::clean()
 {
-    uint32_t accId  = 0;
-    uint32_t charId = 0;
+    cleanCharacters({ MinTestAccId, std::numeric_limits<uint32>::max() },
+                    { MinTestCharId, std::numeric_limits<uint32>::max() });
+}
 
-    auto rset = db::preparedStmt("SELECT max(id) FROM accounts");
-    FOR_DB_SINGLE_RESULT(rset)
+auto TestChar::create(const xi::ZoneId zoneId, const CharRace race) -> std::unique_ptr<TestChar>
+{
+    auto     testChar = std::make_unique<TestChar>();
+    uint32_t accId    = 0;
+    uint32_t charId   = 0;
+
+    static const auto passwordHash = BCrypt::generateHash("password");
+
+    const auto created = db::transaction(
+        [&]
+        {
+            auto rset = db::preparedStmt("SELECT max(id) FROM accounts");
+            FOR_DB_SINGLE_RESULT(rset)
+            {
+                accId = std::max(MinTestAccId, rset->get<uint32>("max(id)") + 1);
+            }
+            else
+            {
+                throw std::runtime_error("Unable to get max accounts ID");
+            }
+
+            const auto accountName = std::format("TEST_{}", accId);
+
+            rset = db::preparedStmt("INSERT INTO accounts (id, login, password) VALUES (?, ?, ?)",
+                                    accId,
+                                    accountName,
+                                    passwordHash);
+            if (!rset)
+            {
+                throw std::runtime_error("Unable to create new account");
+            }
+
+            rset = db::preparedStmt("SELECT max(charid) FROM chars");
+            FOR_DB_SINGLE_RESULT(rset)
+            {
+                charId = std::max(MinTestCharId, rset->get<uint32>("max(charid)") + 1);
+            }
+            else
+            {
+                throw std::runtime_error("Unable to get max character ID");
+            }
+
+            const auto charName = std::format("T{}", charId);
+
+            char_mini mini = {
+                .m_name   = {},
+                .m_mjob   = static_cast<uint8>(xi::Job::WAR),
+                .m_zone   = zoneId,
+                .m_nation = xi::Nation::Sandoria,
+            };
+
+            mini.m_look.race = static_cast<uint8>(race);
+            mini.m_look.size = static_cast<uint16>(CharSize::Small);
+            mini.m_look.face = static_cast<uint8>(CharFace::Face1A);
+
+            std::strncpy(reinterpret_cast<char*>(mini.m_name), charName.c_str(), sizeof(mini.m_name) - 1);
+            mini.m_name[sizeof(mini.m_name) - 1] = '\0';
+
+            if (loginHelpers::saveCharacter(accId, charId, &mini) != 0)
+            {
+                throw std::runtime_error("Unable to save test character");
+            }
+
+            testChar->charName_ = charName;
+        });
+
+    if (!created)
     {
-        accId = std::max(MinTestAccId, rset->get<uint32>("max(id)") + 1);
-    }
-    else
-    {
-        TestError("Unable to get max accounts ID");
         return nullptr;
     }
 
-    auto accountName = std::format("TEST_{}", accId);
-
-    rset = db::preparedStmt("INSERT INTO accounts (id, login, password) VALUES (?, ?, ?)",
-                            accId,
-                            accountName,
-                            BCrypt::generateHash("password"));
-    if (!rset)
-    {
-        TestError("Unable to create new account");
-        return nullptr;
-    }
-
-    rset = db::preparedStmt("SELECT max(charid) FROM chars");
-    FOR_DB_SINGLE_RESULT(rset)
-    {
-        charId = std::max(MinTestCharId, rset->get<uint32>("max(charid)") + 1);
-    }
-    else
-    {
-        TestError("Unable to get max character ID");
-        return nullptr;
-    }
-
-    const auto charName = std::format("T{}", charId);
-
-    char_mini mini = {
-        .m_name   = {},
-        .m_mjob   = JOB_WAR,
-        .m_zone   = zoneId,
-        .m_nation = NATION_SANDORIA,
-    };
-
-    mini.m_look.race = static_cast<uint8>(CharRace::HumeMale);
-    mini.m_look.size = static_cast<uint16>(CharSize::Small);
-    mini.m_look.face = static_cast<uint8>(CharFace::Face1A);
-
-    std::strncpy(reinterpret_cast<char*>(mini.m_name), charName.c_str(), sizeof(mini.m_name) - 1);
-    mini.m_name[sizeof(mini.m_name) - 1] = '\0';
-
-    loginHelpers::saveCharacter(accId, charId, &mini);
-
-    auto testChar        = std::make_unique<TestChar>();
     testChar->accountId_ = accId;
     testChar->charId_    = charId;
-    testChar->charName_  = charName;
 
     return testChar;
 }
 
 TestChar::~TestChar()
 {
-    TestChar::clean(this->charId_);
+    if (accountId_ != 0 && charId_ != 0)
+    {
+        cleanCharacters({ accountId_, accountId_ }, { charId_, charId_ });
+    }
 }
 
 void TestChar::clearPackets() const
 {
+    // drain without clearPacketList, which also resets the spawn lists
     if (session_)
     {
-        session_->PChar->clearPacketList();
+        while (!session_->PChar->isPacketListEmpty())
+        {
+            std::ignore = session_->PChar->popPacket();
+        }
     }
 }
 
@@ -210,7 +264,6 @@ void TestChar::setEntity(std::unique_ptr<CCharEntity> entity) const
         session_->charID          = entity->id;
         session_->PChar           = std::move(entity);
         session_->PChar->PSession = session();
-        session_->PChar->status   = STATUS_TYPE::NORMAL;
     }
 }
 

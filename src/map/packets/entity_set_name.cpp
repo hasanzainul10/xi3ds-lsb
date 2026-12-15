@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2018 Darkstar Dev Teams
@@ -19,13 +19,10 @@
 ===========================================================================
 */
 
-#include "common/utils.h"
-
 #include "entity_set_name.h"
 
-#include "entities/baseentity.h"
-#include "entities/charentity.h"
-#include "entities/trustentity.h"
+#include "entities/base_entity.h"
+#include "entities/trust_entity.h"
 
 CEntitySetNamePacket::CEntitySetNamePacket(CBaseEntity* PEntity)
 {
@@ -33,7 +30,7 @@ CEntitySetNamePacket::CEntitySetNamePacket(CBaseEntity* PEntity)
     // to show trust options in the menu (like "Release").
     // It is also reported to be used to name Pankration entities, and sometimes Fellows.
     this->setType(0x67);
-    this->setSize(0x2C);
+    this->setSize(0x18);
 
     ref<uint8>(0x04) = 0x03;
     ref<uint8>(0x05) = 0x05;
@@ -45,9 +42,6 @@ CEntitySetNamePacket::CEntitySetNamePacket(CBaseEntity* PEntity)
     {
         ref<uint16>(0x0C) = PTrust->PMaster->targid;
     }
-
-    packBitsBE(buffer_.data() + 0x04, 0x18 + PEntity->packetName.size(), 0, 6, 10); // Message Size
-    std::memcpy(buffer_.data() + 0x18, PEntity->packetName.c_str(), PEntity->packetName.size());
 
     // Unknown, maybe entity flags?
     ref<uint8>(0x10) = 0x04;

@@ -21,14 +21,16 @@
 
 #include "0x116_unity_menu.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x110_unity.h"
 #include "utils/charutils.h"
 
 auto GP_CLI_COMMAND_UNITY_MENU::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .range("Kind", Kind, 0x0, 0x1); // Kind 0 = First set of 32 packets, Kind 1 = Second set of 32 packets
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .range("Kind", this->Kind, 0x0, 0x1); // Kind 0 = First set of 32 packets, Kind 1 = Second set of 32 packets
 }
 
 void GP_CLI_COMMAND_UNITY_MENU::process(MapSession* PSession, CCharEntity* PChar) const

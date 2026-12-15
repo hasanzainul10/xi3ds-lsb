@@ -7,43 +7,36 @@ zones[xi.zone.LEBROS_CAVERN] =
 {
     text =
     {
-        ITEM_CANNOT_BE_OBTAINED       = 6385, -- You cannot obtain the <item>. Come back after sorting your inventory.
-        FULL_INVENTORY_AFTER_TRADE    = 6389, -- You cannot obtain the <item>. Try trading again after sorting your inventory.
-        ITEM_OBTAINED                 = 6391, -- Obtained: <item>.
-        GIL_OBTAINED                  = 6392, -- Obtained <number> gil.
-        KEYITEM_OBTAINED              = 6394, -- Obtained key item: <keyitem>.
-        KEYITEM_LOST                  = 6395, -- Lost key item: <keyitem>.
-        NOT_HAVE_ENOUGH_GIL           = 6396, -- You do not have enough gil.
-        ITEMS_OBTAINED                = 6400, -- You obtain <number> <item>!
-        MINE_COUNTDOWN                = 6983, -- <number>...
-        CARRIED_OVER_POINTS           = 7002, -- You have carried over <number> login point[/s].
-        LOGIN_CAMPAIGN_UNDERWAY       = 7003, -- The [/January/February/March/April/May/June/July/August/September/October/November/December] <number> Login Campaign is currently underway!
-        LOGIN_NUMBER                  = 7004, -- In celebration of your most recent login (login no. <number>), we have provided you with <number> points! You currently have a total of <number> points.
-        MEMBERS_LEVELS_ARE_RESTRICTED = 7024, -- Your party is unable to participate because certain members' levels are restricted.
-        TEMP_ITEM                     = 7225, -- Obtained temporary item: <item>!
-        PLAYER_OBTAINS_ITEM           = 7226, -- <name> obtains <item>!
-        ASSAULT_START_OFFSET          = 7361, -- Max MP Down removed for <name>.
-        TIME_TO_COMPLETE              = 7422, -- You have <number> [minute/minutes] (Earth time) to complete this mission.
-        MISSION_FAILED                = 7423, -- The mission has failed. Leaving area.
-        RUNE_UNLOCKED_POS             = 7424, -- ission objective completed. Unlocking Rune of Release ([A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z]-#).
-        ASSAULT_POINTS_OBTAINED       = 7426, -- You gain <number> [Assault point/Assault points]!
-        TIME_REMAINING_MINUTES        = 7427, -- ime remaining: <number> [minute/minutes] (Earth time).
-        TIME_REMAINING_SECONDS        = 7428, -- ime remaining: <number> [second/seconds] (Earth time).
-        PARTY_FALLEN                  = 7430, -- ll party members have fallen in battle. Mission failure in <number> [minute/minutes].
+        ITEM_CANNOT_BE_OBTAINED       = 6387, -- You cannot obtain the <item>. Come back after sorting your inventory.
+        FULL_INVENTORY_AFTER_TRADE    = 6391, -- You cannot obtain the <item>. Try trading again after sorting your inventory.
+        ITEM_OBTAINED                 = 6395, -- Obtained: <item>.
+        GIL_OBTAINED                  = 6396, -- Obtained <number> gil.
+        KEYITEM_OBTAINED              = 6398, -- Obtained key item: <keyitem>.
+        KEYITEM_LOST                  = 6399, -- Lost key item: <keyitem>.
+        NOT_HAVE_ENOUGH_GIL           = 6400, -- You do not have enough gil.
+        ITEMS_OBTAINED                = 6404, -- You obtain <number> <item>!
+        MINE_COUNTDOWN                = 6987, -- <number>...
+        CARRIED_OVER_POINTS           = 7006, -- You have carried over <number> login point[/s].
+        LOGIN_CAMPAIGN_UNDERWAY       = 7007, -- The [/January/February/March/April/May/June/July/August/September/October/November/December] <number> Login Campaign is currently underway!
+        LOGIN_NUMBER                  = 7008, -- In celebration of your most recent login (login no. <number>), we have provided you with <number> points! You currently have a total of <number> points.
+        MEMBERS_LEVELS_ARE_RESTRICTED = 7028, -- Your party is unable to participate because certain members' levels are restricted.
+        TEMP_ITEM                     = 7230, -- Obtained temporary item: <item>!
+        PLAYER_OBTAINS_ITEM           = 7231, -- <name> obtains <item>!
+        ASSAULT_START_OFFSET          = 7366, -- Max MP Down removed for <name>.
+        TIME_TO_COMPLETE              = 7427, -- You have <number> [minute/minutes] (Earth time) to complete this mission.
+        MISSION_FAILED                = 7428, -- The mission has failed. Leaving area.
+        RUNE_UNLOCKED_POS             = 7429, -- Mission objective completed. Unlocking Rune of Release ([A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z]-<number>).
+        ASSAULT_POINTS_OBTAINED       = 7431, -- You gain <number> [Assault point/Assault points]!
+        TIME_REMAINING_MINUTES        = 7432, -- Time remaining: <number> [minute/minutes] (Earth time).
+        TIME_REMAINING_SECONDS        = 7433, -- Time remaining: <number> [second/seconds] (Earth time).
+        PARTY_FALLEN                  = 7435, -- All party members have fallen in battle. Mission failure in <number> [minute/minutes].
     },
 
     mob =
     {
+        BRITTLE_ROCK   = GetFirstID('Brittle_Rock'),
+        VOLCANIC_BOMB  = GetFirstID('Volcanic_Bomb'),
         WAMOURA_OFFSET = GetTableOfIDs('Ranch_Wamoura'),
-        [xi.assault.mission.EXCAVATION_DUTY] =
-        {
-            MOBS_START =
-            {
-                17035265, 17035266, 17035267, 17035268, 17035269, 17035270, 17035271, 17035272, 17035273,
-                17035274, 17035275, 17035276, 17035277, 17035278, 17035279, 17035280, 17035281,
-                BRITTLE_ROCK1 = 17035283, BRITTLE_ROCK2 = 17035285, BRITTLE_ROCK3 = 17035287, BRITTLE_ROCK4 = 17035289, BRITTLE_ROCK5 = 17035291,
-            },
-        },
         [xi.assault.mission.LEBROS_SUPPLIES] =
         {
             MOBS_START =

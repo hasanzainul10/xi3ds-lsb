@@ -20,8 +20,8 @@
 */
 
 #include "petskill.h"
+#include "data/enums/msg_basic.h"
 
-#include "enums/action/category.h"
 #include "mobskill.h" // used for skillflags
 
 CPetSkill::CPetSkill(uint16 id)
@@ -32,8 +32,8 @@ CPetSkill::CPetSkill(uint16 id)
 , m_Distance(0)
 , m_AnimationTime(0s)
 , m_ActivationTime(0s)
-, m_ValidTarget(0)
-, m_Message(MsgBasic::NONE)
+, m_ValidTarget(xi::TargetType::None)
+, m_Message(xi::MsgBasic::None)
 , m_Flag(0)
 , m_Param(0)
 , m_SkillFinishCategory(0)
@@ -49,52 +49,52 @@ CPetSkill::CPetSkill(uint16 id)
 {
 }
 
-bool CPetSkill::hasMissMsg() const
+auto CPetSkill::hasMissMsg() const -> bool
 {
-    return m_Message == MsgBasic::USES_BUT_MISSES ||
-           m_Message == MsgBasic::ABILITY_MISSES ||
-           m_Message == MsgBasic::USES_SKILL_MISSES ||
-           m_Message == MsgBasic::USES_SKILL_NO_EFFECT ||
-           m_Message == MsgBasic::SHADOW_ABSORB ||
-           m_Message == MsgBasic::TARGET_ANTICIPATES;
+    return m_Message == xi::MsgBasic::JaMiss2 ||
+           m_Message == xi::MsgBasic::JaMiss ||
+           m_Message == xi::MsgBasic::SkillMiss ||
+           m_Message == xi::MsgBasic::SkillNoEffect ||
+           m_Message == xi::MsgBasic::ShadowAbsorb ||
+           m_Message == xi::MsgBasic::TargetAnticipates;
 }
 
-bool CPetSkill::isAoE() const
+auto CPetSkill::isAoE() const -> bool
 {
     return m_Aoe > 0 && m_Aoe < 4;
 }
 
-bool CPetSkill::isConal() const
+auto CPetSkill::isConal() const -> bool
 {
     return m_Aoe == 4;
 }
 
-bool CPetSkill::isSingle() const
+auto CPetSkill::isSingle() const -> bool
 {
     return m_Aoe == 0;
 }
 
-bool CPetSkill::isTpFreeSkill() const
+auto CPetSkill::isTpFreeSkill() const -> bool
 {
     // Do not remove users TP when using the skill
-    return m_Flag & SKILLFLAG_NO_TP_COST;
+    return m_Flag & std::to_underlying(xi::MobSkillFlag::NoTpCost);
 }
 
-bool CPetSkill::isAstralFlow() const
+auto CPetSkill::isAstralFlow() const -> bool
 {
-    return m_Flag & SKILLFLAG_ASTRAL_FLOW;
+    return m_Flag & std::to_underlying(xi::MobSkillFlag::AstralFlow);
 }
 
-bool CPetSkill::isBloodPactRage() const
+auto CPetSkill::isBloodPactRage() const -> bool
 {
     // means it is a BP Rage
-    return m_Flag & SKILLFLAG_BLOODPACT_RAGE;
+    return m_Flag & std::to_underlying(xi::MobSkillFlag::BloodpactRage);
 }
 
-bool CPetSkill::isBloodPactWard() const
+auto CPetSkill::isBloodPactWard() const -> bool
 {
     // means it is a BP Ward
-    return m_Flag & SKILLFLAG_BLOODPACT_WARD;
+    return m_Flag & std::to_underlying(xi::MobSkillFlag::BloodpactWard);
 }
 
 void CPetSkill::setID(uint16 id)
@@ -102,7 +102,7 @@ void CPetSkill::setID(uint16 id)
     m_ID = id;
 }
 
-void CPetSkill::setMsg(MsgBasic msg)
+void CPetSkill::setMsg(xi::MsgBasic msg)
 {
     m_Message = msg;
 }
@@ -132,7 +132,7 @@ void CPetSkill::setMobSkillID(uint16 skillID)
     m_MobSkillID = skillID;
 }
 
-const std::string& CPetSkill::getName() const
+auto CPetSkill::getName() const -> const std::string&
 {
     return m_name;
 }
@@ -188,12 +188,12 @@ void CPetSkill::setActivationTime(timer::duration ActivationTime)
     m_ActivationTime = ActivationTime;
 }
 
-void CPetSkill::setValidTargets(uint16 targ)
+void CPetSkill::setValidTargets(xi::TargetType targ)
 {
     m_ValidTarget = targ;
 }
 
-uint16 CPetSkill::getID() const
+auto CPetSkill::getID() const -> uint16
 {
     return m_ID;
 }
@@ -203,12 +203,12 @@ auto CPetSkill::getAnimationID() const -> ActionAnimation
     return static_cast<ActionAnimation>(m_AnimID);
 }
 
-uint16 CPetSkill::getMobSkillID() const
+auto CPetSkill::getMobSkillID() const -> uint16
 {
     return m_MobSkillID;
 }
 
-int16 CPetSkill::getTP() const
+auto CPetSkill::getTP() const -> int16
 {
     return m_TP;
 }
@@ -219,17 +219,17 @@ auto CPetSkill::getHP() const -> int32
 }
 
 // Retrieves the Pet's HP% as it was at the start of mobskill
-uint8 CPetSkill::getHPP() const
+auto CPetSkill::getHPP() const -> uint8
 {
     return m_HPP;
 }
 
-uint16 CPetSkill::getTotalTargets() const
+auto CPetSkill::getTotalTargets() const -> uint16
 {
     return m_TotalTargets;
 }
 
-uint32 CPetSkill::getPrimaryTargetID() const
+auto CPetSkill::getPrimaryTargetID() const -> uint32
 {
     return m_PrimaryTargetID;
 }
@@ -239,47 +239,47 @@ void CPetSkill::setFinalAnimationSub(uint8 newAnimationSub)
     m_FinalAnimationSub = newAnimationSub;
 }
 
-std::optional<uint8> CPetSkill::getFinalAnimationSub()
+auto CPetSkill::getFinalAnimationSub() -> Maybe<uint8>
 {
     return m_FinalAnimationSub;
 }
 
-auto CPetSkill::getMsg() const -> MsgBasic
+auto CPetSkill::getMsg() const -> xi::MsgBasic
 {
     return m_Message;
 }
 
-auto CPetSkill::getSkillFinishCategory() const -> ActionCategory
+auto CPetSkill::getSkillFinishCategory() const -> xi::ActionCategory
 {
-    return static_cast<ActionCategory>(m_SkillFinishCategory);
+    return static_cast<xi::ActionCategory>(m_SkillFinishCategory);
 }
 
-uint16 CPetSkill::getMsgForAction() const
+auto CPetSkill::getMsgForAction() const -> uint16
 {
     return getID();
 }
 
-uint8 CPetSkill::getFlag() const
+auto CPetSkill::getFlag() const -> uint8
 {
     return m_Flag;
 }
 
-uint8 CPetSkill::getAoe() const
+auto CPetSkill::getAoe() const -> uint8
 {
     return m_Aoe;
 }
 
-float CPetSkill::getDistance() const
+auto CPetSkill::getDistance() const -> float
 {
     return m_Distance;
 }
 
-float CPetSkill::getRadius() const
+auto CPetSkill::getRadius() const -> float
 {
     return m_Radius;
 }
 
-int16 CPetSkill::getParam() const
+auto CPetSkill::getParam() const -> int16
 {
     return m_Param;
 }
@@ -289,16 +289,16 @@ auto CPetSkill::getKnockback() const -> Knockback
     return static_cast<Knockback>(m_knockback);
 }
 
-bool CPetSkill::isDamageMsg() const
+auto CPetSkill::isDamageMsg() const -> bool
 {
-    return m_Message == MsgBasic::USES_ABILITY_TAKES_DAMAGE ||
-           m_Message == MsgBasic::USES_SKILL_TAKES_DAMAGE ||
-           m_Message == MsgBasic::USES_SKILL_HP_DRAINED ||
-           m_Message == MsgBasic::USES_ABILITY_RESISTS_DAMAGE ||
-           m_Message == MsgBasic::USES_SKILL_MP_DRAINED ||
-           m_Message == MsgBasic::USES_SKILL_TP_DRAINED ||
-           m_Message == MsgBasic::TARGET_TAKES_DAMAGE ||
-           m_Message == MsgBasic::USES_JA_TAKE_DAMAGE;
+    return m_Message == xi::MsgBasic::JaDamage ||
+           m_Message == xi::MsgBasic::Damage ||
+           m_Message == xi::MsgBasic::UsesSkillHpDrained ||
+           m_Message == xi::MsgBasic::UsesAbilityResistsDamage ||
+           m_Message == xi::MsgBasic::SkillDrainMp ||
+           m_Message == xi::MsgBasic::UsesSkillTpDrained ||
+           m_Message == xi::MsgBasic::TargetTakesDamage ||
+           m_Message == xi::MsgBasic::UsesJaTakeDamage;
 }
 
 void CPetSkill::setParam(int16 value)
@@ -311,32 +311,32 @@ void CPetSkill::setKnockback(uint8 knockback)
     m_knockback = knockback;
 }
 
-uint16 CPetSkill::getValidTargets() const
+auto CPetSkill::getValidTargets() const -> xi::TargetType
 {
     return m_ValidTarget;
 }
 
-timer::duration CPetSkill::getAnimationTime() const
+auto CPetSkill::getAnimationTime() const -> timer::duration
 {
     return m_AnimationTime;
 }
 
-timer::duration CPetSkill::getActivationTime() const
+auto CPetSkill::getActivationTime() const -> timer::duration
 {
     return m_ActivationTime;
 }
 
-uint8 CPetSkill::getPrimarySkillchain() const
+auto CPetSkill::getPrimarySkillchain() const -> uint8
 {
     return m_primarySkillchain;
 }
 
-uint8 CPetSkill::getSecondarySkillchain() const
+auto CPetSkill::getSecondarySkillchain() const -> uint8
 {
     return m_secondarySkillchain;
 }
 
-uint8 CPetSkill::getTertiarySkillchain() const
+auto CPetSkill::getTertiarySkillchain() const -> uint8
 {
     return m_tertiarySkillchain;
 }
@@ -356,12 +356,12 @@ void CPetSkill::setTertiarySkillchain(uint8 skillchain)
     m_tertiarySkillchain = skillchain;
 }
 
-auto CPetSkill::getAttackType() const -> ATTACK_TYPE
+auto CPetSkill::getAttackType() const -> xi::AttackType
 {
     return m_attackType;
 }
 
-void CPetSkill::setAttackType(const ATTACK_TYPE attackType)
+void CPetSkill::setAttackType(const xi::AttackType attackType)
 {
     m_attackType = attackType;
 }

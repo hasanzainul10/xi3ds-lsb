@@ -3,20 +3,23 @@
 --  Mob: Ix'aern DRG's Wynav
 -----------------------------------
 mixins = { require('scripts/mixins/job_special') }
+local ID = zones[xi.zone.THE_GARDEN_OF_RUHMET]
 -----------------------------------
 ---@type TMobEntity
 local entity = {}
 
 entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.IDLE_DESPAWN, 300)
+    mob:setMobMod(xi.mobMod.SUPERLINK, GetMobByID(ID.mob.IXAERN_DRG):getTargID())
 end
 
 entity.onMobSpawn = function(mob)
+    mob:setMobAbilityEnabled(false)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
     mob:addImmunity(xi.immunity.BIND)
 
-    xi.mix.jobSpecial.config(mob, { specials = { { id = xi.jsa.SOUL_VOICE, hpp = math.random(10, 75) } } })
+    xi.mix.jobSpecial.config(mob, { specials = { { id = xi.mobSkill.SOUL_VOICE_1, hpp = math.randomInt(10, 75) } } })
 end
 
 entity.onMobSpellChoose = function(mob, target, spellId)
@@ -38,9 +41,6 @@ entity.onMobSpellChoose = function(mob, target, spellId)
     end
 
     return utils.randomEntry(spellList)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 entity.onMobDespawn = function(mob)

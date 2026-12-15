@@ -14,7 +14,7 @@ local quest = Quest:new(xi.questLog.CRYSTAL_WAR, xi.quest.id.crystalWar.HER_MEMO
 
 quest.reward =
 {
-    keyItem = xi.ki.LARGE_MEMORY_FRAGMENT4,
+    keyItem = xi.keyItem.LARGE_MEMORY_FRAGMENT4,
 }
 
 quest.sections =
@@ -80,8 +80,9 @@ quest.sections =
             onEventFinish =
             {
                 [172] = function(player, csid, option, npc)
-                    xi.wotg.helpers.checkMemoryFragments(player)
-                    quest:complete(player)
+                    if quest:complete(player) then
+                        xi.wotg.helpers.checkMemoryFragments(player)
+                    end
                 end,
             },
         },

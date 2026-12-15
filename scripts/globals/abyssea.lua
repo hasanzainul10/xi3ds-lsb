@@ -199,234 +199,234 @@ xi.abyssea.visionsCruorProspectorBuffs =
 -- NOTE: Demilune is not sequential, and handled in a separate table
 local abyssiteKeyItems =
 {
---   Type                                      Beginning KI                            Ending KI
-    [xi.abyssea.abyssiteType.SOJOURN     ] = { xi.ki.IVORY_ABYSSITE_OF_SOJOURN,        xi.ki.EMERALD_ABYSSITE_OF_SOJOURN    },
-    [xi.abyssea.abyssiteType.CELERITY    ] = { xi.ki.AZURE_ABYSSITE_OF_CELERITY,       xi.ki.IVORY_ABYSSITE_OF_CELERITY     },
-    [xi.abyssea.abyssiteType.AVARICE     ] = { xi.ki.VIRIDIAN_ABYSSITE_OF_AVARICE,     xi.ki.VERMILLION_ABYSSITE_OF_AVARICE },
-    [xi.abyssea.abyssiteType.CONFLUENCE  ] = { xi.ki.IVORY_ABYSSITE_OF_CONFLUENCE,     xi.ki.INDIGO_ABYSSITE_OF_CONFLUENCE  },
-    [xi.abyssea.abyssiteType.EXPERTISE   ] = { xi.ki.IVORY_ABYSSITE_OF_EXPERTISE,      xi.ki.EMERALD_ABYSSITE_OF_EXPERTISE  },
-    [xi.abyssea.abyssiteType.FORTUNE     ] = { xi.ki.IVORY_ABYSSITE_OF_FORTUNE,        xi.ki.EMERALD_ABYSSITE_OF_FORTUNE    },
-    [xi.abyssea.abyssiteType.KISMET      ] = { xi.ki.SCARLET_ABYSSITE_OF_KISMET,       xi.ki.VERMILLION_ABYSSITE_OF_KISMET  },
-    [xi.abyssea.abyssiteType.PROSPERITY  ] = { xi.ki.AZURE_ABYSSITE_OF_PROSPERITY,     xi.ki.IVORY_ABYSSITE_OF_PROSPERITY   },
-    [xi.abyssea.abyssiteType.DESTINY     ] = { xi.ki.VIRIDIAN_ABYSSITE_OF_DESTINY,     xi.ki.IVORY_ABYSSITE_OF_DESTINY      },
-    [xi.abyssea.abyssiteType.ACUMEN      ] = { xi.ki.IVORY_ABYSSITE_OF_ACUMEN,         xi.ki.EMERALD_ABYSSITE_OF_ACUMEN     },
-    [xi.abyssea.abyssiteType.LENITY      ] = { xi.ki.SCARLET_ABYSSITE_OF_LENITY,       xi.ki.EMERALD_ABYSSITE_OF_LENITY     },
-    [xi.abyssea.abyssiteType.PERSPICACITY] = { xi.ki.SCARLET_ABYSSITE_OF_PERSPICACITY, xi.ki.VERM_ABYSSITE_OF_PERSPICACITY  },
-    [xi.abyssea.abyssiteType.THE_REAPER  ] = { xi.ki.AZURE_ABYSSITE_OF_THE_REAPER,     xi.ki.INDIGO_ABYSSITE_OF_THE_REAPER  },
-    [xi.abyssea.abyssiteType.GUERDON     ] = { xi.ki.VIRIDIAN_ABYSSITE_OF_GUERDON,     xi.ki.VERMILLION_ABYSSITE_OF_GUERDON },
-    [xi.abyssea.abyssiteType.FURTHERANCE ] = { xi.ki.SCARLET_ABYSSITE_OF_FURTHERANCE,  xi.ki.IVORY_ABYSSITE_OF_FURTHERANCE  },
-    [xi.abyssea.abyssiteType.MERIT       ] = { xi.ki.AZURE_ABYSSITE_OF_MERIT,          xi.ki.INDIGO_ABYSSITE_OF_MERIT       },
-    [xi.abyssea.abyssiteType.LUNAR       ] = { xi.ki.LUNAR_ABYSSITE1,                  xi.ki.LUNAR_ABYSSITE3                },
-    [xi.abyssea.abyssiteType.DISCERNMENT ] = { xi.ki.ABYSSITE_OF_DISCERNMENT,          xi.ki.ABYSSITE_OF_DISCERNMENT        },
-    [xi.abyssea.abyssiteType.COSMOS      ] = { xi.ki.ABYSSITE_OF_THE_COSMOS,           xi.ki.ABYSSITE_OF_THE_COSMOS         },
+--   Type                                      Beginning KI                                 Ending KI
+    [xi.abyssea.abyssiteType.SOJOURN     ] = { xi.keyItem.IVORY_ABYSSITE_OF_SOJOURN,        xi.keyItem.EMERALD_ABYSSITE_OF_SOJOURN    },
+    [xi.abyssea.abyssiteType.CELERITY    ] = { xi.keyItem.AZURE_ABYSSITE_OF_CELERITY,       xi.keyItem.IVORY_ABYSSITE_OF_CELERITY     },
+    [xi.abyssea.abyssiteType.AVARICE     ] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_AVARICE,     xi.keyItem.VERMILLION_ABYSSITE_OF_AVARICE },
+    [xi.abyssea.abyssiteType.CONFLUENCE  ] = { xi.keyItem.IVORY_ABYSSITE_OF_CONFLUENCE,     xi.keyItem.INDIGO_ABYSSITE_OF_CONFLUENCE  },
+    [xi.abyssea.abyssiteType.EXPERTISE   ] = { xi.keyItem.IVORY_ABYSSITE_OF_EXPERTISE,      xi.keyItem.EMERALD_ABYSSITE_OF_EXPERTISE  },
+    [xi.abyssea.abyssiteType.FORTUNE     ] = { xi.keyItem.IVORY_ABYSSITE_OF_FORTUNE,        xi.keyItem.EMERALD_ABYSSITE_OF_FORTUNE    },
+    [xi.abyssea.abyssiteType.KISMET      ] = { xi.keyItem.SCARLET_ABYSSITE_OF_KISMET,       xi.keyItem.VERMILLION_ABYSSITE_OF_KISMET  },
+    [xi.abyssea.abyssiteType.PROSPERITY  ] = { xi.keyItem.AZURE_ABYSSITE_OF_PROSPERITY,     xi.keyItem.IVORY_ABYSSITE_OF_PROSPERITY   },
+    [xi.abyssea.abyssiteType.DESTINY     ] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_DESTINY,     xi.keyItem.IVORY_ABYSSITE_OF_DESTINY      },
+    [xi.abyssea.abyssiteType.ACUMEN      ] = { xi.keyItem.IVORY_ABYSSITE_OF_ACUMEN,         xi.keyItem.EMERALD_ABYSSITE_OF_ACUMEN     },
+    [xi.abyssea.abyssiteType.LENITY      ] = { xi.keyItem.SCARLET_ABYSSITE_OF_LENITY,       xi.keyItem.EMERALD_ABYSSITE_OF_LENITY     },
+    [xi.abyssea.abyssiteType.PERSPICACITY] = { xi.keyItem.SCARLET_ABYSSITE_OF_PERSPICACITY, xi.keyItem.VERM_ABYSSITE_OF_PERSPICACITY  },
+    [xi.abyssea.abyssiteType.THE_REAPER  ] = { xi.keyItem.AZURE_ABYSSITE_OF_THE_REAPER,     xi.keyItem.INDIGO_ABYSSITE_OF_THE_REAPER  },
+    [xi.abyssea.abyssiteType.GUERDON     ] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_GUERDON,     xi.keyItem.VERMILLION_ABYSSITE_OF_GUERDON },
+    [xi.abyssea.abyssiteType.FURTHERANCE ] = { xi.keyItem.SCARLET_ABYSSITE_OF_FURTHERANCE,  xi.keyItem.IVORY_ABYSSITE_OF_FURTHERANCE  },
+    [xi.abyssea.abyssiteType.MERIT       ] = { xi.keyItem.AZURE_ABYSSITE_OF_MERIT,          xi.keyItem.INDIGO_ABYSSITE_OF_MERIT       },
+    [xi.abyssea.abyssiteType.LUNAR       ] = { xi.keyItem.LUNAR_ABYSSITE1,                  xi.keyItem.LUNAR_ABYSSITE3                },
+    [xi.abyssea.abyssiteType.DISCERNMENT ] = { xi.keyItem.ABYSSITE_OF_DISCERNMENT,          xi.keyItem.ABYSSITE_OF_DISCERNMENT        },
+    [xi.abyssea.abyssiteType.COSMOS      ] = { xi.keyItem.ABYSSITE_OF_THE_COSMOS,           xi.keyItem.ABYSSITE_OF_THE_COSMOS         },
 }
 
 local demiluneKeyItems =
 {
-    xi.ki.CLEAR_DEMILUNE_ABYSSITE,
-    xi.ki.COLORFUL_DEMILUNE_ABYSSITE,
-    xi.ki.SCARLET_DEMILUNE_ABYSSITE,
-    xi.ki.AZURE_DEMILUNE_ABYSSITE,
-    xi.ki.VIRIDIAN_DEMILUNE_ABYSSITE,
-    xi.ki.JADE_DEMILUNE_ABYSSITE,
-    xi.ki.SAPPHIRE_DEMILUNE_ABYSSITE,
-    xi.ki.CRIMSON_DEMILUNE_ABYSSITE,
-    xi.ki.EMERALD_DEMILUNE_ABYSSITE,
-    xi.ki.VERMILLION_DEMILUNE_ABYSSITE,
-    xi.ki.INDIGO_DEMILUNE_ABYSSITE,
+    xi.keyItem.CLEAR_DEMILUNE_ABYSSITE,
+    xi.keyItem.COLORFUL_DEMILUNE_ABYSSITE,
+    xi.keyItem.SCARLET_DEMILUNE_ABYSSITE,
+    xi.keyItem.AZURE_DEMILUNE_ABYSSITE,
+    xi.keyItem.VIRIDIAN_DEMILUNE_ABYSSITE,
+    xi.keyItem.JADE_DEMILUNE_ABYSSITE,
+    xi.keyItem.SAPPHIRE_DEMILUNE_ABYSSITE,
+    xi.keyItem.CRIMSON_DEMILUNE_ABYSSITE,
+    xi.keyItem.EMERALD_DEMILUNE_ABYSSITE,
+    xi.keyItem.VERMILLION_DEMILUNE_ABYSSITE,
+    xi.keyItem.INDIGO_DEMILUNE_ABYSSITE,
 }
 
 xi.abyssea.mob =
 {
     -- Abyssea - Konschtat (zone 15)
-    ['Alkonost']           = { ['Atma'] = { xi.ki.ATMA_OF_GALES                }, ['Normal'] = { xi.ki.TATTERED_HIPPOGRYPH_WING     } },
-    ['Arimaspi']           = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.MUCID_AHRIMAN_EYEBALL        } },
-    ['Balaur']             = { ['Atma'] = { xi.ki.ATMA_OF_STORMBREATH          }, ['Normal'] = {                                    } },
-    ['Bloodeye_Vileberry'] = { ['Atma'] = { xi.ki.ATMA_OF_CLOAK_AND_DAGGER     }, ['Normal'] = {                                    } },
-    ['Clingy_Clare']       = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.DECAYING_MORBOL_TOOTH        } },
-    ['Eccentric_Eve']      = { ['Atma'] = { xi.ki.ATMA_OF_THE_VORACIOUS_VIOLET }, ['Normal'] = {                                    } },
-    ['Fear_Gorta']         = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.AZURE_ABYSSITE_OF_THE_REAPER } },
-    ['Fistule']            = { ['Atma'] = { xi.ki.ATMA_OF_VICISSITUDE          }, ['Normal'] = { xi.ki.TURBID_SLIME_OIL             } },
-    ['Gangly_Gean']        = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.FRAGRANT_TREANT_PETAL        } },
-    ['Keratyrannos']       = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.CRACKED_WIVRE_HORN           } },
-    ['Khalamari']          = { ['Atma'] = { xi.ki.ATMA_OF_THE_DRIFTER          }, ['Normal'] = {                                    } },
-    ['Kukulkan']           = { ['Atma'] = { xi.ki.ATMA_OF_THE_NOXIOUS_FANG     }, ['Normal'] = { xi.ki.VENOMOUS_PEISTE_CLAW         } },
-    ['Pavan']              = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.AZURE_ABYSSITE_OF_LENITY     } },
-    ['Raskovnik']          = { ['Atma'] = { xi.ki.ATMA_OF_THRASHING_TENDRILS   }, ['Normal'] = { xi.ki.FETID_RAFFLESIA_STALK        } },
-    ['Tonberry_Lieje']     = { ['Atma'] = {                                    }, ['Normal'] = { xi.ki.TWISTED_TONBERRY_CROWN       } },
-    ['Turul']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_STORMBIRD        }, ['Normal'] = {                                    } },
-    ['Hadal_Satiator']     = { ['Atma'] = { xi.ki.ATMA_OF_THE_BEYOND           }, ['Normal'] = {                                    } },
+    ['Alkonost']           = { ['Atma'] = { xi.keyItem.ATMA_OF_GALES                }, ['Normal'] = { xi.keyItem.TATTERED_HIPPOGRYPH_WING     } },
+    ['Arimaspi']           = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.MUCID_AHRIMAN_EYEBALL        } },
+    ['Balaur']             = { ['Atma'] = { xi.keyItem.ATMA_OF_STORMBREATH          }, ['Normal'] = {                                         } },
+    ['Bloodeye_Vileberry'] = { ['Atma'] = { xi.keyItem.ATMA_OF_CLOAK_AND_DAGGER     }, ['Normal'] = {                                         } },
+    ['Clingy_Clare']       = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.DECAYING_MORBOL_TOOTH        } },
+    ['Eccentric_Eve']      = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_VORACIOUS_VIOLET }, ['Normal'] = {                                         } },
+    ['Fear_Gorta']         = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.AZURE_ABYSSITE_OF_THE_REAPER } },
+    ['Fistule']            = { ['Atma'] = { xi.keyItem.ATMA_OF_VICISSITUDE          }, ['Normal'] = { xi.keyItem.TURBID_SLIME_OIL             } },
+    ['Gangly_Gean']        = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.FRAGRANT_TREANT_PETAL        } },
+    ['Keratyrannos']       = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.CRACKED_WIVRE_HORN           } },
+    ['Khalamari']          = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_DRIFTER          }, ['Normal'] = {                                         } },
+    ['Kukulkan']           = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_NOXIOUS_FANG     }, ['Normal'] = { xi.keyItem.VENOMOUS_PEISTE_CLAW         } },
+    ['Pavan']              = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.AZURE_ABYSSITE_OF_LENITY     } },
+    ['Raskovnik']          = { ['Atma'] = { xi.keyItem.ATMA_OF_THRASHING_TENDRILS   }, ['Normal'] = { xi.keyItem.FETID_RAFFLESIA_STALK        } },
+    ['Tonberry_Lieje']     = { ['Atma'] = {                                         }, ['Normal'] = { xi.keyItem.TWISTED_TONBERRY_CROWN       } },
+    ['Turul']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_STORMBIRD        }, ['Normal'] = {                                         } },
+    ['Hadal_Satiator']     = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_BEYOND           }, ['Normal'] = {                                         } },
 
     -- Abyssea - Tahrongi (zone 45)
-    ['Adze']            = { ['Atma'] = { xi.ki.ATMA_OF_CALAMITY         }, ['Normal'] = { xi.ki.STICKY_GNAT_WING             } },
-    ['Alectryon']       = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.FAT_LINED_COCKATRICE_SKIN    } },
-    ['Bhumi']           = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.VIRIDIAN_ABYSSITE_OF_MERIT   } },
-    ['Chloris']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_HARVESTER    }, ['Normal'] = { xi.ki.OVERGROWN_MANDRAGORA_FLOWER  } },
-    ['Chukwa']          = { ['Atma'] = { xi.ki.ATMA_OF_THE_ADAMANTINE   }, ['Normal'] = { xi.ki.MOSSY_ADAMANTOISE_SHELL      } },
-    ['Cuelebre']        = { ['Atma'] = { xi.ki.ATMA_OF_THE_CLAW         }, ['Normal'] = { xi.ki.VIRIDIAN_ABYSSITE_OF_DESTINY } },
-    ['Glavoid']         = { ['Atma'] = { xi.ki.ATMA_OF_DUNES            }, ['Normal'] = { xi.ki.CHIPPED_SANDWORM_TOOTH       } },
-    ['Hedetet']         = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.GORY_SCORPION_CLAW           } },
-    ['Iratham']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_COSMOS       }, ['Normal'] = {                                    } },
-    ['Lacovie']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_STRONGHOLD   }, ['Normal'] = {                                    } },
-    ['Manananggal']     = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.VIRIDIAN_ABYSSITE_OF_DESTINY } },
-    ['Mictlantecuhtli'] = { ['Atma'] = { xi.ki.ATMA_OF_BALEFUL_BONES    }, ['Normal'] = { xi.ki.VIRIDIAN_ABYSSITE_OF_MERIT   } },
-    ['Minhocao']        = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.SODDEN_SANDWORM_HUSK         } },
-    ['Muscaliet']       = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.LUXURIANT_MANTICORE_MANE     } },
-    ['Myrmecoleon']     = { ['Atma'] = { xi.ki.ATMA_OF_THE_IMPALER      }, ['Normal'] = {                                    } },
-    ['Ophanim']         = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.VEINOUS_HECTEYES_EYELID      } },
-    ['Quetzalli']       = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.VIRIDIAN_ABYSSITE_OF_AVARICE } },
-    ['Treble_Noctules'] = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.TORN_BAT_WING                } },
-    ['Usurper']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_SIREN_SHADOW }, ['Normal'] = {                                    } },
+    ['Adze']            = { ['Atma'] = { xi.keyItem.ATMA_OF_CALAMITY         }, ['Normal'] = { xi.keyItem.STICKY_GNAT_WING             } },
+    ['Alectryon']       = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.FAT_LINED_COCKATRICE_SKIN    } },
+    ['Bhumi']           = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_MERIT   } },
+    ['Chloris']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_HARVESTER    }, ['Normal'] = { xi.keyItem.OVERGROWN_MANDRAGORA_FLOWER  } },
+    ['Chukwa']          = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_ADAMANTINE   }, ['Normal'] = { xi.keyItem.MOSSY_ADAMANTOISE_SHELL      } },
+    ['Cuelebre']        = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_CLAW         }, ['Normal'] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_DESTINY } },
+    ['Glavoid']         = { ['Atma'] = { xi.keyItem.ATMA_OF_DUNES            }, ['Normal'] = { xi.keyItem.CHIPPED_SANDWORM_TOOTH       } },
+    ['Hedetet']         = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.GORY_SCORPION_CLAW           } },
+    ['Iratham']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_COSMOS       }, ['Normal'] = {                                         } },
+    ['Lacovie']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_STRONGHOLD   }, ['Normal'] = {                                         } },
+    ['Manananggal']     = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_DESTINY } },
+    ['Mictlantecuhtli'] = { ['Atma'] = { xi.keyItem.ATMA_OF_BALEFUL_BONES    }, ['Normal'] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_MERIT   } },
+    ['Minhocao']        = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.SODDEN_SANDWORM_HUSK         } },
+    ['Muscaliet']       = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.LUXURIANT_MANTICORE_MANE     } },
+    ['Myrmecoleon']     = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_IMPALER      }, ['Normal'] = {                                         } },
+    ['Ophanim']         = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.VEINOUS_HECTEYES_EYELID      } },
+    ['Quetzalli']       = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.VIRIDIAN_ABYSSITE_OF_AVARICE } },
+    ['Treble_Noctules'] = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.TORN_BAT_WING                } },
+    ['Usurper']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SIREN_SHADOW }, ['Normal'] = {                                         } },
 
     -- Abyssea - La Theine (zone 132)
-    ['Adamastor']           = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.DENTED_GIGAS_SHIELD              } },
-    ['Baba_Yaga']           = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.SHIMMERING_PIXIE_PINION          } },
-    ['Briareus']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_STOUT_ARM    }, ['Normal'] = { xi.ki.BLOOD_SMEARED_GIGAS_HELM         } },
-    ['Carabosse']           = { ['Atma'] = { xi.ki.ATMA_OF_ALLURE           }, ['Normal'] = { xi.ki.GLITTERING_PIXIE_CHOKER          } },
-    ['Chasmic_Hornet']      = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.SCARLET_ABYSSITE_OF_PERSPICACITY } },
-    ['Dozing_Dorian']       = { ['Atma'] = { xi.ki.ATMA_OF_THE_EBON_HOOF    }, ['Normal'] = {                                        } },
-    ['Grandgousier']        = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.SEVERED_GIGAS_COLLAR             } },
-    ['Hadhayosh']           = { ['Atma'] = { xi.ki.ATMA_OF_THE_LION         }, ['Normal'] = {                                        } },
-    ['Karkinos']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_TWIN_CLAW    }, ['Normal'] = {                                        } },
-    ['La_Theine_Liege']     = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.PELLUCID_FLY_EYE                 } },
-    ['Lugarhoo']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_BAYING_MOON  }, ['Normal'] = {                                        } },
-    ['Mangy-tailed_Marvin'] = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.SCARLET_ABYSSITE_OF_LENITY       } },
-    ['Megamaw_Mikey']       = { ['Atma'] = { xi.ki.ATMA_OF_TREMORS          }, ['Normal'] = {                                        } },
-    ['Megantereon']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_SAVAGE_TIGER }, ['Normal'] = { xi.ki.BLOODIED_SABER_TOOTH             } },
-    ['Nahn']                = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.SMOLDERING_CRAB_SHELL            } },
-    ['Ovni']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_HEAVENS      }, ['Normal'] = { xi.ki.SCARLET_ABYSSITE_OF_SOJOURN      } },
-    ['Pantagruel']          = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.WARPED_GIGAS_ARMBAND             } },
-    ['Trudging_Thomas']     = { ['Atma'] = {                                }, ['Normal'] = { xi.ki.MARBLED_MUTTON_CHOP              } },
-    ['Ruminator']           = { ['Atma'] = { xi.ki.ATMA_OF_ETERNITY         }, ['Normal'] = {                                        } },
+    ['Adamastor']           = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.DENTED_GIGAS_SHIELD              } },
+    ['Baba_Yaga']           = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.SHIMMERING_PIXIE_PINION          } },
+    ['Briareus']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_STOUT_ARM    }, ['Normal'] = { xi.keyItem.BLOOD_SMEARED_GIGAS_HELM         } },
+    ['Carabosse']           = { ['Atma'] = { xi.keyItem.ATMA_OF_ALLURE           }, ['Normal'] = { xi.keyItem.GLITTERING_PIXIE_CHOKER          } },
+    ['Chasmic_Hornet']      = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.SCARLET_ABYSSITE_OF_PERSPICACITY } },
+    ['Dozing_Dorian']       = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_EBON_HOOF    }, ['Normal'] = {                                             } },
+    ['Grandgousier']        = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.SEVERED_GIGAS_COLLAR             } },
+    ['Hadhayosh']           = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_LION         }, ['Normal'] = {                                             } },
+    ['Karkinos']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_TWIN_CLAW    }, ['Normal'] = {                                             } },
+    ['La_Theine_Liege']     = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.PELLUCID_FLY_EYE                 } },
+    ['Lugarhoo']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_BAYING_MOON  }, ['Normal'] = {                                             } },
+    ['Mangy-tailed_Marvin'] = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.SCARLET_ABYSSITE_OF_LENITY       } },
+    ['Megamaw_Mikey']       = { ['Atma'] = { xi.keyItem.ATMA_OF_TREMORS          }, ['Normal'] = {                                             } },
+    ['Megantereon']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SAVAGE_TIGER }, ['Normal'] = { xi.keyItem.BLOODIED_SABER_TOOTH             } },
+    ['Nahn']                = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.SMOLDERING_CRAB_SHELL            } },
+    ['Ovni']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_HEAVENS      }, ['Normal'] = { xi.keyItem.SCARLET_ABYSSITE_OF_SOJOURN      } },
+    ['Pantagruel']          = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.WARPED_GIGAS_ARMBAND             } },
+    ['Trudging_Thomas']     = { ['Atma'] = {                                     }, ['Normal'] = { xi.keyItem.MARBLED_MUTTON_CHOP              } },
+    ['Ruminator']           = { ['Atma'] = { xi.keyItem.ATMA_OF_ETERNITY         }, ['Normal'] = {                                             } },
 
     -- Abyssea - Attohwa (zone 215)
-    ['Amun']          = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.SHRIVELED_HECTEYES_STALK   } },
-    ['Berstuk']       = { ['Atma'] = { xi.ki.ATMA_OF_THE_GLUTINOUS_OOZE    }, ['Normal'] = {                                  } },
-    ['Blazing_Eruca'] = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.BULBOUS_CRAWLER_COCOON     } },
-    ['Drekavac']      = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.WRITHING_GHOST_FINGER      } },
-    ['Gaizkin']       = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.BLOTCHED_DOOMED_TONGUE     } },
-    ['Gieremund']     = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.RUSTED_HOUND_COLLAR        } },
-    ['Granite_Borer'] = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.VENOMOUS_WAMOURA_FEELER    } },
-    ['Itzpapalotl']   = { ['Atma'] = { xi.ki.ATMA_OF_THE_CLAWED_BUTTERFLY  }, ['Normal'] = {                                  } },
-    ['Kampe']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_GOLDEN_CLAW       }, ['Normal'] = {                                  } },
-    ['Kharon']        = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.CRACKED_SKELETON_CLAVICLE  } },
-    ['Maahes']        = { ['Atma'] = { xi.ki.ATMA_OF_THE_LIGHTNING_BEAST   }, ['Normal'] = {                                  } },
-    ['Mielikki']      = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.JADE_ABYSSITE_OF_SOJOURN   } },
-    ['Nightshade']    = { ['Atma'] = { xi.ki.ATMA_OF_THE_NOXIOUS_BLOOM     }, ['Normal'] = {                                  } },
-    ['Pallid_Percy']  = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.MUCID_WORM_SEGMENT         } },
-    ['Smok']          = { ['Atma'] = { xi.ki.ATMA_OF_THE_SMOLDERING_SKY    }, ['Normal'] = {                                  } },
-    ['Svarbhanu']     = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.HOLLOW_DRAGON_EYE          } },
-    ['Titlacauan']    = { ['Atma'] = { xi.ki.ATMA_OF_THE_UNDYING           }, ['Normal'] = {                                  } },
-    ['Tunga']         = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.DISTENDED_CHIGOE_ABDOMEN   } },
-    ['Ulhuadshi']     = { ['Atma'] = { xi.ki.ATMA_OF_THE_DESERT_WORM       }, ['Normal'] = {                                  } },
-    ['Warbler']       = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.JADE_ABYSSITE_OF_MERIT     } },
-    ['Wherwetrice']   = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.JADE_ABYSSITE_OF_EXPERTISE } },
-    ['Yaanei']        = { ['Atma'] = { xi.ki.ATMA_OF_THE_IMPREGNABLE_TOWER }, ['Normal'] = {                                  } },
-    ['Lusca']         = { ['Atma'] = { xi.ki.ATMA_OF_THE_DEMONIC_SKEWER    }, ['Normal'] = {                                  } },
+    ['Amun']          = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.SHRIVELED_HECTEYES_STALK   } },
+    ['Berstuk']       = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_GLUTINOUS_OOZE    }, ['Normal'] = {                                       } },
+    ['Blazing_Eruca'] = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.BULBOUS_CRAWLER_COCOON     } },
+    ['Drekavac']      = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.WRITHING_GHOST_FINGER      } },
+    ['Gaizkin']       = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.BLOTCHED_DOOMED_TONGUE     } },
+    ['Gieremund']     = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.RUSTED_HOUND_COLLAR        } },
+    ['Granite_Borer'] = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.VENOMOUS_WAMOURA_FEELER    } },
+    ['Itzpapalotl']   = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_CLAWED_BUTTERFLY  }, ['Normal'] = {                                       } },
+    ['Kampe']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_GOLDEN_CLAW       }, ['Normal'] = {                                       } },
+    ['Kharon']        = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.CRACKED_SKELETON_CLAVICLE  } },
+    ['Maahes']        = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_LIGHTNING_BEAST   }, ['Normal'] = {                                       } },
+    ['Mielikki']      = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.JADE_ABYSSITE_OF_SOJOURN   } },
+    ['Nightshade']    = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_NOXIOUS_BLOOM     }, ['Normal'] = {                                       } },
+    ['Pallid_Percy']  = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.MUCID_WORM_SEGMENT         } },
+    ['Smok']          = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SMOLDERING_SKY    }, ['Normal'] = {                                       } },
+    ['Svarbhanu']     = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.HOLLOW_DRAGON_EYE          } },
+    ['Titlacauan']    = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_UNDYING           }, ['Normal'] = {                                       } },
+    ['Tunga']         = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.DISTENDED_CHIGOE_ABDOMEN   } },
+    ['Ulhuadshi']     = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_DESERT_WORM       }, ['Normal'] = {                                       } },
+    ['Warbler']       = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.JADE_ABYSSITE_OF_MERIT     } },
+    ['Wherwetrice']   = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.JADE_ABYSSITE_OF_EXPERTISE } },
+    ['Yaanei']        = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_IMPREGNABLE_TOWER }, ['Normal'] = {                                  } },
+    ['Lusca']         = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_DEMONIC_SKEWER    }, ['Normal'] = {                                  } },
 
     -- Abyssea - Misareaux (zone 216)
-    ['Abyssic_Cluster']     = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.BLAZING_CLUSTER_SOUL             } },
-    ['Amhuluk']             = { ['Atma'] = { xi.ki.ATMA_OF_THE_STRANGLING_WIND   }, ['Normal'] = {                                        } },
-    ['Asanbosam']           = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.BLOODIED_BAT_FUR                 } },
-    ['Avalerion']           = { ['Atma'] = { xi.ki.ATMA_OF_THE_WINGED_ENIGMA     }, ['Normal'] = {                                        } },
-    ['Cep-Kamuy']           = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.GLISTENING_OROBON_LIVER          } },
-    ['Cirein-croin']        = { ['Atma'] = { xi.ki.ATMA_OF_THE_DEEP_DEVOURER     }, ['Normal'] = {                                        } },
-    ['Flame_Skimmer']       = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.SAPPHIRE_ABYSSITE_OF_FURTHERANCE } },
-    ['Funereal_Apkallu']    = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.JAGGED_APKALLU_BEAK              } },
-    ['Gukumatz']            = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.MOLTED_PEISTE_SKIN               } },
-    ['Heqet']               = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.DOFFED_POROGGO_HAT               } },
-    ['Ironclad_Observer']   = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.SCALDING_IRONCLAD_SPIKE          } },
-    ['Ironclad_Pulverizer'] = { ['Atma'] = { xi.ki.ATMA_OF_THE_RAZED_RUINS       }, ['Normal'] = {                                        } },
-    ['Karkatakam']          = { ['Atma'] = { xi.ki.ATMA_OF_THE_CRADLE            }, ['Normal'] = {                                        } },
-    ['Kutharei']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_MOUNTED_CHAMPION  }, ['Normal'] = {                                        } },
-    ['Manohra']             = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.CLIPPED_BIRD_WING                } },
-    ['Minax_Bugard']        = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.BLOODSTAINED_BUGARD_FANG         } },
-    ['Nehebkau']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_RAPID_REPTILIAN   }, ['Normal'] = {                                        } },
-    ['Nonno']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_UNTOUCHED         }, ['Normal'] = {                                        } },
-    ['Npfundlwa']           = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.SAPPHIRE_ABYSSITE_OF_FORTUNE     } },
-    ['Sirrush']             = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.GNARLED_LIZARD_NAIL              } },
-    ['Sobek']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_GNARLED_HORN      }, ['Normal'] = {                                        } },
-    ['Tuskertrap']          = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.SAPPHIRE_ABYSSITE_OF_LENITY      } },
-    ['Tristitia']           = { ['Atma'] = { xi.ki.ATMA_OF_THE_BLUDGEONING_BRUTE }, ['Normal'] = {                                        } },
+    ['Abyssic_Cluster']     = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.BLAZING_CLUSTER_SOUL             } },
+    ['Amhuluk']             = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_STRANGLING_WIND   }, ['Normal'] = {                                             } },
+    ['Asanbosam']           = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.BLOODIED_BAT_FUR                 } },
+    ['Avalerion']           = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_WINGED_ENIGMA     }, ['Normal'] = {                                             } },
+    ['Cep-Kamuy']           = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.GLISTENING_OROBON_LIVER          } },
+    ['Cirein-croin']        = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_DEEP_DEVOURER     }, ['Normal'] = {                                             } },
+    ['Flame_Skimmer']       = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.SAPPHIRE_ABYSSITE_OF_FURTHERANCE } },
+    ['Funereal_Apkallu']    = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.JAGGED_APKALLU_BEAK              } },
+    ['Gukumatz']            = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.MOLTED_PEISTE_SKIN               } },
+    ['Heqet']               = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.DOFFED_POROGGO_HAT               } },
+    ['Ironclad_Observer']   = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.SCALDING_IRONCLAD_SPIKE          } },
+    ['Ironclad_Pulverizer'] = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_RAZED_RUINS       }, ['Normal'] = {                                             } },
+    ['Karkatakam']          = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_CRADLE            }, ['Normal'] = {                                             } },
+    ['Kutharei']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_MOUNTED_CHAMPION  }, ['Normal'] = {                                             } },
+    ['Manohra']             = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.CLIPPED_BIRD_WING                } },
+    ['Minax_Bugard']        = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.BLOODSTAINED_BUGARD_FANG         } },
+    ['Nehebkau']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_RAPID_REPTILIAN   }, ['Normal'] = {                                             } },
+    ['Nonno']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_UNTOUCHED         }, ['Normal'] = {                                             } },
+    ['Npfundlwa']           = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.SAPPHIRE_ABYSSITE_OF_FORTUNE     } },
+    ['Sirrush']             = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.GNARLED_LIZARD_NAIL              } },
+    ['Sobek']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_GNARLED_HORN      }, ['Normal'] = {                                             } },
+    ['Tuskertrap']          = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.SAPPHIRE_ABYSSITE_OF_LENITY      } },
+    ['Tristitia']           = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_BLUDGEONING_BRUTE }, ['Normal'] = {                                             } },
 
     -- Abyssea - Vunkerl (zone 217)
-    ['Armillaria']             = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.CRIMSON_ABYSSITE_OF_ACUMEN     } },
-    ['Ayravata']               = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.MALODOROUS_MARID_FUR           } },
-    ['Bukhis']                 = { ['Atma'] = { xi.ki.ATMA_OF_THE_SANGUINE_SCYTHE     }, ['Normal'] = {                                      } },
-    ['Chhir_Batti']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_MURKY_MIASMA        }, ['Normal'] = {                                      } },
-    ['Div-e_Sepid']            = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.CHIPPED_IMPS_OLIFANT           } },
-    ['Durinn']                 = { ['Atma'] = { xi.ki.ATMA_OF_THE_MINIKIN_MONSTROSITY }, ['Normal'] = {                                      } },
-    ['Dvalinn']                = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.DECAYED_DVERGR_TOOTH           } },
-    ['Hanuman']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_AVARICIOUS_APE      }, ['Normal'] = {                                      } },
-    ['Hrosshvalur']            = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.SHIMMERING_PUGIL_SCALE         } },
-    ['Iktomi']                 = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.CRIMSON_ABYSSITE_OF_DESTINY    } },
-    ['Iku-Turso']              = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.GLOSSY_SEA_MONK_SUCKER         } },
-    ['Kadraeth_the_Hatespawn'] = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.PULSATING_SOULFLAYER_BEARD     } },
-    ['Karkadann']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_BLINDING_HORN       }, ['Normal'] = {                                      } },
-    ['Khalkotaur']             = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.INGROWN_TAURUS_NAIL            } },
-    ['Lord_Varney']            = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.IMBRUED_VAMPYR_FANG            } },
-    ['Pascerpot']              = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.CRIMSON_ABYSSITE_OF_CONFLUENCE } },
-    ['Quasimodo']              = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.OSSIFIED_GARGOUILLE_HAND       } },
-    ['Rakshas']                = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.WARPED_SMILODON_CHOKER         } },
-    ['Seps']                   = { ['Atma'] = { xi.ki.ATMA_OF_APPARITIONS             }, ['Normal'] = {                                      } },
-    ['Sedna']                  = { ['Atma'] = { xi.ki.ATMA_OF_THE_TUSKED_TERROR       }, ['Normal'] = {                                      } },
-    ['Sippoy']                 = { ['Atma'] = { xi.ki.ATMA_OF_THE_WOULD_BE_KING       }, ['Normal'] = {                                      } },
-    ['Xan']                    = { ['Atma'] = { xi.ki.ATMA_OF_THE_SHIMMERING_SHELL    }, ['Normal'] = {                                      } },
-    ['Ketea']                  = { ['Atma'] = { xi.ki.ATMA_OF_THE_DEMONIC_LASH        }, ['Normal'] = {                                      } },
+    ['Armillaria']             = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.CRIMSON_ABYSSITE_OF_ACUMEN     } },
+    ['Ayravata']               = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.MALODOROUS_MARID_FUR           } },
+    ['Bukhis']                 = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SANGUINE_SCYTHE     }, ['Normal'] = {                                           } },
+    ['Chhir_Batti']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_MURKY_MIASMA        }, ['Normal'] = {                                           } },
+    ['Div-e_Sepid']            = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.CHIPPED_IMPS_OLIFANT           } },
+    ['Durinn']                 = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_MINIKIN_MONSTROSITY }, ['Normal'] = {                                           } },
+    ['Dvalinn']                = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.DECAYED_DVERGR_TOOTH           } },
+    ['Hanuman']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_AVARICIOUS_APE      }, ['Normal'] = {                                           } },
+    ['Hrosshvalur']            = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.SHIMMERING_PUGIL_SCALE         } },
+    ['Iktomi']                 = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.CRIMSON_ABYSSITE_OF_DESTINY    } },
+    ['Iku-Turso']              = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.GLOSSY_SEA_MONK_SUCKER         } },
+    ['Kadraeth_the_Hatespawn'] = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.PULSATING_SOULFLAYER_BEARD     } },
+    ['Karkadann']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_BLINDING_HORN       }, ['Normal'] = {                                           } },
+    ['Khalkotaur']             = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.INGROWN_TAURUS_NAIL            } },
+    ['Lord_Varney']            = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.IMBRUED_VAMPYR_FANG            } },
+    ['Pascerpot']              = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.CRIMSON_ABYSSITE_OF_CONFLUENCE } },
+    ['Quasimodo']              = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.OSSIFIED_GARGOUILLE_HAND       } },
+    ['Rakshas']                = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.WARPED_SMILODON_CHOKER         } },
+    ['Seps']                   = { ['Atma'] = { xi.keyItem.ATMA_OF_APPARITIONS             }, ['Normal'] = {                                           } },
+    ['Sedna']                  = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_TUSKED_TERROR       }, ['Normal'] = {                                           } },
+    ['Sippoy']                 = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_WOULD_BE_KING       }, ['Normal'] = {                                           } },
+    ['Xan']                    = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SHIMMERING_SHELL    }, ['Normal'] = {                                           } },
+    ['Ketea']                  = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_DEMONIC_LASH        }, ['Normal'] = {                                           } },
 
     -- Abyssea - Altepa (zone 218)
-    ['Amarok']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_LONE_WOLF           }, ['Normal'] = { xi.ki.STEAMING_CERBERUS_TONGUE                               } },
-    ['Bennu']                 = { ['Atma'] = { xi.ki.ATMA_OF_THE_ASCENDING_ONE       }, ['Normal'] = {                                                              } },
-    ['Cuijatender']           = { ['Atma'] = { xi.ki.ATMA_OF_A_THOUSAND_NEEDLES      }, ['Normal'] = {                                                              } },
-    ['Dragua']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_EARTH_WYRM          }, ['Normal'] = {                                                              } },
-    ['Emperador_de_Altepa']   = { ['Atma'] = { xi.ki.ATMA_OF_THE_SAND_EMPEROR        }, ['Normal'] = {                                                              } },
-    ['Hazhdiha']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_CRIMSON_SCALE       }, ['Normal'] = { xi.ki.BLOODIED_DRAGON_EAR                                    } },
-    ['Hedjedjet']             = { ['Atma'] = { xi.ki.ATMA_OF_THE_SCORPION_QUEEN      }, ['Normal'] = {                                                              } },
-    ['Ironclad_Smiter']       = { ['Atma'] = { xi.ki.ATMA_OF_THE_SMITING_BLOW        }, ['Normal'] = { xi.ki.BROKEN_IRON_GIANT_SPIKE                                } },
-    ['Long-Barreled_Chariot'] = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.RUSTED_CHARIOT_GEAR, xi.ki.EMERALD_ABYSSITE_OF_FORTUNE } },
-    ['Orthrus']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_BROTHER_WOLF        }, ['Normal'] = {                                                              } },
-    ['Ouzelum']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_SCARLET_WING        }, ['Normal'] = { xi.ki.RESPLENDENT_ROC_QUILL                                  } },
-    ['Rani']                  = { ['Atma'] = { xi.ki.ATMA_OF_THE_MERCILESS_MATRIARCH }, ['Normal'] = {                                                              } },
-    ['Shaula']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_RAISED_TAIL         }, ['Normal'] = {                                                              } },
-    ['Waugyl']                = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.EMERALD_ABYSSITE_OF_SOJOURN                            } },
-    ['Koios']                 = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.EMERALD_ABYSSITE_OF_ACUMEN                             } },
-    ['Brulo']                 = { ['Atma'] = { xi.ki.ATMA_OF_THE_BURNING_EFFIGY      }, ['Normal'] = {                                                              } },
+    ['Amarok']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_LONE_WOLF           }, ['Normal'] = { xi.keyItem.STEAMING_CERBERUS_TONGUE                               } },
+    ['Bennu']                 = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_ASCENDING_ONE       }, ['Normal'] = {                                                                   } },
+    ['Cuijatender']           = { ['Atma'] = { xi.keyItem.ATMA_OF_A_THOUSAND_NEEDLES      }, ['Normal'] = {                                                                   } },
+    ['Dragua']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_EARTH_WYRM          }, ['Normal'] = {                                                                   } },
+    ['Emperador_de_Altepa']   = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SAND_EMPEROR        }, ['Normal'] = {                                                                   } },
+    ['Hazhdiha']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_CRIMSON_SCALE       }, ['Normal'] = { xi.keyItem.BLOODIED_DRAGON_EAR                                    } },
+    ['Hedjedjet']             = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SCORPION_QUEEN      }, ['Normal'] = {                                                                   } },
+    ['Ironclad_Smiter']       = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SMITING_BLOW        }, ['Normal'] = { xi.keyItem.BROKEN_IRON_GIANT_SPIKE                                } },
+    ['Long-Barreled_Chariot'] = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.RUSTED_CHARIOT_GEAR, xi.keyItem.EMERALD_ABYSSITE_OF_FORTUNE } },
+    ['Orthrus']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_BROTHER_WOLF        }, ['Normal'] = {                                                                   } },
+    ['Ouzelum']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SCARLET_WING        }, ['Normal'] = { xi.keyItem.RESPLENDENT_ROC_QUILL                                  } },
+    ['Rani']                  = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_MERCILESS_MATRIARCH }, ['Normal'] = {                                                                   } },
+    ['Shaula']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_RAISED_TAIL         }, ['Normal'] = {                                                                   } },
+    ['Waugyl']                = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.EMERALD_ABYSSITE_OF_SOJOURN                            } },
+    ['Koios']                 = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.EMERALD_ABYSSITE_OF_ACUMEN                             } },
+    ['Brulo']                 = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_BURNING_EFFIGY      }, ['Normal'] = {                                                                   } },
 
     -- Abyssea - Uleguerand (zone 253)
-    ['Apademak']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_WAR_LION            }, ['Normal'] = {                                                                  } },
-    ['Awahondo']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_PERSISTENT_PREDATOR }, ['Normal'] = { xi.ki.DECAYING_DIREMITE_FANG                                     } },
-    ['Blanga']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_STONE_GOD           }, ['Normal'] = {                                                                  } },
-    ['Dhorme_Khimaira']       = { ['Atma'] = { xi.ki.ATMA_OF_PURGATORY               }, ['Normal'] = { xi.ki.TORN_KHIMAIRA_WING                                         } },
-    ['Empousa']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_SHRIEKING_ONE       }, ['Normal'] = {                                                                  } },
-    ['Impervious_Chariot']    = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.DENTED_CHARIOT_SHIELD, xi.ki.VERMILLION_ABYSSITE_OF_KISMET } },
-    ['Indrik']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_HOLY_MOUNTAIN       }, ['Normal'] = {                                                                  } },
-    ['Ironclad_Triturator']   = { ['Atma'] = { xi.ki.ATMA_OF_THE_CRUSHING_CUDGEL     }, ['Normal'] = { xi.ki.WARPED_IRON_GIANT_NAIL                                     } },
-    ['Isgebind']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_FROZEN_FETTERS      }, ['Normal'] = {                                                                  } },
-    ['Kur']                   = { ['Atma'] = { xi.ki.ATMA_OF_BLIGHTED_BREATH         }, ['Normal'] = { xi.ki.BEGRIMED_DRAGON_HIDE                                       } },
-    ['Pantokrator']           = { ['Atma'] = { xi.ki.ATMA_OF_THE_OMNIPOTENT          }, ['Normal'] = {                                                                  } },
-    ['Resheph']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_PLAGUEBRINGER       }, ['Normal'] = {                                                                  } },
-    ['Veri_Selen']            = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.VERMILLION_ABYSSITE_OF_GUERDON                             } },
-    ['Yaguarogui']            = { ['Atma'] = { xi.ki.ATMA_OF_THE_SUN_EATER           }, ['Normal'] = {                                                                  } },
-    ['Chione']                = { ['Atma'] = {                                       }, ['Normal'] = { xi.ki.VERM_ABYSSITE_OF_PERSPICACITY                              } },
-    ['Ogopogo']               = { ['Atma'] = { xi.ki.ATMA_OF_THE_LAKE_LURKER         }, ['Normal'] = {                                                                  } },
+    ['Apademak']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_WAR_LION            }, ['Normal'] = {                                                                       } },
+    ['Awahondo']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_PERSISTENT_PREDATOR }, ['Normal'] = { xi.keyItem.DECAYING_DIREMITE_FANG                                     } },
+    ['Blanga']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_STONE_GOD           }, ['Normal'] = {                                                                       } },
+    ['Dhorme_Khimaira']       = { ['Atma'] = { xi.keyItem.ATMA_OF_PURGATORY               }, ['Normal'] = { xi.keyItem.TORN_KHIMAIRA_WING                                         } },
+    ['Empousa']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SHRIEKING_ONE       }, ['Normal'] = {                                                                       } },
+    ['Impervious_Chariot']    = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.DENTED_CHARIOT_SHIELD, xi.keyItem.VERMILLION_ABYSSITE_OF_KISMET } },
+    ['Indrik']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_HOLY_MOUNTAIN       }, ['Normal'] = {                                                                       } },
+    ['Ironclad_Triturator']   = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_CRUSHING_CUDGEL     }, ['Normal'] = { xi.keyItem.WARPED_IRON_GIANT_NAIL                                     } },
+    ['Isgebind']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_FROZEN_FETTERS      }, ['Normal'] = {                                                                       } },
+    ['Kur']                   = { ['Atma'] = { xi.keyItem.ATMA_OF_BLIGHTED_BREATH         }, ['Normal'] = { xi.keyItem.BEGRIMED_DRAGON_HIDE                                       } },
+    ['Pantokrator']           = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_OMNIPOTENT          }, ['Normal'] = {                                                                       } },
+    ['Resheph']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_PLAGUEBRINGER       }, ['Normal'] = {                                                                       } },
+    ['Veri_Selen']            = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.VERMILLION_ABYSSITE_OF_GUERDON                             } },
+    ['Yaguarogui']            = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SUN_EATER           }, ['Normal'] = {                                                                       } },
+    ['Chione']                = { ['Atma'] = {                                            }, ['Normal'] = { xi.keyItem.VERM_ABYSSITE_OF_PERSPICACITY                              } },
+    ['Ogopogo']               = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_LAKE_LURKER         }, ['Normal'] = {                                                                       } },
 
     -- Abyssea - Grauberg (zone 254)
-    ['Alfard']                  = { ['Atma'] = { xi.ki.ATMA_OF_THE_SOLITARY_ONE      }, ['Normal'] = {                                                             } },
-    ['Amphitrite']              = { ['Atma'] = { xi.ki.ATMA_OF_THE_SEA_DAUGHTER      }, ['Normal'] = {                                                             } },
-    ['Assailer_Chariot']        = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.WARPED_CHARIOT_PLATE, xi.ki.IVORY_ABYSSITE_OF_SOJOURN } },
-    ['Azdaja']                  = { ['Atma'] = { xi.ki.ATMA_OF_THE_WINGED_GLOOM      }, ['Normal'] = {                                                             } },
-    ['Bomblix_Flamefinger']     = { ['Atma'] = { xi.ki.ATMA_OF_FIRES_AND_FLARES      }, ['Normal'] = {                                                             } },
-    ['Deelgeed']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_HORNED_BEAST      }, ['Normal'] = { xi.ki.VACANT_BUGARD_EYE                                     } },
-    ['Fleshflayer_Killakriq']   = { ['Atma'] = { xi.ki.ATMA_OF_THE_FOE_FLAYER        }, ['Normal'] = {                                                             } },
-    ['Fuath']                   = { ['Atma'] = { xi.ki.ATMA_OF_THE_HATEFUL_STREAM    }, ['Normal'] = {                                                             } },
-    ['Ironclad_Sunderer']       = { ['Atma'] = { xi.ki.ATMA_OF_THE_SUNDERING_SLASH   }, ['Normal'] = { xi.ki.SHATTERED_IRON_GIANT_CHAIN                            } },
-    ['Melo_Melo']               = { ['Atma'] = { xi.ki.ATMA_OF_AQUATIC_ARDOR         }, ['Normal'] = { xi.ki.VARIEGATED_URAGNITE_SHELL                             } },
-    ['Ningishzida']             = { ['Atma'] = { xi.ki.ATMA_OF_ENTWINED_SERPENTS     }, ['Normal'] = { xi.ki.VENOMOUS_HYDRA_FANG                                   } },
-    ['Raja']                    = { ['Atma'] = { xi.ki.ATMA_OF_THE_DESPOT            }, ['Normal'] = {                                                             } },
-    ['Teugghia']                = { ['Atma'] = { xi.ki.ATMA_OF_THE_FALLEN_ONE        }, ['Normal'] = {                                                             } },
-    ['Xibalba']                 = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.INDIGO_ABYSSITE_OF_MERIT                              } },
-    ['Gamayun']                 = { ['Atma'] = {                                     }, ['Normal'] = { xi.ki.INDIGO_ABYSSITE_OF_THE_REAPER                         } },
-    ['Maere']                   = { ['Atma'] = { xi.ki.ATMA_OF_THE_ENDLESS_NIGHTMARE }, ['Normal'] = {                                                             } },
+    ['Alfard']                  = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SOLITARY_ONE      }, ['Normal'] = {                                                             } },
+    ['Amphitrite']              = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SEA_DAUGHTER      }, ['Normal'] = {                                                             } },
+    ['Assailer_Chariot']        = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.WARPED_CHARIOT_PLATE, xi.keyItem.IVORY_ABYSSITE_OF_SOJOURN } },
+    ['Azdaja']                  = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_WINGED_GLOOM      }, ['Normal'] = {                                                                  } },
+    ['Bomblix_Flamefinger']     = { ['Atma'] = { xi.keyItem.ATMA_OF_FIRES_AND_FLARES      }, ['Normal'] = {                                                                  } },
+    ['Deelgeed']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_HORNED_BEAST      }, ['Normal'] = { xi.keyItem.VACANT_BUGARD_EYE                                     } },
+    ['Fleshflayer_Killakriq']   = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_FOE_FLAYER        }, ['Normal'] = {                                                                  } },
+    ['Fuath']                   = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_HATEFUL_STREAM    }, ['Normal'] = {                                                                  } },
+    ['Ironclad_Sunderer']       = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_SUNDERING_SLASH   }, ['Normal'] = { xi.keyItem.SHATTERED_IRON_GIANT_CHAIN                            } },
+    ['Melo_Melo']               = { ['Atma'] = { xi.keyItem.ATMA_OF_AQUATIC_ARDOR         }, ['Normal'] = { xi.keyItem.VARIEGATED_URAGNITE_SHELL                             } },
+    ['Ningishzida']             = { ['Atma'] = { xi.keyItem.ATMA_OF_ENTWINED_SERPENTS     }, ['Normal'] = { xi.keyItem.VENOMOUS_HYDRA_FANG                                   } },
+    ['Raja']                    = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_DESPOT            }, ['Normal'] = {                                                                  } },
+    ['Teugghia']                = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_FALLEN_ONE        }, ['Normal'] = {                                                                  } },
+    ['Xibalba']                 = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.INDIGO_ABYSSITE_OF_MERIT                              } },
+    ['Gamayun']                 = { ['Atma'] = {                                          }, ['Normal'] = { xi.keyItem.INDIGO_ABYSSITE_OF_THE_REAPER                         } },
+    ['Maere']                   = { ['Atma'] = { xi.keyItem.ATMA_OF_THE_ENDLESS_NIGHTMARE }, ['Normal'] = {                                                                  } },
 }
 
 xi.abyssea.triggerType =
@@ -689,7 +689,7 @@ xi.abyssea.visionsCruorProspectorOnEventFinish = function(player, csid, option, 
 
         if enhanceData[2] <= cruorTotal then
             for _, v in ipairs(enhanceData[1]) do
-                player:addStatusEffectEx(v[1], v[2], v[3] + xi.abyssea.getAbyssiteTotal(player, v[4]) * v[5], 0, 0)
+                player:addStatusEffect(v[1], { power = v[3] + xi.abyssea.getAbyssiteTotal(player, v[4]) * v[5], origin = player, icon = v[2] })
 
                 if v[1] == xi.effect.ABYSSEA_HP then
                     player:addHP(v[3] + xi.abyssea.getAbyssiteTotal(player, v[4]) * v[5])
@@ -707,7 +707,7 @@ end
 xi.abyssea.getTraverserCap = function(player)
     local stones = 3
 
-    for keyItem = xi.ki.VIRIDIAN_ABYSSITE_OF_AVARICE, xi.ki.VERMILLION_ABYSSITE_OF_AVARICE do
+    for keyItem = xi.keyItem.VIRIDIAN_ABYSSITE_OF_AVARICE, xi.keyItem.VERMILLION_ABYSSITE_OF_AVARICE do
         if player:hasKeyItem(keyItem) then
             stones = stones + 1
         end
@@ -721,7 +721,7 @@ end
 xi.abyssea.getHeldTraverserStones = function(player)
     local stones = 0
 
-    for keyItem = xi.ki.TRAVERSER_STONE1, xi.ki.TRAVERSER_STONE6 do
+    for keyItem = xi.keyItem.TRAVERSER_STONE1, xi.keyItem.TRAVERSER_STONE6 do
         if player:hasKeyItem(keyItem) then
             stones = stones + 1
         end
@@ -734,7 +734,7 @@ end
 xi.abyssea.spendTravStones = function(player, spentstones)
     local numRemoved = 0
 
-    for keyItem = xi.ki.TRAVERSER_STONE6, xi.ki.TRAVERSER_STONE1, -1 do
+    for keyItem = xi.keyItem.TRAVERSER_STONE6, xi.keyItem.TRAVERSER_STONE1, -1 do
         if numRemoved == spentstones then
             break
         elseif player:hasKeyItem(keyItem) then
@@ -760,7 +760,7 @@ end
 xi.abyssea.canGiveNMKI = function(mob, dropChance)
     local redProcValue = mob:getLocalVar('[AbysseaRedProc]')
 
-    if math.random(1, 100) <= dropChance or redProcValue == 1 then
+    if math.randomInt(1, 100) <= dropChance or redProcValue == 1 then
         return true
     end
 
@@ -819,7 +819,7 @@ end
 
 xi.abyssea.getNewYellowWeakness = function(mob)
     local currentDay = VanadielDayOfTheWeek()                      -- Fetch current day.
-    local chosenDay  = math.random(currentDay - 1, currentDay + 1) -- It can be the element of the same day, the day before or the day after.
+    local chosenDay  = math.randomInt(currentDay - 1, currentDay + 1) -- It can be the element of the same day, the day before or the day after.
 
     -- Acount for day element cycling.
     if chosenDay < xi.day.FIRESDAY then
@@ -830,11 +830,11 @@ xi.abyssea.getNewYellowWeakness = function(mob)
 
     local element = xi.data.element.getDayElement(chosenDay)
 
-    return yellowWeakness[element][math.random(1, #yellowWeakness[element])] -- Choose an specific spell the mob is weak to.
+    return yellowWeakness[element][math.randomInt(1, #yellowWeakness[element])] -- Choose an specific spell the mob is weak to.
 end
 
 xi.abyssea.getNewRedWeakness = function(mob)
-    return redWeakness[math.random(#redWeakness)]
+    return redWeakness[math.randomInt(1, #redWeakness)]
 end
 
 xi.abyssea.getNewBlueWeakness = function(mob)
@@ -847,7 +847,7 @@ xi.abyssea.getNewBlueWeakness = function(mob)
         table = 2
     end
 
-    return blueWeakness[table][math.random(#blueWeakness[table])]
+    return blueWeakness[table][math.randomInt(1, #blueWeakness[table])]
 end
 
 xi.abyssea.procMonster = function(mob, player, triggerType)
@@ -866,7 +866,7 @@ xi.abyssea.procMonster = function(mob, player, triggerType)
             end
 
             mob:weaknessTrigger(2)
-            mob:addStatusEffect(xi.effect.TERROR, 0, 0, 30)
+            mob:addStatusEffect(xi.effect.TERROR, { duration = 30, origin = player })
         elseif triggerType == xi.abyssea.triggerType.YELLOW then
             if mob:getLocalVar('[AbysseaYellowProc]') == 0 then
                 mob:setLocalVar('[AbysseaYellowProc]', 1)
@@ -875,7 +875,7 @@ xi.abyssea.procMonster = function(mob, player, triggerType)
             end
 
             mob:weaknessTrigger(1)
-            mob:addStatusEffect(xi.effect.TERROR, 0, 0, 30)
+            mob:addStatusEffect(xi.effect.TERROR, { duration = 30, origin = player })
         elseif triggerType == xi.abyssea.triggerType.BLUE then
             if mob:getLocalVar('[AbysseaBlueProc]') == 0 then
                 mob:setLocalVar('[AbysseaBlueProc]', 1)
@@ -884,7 +884,7 @@ xi.abyssea.procMonster = function(mob, player, triggerType)
             end
 
             mob:weaknessTrigger(0)
-            mob:addStatusEffect(xi.effect.TERROR, 0, 0, 30)
+            mob:addStatusEffect(xi.effect.TERROR, { duration = 30, origin = player })
         end
     end
 end
@@ -911,9 +911,9 @@ xi.abyssea.qmOnTrade = function(player, npc, trade, mobId, reqTrade)
 
     -- complete trade and pop nm
     player:tradeComplete()
-    local dx = player:getXPos() + math.random(-1, 1)
+    local dx = player:getXPos() + math.randomInt(-1, 1)
     local dy = player:getYPos()
-    local dz = player:getZPos() + math.random(-1, 1)
+    local dz = player:getZPos() + math.randomInt(-1, 1)
     GetMobByID(mobId):setSpawn(dx, dy, dz)
 
     SpawnMob(mobId):updateClaim(player)
@@ -1013,9 +1013,9 @@ xi.abyssea.qmOnEventFinish = function(player, csid, option, npc)
 
         -- pop nm
         local nm = player:getLocalVar('[AbysseaPopNmID]')
-        local dx = player:getXPos() + math.random(-1, 1)
+        local dx = player:getXPos() + math.randomInt(-1, 1)
         local dy = player:getYPos()
-        local dz = player:getZPos() + math.random(-1, 1)
+        local dz = player:getZPos() + math.randomInt(-1, 1)
 
         GetMobByID(nm):setSpawn(dx, dy, dz)
         SpawnMob(nm):updateClaim(player)
@@ -1154,7 +1154,7 @@ end
 xi.abyssea.onZoneIn = function(player)
     -- If the player is a GM, and has GM toggled active, give them permanent visitant status.
     if player:getGMLevel() > 0 and player:getVisibleGMLevel() >= 3 then
-        player:addStatusEffectEx(xi.effect.VISITANT, xi.effect.VISITANT, 0, 0, 0)
+        player:addStatusEffect(xi.effect.VISITANT, { origin = player })
     end
 end
 
@@ -1174,7 +1174,7 @@ xi.abyssea.afterZoneIn = function(player)
     -- the countdown timer for visitant status reach 0 before actually running out of time on
     -- the effect.
     if not player:hasStatusEffect(xi.effect.VISITANT) then
-        player:addStatusEffectEx(xi.effect.VISITANT, 0, 0, 3, 304)
+        player:addStatusEffect(xi.effect.VISITANT, { duration = 304, origin = player, tick = 3, icon = 0 })
     end
 
     local visitantEffect = player:getStatusEffect(xi.effect.VISITANT)
@@ -1232,6 +1232,85 @@ end
 
 xi.abyssea.onWardTriggerAreaEnter = function(player)
     player:setLocalVar('tetherTimer', 0)
+end
+
+-----------------------------------
+-- Abyssea Cavernous Maw Entrance Functions
+-- TODO: Use retail capture data for more precise entrance coords
+-----------------------------------
+local abysseaEntranceMawData =
+{
+    [xi.zone.LA_THEINE_PLATEAU]   = { warpCsid = 218, dest = { -480,   0,  794,  62, xi.zone.ABYSSEA_LA_THEINE  } },
+    [xi.zone.KONSCHTAT_HIGHLANDS] = { warpCsid = 107, dest = {  153, -72, -840, 140, xi.zone.ABYSSEA_KONSCHTAT  } },
+    [xi.zone.TAHRONGI_CANYON]     = { warpCsid = 100, dest = {  -24,  44, -678, 240, xi.zone.ABYSSEA_TAHRONGI   } },
+    [xi.zone.JUGNER_FOREST]       = { warpCsid =  47, dest = { -351, -46,  699,  10, xi.zone.ABYSSEA_VUNKERL    } },
+    [xi.zone.VALKURM_DUNES]       = { warpCsid =  55, dest = {  670, -15,  318, 119, xi.zone.ABYSSEA_MISAREAUX  } },
+    [xi.zone.BUBURIMU_PENINSULA]  = { warpCsid =  61, dest = { -140,  20, -181, 131, xi.zone.ABYSSEA_ATTOHWA    } },
+    [xi.zone.SOUTH_GUSTABERG]     = { warpCsid = 914, dest = {  432,   0,  321, 125, xi.zone.ABYSSEA_ALTEPA     } },
+    [xi.zone.XARCABARD]           = { warpCsid = 204, dest = { -240, -40, -520, 251, xi.zone.ABYSSEA_ULEGUERAND } },
+    [xi.zone.NORTH_GUSTABERG]     = { warpCsid = 908, dest = { -555,  31, -760,   0, xi.zone.ABYSSEA_GRAUBERG   } },
+}
+
+xi.abyssea.entranceMawOnTrigger = function(player, npc)
+    local zoneId = player:getZoneID()
+    local ID = zones[zoneId]
+
+    if xi.settings.main.ENABLE_ABYSSEA == 0 then
+        player:messageSpecial(ID.text.NOTHING_HAPPENS)
+        return
+    end
+
+    if player:getMainLvl() < 30 then
+        player:messageSpecial(ID.text.NOTHING_HAPPENS)
+        return
+    end
+
+    local maw = abysseaEntranceMawData[zoneId]
+    if not maw then
+        player:messageSpecial(ID.text.NOTHING_HAPPENS)
+        return
+    end
+
+    player:startEvent(maw.warpCsid, 0, 1)
+end
+
+xi.abyssea.entranceMawOnEventFinish = function(player, csid, option, npc)
+    local maw = abysseaEntranceMawData[player:getZoneID()]
+    if maw and csid == maw.warpCsid and option == 1 then
+        player:setPos(unpack(maw.dest))
+    end
+end
+
+-----------------------------------
+-- Abyssea Cavernous Maw Exit Functions
+-- TODO: Use retail capture data for more precise exit coords
+-----------------------------------
+local abysseaExitMawData =
+{
+    [xi.zone.ABYSSEA_LA_THEINE         ] = { exitCsid = 200, dest = { -561.837,   0.000,  641.772, 158, xi.zone.LA_THEINE_PLATEAU     } },
+    [xi.zone.ABYSSEA_KONSCHTAT         ] = { exitCsid = 200, dest = {       91,     -68,     -582, 237, xi.zone.KONSCHTAT_HIGHLANDS   } },
+    [xi.zone.ABYSSEA_TAHRONGI          ] = { exitCsid = 200, dest = {  -28.597,  46.166, -680.254, 192, xi.zone.TAHRONGI_CANYON       } },
+    [xi.zone.ABYSSEA_VUNKERL           ] = { exitCsid = 200, dest = {  242.979,   0.235,    8.721, 157, xi.zone.JUGNER_FOREST         } },
+    [xi.zone.ABYSSEA_MISAREAUX         ] = { exitCsid = 200, dest = {      362,   0.001,     -119,   4, xi.zone.VALKURM_DUNES         } },
+    [xi.zone.ABYSSEA_ATTOHWA           ] = { exitCsid = 200, dest = { -339.979, -23.372,   48.493,  31, xi.zone.BUBURIMU_PENINSULA    } },
+    [xi.zone.ABYSSEA_ALTEPA            ] = { exitCsid = 200, dest = {      343,       0,     -679, 199, xi.zone.SOUTH_GUSTABERG       } },
+    [xi.zone.ABYSSEA_ULEGUERAND        ] = { exitCsid = 200, dest = {      269,      -7,      -75, 192, xi.zone.XARCABARD             } },
+    [xi.zone.ABYSSEA_GRAUBERG          ] = { exitCsid = 200, dest = {  -72.890,   0.057,  600.131, 122, xi.zone.NORTH_GUSTABERG       } },
+    [xi.zone.ABYSSEA_EMPYREAL_PARADOX  ] = { exitCsid = 200, dest = {  -256.128, -20.000, 225.053, 218, xi.zone.QUFIM_ISLAND          } },
+}
+
+xi.abyssea.exitMawOnTrigger = function(player, npc)
+    local exitMaw = abysseaExitMawData[player:getZoneID()]
+    if exitMaw then
+        player:startEvent(exitMaw.exitCsid)
+    end
+end
+
+xi.abyssea.exitMawOnEventFinish = function(player, csid, option, npc)
+    local exitMaw = abysseaExitMawData[player:getZoneID()]
+    if exitMaw and csid == exitMaw.exitCsid and option == 1 then
+        player:setPos(unpack(exitMaw.dest))
+    end
 end
 
 -----------------------------------
@@ -1375,27 +1454,27 @@ xi.abyssea.traverserNPCOnEventFinish = function(player, csid, option, npc)
 
         player:addClaimedTraverserStones(requestedStones)
 
-        local startKeyItem = xi.ki.TRAVERSER_STONE1 + numTraverserHeld - 1
+        local startKeyItem = xi.keyItem.TRAVERSER_STONE1 + numTraverserHeld - 1
         for keyItem = startKeyItem, startKeyItem + requestedStones do
             player:addKeyItem(keyItem)
         end
 
         local kiMessage = requestedStones > 1 and ID.text.OBTAINED_NUM_KEYITEMS or ID.text.OBTAINED_NUM_KEYITEMS + 1
-        player:messageSpecial(kiMessage, xi.ki.TRAVERSER_STONE1, requestedStones)
+        player:messageSpecial(kiMessage, xi.keyItem.TRAVERSER_STONE1, requestedStones)
     end
 end
 
 local zoneQuestReward =
 {
-    xi.ki.LUNAR_ABYSSITE2,
-    xi.ki.IVORY_ABYSSITE_OF_FORTUNE,
-    xi.ki.IVORY_ABYSSITE_OF_ACUMEN,
-    xi.ki.IVORY_ABYSSITE_OF_THE_REAPER,
-    xi.ki.IVORY_ABYSSITE_OF_PERSPICACITY,
-    xi.ki.IVORY_ABYSSITE_OF_GUERDON,
-    xi.ki.LUNAR_ABYSSITE3,
-    xi.ki.IVORY_ABYSSITE_OF_PROSPERITY,
-    xi.ki.IVORY_ABYSSITE_OF_DESTINY,
+    xi.keyItem.LUNAR_ABYSSITE2,
+    xi.keyItem.IVORY_ABYSSITE_OF_FORTUNE,
+    xi.keyItem.IVORY_ABYSSITE_OF_ACUMEN,
+    xi.keyItem.IVORY_ABYSSITE_OF_THE_REAPER,
+    xi.keyItem.IVORY_ABYSSITE_OF_PERSPICACITY,
+    xi.keyItem.IVORY_ABYSSITE_OF_GUERDON,
+    xi.keyItem.LUNAR_ABYSSITE3,
+    xi.keyItem.IVORY_ABYSSITE_OF_PROSPERITY,
+    xi.keyItem.IVORY_ABYSSITE_OF_DESTINY,
 }
 
 xi.abyssea.getZoneKIReward = function(player)

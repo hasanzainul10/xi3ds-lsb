@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,7 +22,13 @@
 #include <cstring>
 
 #include "common/utils.h"
+#include "exdata/appraisable.h"
+#include "exdata/augment_standard.h"
+#include "exdata/base.h"
 #include "item.h"
+
+#include <algorithm>
+#include <atomic>
 
 /************************************************************************
  *                                                                       *
@@ -30,23 +36,58 @@
  *                                                                       *
  ************************************************************************/
 
+namespace
+{
+
+auto allocItemUid() -> uint64
+{
+    static std::atomic<uint64> nextUid{ 1 };
+
+    return nextUid.fetch_add(1, std::memory_order_relaxed);
+}
+
+} // namespace
+
 CItem::CItem(uint16 id)
 : m_id(id)
+, m_uid(allocItemUid())
 , m_subid(0)
 , m_type(0)
 , m_subtype(0)
 , m_quantity(0)
-, m_reserve(0)
 , m_stackSize(0)
 , m_BasePrice(0)
 , m_CharPrice(0)
 , m_ahCat(0)
-, m_flag(0)
+, m_flag(xi::ItemFlag::None)
 , m_slotID(-1)
 , m_locationID(-1)
 , m_sent(false)
 {
     std::memset(m_extra, 0, sizeof(m_extra));
+}
+
+CItem::CItem(const CItem& other)
+: m_id(other.m_id)
+, m_uid(allocItemUid())
+, m_subid(other.m_subid)
+, m_type(other.m_type)
+, m_subtype(other.m_subtype)
+, m_quantity(other.m_quantity)
+, m_stackSize(other.m_stackSize)
+, m_BasePrice(other.m_BasePrice)
+, m_CharPrice(other.m_CharPrice)
+, m_ahCat(other.m_ahCat)
+, m_flag(other.m_flag)
+, m_slotID(other.m_slotID)
+, m_locationID(other.m_locationID)
+, m_sent(other.m_sent)
+, dirty_(other.dirty_)
+, m_name(other.m_name)
+, m_send(other.m_send)
+, m_recv(other.m_recv)
+{
+    std::memcpy(m_extra, other.m_extra, sizeof(m_extra));
 }
 
 CItem::~CItem() = default;
@@ -62,7 +103,7 @@ void CItem::setID(uint16 id)
     m_id = id;
 }
 
-uint16 CItem::getID() const
+auto CItem::getID() const -> uint16
 {
     return m_id;
 }
@@ -78,7 +119,7 @@ void CItem::setSubID(uint16 subid)
     m_subid = subid;
 }
 
-uint16 CItem::getSubID() const
+auto CItem::getSubID() const -> uint16
 {
     return m_subid;
 }
@@ -89,14 +130,19 @@ uint16 CItem::getSubID() const
  *                                                                       *
  ************************************************************************/
 
-void CItem::setFlag(uint16 flag)
+void CItem::setFlag(const xi::ItemFlag flag)
 {
     m_flag = flag;
 }
 
-uint16 CItem::getFlag() const
+auto CItem::getFlag() const -> xi::ItemFlag
 {
     return m_flag;
+}
+
+auto CItem::hasFlag(const xi::ItemFlag flag) const -> bool
+{
+    return (m_flag & flag) != xi::ItemFlag::None;
 }
 
 /************************************************************************
@@ -105,14 +151,14 @@ uint16 CItem::getFlag() const
  *                                                                       *
  ************************************************************************/
 
-uint8 CItem::getAppraisalID() const
+auto CItem::getAppraisalID() const -> uint8
 {
-    return m_extra[0x16];
+    return this->exdata<Exdata::Appraisable>().AppraisalId;
 }
 
-void CItem::setAppraisalID(uint8 appraisailID)
+void CItem::setAppraisalID(uint8 appraisalID)
 {
-    m_extra[0x16] = appraisailID;
+    this->exdata<Exdata::Appraisable>().AppraisalId = appraisalID;
 }
 
 /************************************************************************
@@ -126,7 +172,7 @@ void CItem::setAHCat(uint8 ahCat)
     m_ahCat = ahCat;
 }
 
-uint8 CItem::getAHCat() const
+auto CItem::getAHCat() const -> uint8
 {
     return m_ahCat;
 }
@@ -137,12 +183,12 @@ uint8 CItem::getAHCat() const
  *                                                                       *
  ************************************************************************/
 
-void CItem::setType(uint8 type)
+void CItem::setType(uint16 type)
 {
     m_type |= type;
 }
 
-bool CItem::isType(ITEM_TYPE type) const
+auto CItem::isType(ITEM_TYPE type) const -> bool
 {
     return (m_type & type);
 }
@@ -158,25 +204,14 @@ void CItem::setSubType(uint8 subtype)
     m_subtype = (subtype > 128 ? m_subtype & subtype : m_subtype | subtype);
 }
 
-bool CItem::isSubType(ITEM_SUBTYPE subtype) const
+auto CItem::isSubType(ITEM_SUBTYPE subtype) const -> bool
 {
     return (m_subtype & subtype);
 }
 
-/************************************************************************
- *                                                                       *
- * Reserved number of objects in a pack                                  *
- *                                                                       *
- ************************************************************************/
-
-void CItem::setReserve(uint32 reserve)
+auto CItem::uid() const -> uint64
 {
-    m_reserve = (reserve < m_quantity ? reserve : m_quantity);
-}
-
-uint32 CItem::getReserve() const
-{
-    return m_reserve;
+    return m_uid;
 }
 
 /************************************************************************
@@ -187,10 +222,10 @@ uint32 CItem::getReserve() const
 
 void CItem::setQuantity(uint32 quantity)
 {
-    m_quantity = (quantity < m_stackSize ? quantity : m_stackSize);
+    m_quantity = std::min(quantity, m_stackSize);
 }
 
-uint32 CItem::getQuantity() const
+auto CItem::getQuantity() const -> uint32
 {
     return m_quantity;
 }
@@ -206,7 +241,7 @@ void CItem::setStackSize(uint32 stackSize)
     m_stackSize = stackSize;
 }
 
-uint32 CItem::getStackSize() const
+auto CItem::getStackSize() const -> uint32
 {
     return m_stackSize;
 }
@@ -222,7 +257,7 @@ void CItem::setBasePrice(uint32 BasePrice)
     m_BasePrice = BasePrice;
 }
 
-uint32 CItem::getBasePrice() const
+auto CItem::getBasePrice() const -> uint32
 {
     return m_BasePrice;
 }
@@ -233,15 +268,15 @@ uint32 CItem::getBasePrice() const
  *                                                                       *
  ************************************************************************/
 
-void CItem::setCharPrice(uint32 CharPrice)
+void CItem::setCharPrice(const uint32 CharPrice)
 {
-    if (!(m_flag & ITEM_FLAG_EX))
+    if (!this->hasFlag(xi::ItemFlag::Exclusive))
     {
         m_CharPrice = CharPrice;
     }
 }
 
-uint32 CItem::getCharPrice() const
+auto CItem::getCharPrice() const -> uint32
 {
     return m_CharPrice;
 }
@@ -252,7 +287,7 @@ uint32 CItem::getCharPrice() const
  *                                                                       *
  ************************************************************************/
 
-const std::string& CItem::getName()
+auto CItem::getName() const -> const std::string&
 {
     return m_name;
 }
@@ -268,7 +303,7 @@ void CItem::setName(const std::string& name)
  *                                                                       *
  ************************************************************************/
 
-const std::string& CItem::getSender()
+auto CItem::getSender() const -> const std::string&
 {
     return m_send;
 }
@@ -284,7 +319,7 @@ void CItem::setSender(const std::string& sender)
  *                                                                       *
  ************************************************************************/
 
-const std::string& CItem::getReceiver()
+auto CItem::getReceiver() const -> const std::string&
 {
     return m_recv;
 }
@@ -300,18 +335,17 @@ void CItem::setReceiver(const std::string& receiver)
  *                                                                       *
  ************************************************************************/
 
-const std::string CItem::getSignature()
+auto CItem::getSignature() const -> std::string
 {
-    char signature[SignatureStringLength] = {};
-    std::memcpy(&signature, m_extra + 0x0C, sizeof(signature));
-
-    return signature; // return string copy
+    return Exdata::decodeSignature(this->exdata<Exdata::AugmentStandard>().Signature);
 }
 
 void CItem::setSignature(const std::string& signature)
 {
+    char encoded[SignatureStringLength] = {};
+    EncodeStringSignature(signature, encoded);
     std::memset(m_extra + 0x0C, 0, sizeof(m_extra) - 0x0C);
-    std::memcpy(m_extra + 0x0C, signature.c_str(), signature.size());
+    std::memcpy(m_extra + 0x0C, encoded, sizeof(m_extra) - 0x0C);
 }
 
 /************************************************************************
@@ -320,7 +354,7 @@ void CItem::setSignature(const std::string& signature)
  *                                                                       *
  ************************************************************************/
 
-uint8 CItem::getLocationID() const
+auto CItem::getLocationID() const -> uint8
 {
     return m_locationID;
 }
@@ -336,7 +370,7 @@ void CItem::setLocationID(uint8 locationID)
  *                                                                       *
  ************************************************************************/
 
-uint8 CItem::getSlotID() const
+auto CItem::getSlotID() const -> uint8
 {
     return m_slotID;
 }
@@ -357,7 +391,7 @@ void CItem::setSent(bool sent)
     m_sent = sent;
 }
 
-bool CItem::isSent() const
+auto CItem::isSent() const -> bool
 {
     return m_sent;
 }
@@ -368,50 +402,42 @@ bool CItem::isSent() const
  *                                                                       *
  ************************************************************************/
 
-bool CItem::isStorageSlip() const
+auto CItem::isStorageSlip() const -> bool
 {
     return m_id < 29340 && m_id > 29311;
 }
 
-bool CItem::isSoultrapper() const
+auto CItem::isDirty() const -> bool
+{
+    return dirty_;
+}
+
+void CItem::setDirty(const bool dirty)
+{
+    dirty_ = dirty;
+}
+
+auto CItem::isSoultrapper() const -> bool
 {
     return m_id == 18721 || m_id == 18724;
 }
 
-void CItem::setSoulPlateData(const std::string& name, uint32 interestData, uint8 zeni, uint16 skillIndex, uint8 fp)
-{
-    PackSoultrapperName(name, m_extra);
-
-    // interestData is zone ID (high) + mob family ID (low)
-    m_extra[15] = (interestData >> 24) & 0xFF;
-    m_extra[16] = (interestData >> 16) & 0xFF;
-    m_extra[17] = (interestData >> 8) & 0xFF;
-    m_extra[18] = interestData & 0xFF;
-
-    m_extra[19] = zeni;
-
-    m_extra[20] = skillIndex << 7;
-    m_extra[21] = skillIndex >> 1;
-    m_extra[22] = skillIndex >> 9;
-
-    m_extra[22] = fp << 3;
-    m_extra[23] = (0x03 << 4) & fp;
-}
-
-auto CItem::getSoulPlateData() -> std::tuple<std::string, uint32, uint8, uint16, uint8>
-{
-    auto   name         = UnpackSoultrapperName(m_extra);
-    uint32 interestData = (m_extra[15] << 24) |
-                          (m_extra[16] << 16) |
-                          (m_extra[17] << 8) |
-                          m_extra[18];
-    uint8  zeni       = m_extra[19];
-    uint16 skillIndex = (m_extra[20] >> 7) + (m_extra[21] << 1) + ((m_extra[22] & 0x03) << 9);
-    uint8  fp         = (m_extra[22] >> 3) + ((m_extra[23] & 0x03) << 4);
-    return std::tuple(name, interestData, zeni, skillIndex, fp);
-}
-
-bool CItem::isMannequin() const
+auto CItem::isMannequin() const -> bool
 {
     return m_id >= 256 && m_id <= 263;
+}
+
+auto CItem::state() const -> xi::ItemState
+{
+    return state_;
+}
+
+void CItem::setState(const xi::ItemState newState, xi::Badge<xi::items::detail::ItemAccess>)
+{
+    state_ = newState;
+}
+
+auto CItem::isBusy() const -> bool
+{
+    return state_ != xi::ItemState::Free;
 }

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2020 Topaz Dev Teams
@@ -24,33 +24,59 @@
 #include "common/timer.h"
 #include "enums/chat_message_type.h"
 #include "lua/luautils.h"
-#include "map_engine.h"
 #include "packets/s2c/0x017_chat_std.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "utils/charutils.h"
 #include "utils/zoneutils.h"
 
+#include "data/enums/msg_basic.h"
 #include "packets/s2c/0x0aa_magic_data.h"
 #include "packets/s2c/0x111_roe_activelog.h"
 #include "packets/s2c/0x112_roe_log.h"
+
+#include <bit>
 
 #define ROE_CACHETIME 15s
 
 std::array<RoeCheckHandler, ROE_NONE> RoeHandlers;
 RoeSystemData                         roeutils::RoeSystem;
 
+namespace
+{
+
 void SaveEminenceDataNice(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
     if (PChar->m_eminenceCache.lastWriteout < timer::now() - ROE_CACHETIME)
     {
         charutils::SaveEminenceData(PChar);
     }
 }
 
+void ResetRecords(CCharEntity* PChar, const xi::bitset<4096>& records, const std::vector<uint16>& recordIDs)
+{
+    for (int i = 0; i < 30; i++)
+    {
+        if (const auto recordID = PChar->m_eminenceLog.active[i]; records.test(recordID))
+        {
+            PChar->m_eminenceLog.progress[i] = 0;
+        }
+    }
+    PChar->pushPacket<GP_SERV_COMMAND_ROE_ACTIVELOG>(PChar);
+
+    for (const auto record : recordIDs)
+    {
+        const auto page = static_cast<uint16>(record / 8);
+        const auto bit  = static_cast<uint8>(record % 8);
+        PChar->m_eminenceLog.complete[page] &= ~(1 << bit);
+    }
+}
+
 void call_onRecordTrigger(CCharEntity* PChar, uint16 recordID, const RoeDatagramList& payload)
 {
     TracyZoneScoped;
+
     // TODO: Move this Lua interaction into luautils
     auto onRecordTrigger = lua["xi"]["roe"]["onRecordTrigger"];
     if (!onRecordTrigger.valid())
@@ -76,7 +102,7 @@ void call_onRecordTrigger(CCharEntity* PChar, uint16 recordID, const RoeDatagram
         }
         else if (auto text = std::get_if<std::string>(&datagram.data))
         {
-            params[datagram.luaKey] = text;
+            params[datagram.luaKey] = *text;
         }
         else
         {
@@ -93,12 +119,15 @@ void call_onRecordTrigger(CCharEntity* PChar, uint16 recordID, const RoeDatagram
     }
 }
 
+} // namespace
+
 namespace roeutils
 {
 
 void ParseRecords(const sol::table& records_table)
 {
     TracyZoneScoped;
+
     RoeHandlers.fill(RoeCheckHandler());
     roeutils::RoeSystem.ImplementedRecords.reset();
     roeutils::RoeSystem.RepeatableRecords.reset();
@@ -106,6 +135,8 @@ void ParseRecords(const sol::table& records_table)
     roeutils::RoeSystem.HiddenRecords.reset();
     roeutils::RoeSystem.DailyRecords.reset();
     roeutils::RoeSystem.DailyRecordIDs.clear();
+    roeutils::RoeSystem.MonthlyRecords.reset();
+    roeutils::RoeSystem.MonthlyRecordIDs.clear();
     roeutils::RoeSystem.NotifyThresholds.fill(1);
 
     // TODO: Move this Lua interaction into luautils
@@ -156,6 +187,11 @@ void ParseRecords(const sol::table& records_table)
                     roeutils::RoeSystem.WeeklyRecords.set(recordID);
                     roeutils::RoeSystem.WeeklyRecordIDs.emplace_back(recordID);
                 }
+                else if (flag == "monthly")
+                {
+                    roeutils::RoeSystem.MonthlyRecords.set(recordID);
+                    roeutils::RoeSystem.MonthlyRecordIDs.emplace_back(recordID);
+                }
                 else if (flag == "unity")
                 {
                     roeutils::RoeSystem.UnityRecords.set(recordID);
@@ -189,6 +225,7 @@ void ParseRecords(const sol::table& records_table)
 void ParseTimedSchedule(const sol::table& schedule_table)
 {
     TracyZoneScoped;
+
     roeutils::RoeSystem.TimedRecords.reset();
     roeutils::RoeSystem.TimedRecordTable.fill(RecordTimetable_D{});
 
@@ -209,7 +246,8 @@ void ParseTimedSchedule(const sol::table& schedule_table)
 auto event(const ROE_EVENT eventID, CCharEntity* PChar, const RoeDatagramList& payload) -> bool
 {
     TracyZoneScoped;
-    if (!settings::get<bool>("main.ENABLE_ROE") || !PChar || PChar->objtype != TYPE_PC)
+
+    if (!settings::get<bool>("main.ENABLE_ROE") || !PChar)
     {
         return false;
     }
@@ -238,12 +276,19 @@ auto event(const ROE_EVENT eventID, CCharEntity* PChar, const RoeDatagramList& p
 auto event(const ROE_EVENT eventID, CCharEntity* PChar, const RoeDatagram& payload) -> bool // shorthand for single-datagram calls.
 {
     TracyZoneScoped;
+
     return event(eventID, PChar, RoeDatagramList{ payload });
 }
 
 void SetEminenceRecordCompletion(CCharEntity* PChar, const uint16 recordID, const bool newStatus)
 {
     TracyZoneScoped;
+
+    if (recordID >= 4096)
+    {
+        return;
+    }
+
     uint16 page = recordID / 8;
     uint8  bit  = recordID % 8;
     if (newStatus)
@@ -266,6 +311,12 @@ void SetEminenceRecordCompletion(CCharEntity* PChar, const uint16 recordID, cons
 auto GetEminenceRecordCompletion(const CCharEntity* PChar, const uint16 recordID) -> bool
 {
     TracyZoneScoped;
+
+    if (recordID >= 4096)
+    {
+        return false;
+    }
+
     const uint16 page = recordID / 8;
     const uint8  bit  = recordID % 8;
     return PChar->m_eminenceLog.complete[page] & (1 << bit);
@@ -274,20 +325,16 @@ auto GetEminenceRecordCompletion(const CCharEntity* PChar, const uint16 recordID
 auto GetNumEminenceCompleted(const CCharEntity* PChar) -> uint16
 {
     TracyZoneScoped;
+
     uint16 completedCount{ 0 };
 
     for (uint16 page = 0; page < 512; page++)
     {
-        unsigned long bitIndex{ 0 };
-        uint8         pageVal = PChar->m_eminenceLog.complete[page];
+        uint8 pageVal = PChar->m_eminenceLog.complete[page];
         // Strip off and check only the set bits - Hidden records are not counted.
         while (pageVal)
         {
-#ifdef _MSC_VER
-            _BitScanForward(&bitIndex, pageVal);
-#else
-            bitIndex = __builtin_ctz(pageVal);
-#endif
+            const auto bitIndex = std::countr_zero(pageVal);
             completedCount += !RoeSystem.HiddenRecords.test(page * 8 + bitIndex);
             pageVal &= (pageVal - 1);
         }
@@ -328,7 +375,7 @@ auto AddEminenceRecord(CCharEntity* PChar, uint16 recordID) -> bool
             PChar->m_eminenceCache.activemap.set(recordID);
 
             PChar->pushPacket<GP_SERV_COMMAND_ROE_ACTIVELOG>(PChar);
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, recordID, 0, MsgBasic::ROE_START);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, recordID, 0, xi::MsgBasic::RoeStart);
             charutils::SaveEminenceData(PChar);
             return true;
         }
@@ -344,6 +391,7 @@ auto AddEminenceRecord(CCharEntity* PChar, uint16 recordID) -> bool
 auto DelEminenceRecord(CCharEntity* PChar, const uint16 recordID) -> bool
 {
     TracyZoneScoped;
+
     for (int i = 0; i < 30; i++)
     {
         if (PChar->m_eminenceLog.active[i] == recordID)
@@ -368,12 +416,14 @@ auto DelEminenceRecord(CCharEntity* PChar, const uint16 recordID) -> bool
 auto HasEminenceRecord(const CCharEntity* PChar, const uint16 recordID) -> bool
 {
     TracyZoneScoped;
+
     return PChar->m_eminenceCache.activemap.test(recordID);
 }
 
 auto GetEminenceRecordProgress(const CCharEntity* PChar, const uint16 recordID) -> uint32
 {
     TracyZoneScoped;
+
     for (int i = 0; i < 31; i++)
     {
         if (PChar->m_eminenceLog.active[i] == recordID)
@@ -387,6 +437,7 @@ auto GetEminenceRecordProgress(const CCharEntity* PChar, const uint16 recordID) 
 auto SetEminenceRecordProgress(CCharEntity* PChar, const uint16 recordID, const uint32 progress) -> bool
 {
     TracyZoneScoped;
+
     for (int i = 0; i < 31; i++)
     {
         if (PChar->m_eminenceLog.active[i] == recordID)
@@ -408,6 +459,7 @@ auto SetEminenceRecordProgress(CCharEntity* PChar, const uint16 recordID, const 
 void UpdateUnityTrust(CCharEntity* PChar, const bool sendUpdate)
 {
     TracyZoneScoped;
+
     int32  curPoints        = charutils::GetPoints(PChar, "prev_accolades") / 1000;
     int32  prevPoints       = charutils::GetPoints(PChar, "current_accolades") / 1000;
     uint16 unityLeaderTrust = (PChar->profile.unity_leader > 0) ? ROE_TRUST_ID[PChar->profile.unity_leader - 1] : 0;
@@ -416,13 +468,17 @@ void UpdateUnityTrust(CCharEntity* PChar, const bool sendUpdate)
     {
         if (curPoints >= 5 || prevPoints >= 5)
         {
-            charutils::addSpell(PChar, unityLeaderTrust);
-            charutils::SaveSpell(PChar, unityLeaderTrust);
+            if (charutils::addSpell(PChar, unityLeaderTrust) != 0)
+            {
+                charutils::SaveSpell(PChar, unityLeaderTrust);
+            }
         }
         else
         {
-            charutils::delSpell(PChar, unityLeaderTrust);
-            charutils::DeleteSpell(PChar, unityLeaderTrust);
+            if (charutils::delSpell(PChar, unityLeaderTrust) != 0)
+            {
+                charutils::DeleteSpell(PChar, unityLeaderTrust);
+            }
         }
     }
 
@@ -435,6 +491,7 @@ void UpdateUnityTrust(CCharEntity* PChar, const bool sendUpdate)
 void onCharLoad(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
     if (!settings::get<bool>("main.ENABLE_ROE"))
     {
         return;
@@ -454,6 +511,16 @@ void onCharLoad(CCharEntity* PChar)
     {
         auto currentTime     = earth_time::now();
         auto lastJstMidnight = earth_time::jst::get_next_midnight(currentTime) - 24h; // Most recent JST midnight
+
+        { // Monthly Reset
+            // Retail resets monthly records with a version update. The first of the JST month stands in for it.
+            // This runs before the daily reset, which saves for both.
+            const auto lastMonthlyReset = lastJstMidnight - std::chrono::days(earth_time::jst::get_monthday(currentTime) - 1);
+            if (PChar->lastOnline < lastMonthlyReset)
+            {
+                ClearMonthlyRecords(PChar);
+            }
+        }
 
         { // Daily Reset
             if (PChar->lastOnline < lastJstMidnight)
@@ -492,6 +559,7 @@ void onCharLoad(CCharEntity* PChar)
 void onRecordTake(CCharEntity* PChar, const uint16 recordID)
 {
     TracyZoneScoped;
+
     if (RoeSystem.RetroactiveRecords.test(recordID))
     {
         call_onRecordTrigger(PChar, recordID, RoeDatagramList{});
@@ -502,6 +570,7 @@ void onRecordTake(CCharEntity* PChar, const uint16 recordID)
 auto onRecordClaim(CCharEntity* PChar, const uint16 recordID) -> bool
 {
     TracyZoneScoped;
+
     if (roeutils::HasEminenceRecord(PChar, recordID))
     {
         call_onRecordTrigger(PChar, recordID, RoeDatagramList{ RoeDatagram("claim", 1) });
@@ -513,6 +582,7 @@ auto onRecordClaim(CCharEntity* PChar, const uint16 recordID) -> bool
 auto GetActiveTimedRecord() -> uint16
 {
     TracyZoneScoped;
+
     const auto  currentTime = earth_time::now();
     const uint8 day         = static_cast<uint8>(earth_time::jst::get_weekday(currentTime));
     const uint8 block       = static_cast<uint8>(earth_time::jst::get_hour(currentTime) / 4);
@@ -522,6 +592,7 @@ auto GetActiveTimedRecord() -> uint16
 void AddActiveTimedRecord(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
     // Clear old timed entries from log
     PChar->m_eminenceLog.progress[30] = 0;
     PChar->m_eminenceCache.activemap &= ~RoeSystem.TimedRecords;
@@ -534,7 +605,7 @@ void AddActiveTimedRecord(CCharEntity* PChar)
 
     if (timedRecordID)
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, timedRecordID, 0, MsgBasic::ROE_TIMED);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, timedRecordID, 0, xi::MsgBasic::RoeTimed);
         SetEminenceRecordCompletion(PChar, timedRecordID, false);
     }
 }
@@ -542,23 +613,8 @@ void AddActiveTimedRecord(CCharEntity* PChar)
 void ClearDailyRecords(CCharEntity* PChar)
 {
     TracyZoneScoped;
-    // Set daily record progress to 0
-    for (int i = 0; i < 30; i++)
-    {
-        if (auto recordID = PChar->m_eminenceLog.active[i]; RoeSystem.DailyRecords.test(recordID))
-        {
-            PChar->m_eminenceLog.progress[i] = 0;
-        }
-    }
-    PChar->pushPacket<GP_SERV_COMMAND_ROE_ACTIVELOG>(PChar);
 
-    // Set completion for daily records to 0
-    for (auto record : RoeSystem.DailyRecordIDs)
-    {
-        uint16 page = record / 8;
-        uint8  bit  = record % 8;
-        PChar->m_eminenceLog.complete[page] &= ~(1 << bit);
-    }
+    ResetRecords(PChar, RoeSystem.DailyRecords, RoeSystem.DailyRecordIDs);
 
     // Set completion for Unity Records, but maintain progress on active
     for (auto record : RoeSystem.UnityRecordIDs)
@@ -579,6 +635,7 @@ void ClearDailyRecords(CCharEntity* PChar)
 void CycleTimedRecords()
 {
     TracyZoneScoped;
+
     if (!settings::get<bool>("main.ENABLE_ROE"))
     {
         return;
@@ -601,6 +658,7 @@ void CycleTimedRecords()
 void CycleDailyRecords()
 {
     TracyZoneScoped;
+
     if (!settings::get<bool>("main.ENABLE_ROE"))
     {
         return;
@@ -620,23 +678,8 @@ void CycleDailyRecords()
 void ClearWeeklyRecords(CCharEntity* PChar)
 {
     TracyZoneScoped;
-    // Set daily record progress to 0
-    for (int i = 0; i < 30; i++)
-    {
-        if (auto recordID = PChar->m_eminenceLog.active[i]; RoeSystem.WeeklyRecords.test(recordID))
-        {
-            PChar->m_eminenceLog.progress[i] = 0;
-        }
-    }
-    PChar->pushPacket<GP_SERV_COMMAND_ROE_ACTIVELOG>(PChar);
 
-    // Set completion for daily records to 0
-    for (auto record : RoeSystem.WeeklyRecordIDs)
-    {
-        uint16 page = record / 8;
-        uint8  bit  = record % 8;
-        PChar->m_eminenceLog.complete[page] &= ~(1 << bit);
-    }
+    ResetRecords(PChar, RoeSystem.WeeklyRecords, RoeSystem.WeeklyRecordIDs);
 
     charutils::SaveEminenceData(PChar);
     PChar->setCharVar("weekly_sparks_spent", 0);
@@ -658,6 +701,7 @@ void ClearWeeklyRecords(CCharEntity* PChar)
 void CycleWeeklyRecords()
 {
     TracyZoneScoped;
+
     if (!settings::get<bool>("main.ENABLE_ROE"))
     {
         return;
@@ -672,6 +716,34 @@ void CycleWeeklyRecords()
             });
         });
     // clang-format on
+}
+
+// The daily reset always runs straight after, and saves and sends the log for both.
+void ClearMonthlyRecords(CCharEntity* PChar)
+{
+    TracyZoneScoped;
+
+    ResetRecords(PChar, RoeSystem.MonthlyRecords, RoeSystem.MonthlyRecordIDs);
+}
+
+void CycleMonthlyRecords()
+{
+    TracyZoneScoped;
+
+    if (!settings::get<bool>("main.ENABLE_ROE"))
+    {
+        return;
+    }
+
+    zoneutils::ForEachZone(
+        [](CZone* PZone)
+        {
+            PZone->ForEachChar(
+                [](CCharEntity* PChar)
+                {
+                    ClearMonthlyRecords(PChar);
+                });
+        });
 }
 
 // Weekly Ranking Reset
@@ -734,6 +806,7 @@ void UpdateUnityRankings()
 auto GetCurrentUnitySharedDay() -> uint8
 {
     TracyZoneScoped;
+
     const earth_time::duration vanaTime       = std::chrono::seconds(earth_time::vanadiel_timestamp());
     const uint32               daysSinceEpoch = std::chrono::floor<std::chrono::days>(vanaTime).count();
     return daysSinceEpoch % 6;
@@ -756,6 +829,7 @@ auto IsUnitySharedRecordAvailable(const uint16 recordID) -> bool
 auto GetCurrentUnityLeaderWeek() -> uint8
 {
     TracyZoneScoped;
+
     const earth_time::duration vanaTime        = std::chrono::seconds(earth_time::vanadiel_timestamp());
     const uint32               weeksSinceEpoch = std::chrono::floor<std::chrono::weeks>(vanaTime).count();
     return weeksSinceEpoch % 4;

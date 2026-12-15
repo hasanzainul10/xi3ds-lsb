@@ -91,7 +91,7 @@ end
 
 local function searchEmptyPos(zoneId)
     local maxPos     = #xi.voidwalker.pos[zoneId]
-    local pos        = math.random(1, maxPos)
+    local pos        = math.randomInt(1, maxPos)
     local currentPos = xi.voidwalker.pos[zoneId][pos]
 
     if currentPos.mobId == nil then
@@ -200,7 +200,7 @@ local function checkUpgrade(player, mob, nextKeyItem)
     then
         local zoneTextTable  = zones[mob:getZoneID()].text
         local currentKeyItem = mob:getLocalVar('[VoidWalker]PopedWith')
-        local rand           = math.random(1, 10)
+        local rand           = math.randomInt(1, 10)
 
         if rand == 5 then
             if player:hasKeyItem(currentKeyItem) then
@@ -259,9 +259,12 @@ xi.voidwalker.npcOnEventFinish = function(player, csid, option, npc)
 
     if csid == 10120 then
         if opt == 1 then
+            if not player:delGil(1000) then
+                return
+            end
+
             local msg = zones[xi.zone.RULUDE_GARDENS]
             local ki  = abyssiteKeyitems[1]
-            player:delGil(1000)
             player:addKeyItem(ki)
             player:messageSpecial(msg.text.KEYITEM_OBTAINED, ki)
         elseif opt == 2 then
@@ -314,7 +317,7 @@ end
 
 local function randomly(mob, chance, between, effect, skill)
     if
-        math.random(0, 100) <= chance and
+        math.randomInt(0, 100) <= chance and
         not mob:hasStatusEffect(effect) and
         GetSystemTime() > (mob:getLocalVar('MOBSKILL_TIME') + between)
     then
@@ -346,12 +349,12 @@ end
 local modByMobName =
 {
     ['Krabkatoa'] = function(mob)
-        mob:addStatusEffect(xi.effect.REGAIN, 10, 0, 0)
+        mob:addStatusEffect(xi.effect.REGAIN, { power = 10, origin = mob })
         mob:addMod(xi.mod.DOUBLE_ATTACK, 10)
     end,
 
     ['Tammuz'] = function(mob)
-        mob:addStatusEffect(xi.effect.MIGHTY_STRIKES, 1, 0, 0)
+        mob:addStatusEffect(xi.effect.MIGHTY_STRIKES, { power = 1, origin = mob })
     end,
 
     ['Erebus'] = function(mob)
@@ -372,7 +375,7 @@ local modByMobName =
 local mixinByMobName =
 {
     ['Capricornus'] = function(mob)
-        doMobSkillEveryHPP(mob, 20, 80, xi.jsa.MIGHTY_STRIKES, not mob:hasStatusEffect(xi.effect.MIGHTY_STRIKES))
+        doMobSkillEveryHPP(mob, 20, 80, xi.mobSkill.MIGHTY_STRIKES_1, not mob:hasStatusEffect(xi.effect.MIGHTY_STRIKES))
         if
             mob:hasStatusEffect(xi.effect.MIGHTY_STRIKES) and
             not xi.combat.behavior.isEntityBusy(mob)
@@ -382,19 +385,19 @@ local mixinByMobName =
     end,
 
     ['Yacumama'] = function(mob)
-        doMobSkillEveryHPP(mob, 20, 80, xi.jsa.HUNDRED_FISTS, not mob:hasStatusEffect(xi.effect.HUNDRED_FISTS))
+        doMobSkillEveryHPP(mob, 20, 80, xi.mobSkill.HUNDRED_FISTS_1, not mob:hasStatusEffect(xi.effect.HUNDRED_FISTS))
     end,
 
     ['Lamprey_Lord'] = function(mob)
-        randomly(mob, 10, 60, xi.effect.BLOOD_WEAPON, xi.jsa.BLOOD_WEAPON)
+        randomly(mob, 10, 60, xi.effect.BLOOD_WEAPON, xi.mobSkill.BLOOD_WEAPON_1)
     end,
 
     ['Shoggoth'] = function(mob)
-        doMobSkillEveryHPP(mob, 20, 80, xi.jsa.CHAINSPELL, not mob:hasStatusEffect(xi.effect.CHAINSPELL))
+        doMobSkillEveryHPP(mob, 20, 80, xi.mobSkill.CHAINSPELL_1, not mob:hasStatusEffect(xi.effect.CHAINSPELL))
     end,
 
     ['Jyeshtha'] = function(mob)
-        randomly(mob, 30, 60, xi.jsa.MIGHTY_STRIKES, xi.jsa.MIGHTY_STRIKES)
+        randomly(mob, 30, 60, xi.mobSkill.MIGHTY_STRIKES_1, xi.mobSkill.MIGHTY_STRIKES_1)
         if
             mob:getLocalVar('MOBSKILL_USE') == 1 and
             not mob:hasStatusEffect(xi.effect.MIGHTY_STRIKES)
@@ -408,29 +411,29 @@ local mixinByMobName =
     end,
 
     ['Farruca_Fly'] = function(mob)
-        doMobSkillEveryHPP(mob, 20, 80, xi.jsa.PERFECT_DODGE, not mob:hasStatusEffect(xi.effect.PERFECT_DODGE))
+        doMobSkillEveryHPP(mob, 20, 80, xi.mobSkill.PERFECT_DODGE_1, not mob:hasStatusEffect(xi.effect.PERFECT_DODGE))
     end,
 
     ['Skuld'] = function(mob)
-        doMobSkillEveryHPP(mob, 20, 80, xi.jsa.CHAINSPELL, not mob:hasStatusEffect(xi.effect.CHAINSPELL))
+        doMobSkillEveryHPP(mob, 20, 80, xi.mobSkill.CHAINSPELL_1, not mob:hasStatusEffect(xi.effect.CHAINSPELL))
     end,
 
     ['Erebus'] = function(mob)
-        randomly(mob, 30, 60, xi.effect.BLOOD_WEAPON, xi.jsa.BLOOD_WEAPON)
+        randomly(mob, 30, 60, xi.effect.BLOOD_WEAPON, xi.mobSkill.BLOOD_WEAPON_1)
         if
             mob:hasStatusEffect(xi.effect.BLOOD_WEAPON) and
             not mob:hasStatusEffect(xi.effect.HUNDRED_FISTS)
         then
-            mob:addStatusEffect(xi.effect.HUNDRED_FISTS, 1, 0, 30)
+            mob:addStatusEffect(xi.effect.HUNDRED_FISTS, { power = 1, duration = 30, origin = mob })
         end
     end,
 
     ['Feuerunke'] = function(mob)
-        randomly(mob, 30, 60, xi.effect.HUNDRED_FISTS, xi.jsa.HUNDRED_FISTS)
+        randomly(mob, 30, 60, xi.effect.HUNDRED_FISTS, xi.mobSkill.HUNDRED_FISTS_1)
     end,
 
     ['Dawon'] = function(mob)
-        doMobSkillEveryHPP(mob, 20, 80, xi.jsa.PERFECT_DODGE, not mob:hasStatusEffect(xi.effect.PERFECT_DODGE))
+        doMobSkillEveryHPP(mob, 20, 80, xi.mobSkill.PERFECT_DODGE_1, not mob:hasStatusEffect(xi.effect.PERFECT_DODGE))
     end
 }
 

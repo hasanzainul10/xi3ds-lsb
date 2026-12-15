@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -21,18 +21,75 @@
 
 #include "view_session.h"
 
-#include <common/lua.h>
+#include "data_session.h"
+
+#include <common/md52.h>
 #include <common/settings.h>
 #include <common/utils.h>
 
 #include "login_packets.h"
+#include "otp_helpers.h"
+
+namespace
+{
+
+// the client steps its key counter once for each of these lobby requests it sends
+auto stepsKeyOnRequest(const uint8 command) -> bool
+{
+    switch (command)
+    {
+        case 0x07:
+        case 0x14:
+        case 0x1F:
+        case 0x21:
+        case 0x22:
+        case 0x24:
+        case 0x28:
+        case 0x2B:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// and once for each of these lobby replies it gets
+auto stepsKeyOnReply(const uint8 command) -> bool
+{
+    switch (command)
+    {
+        case 0x03:
+        case 0x0B:
+        case 0x20:
+        case 0x23:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// an error reply only steps it when it answers one of these requests
+auto stepsKeyOnError(const uint8 request) -> bool
+{
+    switch (request)
+    {
+        case 0x22:
+        case 0x24:
+        case 0x28:
+        case 0x2B:
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
 
 void view_session::read_func()
 {
     const auto code = ref<uint8>(buffer_.data(), 8);
 
     const auto sessionHash = loginHelpers::getHashFromPacket(ipAddress, buffer_.data());
-    if (sessionHash == "")
+    if (sessionHash.empty())
     {
         ShowWarning(fmt::format("Session requested without valid sessionHash from {}", ipAddress));
         return;
@@ -41,9 +98,15 @@ void view_session::read_func()
     session_t& session = loginHelpers::get_authenticated_session(ipAddress, sessionHash);
     if (!session.view_session)
     {
-        session.view_session = std::make_shared<view_session>(std::forward<asio::ssl::stream<asio::ip::tcp::socket>>(socket_));
+        session.view_session = std::make_shared<view_session>(std::forward<asio::ssl::stream<asio::ip::tcp::socket>>(socket_), dealerChannel_);
     }
     session.view_session->sessionHash = sessionHash;
+
+    session.keyRequest = code;
+    if (stepsKeyOnRequest(code))
+    {
+        ++session.keyCounter;
+    }
 
     DebugSockets(fmt::format("view code: {}", code));
 
@@ -96,6 +159,9 @@ void view_session::read_func()
                 return;
             }
 
+            lpkt_deletechr deleteCharPacket = {};
+            std::memcpy(&deleteCharPacket, buffer_.data(), sizeof(lpkt_deletechr));
+
             std::memset(buffer_.data(), 0, 0x20);
             buffer_.data()[0] = 0x20; // size
 
@@ -113,7 +179,7 @@ void view_session::read_func()
 
             do_write(0x20);
 
-            uint32 charID = ref<uint32>(buffer_.data(), 0x20);
+            uint32 charID = deleteCharPacket.ffxi_id;
 
             ShowInfo(fmt::format("attempt to delete char:<{}> from ip:<{}>",
                                  charID,
@@ -129,9 +195,14 @@ void view_session::read_func()
 
             if (accountID != session.accountID)
             {
-                ShowError(fmt::format("Account ID {} tried to delete character not in their account. (Note: there is a known issue that the client does not send the whole ID for characters above ID 65535 and this may not be their fault.)", session.accountID));
+                ShowError(fmt::format("Account ID {} tried to delete character not in their account.", session.accountID));
                 socket_.lowest_layer().close();
                 return;
+            }
+
+            if (auto data = dynamic_cast<data_session*>(session.data_session.get()))
+            {
+                data->deleteCharFromCharInfo(charID);
             }
 
             // Perform character deletion.
@@ -146,15 +217,34 @@ void view_session::read_func()
         break;
         case 0x21: // 33: Registering character name onto the lobby server
         {
-            // creating new char
-            if (loginHelpers::createCharacter(session, buffer_.data()) == -1)
+            lpkt_chr_info_sub2 charInfo = {};
+
+            if (loginHelpers::characterCreationError(session.accountID, session.requestedNewCharacterName))
             {
                 socket_.lowest_layer().close();
                 return;
             }
 
-            session.justCreatedNewChar = true;
+            // creating new char
+            if (loginHelpers::createCharacter(session, buffer_.data(), charInfo) == -1)
+            {
+                socket_.lowest_layer().close();
+                return;
+            }
+
+            if (auto data = dynamic_cast<data_session*>(session.data_session.get()))
+            {
+                data->addCharIntoCharInfo(charInfo);
+            }
+
+            if (!session.requestedFriendPass.empty())
+            {
+                loginHelpers::useFriendPass(charInfo.ffxi_id, session.requestedFriendPass);
+                session.requestedFriendPass.clear();
+            }
+
             ShowInfo(fmt::format("char <{}> was successfully created on account {}", session.requestedNewCharacterName, session.accountID));
+            session.requestedNewCharacterName.clear();
 
             std::memset(buffer_.data(), 0, 0x20);
 
@@ -177,112 +267,34 @@ void view_session::read_func()
         break;
         case 0x22: // 34: Checking name and Gold World Pass
         {
-            // block creation of character if in maintenance mode or generally disabled
-            const auto maintMode               = settings::get<uint8>("login.MAINT_MODE");
-            const auto enableCharacterCreation = settings::get<bool>("login.CHARACTER_CREATION");
-            if (maintMode > 0 || !enableCharacterCreation)
-            {
-                loginHelpers::generateErrorMessage(buffer_.data(), loginErrors::errorCode::FAILED_TO_REGISTER_WITH_THE_NAME_SERVER);
-                do_write(0x24);
-                return;
-            }
-            else
             {
                 // creating new char
                 char CharName[PacketNameLength] = {};
                 std::memcpy(CharName, buffer_.data() + 32, PacketNameLength - 1);
 
-                std::optional<std::string> invalidNameReason = std::nullopt;
+                const auto friendPass = asStringFromUntrustedSource(buffer_.data() + 0x50, 15);
 
-                // Sanitize name & check for invalid characters
-                std::string nameStr = CharName;
-                for (const auto& letters : nameStr)
+                if (const auto error = loginHelpers::characterCreationError(session.accountID, CharName))
                 {
-                    if (!std::isalpha(letters))
-                    {
-                        invalidNameReason = "Invalid characters present in name.";
-                        break;
-                    }
-                }
-
-                // Check for invalid length name
-                // NOTE: The client checks for this. This is to guard
-                // against packet injection
-                if (nameStr.size() < 3 || nameStr.size() > 15)
-                {
-                    invalidNameReason = "Invalid name length.";
-                }
-
-                // Check if the name is already in use by another character
-                const auto rset0 = db::preparedStmt("SELECT charname FROM chars WHERE charname LIKE ?", nameStr);
-                if (!rset0)
-                {
-                    invalidNameReason = "Internal entity name query failed.";
-                }
-                else if (rset0 && rset0->rowsCount() != 0)
-                {
-                    invalidNameReason = "Name already in use.";
-                }
-
-                // (optional) Check if the name is in use by NPC or Mob entities
-                if (settings::get<bool>("login.DISABLE_MOB_NPC_CHAR_NAMES"))
-                {
-                    const auto query =
-                        "SELECT polutils_name AS `name` FROM npc_list "
-                        "WHERE REPLACE(REPLACE(UPPER(polutils_name), '-', ''), '_', '') "
-                        "LIKE REPLACE(REPLACE(UPPER(?), '-', ''), '_', '') "
-                        "UNION "
-                        "SELECT packet_name AS `name` FROM mob_pools "
-                        "WHERE REPLACE(REPLACE(UPPER(packet_name), '-', ''), '_', '') "
-                        "LIKE REPLACE(REPLACE(UPPER(?), '-', ''), '_', '')";
-
-                    const auto rset1 = db::preparedStmt(query, nameStr, nameStr);
-                    if (!rset1)
-                    {
-                        invalidNameReason = "Internal entity name query failed";
-                    }
-                    else if (rset1->rowsCount() != 0)
-                    {
-                        invalidNameReason = "Name already in use.";
-                    }
-                }
-
-#ifndef XI_3DS
-                // On the 3DS the map server uses the shared Lua state on its own
-                // thread, and a local player's names need no word list.
-
-                // TODO: Don't raw-access Lua like this outside of Lua helper code.
-                // (optional) Check if the name contains any words on the bad word list
-                const auto loginSettingsTable = lua["xi"]["settings"]["login"].get<sol::table>();
-                if (auto badWordsList = loginSettingsTable.get_or<sol::table>("BANNED_WORDS_LIST", sol::lua_nil); badWordsList.valid())
-                {
-                    const auto potentialName = to_upper(nameStr);
-                    for (const auto& entry : badWordsList)
-                    {
-                        const auto badWord = to_upper(entry.second.as<std::string>());
-                        if (potentialName.find(badWord) != std::string::npos)
-                        {
-                            invalidNameReason = fmt::format("Name matched with bad words list <{}>.", badWord);
-                        }
-                    }
-                }
-#endif
-
-                if (invalidNameReason.has_value())
-                {
-                    ShowWarning(fmt::format("new character name error <{}>: {}", nameStr, *invalidNameReason));
-
-                    // Send error code:
-                    // The character name you entered is unavailable. Please choose another name.
-                    // TODO: This message is displayed in Japanese, needs fixing.
-                    loginHelpers::generateErrorMessage(buffer_.data(), loginErrors::errorCode::CHARACTER_NAME_UNAVAILABLE);
+                    loginHelpers::generateErrorMessage(buffer_.data(), *error);
                     do_write(0x24);
                     return;
                 }
                 else
                 {
+                    if (!friendPass.empty())
+                    {
+                        if (const auto passError = loginHelpers::friendPassError(session.accountID, friendPass))
+                        {
+                            loginHelpers::generateErrorMessage(buffer_.data(), *passError);
+                            do_write(0x24);
+                            return;
+                        }
+                    }
+
                     // copy charname
                     session.requestedNewCharacterName = CharName;
+                    session.requestedFriendPass       = friendPass;
 
                     std::memset(buffer_.data(), 0, 0x20);
                     buffer_.data()[0] = 0x20; // size
@@ -304,11 +316,99 @@ void view_session::read_func()
             }
         }
         break;
+        case 0x28: // 40: Renaming a character flagged with renamef
+        {
+            // Character ID is sent at offset 28. New name at offset 36
+            const auto charid = ref<uint32>(buffer_.data(), 28);
+
+            char newNameRaw[PacketNameLength] = {};
+            std::memcpy(newNameRaw, buffer_.data() + 36, PacketNameLength - 1);
+            const std::string newName = newNameRaw;
+
+            // Retrieve expected account ID and flag for given character
+            uint32     accountID  = 0;
+            uint8      renameFlag = 0;
+            const auto rset       = db::preparedStmt("SELECT accid, COALESCE(char_flags.`rename`, 0) AS `rename` "
+                                                     "FROM chars LEFT JOIN char_flags USING(charid) "
+                                                     "WHERE charid = ? LIMIT 1",
+                                                     charid);
+            FOR_DB_SINGLE_RESULT(rset)
+            {
+                accountID  = rset->get<uint32>("accid");
+                renameFlag = rset->get<uint8>("rename");
+            }
+
+            // Check client actually owns character
+            if (accountID == 0 || accountID != session.accountID)
+            {
+                ShowErrorFmt("Account ID {} tried to rename character {} not in their account.", session.accountID, charid);
+                socket_.lowest_layer().close();
+                return;
+            }
+
+            // Check for legitimate flag
+            if (!renameFlag)
+            {
+                ShowWarningFmt("Account ID {} tried to rename character {} that is not flagged for rename.", session.accountID, charid);
+                socket_.lowest_layer().close();
+                return;
+            }
+
+            // Validate the name, using the same rules as char creation
+            if (const auto invalidNameReason = loginHelpers::validateCharacterName(newName); invalidNameReason.has_value())
+            {
+                ShowWarningFmt("rename name error <{}>: {}", newName, *invalidNameReason);
+                loginHelpers::generateErrorMessage(buffer_.data(), loginErrors::errorCode::CHARACTER_NAME_UNAVAILABLE);
+                do_write(0x24);
+                return;
+            }
+
+            // All good: update the name and remove the flag
+            if (!db::preparedStmt("UPDATE chars SET charname = ? WHERE charid = ? AND accid = ?", newName, charid, session.accountID))
+            {
+                loginHelpers::generateErrorMessage(buffer_.data(), loginErrors::errorCode::FAILED_TO_REGISTER_WITH_THE_NAME_SERVER);
+                do_write(0x24);
+                return;
+            }
+
+            db::preparedStmt("UPDATE char_flags SET `rename` = 0 WHERE charid = ?", charid);
+
+            // The client will immediately try to login with the character, so a few things need to happen:
+            // 1. Set the requested char ID as if it was a regular login
+            session.requestedCharacterID = charid;
+
+            // 2. Rename the character in the stored struct
+            if (auto data = dynamic_cast<data_session*>(session.data_session.get()))
+            {
+                data->renameCharInCharInfo(charid, newName);
+            }
+
+            ShowInfoFmt("charid {} renamed to <{}> on account {}", charid, newName, session.accountID);
+
+            // 3. Acknowledge successful exchange, let client proceed.
+            std::memset(buffer_.data(), 0, 0x20);
+            buffer_.data()[0] = 0x20; // size
+
+            buffer_.data()[4] = 0x49; // I
+            buffer_.data()[5] = 0x58; // X
+            buffer_.data()[6] = 0x46; // F
+            buffer_.data()[7] = 0x46; // F
+
+            buffer_.data()[8] = 0x03; // result
+
+            unsigned char hash[16];
+
+            md5(reinterpret_cast<uint8*>(buffer_.data()), hash, 0x20);
+            std::memcpy(buffer_.data() + 12, hash, 16);
+
+            do_write(0x20);
+        }
+        break;
         case 0x26: // 38: Version + Expansions, "Setting up connection."
         {
             std::string client_ver_data = asStringFromUntrustedSource(buffer_.data() + 0x74, 6); // Full length is 10 but we drop last 4. This contains "E" in the english client. Perhaps this can be used as a hint for language?
             client_ver_data             = client_ver_data + "xx_x";                              // And then we replace those last 4
-            DebugSockets(fmt::format("Version: {} from {}", client_ver_data, ipAddress));
+            DebugSockets(fmt::format("Version: {:?} from {}", client_ver_data, ipAddress));
 
             std::string expected_version(settings::get<std::string>("login.CLIENT_VER"), 0, 6); // Same deal here!
             expected_version     = expected_version + "xx_x";
@@ -317,7 +417,7 @@ void view_session::read_func()
 
             if (versionMismatch)
             {
-                ShowError(fmt::format("view_session: Account {} has incorrect client version: got {}, expected {}", session.accountID, client_ver_data, expected_version));
+                ShowError(fmt::format("view_session: Account {} has incorrect client version: got {:?}, expected {}", session.accountID, client_ver_data, expected_version));
 
                 switch (settings::get<uint8>("login.VER_LOCK"))
                 {
@@ -357,6 +457,8 @@ void view_session::read_func()
                 }
             }
 
+            bool needsOTP = otpHelpers::doesAccountNeedOTP(session.accountID, "TOTP");
+
             // https://github.com/atom0s/XiPackets/blob/main/lobby/S2C_0x0005_ResponseKey.md
             struct lpkt_key
             {
@@ -380,7 +482,7 @@ void view_session::read_func()
             packet.command        = 0x05;
             packet.key            = 0xAD5DE04F; // old magic key. May be able to replace with a randomized key some day...
             packet.excode_server  = loginHelpers::generateExpansionBitmask();
-            packet.excode_server2 = loginHelpers::generateFeatureBitmask();
+            packet.excode_server2 = loginHelpers::generateFeatureBitmask(needsOTP);
 
             std::memcpy(buffer_.data(), &packet, sizeof(lpkt_key));
 
@@ -453,9 +555,32 @@ void view_session::read_func()
     }
 }
 
+void view_session::do_write(const std::size_t length)
+{
+    auto& sessions = loginHelpers::getAuthenticatedSessions();
+    if (const auto byAddress = sessions.find(ipAddress); byAddress != sessions.end())
+    {
+        if (const auto it = byAddress->second.find(sessionHash); it != byAddress->second.end())
+        {
+            const auto command = ref<uint8>(buffer_.data(), 8);
+            if (command == 0x05)
+            {
+                // the client starts over from the key in every 0x05, then steps once for the reply itself
+                it->second.keyCounter = ref<uint32>(buffer_.data(), 0x1C) + 1;
+            }
+            else if (stepsKeyOnReply(command) || (command == 0x04 && stepsKeyOnError(it->second.keyRequest)))
+            {
+                ++it->second.keyCounter;
+            }
+        }
+    }
+
+    handler_session::do_write(length);
+}
+
 void view_session::handle_error(std::error_code ec, std::shared_ptr<handler_session> self)
 {
-    if (self->sessionHash != "")
+    if (!self->sessionHash.empty())
     {
         auto& map = loginHelpers::getAuthenticatedSessions()[self->ipAddress];
         auto  it  = map.find(self->sessionHash);

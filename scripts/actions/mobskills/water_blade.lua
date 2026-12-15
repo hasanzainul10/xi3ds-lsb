@@ -11,8 +11,8 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    skill:setMsg(xi.mobskills.mobBuffMove(mob, xi.effect.ENWATER, 65, 0, 30))
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    skill:setMsg(xi.mobskills.mobBuffMove(mob, xi.effect.ENWATER, 65, 0, 1800)) -- Lasts until replaced or dispelled.
 
     return xi.effect.ENWATER
 end

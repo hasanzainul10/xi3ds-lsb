@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022 LandSandBoat Dev Teams
@@ -21,29 +21,32 @@
 #include "notoriety_container.h"
 
 #include "enmity_container.h"
-#include "entities/battleentity.h"
-#include "entities/mobentity.h"
+#include "entities/battle_entity.h"
+#include "entities/mob_entity.h"
 
 CNotorietyContainer::CNotorietyContainer(CBattleEntity* owner)
 : m_POwner(owner)
 {
 }
 
-std::set<CBattleEntity*>::iterator CNotorietyContainer::begin()
+auto CNotorietyContainer::begin() -> std::set<CBattleEntity*>::iterator
 {
     TracyZoneScoped;
+
     return m_Lookup.begin();
 }
 
-std::set<CBattleEntity*>::iterator CNotorietyContainer::end()
+auto CNotorietyContainer::end() -> std::set<CBattleEntity*>::iterator
 {
     TracyZoneScoped;
+
     return m_Lookup.end();
 }
 
 void CNotorietyContainer::add(CBattleEntity* entity)
 {
     TracyZoneScoped;
+
     if (m_POwner && entity && entity->allegiance != m_POwner->allegiance)
     {
         m_Lookup.insert(entity);
@@ -53,6 +56,7 @@ void CNotorietyContainer::add(CBattleEntity* entity)
 void CNotorietyContainer::remove(CBattleEntity* entity)
 {
     TracyZoneScoped;
+
     if (m_POwner && entity)
     {
         auto entity_itr = m_Lookup.find(entity);
@@ -63,9 +67,10 @@ void CNotorietyContainer::remove(CBattleEntity* entity)
     }
 }
 
-bool CNotorietyContainer::hasEnmity()
+auto CNotorietyContainer::hasEnmity() -> bool
 {
     TracyZoneScoped;
+
     // Make sure the container is up to date before reporting
     if (m_POwner && !m_Lookup.empty())
     {
@@ -75,7 +80,7 @@ bool CNotorietyContainer::hasEnmity()
             if (auto* mob = dynamic_cast<CMobEntity*>(entry))
             {
                 EnmityList_t* mobEnmityList   = mob->PEnmityContainer->GetEnmityList();
-                bool          notOnEnmityList = mobEnmityList->find(static_cast<uint16>(m_POwner->id)) == mobEnmityList->end();
+                const auto    notOnEnmityList = mobEnmityList->find(m_POwner->id) == mobEnmityList->end();
                 if ((mob->isAlive() && notOnEnmityList) || mob->isDead())
                 {
                     toRemove.emplace_back(entry);
@@ -92,8 +97,9 @@ bool CNotorietyContainer::hasEnmity()
     return !m_Lookup.empty();
 }
 
-std::size_t CNotorietyContainer::size()
+auto CNotorietyContainer::size() -> std::size_t
 {
     TracyZoneScoped;
+
     return m_Lookup.size();
 }

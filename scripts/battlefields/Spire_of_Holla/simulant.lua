@@ -15,7 +15,7 @@ local content = Battlefield:new({
     index            = 1,
     entryNpc         = '_0h0',
     exitNpcs         = { '_0h1', '_0h2', '_0h3' },
-    requiredKeyItems = { xi.ki.CENSER_OF_ABANDONMENT, message = spireOfHollaID.text.FADES_INTO_NOTHINGNESS },
+    requiredKeyItems = { xi.keyItem.CENSER_OF_ABANDONMENT, message = spireOfHollaID.text.FADES_INTO_NOTHINGNESS },
     grantXP          = 3000,
     armouryCrates    =
     {
@@ -42,6 +42,7 @@ content.groups =
                 spireOfHollaID.mob.COGITATOR + 10,
             },
         },
+        superlinkGroup = 1,
         allDeath  = utils.bind(content.handleAllMonstersDefeated, content),
     },
 
@@ -66,6 +67,7 @@ content.groups =
                 spireOfHollaID.mob.COGITATOR + 13,
             },
         },
+        superlinkGroup = 1,
         spawned = false,
     },
 }

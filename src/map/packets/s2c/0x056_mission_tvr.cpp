@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -20,8 +20,6 @@
 */
 
 #include "0x056_mission_tvr.h"
-
-#include "entities/charentity.h"
 
 GP_SERV_COMMAND_MISSION::TVR::TVR(CCharEntity* PChar)
 {

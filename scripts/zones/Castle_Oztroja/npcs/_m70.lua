@@ -10,8 +10,8 @@ local ID = zones[xi.zone.CASTLE_OZTROJA]
 local entity = {}
 
 entity.onTrigger = function(player, npc)
-    if player:hasKeyItem(xi.ki.YAGUDO_TORCH) then
-        player:startEvent(11)
+    if player:hasKeyItem(xi.keyItem.YAGUDO_TORCH) then
+        player:startEvent(11) -- TODO: Check if should be startOptionalCutscene(11, { cs_option = 0, canSkip = true })
     else
         player:messageSpecial(ID.text.PROBABLY_WORKS_WITH_SOMETHING_ELSE)
     end

@@ -9,18 +9,13 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local effectparams =
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local effectTable =
     {
-        effectId = xi.effect.SLOW,
-        power    = 3000,
-        duration = 90,
-        tier     = 8, -- https://wiki.ffo.jp/html/4125.html
+        [1] = { effectId = xi.effect.SLOW, power = 3000, duration = 90, tier = 8 },
     }
 
-    xi.combat.action.executeMobskillStatusEffect(mob, target, skill, effectparams, true)
-
-    return xi.effect.SLOW
+    return xi.combat.action.executeMobskillStatusEffect(mob, target, skill, effectTable, {})
 end
 
 return mobskillObject

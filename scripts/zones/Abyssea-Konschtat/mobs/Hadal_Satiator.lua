@@ -12,7 +12,7 @@ entity.onMobMobskillChoose = function(mob, target)
     {
         xi.mobSkill.PROMYVION_BARRIER_2,
         xi.mobSkill.QUADRATIC_CONTINUUM_2,
-        xi.mobSkill.SPIRIT_ABSORPTION_2,
+        xi.mobSkill.SPIRIT_ABSORPTION_GORGER_2,
         xi.mobSkill.STYGIAN_FLATUS_1,
         xi.mobSkill.VANITY_DRIVE_2,
     }
@@ -21,7 +21,7 @@ entity.onMobMobskillChoose = function(mob, target)
         table.insert(tpMoves, xi.mobSkill.FISSION)
     end
 
-    return tpMoves[math.random(1, #tpMoves)]
+    return tpMoves[math.randomInt(1, #tpMoves)]
 end
 
 return entity

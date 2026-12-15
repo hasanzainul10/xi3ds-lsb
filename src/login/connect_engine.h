@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -22,7 +22,8 @@
 #pragma once
 
 #include "common/application.h"
-#include "common/zmq_dealer_wrapper.h"
+#include "common/macros.h"
+#include "common/zmq/zmq_service.h"
 
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -38,18 +39,25 @@
 class ConnectEngine final : public Engine
 {
 public:
-    ConnectEngine(asio::io_context& io_context);
+    ConnectEngine(Scheduler& scheduler, ZMQService& zmqService);
     ~ConnectEngine() override;
 
-    // This cleanup function is to periodically poll for auth sessions that were successful but xiloader failed to actually launch FFXI
-    // When this happens, the data/view socket are never opened and will never be cleaned up normally.
-    // Auth is closed before any other sessions are open, so the data/view cleanups aren't sufficient
-    void periodicCleanup(const asio::error_code& error);
+    DISALLOW_COPY_AND_MOVE(ConnectEngine);
 
 private:
-    ZMQDealerWrapper      zmqDealerWrapper_;
+    // This cleanup function is to periodically poll for auth sessions that were successful but
+    // xiloader failed to actually launch FFXI.
+    // When this happens, the data/view socket are never opened and will never be cleaned up normally.
+    // Auth is closed before any other sessions are open, so the data/view cleanups aren't sufficient.
+    void periodicCleanup();
+
+    Maybe<Scheduler::Token> periodicCleanupToken_;
+
+    Scheduler& scheduler_;
+
+    ipc::Channel<zmq::message_t> dealerChannel_;
+
     handler<auth_session> m_authHandler;
     handler<data_session> m_dataHandler;
     handler<view_session> m_viewHandler;
-    asio::steady_timer    m_sessionCleanupTimer;
 };

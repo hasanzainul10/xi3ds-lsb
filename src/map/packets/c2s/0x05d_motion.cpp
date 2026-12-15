@@ -21,12 +21,16 @@
 
 #include "0x05d_motion.h"
 
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
 #include "items.h"
+#include "items/item_equipment.h"
 #include "lua/luautils.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "packets/s2c/0x05a_motionmes.h"
 #include "utils/jailutils.h"
+#include "zone.h"
 
 namespace
 {
@@ -42,21 +46,22 @@ const std::set validBells = {
 
 auto GP_CLI_COMMAND_MOTION::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .oneOf<EmoteMode>(Mode)
-        .range("Number", Number, Emote::Point, Emote::Aim);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .oneOf<xi::EmoteMode>(this->Mode)
+        .range("Number", this->Number, xi::Emote::Point, xi::Emote::Aim);
 }
 
 void GP_CLI_COMMAND_MOTION::process(MapSession* PSession, CCharEntity* PChar) const
 {
     if (jailutils::InPrison(PChar))
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
         return;
     }
 
     // Attempting to use bell emote without a bell.
-    if (static_cast<Emote>(Number) == Emote::Bell)
+    if (static_cast<xi::Emote>(this->Number) == xi::Emote::Bell)
     {
         // This is the actual observed behavior. Even with a different weapon type equipped,
         // having a bell in the lockstyle is sufficient. On the other hand, if any other
@@ -78,19 +83,34 @@ void GP_CLI_COMMAND_MOTION::process(MapSession* PSession, CCharEntity* PChar) co
             return;
         }
 
-        if (Param < 0x06 || Param > 0x1e)
+        if (this->Param < 0x06 || this->Param > 0x1e)
         {
             // Invalid note.
             return;
         }
     }
     // Attempting to use locked job emote.
-    else if (static_cast<Emote>(Number) == Emote::Job && Param && !(PChar->jobs.unlocked & (1 << (Param - 0x1E))))
+    else if (static_cast<xi::Emote>(this->Number) == xi::Emote::Job && this->Param)
     {
-        return;
+        const uint8 jobIndex = this->Param - 0x1E;
+
+        if (this->Param < 0x1E || jobIndex >= MAX_JOBTYPE || !(PChar->jobs.unlocked & (1 << jobIndex)))
+        {
+            return;
+        }
     }
 
-    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_MOTIONMES>(PChar, UniqueNo, ActIndex, static_cast<Emote>(Number), static_cast<EmoteMode>(Mode), Param));
+    auto motionPacket = std::make_unique<GP_SERV_COMMAND_MOTIONMES>(PChar, this->UniqueNo, this->ActIndex, static_cast<xi::Emote>(this->Number), static_cast<xi::EmoteMode>(this->Mode), this->Param);
 
-    luautils::OnPlayerEmote(PChar, static_cast<Emote>(Number));
+    // Retail sends a failed /aim only to the player.
+    if (static_cast<xi::Emote>(this->Number) == xi::Emote::Aim && motionPacket->getParam() == 65535)
+    {
+        PChar->pushPacket(std::move(motionPacket));
+    }
+    else
+    {
+        PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE_SELF, std::move(motionPacket));
+    }
+
+    luautils::OnPlayerEmote(PChar, static_cast<xi::Emote>(this->Number));
 }

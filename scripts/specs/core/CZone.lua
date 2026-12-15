@@ -9,6 +9,11 @@ local CZone = {}
 function CZone:getLocalVar(key)
 end
 
+---@nodiscard
+---@return table
+function CZone:getLocalVars()
+end
+
 ---@param key string
 ---@param value integer
 ---@return nil
@@ -20,7 +25,7 @@ function CZone:resetLocalVars()
 end
 
 ---@return nil
-function CZone:registerCuboidTriggerArea(triggerAreaID, xMin, yMin, zMin, xMax, yMax, zMax)
+function CZone:registerCuboidTriggerArea(triggerAreaID, xMin, yMin, zMin, xMax, yMax, zMax, rotation)
 end
 
 ---@return nil
@@ -29,6 +34,13 @@ end
 
 ---@return nil
 function CZone:registerSphericalTriggerArea(triggerAreaID, xPos, yPos, zPos, radius)
+end
+
+---@nodiscard
+---@param triggerAreaId integer
+---@param position table
+---@return boolean
+function CZone:isPointInTriggerArea(triggerAreaId, position)
 end
 
 ---@deprecated
@@ -67,7 +79,7 @@ function CZone:getRegionID()
 end
 
 ---@nodiscard
----@return integer
+---@return xi.zoneType
 function CZone:getTypeMask()
 end
 
@@ -91,10 +103,27 @@ end
 function CZone:reloadNavmesh()
 end
 
+---@param config table
+---@return nil
+function CZone:rebuildNavmesh(config)
+end
+
 ---@nodiscard
 ---@param position table
 ---@return boolean
 function CZone:isNavigablePoint(position)
+end
+
+---@nodiscard
+---@param position table
+---@return xi.terrain
+function CZone:getTerrainType(position)
+end
+
+---@nodiscard
+---@param position table
+---@return integer
+function CZone:getFloorId(position)
 end
 
 ---@class dynamicEntityParams
@@ -119,7 +148,7 @@ end
 ---@field maxLevel? integer              # (MOB) Maximum level override. Default: Uses Group ID Data
 ---@field dropId? integer                # (MOB) Drop table ID override. Default: Uses Group ID Data
 ---@field skillList? integer             # (MOB) Mob skill list ID override. Default: Uses Group ID Data
----@field spellList? integer             # (MOB) Spell list ID override. Default: Uses Group ID Data
+---@field spellList? xi.mobSpellList      # (MOB) Spell list ID override. Default: Uses Group ID Data
 ---@field respawn? integer               # (MOB) Respawn time in seconds. 0 = no respawn.
 ---@field spawnType? integer             # (MOB) Spawn type flags.
 ---@field modelSize? integer             # (MOB) Model size override. Default: Uses Pool ID Data

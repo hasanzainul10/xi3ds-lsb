@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -20,9 +20,9 @@
 */
 
 #include "attackround.h"
-#include "ai/ai_container.h"
+#include "data/enums/mob_mod.h"
 #include "items/item_weapon.h"
-#include "mob_modifier.h"
+#include "items/transactions/item_claim.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "status_effect_container.h"
 
@@ -32,17 +32,14 @@
  *                                                                        *
  ************************************************************************/
 CAttackRound::CAttackRound(CBattleEntity* attacker, CBattleEntity* defender)
+: m_attacker(attacker)
+, m_defender(defender)
+, m_taEntity(battleutils::getAvailableTrickAttackChar(attacker, attacker->GetBattleTarget()))
+, m_sataOccured(false)
+, m_kickAttackOccured(false)
 {
-    m_attacker          = attacker;
-    m_defender          = defender;
-    m_kickAttackOccured = false;
-    m_sataOccured       = false;
-
-    // Grab a trick attack assistant.
-    m_taEntity = battleutils::getAvailableTrickAttackChar(attacker, attacker->GetBattleTarget());
-
     // Get cover partner
-    if (attacker->GetBattleTarget()->objtype == TYPE_PC)
+    if (dynamic_cast<const CCharEntity*>(attacker->GetBattleTarget()) != nullptr)
     {
         m_coverAbilityUserEntity = battleutils::GetCoverAbilityUser(attacker->GetBattleTarget(), attacker);
     }
@@ -61,7 +58,7 @@ CAttackRound::CAttackRound(CBattleEntity* attacker, CBattleEntity* defender)
             bool h2hSingleSwing = false;
             if (dynamic_cast<CMobEntity*>(m_attacker))
             {
-                h2hSingleSwing = static_cast<CMobEntity*>(m_attacker)->getMobMod(MOBMOD_H2H_SINGLE_SWING) > 0;
+                h2hSingleSwing = static_cast<CMobEntity*>(m_attacker)->getMobMod(xi::MobMod::H2hSingleSwing) > 0;
             }
 
             CreateAttacks(PMain, LEFTATTACK);
@@ -76,7 +73,7 @@ CAttackRound::CAttackRound(CBattleEntity* attacker, CBattleEntity* defender)
         }
     }
 
-    if (PSub && attacker->m_dualWield)
+    if (PSub && attacker->IsDualWielding())
     {
         CreateAttacks(PSub, LEFTATTACK);
     }
@@ -94,7 +91,7 @@ CAttackRound::CAttackRound(CBattleEntity* attacker, CBattleEntity* defender)
     m_attackSwings[0].SetAsFirstSwing();
 
     // Delete the haste samba effect.
-    attacker->StatusEffectContainer->DelStatusEffect(EFFECT_HASTE_SAMBA_HASTE);
+    attacker->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::HasteSambaHaste);
 }
 
 /************************************************************************
@@ -109,7 +106,7 @@ CAttackRound::~CAttackRound() = default;
  *  Returns the attack swing count.                                        *
  *                                                                        *
  ************************************************************************/
-uint8 CAttackRound::GetAttackSwingCount()
+auto CAttackRound::GetAttackSwingCount() -> uint8
 {
     return (uint8)m_attackSwings.size();
 }
@@ -119,7 +116,7 @@ uint8 CAttackRound::GetAttackSwingCount()
  *  Returns an attack via index.                                            *
  *                                                                        *
  ************************************************************************/
-CAttack& CAttackRound::GetAttack(uint8 index)
+auto CAttackRound::GetAttack(uint8 index) -> CAttack&
 {
     return m_attackSwings[index];
 }
@@ -129,7 +126,7 @@ CAttack& CAttackRound::GetAttack(uint8 index)
  *  Returns the current attack.                                            *
  *                                                                        *
  ************************************************************************/
-CAttack& CAttackRound::GetCurrentAttack()
+auto CAttackRound::GetCurrentAttack() -> CAttack&
 {
     return m_attackSwings[0];
 }
@@ -149,7 +146,7 @@ void CAttackRound::SetSATA(bool value)
  *  Returns the SATA flag.                                                *
  *                                                                        *
  ************************************************************************/
-bool CAttackRound::GetSATAOccured() const
+auto CAttackRound::GetSATAOccured() const -> bool
 {
     return m_sataOccured;
 }
@@ -159,7 +156,7 @@ bool CAttackRound::GetSATAOccured() const
  *  Returns the TA entity.                                                *
  *                                                                        *
  ************************************************************************/
-CBattleEntity* CAttackRound::GetTAEntity()
+auto CAttackRound::GetTAEntity() -> CBattleEntity*
 {
     return m_taEntity;
 }
@@ -169,7 +166,7 @@ CBattleEntity* CAttackRound::GetTAEntity()
  *  Returns the Cover entity.                                            *
  *                                                                       *
  ************************************************************************/
-CBattleEntity* CAttackRound::GetCoverAbilityUserEntity()
+auto CAttackRound::GetCoverAbilityUserEntity() -> CBattleEntity*
 {
     return m_coverAbilityUserEntity;
 }
@@ -179,11 +176,11 @@ CBattleEntity* CAttackRound::GetCoverAbilityUserEntity()
  *  Returns the H2H flag.                                                *
  *                                                                       *
  ************************************************************************/
-bool CAttackRound::IsH2H()
+auto CAttackRound::IsH2H() -> bool
 {
     if (auto* weapon = dynamic_cast<CItemWeapon*>(m_attacker->m_Weapons[SLOT_MAIN]))
     {
-        return weapon->getSkillType() == SKILL_HAND_TO_HAND;
+        return weapon->getSkillType() == xi::SkillType::HandToHand;
     }
     return false;
 }
@@ -241,7 +238,8 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
 
     uint8 num = 1;
 
-    bool isPC = m_attacker->objtype == TYPE_PC;
+    auto*      PChar = dynamic_cast<CCharEntity*>(m_attacker);
+    const bool isPC  = PChar != nullptr;
 
     // Checking the players weapon hit count
     if (PWeapon->getReqLvl() <= m_attacker->GetMLevel())
@@ -250,16 +248,16 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
     }
 
     // Existance of "Occasionally attacks X times" overwrites PWeapon hit count
-    if (isPC && m_attacker->getMod(Mod::MAX_SWINGS))
+    if (isPC && m_attacker->getMod(xi::Mod::MAX_SWINGS))
     {
-        auto modSwings = std::min<uint8>((uint8) static_cast<CCharEntity*>(m_attacker)->getMod(Mod::MAX_SWINGS), 8);
+        auto modSwings = std::min<uint8>((uint8)PChar->getMod(xi::Mod::MAX_SWINGS), 8);
         num            = battleutils::getHitCount(modSwings);
     }
 
     // If the attacker is a mobentity or derived from mobentity, check to see if it has any special mutli-hit capabilties
     if (dynamic_cast<CMobEntity*>(m_attacker))
     {
-        auto multiHitMax = (uint8) static_cast<CMobEntity*>(m_attacker)->getMobMod(MOBMOD_MULTI_HIT);
+        auto multiHitMax = (uint8) static_cast<CMobEntity*>(m_attacker)->getMobMod(xi::MobMod::MultiHit);
 
         if (multiHitMax > 0)
         {
@@ -268,37 +266,35 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
     }
 
     // Checking the players triple, double and quadruple attack
-    int16 tripleAttack     = m_attacker->getMod(Mod::TRIPLE_ATTACK);
-    int16 doubleAttack     = m_attacker->getMod(Mod::DOUBLE_ATTACK);
-    int16 quadAttack       = m_attacker->getMod(Mod::QUAD_ATTACK);
+    int16 tripleAttack     = m_attacker->getMod(xi::Mod::TRIPLE_ATTACK);
+    int16 doubleAttack     = m_attacker->getMod(xi::Mod::DOUBLE_ATTACK);
+    int16 quadAttack       = m_attacker->getMod(xi::Mod::QUAD_ATTACK);
     bool  multiHitOccurred = false;
     bool  isMainHand       = (IsH2H() && !m_attackSwings.empty()) || direction == RIGHTATTACK;
 
     // Checking for Mythic Weapon Aftermath
-    int16 occAttThriceRate = std::clamp<int16>(m_attacker->getMod(Mod::MYTHIC_OCC_ATT_THRICE), 0, 100);
-    int16 occAttTwiceRate  = std::clamp<int16>(m_attacker->getMod(Mod::MYTHIC_OCC_ATT_TWICE), 0, 100);
+    int16 occAttThriceRate = std::clamp<int16>(m_attacker->getMod(xi::Mod::MYTHIC_OCC_ATT_THRICE), 0, 100);
+    int16 occAttTwiceRate  = std::clamp<int16>(m_attacker->getMod(xi::Mod::MYTHIC_OCC_ATT_TWICE), 0, 100);
 
     // Checking for merit upgrades
     if (isPC)
     {
-        CCharEntity* PChar = (CCharEntity*)m_attacker;
-
         // Merit chance only applies if player has the job trait
-        if (charutils::hasTrait(PChar, TRAIT_TRIPLE_ATTACK))
+        if (charutils::hasTrait(PChar, xi::Trait::TripleAttack))
         {
-            tripleAttack += PChar->PMeritPoints->GetMeritValue(MERIT_TRIPLE_ATTACK_RATE, PChar);
+            tripleAttack += PChar->PMeritPoints->GetMeritValue(xi::Merit::TripleAttackRate, PChar);
         }
 
         // Ambush Augment adds +1% Triple Attack per merit (need to satisfy conditions for Ambush)
-        if (charutils::hasTrait(PChar, TRAIT_AMBUSH) && PChar->getMod(Mod::AUGMENTS_AMBUSH) > 0 &&
+        if (charutils::hasTrait(PChar, xi::Trait::Ambush) && PChar->getMod(xi::Mod::AUGMENTS_AMBUSH) > 0 &&
             abs(m_defender->loc.p.rotation - m_attacker->loc.p.rotation) < 23)
         {
-            tripleAttack += PChar->PMeritPoints->GetMerit(MERIT_AMBUSH)->count;
+            tripleAttack += PChar->PMeritPoints->GetMerit(xi::Merit::Ambush)->count;
         }
 
-        if (charutils::hasTrait(PChar, TRAIT_DOUBLE_ATTACK))
+        if (charutils::hasTrait(PChar, xi::Trait::DoubleAttack))
         {
-            doubleAttack += PChar->PMeritPoints->GetMeritValue(MERIT_DOUBLE_ATTACK_RATE, PChar);
+            doubleAttack += PChar->PMeritPoints->GetMeritValue(xi::Merit::DoubleAttackRate, PChar);
         }
         // TODO: Quadruple attack merits when SE release them.
 
@@ -306,7 +302,7 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
         // TODO: Double check correct priority for Empyrian armor modifiers? Outsource? Lua function?
         if (!isMainHand)
         {
-            doubleAttack += m_attacker->getMod(Mod::EXTRA_DUAL_WIELD_ATTACK);
+            doubleAttack += m_attacker->getMod(xi::Mod::EXTRA_DUAL_WIELD_ATTACK);
         }
     }
 
@@ -316,12 +312,12 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
 
     // Preference matters! The following are additional hits to the default hit that don't stack up
     // Mikage > Quad > Triple > Double > Mythic Aftermath > Occasionally Attacks > Hasso + Zanshin
-    // Daken is handled separately in CreateDakenAttack() and Zanshin in src/map/entities/battleentity.cpp#L1768
+    // Daken is handled separately in CreateDakenAttack() and Zanshin in src/map/entities/battle_entity.cpp#L1768
 
     // Checking Mikage Effect - Hits Vary With Num of Utsusemi Shadows for Main Weapon
-    if (m_attacker->StatusEffectContainer->HasStatusEffect(EFFECT_MIKAGE) && m_attacker->m_Weapons[SLOT_MAIN] && m_attacker->m_Weapons[SLOT_MAIN]->getID() == PWeapon->getID())
+    if (m_attacker->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Mikage) && m_attacker->m_Weapons[SLOT_MAIN] && m_attacker->m_Weapons[SLOT_MAIN]->getID() == PWeapon->getID())
     {
-        auto shadows = (uint8)m_attacker->getMod(Mod::UTSUSEMI);
+        auto shadows = (uint8)m_attacker->getMod(xi::Mod::UTSUSEMI);
         AddAttackSwing(PHYSICAL_ATTACK_TYPE::NORMAL, direction, shadows);
     }
     // Quad/Triple/Double Attack
@@ -357,7 +353,7 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
     }
 
     // Additional swing modifier (stacks!), mostly for Amood weapons
-    if (isPC && xirand::GetRandomNumber(100) < m_attacker->getMod(Mod::ADDITIONAL_SWING_CHANCE))
+    if (isPC && xirand::GetRandomNumber(100) < m_attacker->getMod(xi::Mod::ADDITIONAL_SWING_CHANCE))
     {
         AddAttackSwing(PHYSICAL_ATTACK_TYPE::NORMAL, direction, 1);
     }
@@ -375,11 +371,11 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
  *  Return true if the attackType attack swing eligible to proc followUpType
  *  Virtue Stone, TODO Raetic, TODO Dynamis [D]
  ************************************************************************/
-bool CAttackRound::IsAttackTypeEligibleForFollowUp(Mod followUpType, PHYSICAL_ATTACK_TYPE attackType)
+auto CAttackRound::IsAttackTypeEligibleForFollowUp(xi::Mod followUpType, PHYSICAL_ATTACK_TYPE attackType) -> bool
 {
     switch (followUpType)
     {
-        case Mod::AMMO_SWING:
+        case xi::Mod::AMMO_SWING:
         {
             switch (attackType)
             {
@@ -408,7 +404,7 @@ void CAttackRound::ProcFollowUpAttacks()
 {
     if (CCharEntity* PChar = dynamic_cast<CCharEntity*>(m_attacker))
     {
-        if (PChar->getMod(Mod::AMMO_SWING))
+        if (PChar->getMod(xi::Mod::AMMO_SWING))
         {
             // iterate through attackSwings and attempt to proc and store a follow-up swing
             for (auto& attack : m_attackSwings)
@@ -417,7 +413,7 @@ void CAttackRound::ProcFollowUpAttacks()
                 PHYSICAL_ATTACK_TYPE      type      = attack.GetAttackType();
                 CItemEquipment*           PWeapon   = nullptr;
 
-                if (IsAttackTypeEligibleForFollowUp(Mod::AMMO_SWING, type))
+                if (IsAttackTypeEligibleForFollowUp(xi::Mod::AMMO_SWING, type))
                 {
                     if (IsH2H() || direction == RIGHTATTACK)
                     {
@@ -428,26 +424,32 @@ void CAttackRound::ProcFollowUpAttacks()
                         PWeapon = PChar->getEquip(SLOT_SUB);
                     }
 
-                    if (PWeapon && xirand::GetRandomNumber(100) < battleutils::GetScaledItemModifier(PChar, PWeapon, Mod::AMMO_SWING))
+                    if (PWeapon && xirand::GetRandomNumber(100) < battleutils::GetScaledItemModifier(PChar, PWeapon, xi::Mod::AMMO_SWING))
                     {
                         CItemEquipment*     PAmmo       = PChar->getEquip(SLOT_AMMO);
                         static const uint16 virtueStone = 18244;
 
                         if (PAmmo && PAmmo->getID() == virtueStone && PAmmo->getQuantity() > 0)
                         {
-                            uint8 loc  = PChar->equipLoc[SLOT_AMMO];
-                            uint8 slot = PChar->equip[SLOT_AMMO];
+                            auto  eloc = PChar->equipLocation(SLOT_AMMO);
+                            auto  loc  = eloc ? eloc->Container : xi::Container::Inventory;
+                            uint8 slot = eloc ? eloc->Slot : 0;
 
                             if (AddFollowUpAttack(direction))
                             {
                                 if (PAmmo->getQuantity() == 1)
                                 {
                                     charutils::UnequipItem(PChar, SLOT_AMMO);
-                                    PChar->RequestPersist(CHAR_PERSIST::EQUIP);
                                 }
 
-                                charutils::UpdateItem(PChar, loc, slot, -1);
-                                PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+                                if (auto transaction = ItemClaimTransaction::start(PChar); !transaction || !transaction->take(loc, slot, 1) || !transaction->commit())
+                                {
+                                    ShowErrorFmt("attackround: {} fired without spending ammo in slot {}", PChar->getName(), slot);
+                                }
+                                else
+                                {
+                                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+                                }
                             }
                         }
                     }
@@ -473,7 +475,7 @@ void CAttackRound::ProcFollowUpAttacks()
  *  Attempt to store a follow-up swing. Return true if swing is stored.
  *  Ensure that one follow-up per hand is stored, in order
  ************************************************************************/
-bool CAttackRound::AddFollowUpAttack(PHYSICAL_ATTACK_DIRECTION direction)
+auto CAttackRound::AddFollowUpAttack(PHYSICAL_ATTACK_DIRECTION direction) -> bool
 {
     if (m_followUpSwings.size() < 2)
     {
@@ -497,11 +499,11 @@ void CAttackRound::CreateKickAttacks()
     if (IsH2H())
     {
         // kick attack mod (All jobs)
-        uint16 kickAttack = m_attacker->getMod(Mod::KICK_ATTACK_RATE);
+        uint16 kickAttack = m_attacker->getMod(xi::Mod::KICK_ATTACK_RATE);
 
-        if (m_attacker->GetMJob() == JOB_MNK && m_attacker->objtype == TYPE_PC) // MNK (Main job)
+        if (auto* PChar = dynamic_cast<CCharEntity*>(m_attacker); m_attacker->GetMJob() == xi::Job::MNK && PChar) // MNK (Main job)
         {
-            kickAttack += ((CCharEntity*)m_attacker)->PMeritPoints->GetMeritValue(MERIT_KICK_ATTACK_RATE, (CCharEntity*)m_attacker);
+            kickAttack += PChar->PMeritPoints->GetMeritValue(xi::Merit::KickAttackRate, PChar);
         }
 
         kickAttack = std::clamp<uint16>(kickAttack, 0, 100);
@@ -513,7 +515,7 @@ void CAttackRound::CreateKickAttacks()
         }
 
         // Tantra set mod: Try an extra left kick attack.
-        if (m_kickAttackOccured && xirand::GetRandomNumber(100) < m_attacker->getMod(Mod::EXTRA_KICK_ATTACK))
+        if (m_kickAttackOccured && xirand::GetRandomNumber(100) < m_attacker->getMod(xi::Mod::EXTRA_KICK_ATTACK))
         {
             AddAttackSwing(PHYSICAL_ATTACK_TYPE::KICK, LEFTATTACK, 1);
         }
@@ -527,12 +529,12 @@ void CAttackRound::CreateKickAttacks()
  ************************************************************************/
 void CAttackRound::CreateDakenAttack()
 {
-    if (m_attacker->objtype == TYPE_PC)
+    if (dynamic_cast<const CCharEntity*>(m_attacker) != nullptr)
     {
         auto* PAmmo = static_cast<CItemWeapon*>(m_attacker->m_Weapons[SLOT_AMMO]);
         if (PAmmo && PAmmo->isShuriken())
         {
-            uint16 daken = m_attacker->getMod(Mod::DAKEN);
+            uint16 daken = m_attacker->getMod(xi::Mod::DAKEN);
             if (xirand::GetRandomNumber(100) < daken)
             {
                 AddAttackSwing(PHYSICAL_ATTACK_TYPE::DAKEN, RIGHTATTACK, 1);

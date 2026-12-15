@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,62 +22,68 @@
 #include "item_linkshell.h"
 
 #include "common/utils.h"
+#include "exdata/linkshell.h"
 
-#include <cstring>
+#include <bit>
 
-CItemLinkshell::CItemLinkshell(uint16 id)
+CItemLinkshell::CItemLinkshell(const uint16 id)
 : CItem(id)
 {
     setType(ITEM_LINKSHELL);
 }
 
+CItemLinkshell::CItemLinkshell(const CItemLinkshell& other) = default;
+
 CItemLinkshell::~CItemLinkshell() = default;
 
-uint32 CItemLinkshell::GetLSID()
+auto CItemLinkshell::GetLSID() -> uint32
 {
-    return ref<uint32>(m_extra, 0x00);
+    return this->exdata<Exdata::Linkshell>().GroupId;
 }
 
-void CItemLinkshell::SetLSID(uint32 lsid)
+void CItemLinkshell::SetLSID(const uint32 lsid)
 {
-    ref<uint32>(m_extra, 0x00) = lsid;
+    this->exdata<Exdata::Linkshell>().GroupId = lsid;
 }
 
-LSTYPE CItemLinkshell::GetLSType()
+auto CItemLinkshell::GetLSType() -> LSTYPE
 {
-    return ref<LSTYPE>(m_extra, 0x08);
+    return static_cast<LSTYPE>(this->exdata<Exdata::Linkshell>().Flag);
 }
 
-lscolor_t CItemLinkshell::GetLSColor()
+auto CItemLinkshell::GetLSColor() -> Exdata::lscolor_t
 {
-    return *(lscolor_t*)(m_extra + 0x06);
+    return this->exdata<Exdata::Linkshell>().Color;
 }
 
-uint16 CItemLinkshell::GetLSRawColor()
+auto CItemLinkshell::GetLSRawColor() -> uint16
 {
-    return ref<uint16>(m_extra, 0x06);
+    return std::bit_cast<uint16>(this->exdata<Exdata::Linkshell>().Color);
 }
 
-void CItemLinkshell::SetLSColor(uint16 color)
+void CItemLinkshell::SetLSColor(const uint16 color)
 {
-    ref<uint16>(m_extra, 0x06) = color;
+    this->exdata<Exdata::Linkshell>().Color = std::bit_cast<Exdata::lscolor_t>(color);
 }
 
-const std::string CItemLinkshell::getSignature()
+auto CItemLinkshell::getSignature() const -> std::string
 {
-    char signature[LinkshellStringLength] = {};
-    std::memcpy(&signature, m_extra + 0x09, sizeof(signature));
-
-    return signature; // return string copy
+    auto& name                           = this->exdata<Exdata::Linkshell>().Name;
+    char  decoded[LinkshellStringLength] = {};
+    DecodeStringLinkshell(std::string(reinterpret_cast<const char*>(name), sizeof(name)), decoded);
+    return decoded;
 }
 
 void CItemLinkshell::setSignature(const std::string& signature)
 {
-    std::memset(m_extra + 0x09, 0, sizeof(m_extra) - 0x09);
-    std::memcpy(m_extra + 0x09, signature.c_str(), signature.size());
+    auto& name                           = this->exdata<Exdata::Linkshell>().Name;
+    char  encoded[LinkshellStringLength] = {};
+    EncodeStringLinkshell(signature, encoded);
+    std::memset(name, 0, sizeof(name));
+    std::memcpy(name, encoded, std::min(sizeof(encoded), sizeof(name)));
 }
 
-void CItemLinkshell::SetLSType(LSTYPE value)
+void CItemLinkshell::SetLSType(const LSTYPE value)
 {
-    ref<LSTYPE>(m_extra, 0x08) = value;
+    this->exdata<Exdata::Linkshell>().Flag = static_cast<uint8_t>(value);
 }

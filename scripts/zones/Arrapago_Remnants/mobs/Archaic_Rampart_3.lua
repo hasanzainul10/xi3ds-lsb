@@ -7,9 +7,6 @@ mixins = { require('scripts/mixins/families/rampart') }
 ---@type TMobEntity
 local entity = {}
 
-entity.onMobSpawn = function(mob)
-end
-
 entity.onMobFight = function(mob, target)
     local instance = mob:getInstance()
     if not instance then
@@ -25,21 +22,21 @@ entity.onMobFight = function(mob, target)
     if GetSystemTime() - popTime > 15 then
         if firstPet and not firstPet:isSpawned() then
             firstPet:setSpawn(mobPos.x, mobPos.y, mobPos.z, mobPos.rot)
-            mob:useMobAbility(2034)
+            mob:useMobAbility(xi.mobSkill.REINFORCEMENTS)
             mob:setLocalVar('lastPetPop', GetSystemTime())
             mob:timer(2500, function(m)
                 SpawnMob((m:getID() + 1), instance)
             end)
         elseif secondPet and not secondPet:isSpawned() then
             secondPet:setSpawn(mobPos.x, mobPos.y, mobPos.z, mobPos.rot)
-            mob:useMobAbility(2034)
+            mob:useMobAbility(xi.mobSkill.REINFORCEMENTS)
             mob:setLocalVar('lastPetPop', GetSystemTime())
             mob:timer(2500, function(m)
                 SpawnMob((m:getID() + 2), instance)
             end)
         elseif thirdPet and not thirdPet:isSpawned() then
             thirdPet:setSpawn(mobPos.x, mobPos.y, mobPos.z, mobPos.rot)
-            mob:useMobAbility(2034)
+            mob:useMobAbility(xi.mobSkill.REINFORCEMENTS)
             mob:setLocalVar('lastPetPop', GetSystemTime())
             mob:timer(2500, function(m)
                 SpawnMob((m:getID() + 3), instance)
@@ -58,12 +55,6 @@ entity.onMobFight = function(mob, target)
     if thirdPet and thirdPet: isSpawned() then
         thirdPet:updateEnmity(target)
     end
-end
-
-entity.onMobDeath = function(mob, player, optParams)
-end
-
-entity.onMobDespawn = function(mob)
 end
 
 return entity

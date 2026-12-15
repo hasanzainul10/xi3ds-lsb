@@ -21,27 +21,29 @@
 
 #include "0x105_bazaar_list.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x105_bazaar_list.h"
 #include "packets/s2c/0x108_bazaar_shopping.h"
+#include "zone.h"
 
 auto GP_CLI_COMMAND_BAZAAR_LIST::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustEqual(PChar->BazaarID.id, 0, "Character already has a Bazaar ID")
-        .mustEqual(PChar->BazaarID.targid, 0, "Character already has a Bazaar Target ID");
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .mustEqual(PChar->BazaarID.UniqueNo, 0, "Character already has a Bazaar ID")
+        .mustEqual(PChar->BazaarID.ActIndex, 0, "Character already has a Bazaar Target ID");
 }
 
 void GP_CLI_COMMAND_BAZAAR_LIST::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    CCharEntity* PTarget = UniqueNo != 0 ? PChar->loc.zone->GetCharByID(UniqueNo) : static_cast<CCharEntity*>(PChar->GetEntity(PChar->m_TargID, TYPE_PC));
+    CCharEntity* PTarget = this->UniqueNo != 0 ? PChar->loc.zone->GetCharByID(this->UniqueNo) : static_cast<CCharEntity*>(PChar->GetEntity(PChar->m_TargID, TYPE_PC));
 
-    if (PTarget != nullptr && PTarget->id == UniqueNo && PTarget->hasBazaar())
+    if (PTarget != nullptr && PTarget->id == this->UniqueNo && PTarget->hasBazaar() && PTarget->m_moghouseID == PChar->m_moghouseID)
     {
-        PChar->BazaarID.id     = PTarget->id;
-        PChar->BazaarID.targid = PTarget->targid;
+        PChar->BazaarID = EntityId(PTarget);
 
-        EntityID_t EntityID = { PChar->id, PChar->targid };
+        auto EntityID = PChar->entityId();
 
         if (!PChar->m_isGMHidden || (PChar->m_isGMHidden && PTarget->m_GMlevel >= PChar->m_GMlevel))
         {
@@ -50,17 +52,15 @@ void GP_CLI_COMMAND_BAZAAR_LIST::process(MapSession* PSession, CCharEntity* PCha
 
         PTarget->BazaarCustomers.emplace_back(EntityID);
 
-        CItemContainer* PBazaar = PTarget->getStorage(LOC_INVENTORY);
-
-        for (uint8 SlotID = 1; SlotID <= PBazaar->GetSize(); ++SlotID)
-        {
-            CItem* PItem = PBazaar->GetItem(SlotID);
-
-            if ((PItem != nullptr) && (PItem->getCharPrice() != 0))
+        auto* PContainer = PTarget->getStorage(xi::Container::Inventory);
+        PContainer->ForEachItem(
+            [&](CItem* PItem)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_BAZAAR_LIST>(PItem, SlotID, PChar->loc.zone->GetTax());
-            }
-        }
+                if (PItem->getCharPrice() != 0)
+                {
+                    PChar->pushPacket<GP_SERV_COMMAND_BAZAAR_LIST>(PItem, PItem->getSlotID(), PChar->loc.zone->GetTax());
+                }
+            });
 
         DebugBazaarsFmt("Bazaar Interaction [View Wares] - Buyer: {}, Seller: {}", PChar->name, PTarget->name);
     }

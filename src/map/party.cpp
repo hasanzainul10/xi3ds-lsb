@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -23,7 +23,7 @@
 #include "common/timer.h"
 
 #include "alliance.h"
-#include "entities/battleentity.h"
+#include "entities/battle_entity.h"
 #include "ipc_client.h"
 #include "job_points.h"
 #include "latent_effect_container.h"
@@ -33,9 +33,8 @@
 #include "utils/blueutils.h"
 #include "utils/charutils.h"
 #include "utils/jailutils.h"
+#include "utils/petutils.h"
 #include "utils/zoneutils.h"
-#include <cstring>
-#include <vector>
 
 #include "packets/c2s/0x077_group_change2.h"
 #include "packets/char_status.h"
@@ -48,6 +47,41 @@
 #include "packets/s2c/0x0c8_group_tbl.h"
 #include "packets/s2c/0x0dd_group_list.h"
 
+namespace
+{
+
+void ApplyLevelSync(CCharEntity* PChar, uint8 syncLevel)
+{
+    // Level Sync clears buffs even if the player's level stays the same.
+    // https://www.playonline.com/pcd/verup/ff11/detail/3654/detail.html
+    // https://www.playonline.com/pcd/verup/ff11us/detail/3661/detail.html
+    PChar->StatusEffectContainer->DelStatusEffectsForLevelSync();
+    petutils::DespawnPetAboveLevelSync(PChar, syncLevel);
+
+    // Pets that stay lose their buffs too, so buffs from higher levels can't carry into the sync.
+    if (PChar->PPet)
+    {
+        PChar->PPet->StatusEffectContainer->DelStatusEffectsForLevelSync();
+    }
+
+    // Level Sync turns /anon off.
+    // https://www.playonline.com/pcd/verup/ff11/detail/3654/detail.html
+    // https://www.playonline.com/pcd/verup/ff11us/detail/3661/detail.html
+    if (PChar->isAnon())
+    {
+        PChar->playerConfig.AnonymityFlg = false;
+        PChar->pushPacket<GP_SERV_COMMAND_CONFIG>(PChar);
+        PChar->pushPacket<CCharStatusPacket>(PChar);
+        charutils::SavePlayerSettings(PChar);
+    }
+
+    PChar->health.tp = 0;
+    PChar->updatemask |= UPDATE_HP;
+    PChar->StatusEffectContainer->AddStatusEffectSilent(xi::StatusEffect::LevelSync, static_cast<uint16>(xi::StatusEffect::LevelSync), syncLevel, 0s, 0s);
+}
+
+} // namespace
+
 // should have brace-or-equal initializers when MSVC supports it
 struct CParty::partyInfo_t
 {
@@ -56,8 +90,8 @@ struct CParty::partyInfo_t
     uint32      allianceid = {};
     std::string name       = {};
     uint16      flags      = {};
-    uint16      zone       = {};
-    uint16      prev_zone  = {};
+    xi::ZoneId  zone       = {};
+    xi::ZoneId  prev_zone  = {};
 };
 
 // Constructor
@@ -66,16 +100,10 @@ CParty::CParty(CBattleEntity* PEntity)
 , m_PartyType(PARTY_MOBS)
 , m_PartyNumber(0)
 {
-    m_PLeader        = nullptr;
-    m_PAlliance      = nullptr;
-    m_PSyncTarget    = nullptr;
-    m_PQuarterMaster = nullptr;
-    m_EffectsChanged = false;
-
     if (PEntity != nullptr && PEntity->PParty == nullptr)
     {
         m_PartyID   = PEntity->id;
-        m_PartyType = PEntity->objtype == TYPE_PC ? PARTY_PCS : PARTY_MOBS;
+        m_PartyType = dynamic_cast<const CCharEntity*>(PEntity) != nullptr ? PARTY_PCS : PARTY_MOBS;
 
         AddMember(PEntity);
         SetLeader(PEntity->name);
@@ -91,13 +119,6 @@ CParty::CParty(uint32 id)
 , m_PartyType(PARTY_PCS)
 , m_PartyNumber(0)
 {
-    m_PAlliance = nullptr;
-
-    m_PLeader        = nullptr;
-    m_PSyncTarget    = nullptr;
-    m_PQuarterMaster = nullptr;
-
-    m_EffectsChanged = false;
 }
 
 // Dirty, ugly hack to prevent bad refs keeping garbage pointers in memory pointing to things that _could_ still be valid, causing mayhem
@@ -117,19 +138,20 @@ void CParty::DisbandParty(bool playerInitiated)
         m_PAlliance->removeParty(this);
     }
 
+    DetachFromAlliance();
+
     m_PSyncTarget = nullptr;
     m_PLeader     = nullptr;
-    m_PAlliance   = nullptr;
 
     if (m_PartyType == PARTY_PCS)
     {
         SetQuarterMaster("");
 
-        this->PushPacket(0, 0, std::make_unique<GP_SERV_COMMAND_GROUP_TBL>(nullptr));
+        this->PushPacket(0, xi::ZoneId::Unknown, std::make_unique<GP_SERV_COMMAND_GROUP_TBL>(nullptr));
 
         for (auto& member : members)
         {
-            CCharEntity* PChar = (CCharEntity*)member;
+            CCharEntity* PChar = static_cast<CCharEntity*>(member);
             PChar->ClearTrusts();
 
             PChar->PParty = nullptr;
@@ -147,7 +169,7 @@ void CParty::DisbandParty(bool playerInitiated)
                 PChar->PTreasurePool->addMember(PChar);
                 PChar->PTreasurePool->updatePool(PChar);
             }
-            CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
+            CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
             if (sync && sync->GetDuration() == 0s)
             {
                 PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 30, MsgStd::LevelSyncRemoveLeftParty);
@@ -232,7 +254,7 @@ void CParty::AssignPartyRole(const std::string& MemberName, const GP_CLI_COMMAND
 }
 
 // get number of members in specified zone
-uint8 CParty::MemberCount(uint16 ZoneID)
+auto CParty::MemberCount(const xi::ZoneId ZoneID) -> uint8
 {
     uint8 count = 0;
 
@@ -242,12 +264,10 @@ uint8 CParty::MemberCount(uint16 ZoneID)
         {
             count++;
         }
-        if (member->objtype == TYPE_PC)
+        if (auto* charMember = dynamic_cast<CCharEntity*>(member))
         {
-            auto* charMember = static_cast<CCharEntity*>(member);
-            std::for_each(
-                charMember->PTrusts.begin(),
-                charMember->PTrusts.end(),
+            std::ranges::for_each(
+                charMember->PTrusts,
                 [&](CTrustEntity* trust)
                 {
                     count++;
@@ -258,7 +278,7 @@ uint8 CParty::MemberCount(uint16 ZoneID)
 }
 
 // Returns entity pointer to party member by name (used for /pcmd kick or otherwise)
-CBattleEntity* CParty::GetMemberByName(const std::string& memberName)
+auto CParty::GetMemberByName(const std::string& memberName) -> CBattleEntity*
 {
     if (m_PartyType != PARTY_PCS)
     {
@@ -266,20 +286,18 @@ CBattleEntity* CParty::GetMemberByName(const std::string& memberName)
         return nullptr;
     }
 
-    if (memberName == "")
+    if (memberName.empty())
     {
         return nullptr;
     }
 
-    for (auto& member : members)
-    {
-        if (strcmpi(memberName.c_str(), member->getName().c_str()) == 0)
-        {
-            return member;
-        }
-    }
+    const auto it = std::ranges::find_if(members,
+                                         [&](const auto* member)
+                                         {
+                                             return strcmpi(memberName.c_str(), member->getName().c_str()) == 0;
+                                         });
 
-    return nullptr;
+    return it != members.end() ? *it : nullptr;
 }
 
 void CParty::RemoveMember(CBattleEntity* PEntity)
@@ -303,14 +321,12 @@ void CParty::RemoveMember(CBattleEntity* PEntity)
     }
     else
     {
-        auto memberToDelete = std::find(members.begin(), members.end(), PEntity);
+        auto memberToDelete = std::ranges::find(members, PEntity);
 
         if (memberToDelete != members.end())
         {
-            if (m_PartyType == PARTY_PCS && PEntity->objtype == TYPE_PC)
+            if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity); m_PartyType == PARTY_PCS && PChar)
             {
-                CCharEntity* PChar = static_cast<CCharEntity*>(PEntity);
-
                 if (m_PQuarterMaster == PChar)
                 {
                     SetQuarterMaster("");
@@ -318,7 +334,7 @@ void CParty::RemoveMember(CBattleEntity* PEntity)
                 if (m_PSyncTarget == PChar)
                 {
                     SetSyncTarget("", MsgStd::LevelSyncRemoveLeftParty);
-                    CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
+                    CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
                     if (sync && sync->GetDuration() == 0s)
                     {
                         PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 30, MsgStd::LevelSyncRemoveLeftParty);
@@ -329,9 +345,9 @@ void CParty::RemoveMember(CBattleEntity* PEntity)
                 }
                 if (m_PSyncTarget != nullptr && m_PSyncTarget != PChar)
                 {
-                    if (PChar->status != STATUS_TYPE::DISAPPEAR)
+                    if (PChar->status != xi::Status::Disappear)
                     {
-                        CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
+                        CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
                         if (sync && sync->GetDuration() == 0s)
                         {
                             PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 30, MsgStd::LevelSyncRemoveLeftParty);
@@ -400,14 +416,12 @@ void CParty::DelMember(CBattleEntity* PEntity)
     }
     else
     {
-        auto memberToDelete = std::find(members.begin(), members.end(), PEntity);
+        auto memberToDelete = std::ranges::find(members, PEntity);
 
         if (memberToDelete != members.end())
         {
-            if (m_PartyType == PARTY_PCS && PEntity->objtype == TYPE_PC)
+            if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity); m_PartyType == PARTY_PCS && PChar)
             {
-                CCharEntity* PChar = static_cast<CCharEntity*>(PEntity);
-
                 if (m_PQuarterMaster == PChar)
                 {
                     SetQuarterMaster("");
@@ -415,7 +429,7 @@ void CParty::DelMember(CBattleEntity* PEntity)
                 if (m_PSyncTarget == PChar)
                 {
                     SetSyncTarget("", MsgStd::LevelSyncRemoveLeftParty);
-                    CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
+                    CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
                     if (sync && sync->GetDuration() == 0s)
                     {
                         PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 30, MsgStd::LevelSyncRemoveLeftParty);
@@ -426,9 +440,9 @@ void CParty::DelMember(CBattleEntity* PEntity)
                 }
                 if (m_PSyncTarget != nullptr && m_PSyncTarget != PChar)
                 {
-                    if (PChar->status != STATUS_TYPE::DISAPPEAR)
+                    if (PChar->status != xi::Status::Disappear)
                     {
-                        CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
+                        CStatusEffect* sync = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
                         if (sync && sync->GetDuration() == 0s)
                         {
                             PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 30, MsgStd::LevelSyncRemoveLeftParty);
@@ -470,40 +484,60 @@ void CParty::PopMember(CBattleEntity* PEntity)
         return;
     }
 
-    auto memberToDelete = std::find(members.begin(), members.end(), PEntity);
+    auto memberToDelete = std::ranges::find(members, PEntity);
 
     if (memberToDelete != members.end())
     {
         members.erase(memberToDelete);
     }
 
+    if (m_PLeader == PEntity)
+    {
+        m_PLeader = nullptr;
+    }
+
+    if (m_PQuarterMaster == PEntity)
+    {
+        m_PQuarterMaster = nullptr;
+    }
+
+    if (m_PSyncTarget == PEntity)
+    {
+        m_PSyncTarget = nullptr;
+    }
+
     // free memory, party will re reinsatiated when they zone back in
     if (members.empty())
     {
-        if (m_PAlliance)
-        {
-            if (m_PAlliance->getMainParty() == this)
-            {
-                m_PAlliance->setMainParty(nullptr);
-            }
-
-            auto it = m_PAlliance->partyList.begin();
-            while (it != m_PAlliance->partyList.end())
-            {
-                if (this == *it)
-                {
-                    it = m_PAlliance->partyList.erase(it);
-                    continue;
-                }
-                it++;
-            }
-        }
+        DetachFromAlliance();
         delete this; // cpp.sh allow
     }
     PEntity->PParty = nullptr;
 }
 
-bool CParty::RemovePartyLeader(CBattleEntity* PEntity)
+void CParty::DetachFromAlliance()
+{
+    if (!m_PAlliance)
+    {
+        return;
+    }
+
+    if (m_PAlliance->getMainParty() == this)
+    {
+        m_PAlliance->setMainParty(nullptr);
+    }
+
+    std::erase(m_PAlliance->partyList, this);
+
+    if (m_PAlliance->partyList.empty())
+    {
+        delete m_PAlliance; // cpp.sh allow
+    }
+
+    m_PAlliance = nullptr;
+}
+
+auto CParty::RemovePartyLeader(CBattleEntity* PEntity) -> bool
 {
     if (members.empty())
     {
@@ -552,7 +586,7 @@ bool CParty::RemovePartyLeader(CBattleEntity* PEntity)
     return true;
 }
 
-std::vector<CParty::partyInfo_t> CParty::GetPartyInfo() const
+auto CParty::GetPartyInfo() const -> std::vector<CParty::partyInfo_t>
 {
     std::vector<CParty::partyInfo_t> memberinfo;
 
@@ -578,8 +612,8 @@ std::vector<CParty::partyInfo_t> CParty::GetPartyInfo() const
                 .allianceid = rset->get<uint32>("allianceid"),
                 .name       = rset->get<std::string>("charname"),
                 .flags      = rset->get<uint16>("partyflag"),
-                .zone       = rset->get<uint16>("pos_zone"),
-                .prev_zone  = rset->get<uint16>("pos_prevzone"),
+                .zone       = rset->get<xi::ZoneId>("pos_zone"),
+                .prev_zone  = rset->get<xi::ZoneId>("pos_prevzone"),
             });
         }
     }
@@ -595,19 +629,19 @@ void CParty::AddMember(CBattleEntity* PEntity)
         return;
     }
 
-    if (std::find(members.begin(), members.end(), PEntity) != members.end())
+    if (std::ranges::contains(members, PEntity))
     {
         ShowWarning("CParty::AddMember() - PEntity was already in the member list!");
         return;
     }
 
-    if (PEntity->objtype == TYPE_PC && m_PartyType == PARTY_PCS && IsFull())
+    if (dynamic_cast<const CCharEntity*>(PEntity) != nullptr && m_PartyType == PARTY_PCS && IsFull())
     {
         ShowWarning("CParty::AddMember() - Party was full when trying to add a member.");
         return;
     }
 
-    if (PEntity->objtype == TYPE_PC && m_PartyType == PARTY_PCS && HasTrusts())
+    if (dynamic_cast<const CCharEntity*>(PEntity) != nullptr && m_PartyType == PARTY_PCS && HasTrusts())
     {
         ShowWarning("CParty::AddMember() - Party had summoned trusts when trying to add a member.");
         return;
@@ -616,7 +650,7 @@ void CParty::AddMember(CBattleEntity* PEntity)
     PEntity->PParty = this;
     members.emplace_back(PEntity);
 
-    if (PEntity->objtype == TYPE_PC && this->members.size() > 1)
+    if (dynamic_cast<const CCharEntity*>(PEntity) != nullptr && this->members.size() > 1)
     {
         auto* PLeader = dynamic_cast<CCharEntity*>(CParty::GetLeader());
 
@@ -665,30 +699,13 @@ void CParty::AddMember(CBattleEntity* PEntity)
 
         if (PChar->isSeekingParty())
         {
-            PChar->playerConfig.InviteFlg = false;
-            PChar->updatemask |= UPDATE_HP;
-
-            charutils::SaveCharStats(PChar);
-            charutils::SavePlayerSettings(PChar);
-
-            PChar->pushPacket<GP_SERV_COMMAND_CONFIG>(PChar);
-            PChar->pushPacket<CCharStatusPacket>(PChar);
-            PChar->pushPacket<CCharSyncPacket>(PChar);
+            charutils::RemoveSeekFlag(PChar);
         }
 
         PChar->PTreasurePool->updatePool(PChar);
 
         // Apply level sync if the party is level synced
-        if (m_PSyncTarget != nullptr)
-        {
-            if (PChar->getZone() == m_PSyncTarget->getZone())
-            {
-                PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, m_PSyncTarget->GetMLevel(), MsgStd::LevelSyncActivated);
-                PChar->StatusEffectContainer->AddStatusEffect(new CStatusEffect(EFFECT_LEVEL_SYNC, EFFECT_LEVEL_SYNC, m_PSyncTarget->GetMLevel(), 0s, 0s), EffectNotice::Silent);
-                PChar->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_DISPELABLE | EFFECTFLAG_ON_ZONE);
-                PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<CCharSyncPacket>(PChar));
-            }
-        }
+        SyncMember(PChar);
 
         // You lose all your summoned trusts upon joining a party
         PChar->ClearTrusts();
@@ -746,20 +763,6 @@ void CParty::AddMember(uint32 id)
                 .partyId = m_PartyID,
             });
         }
-
-        /*if (PChar->nameflags.flags & FLAG_INVITE)
-        {
-            PChar->nameflags.flags ^= FLAG_INVITE;
-            PChar->updatemask |= UPDATE_HP;
-
-            charutils::SaveCharStats(PChar);
-
-            PChar->status = STATUS_UPDATE;
-            PChar->pushPacket<GP_SERV_COMMAND_CONFIG>(PChar);
-            PChar->pushPacket<CCharStatusPacket>(PChar);
-            PChar->pushPacket<CCharSyncPacket>(PChar);
-        }
-        PChar->PTreasurePool->UpdatePool(PChar);*/
     }
 }
 
@@ -795,7 +798,7 @@ void CParty::PushMember(CBattleEntity* PEntity)
         }
     }
 
-    ReloadTreasurePool((CCharEntity*)PEntity);
+    ReloadTreasurePool(static_cast<CCharEntity*>(PEntity));
 }
 
 void CParty::SetPartyID(uint32 id)
@@ -803,27 +806,27 @@ void CParty::SetPartyID(uint32 id)
     m_PartyID = id;
 }
 
-uint32 CParty::GetPartyID() const
+auto CParty::GetPartyID() const -> uint32
 {
     return m_PartyID;
 }
 
-CBattleEntity* CParty::GetLeader()
+auto CParty::GetLeader() -> CBattleEntity*
 {
     return m_PLeader;
 }
 
-CBattleEntity* CParty::GetSyncTarget()
+auto CParty::GetSyncTarget() -> CBattleEntity*
 {
     return m_PSyncTarget;
 }
 
-CBattleEntity* CParty::GetQuaterMaster()
+auto CParty::GetQuaterMaster() -> CBattleEntity*
 {
     return m_PQuarterMaster;
 }
 
-uint16 CParty::GetMemberFlags(CBattleEntity* PEntity)
+auto CParty::GetMemberFlags(CBattleEntity* PEntity) -> uint16
 {
     if (PEntity == nullptr || PEntity->PParty != this)
     {
@@ -884,7 +887,7 @@ void CParty::ReloadParty()
             party->RefreshFlags(info);
             for (auto&& member : party->members)
             {
-                CCharEntity* PChar = (CCharEntity*)member;
+                CCharEntity* PChar = static_cast<CCharEntity*>(member);
                 PChar->ReloadPartyDec();
                 uint16 alliance = 0;
                 PChar->pushPacket<GP_SERV_COMMAND_GROUP_TBL>(party);
@@ -906,7 +909,7 @@ void CParty::ReloadParty()
                     }
                     else
                     {
-                        uint16 zoneid = memberinfo.zone == 0 ? memberinfo.prev_zone : memberinfo.zone;
+                        const auto zoneid = memberinfo.zone == xi::ZoneId::Unknown ? memberinfo.prev_zone : memberinfo.zone;
                         PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(memberinfo.id, memberinfo.name, memberinfo.flags, j, zoneid);
                     }
                     j++;
@@ -929,7 +932,7 @@ void CParty::ReloadParty()
         // regular party
         for (auto& member : members)
         {
-            CCharEntity* PChar = (CCharEntity*)member;
+            CCharEntity* PChar = static_cast<CCharEntity*>(member);
 
             PChar->PLatentEffectContainer->CheckLatentsPartyJobs();
             PChar->PLatentEffectContainer->CheckLatentsPartyMembers(members.size(), trustCount);
@@ -949,7 +952,7 @@ void CParty::ReloadParty()
                     CBattleEntity* PLeader = GetLeader();
                     if (PLeader != nullptr)
                     {
-                        for (auto* PTrust : ((CCharEntity*)PLeader)->PTrusts)
+                        for (auto* PTrust : static_cast<CCharEntity*>(PLeader)->PTrusts)
                         {
                             j++;
                             // trusts don't persist over zonelines, so we know their zone has be the same as the leader.
@@ -959,7 +962,7 @@ void CParty::ReloadParty()
                 }
                 else
                 {
-                    uint16 zoneid = memberinfo.zone == 0 ? memberinfo.prev_zone : memberinfo.zone;
+                    const auto zoneid = memberinfo.zone == xi::ZoneId::Unknown ? memberinfo.prev_zone : memberinfo.zone;
                     PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(memberinfo.id, memberinfo.name, memberinfo.flags, j, zoneid);
                 }
                 j++;
@@ -999,7 +1002,7 @@ void CParty::ReloadPartyMembers(CCharEntity* PChar)
         }
         else
         {
-            uint16 zoneid = memberinfo.zone == 0 ? memberinfo.prev_zone : memberinfo.zone;
+            const auto zoneid = memberinfo.zone == xi::ZoneId::Unknown ? memberinfo.prev_zone : memberinfo.zone;
             PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(memberinfo.id, memberinfo.name, memberinfo.flags, j, zoneid);
         }
         j++;
@@ -1029,7 +1032,7 @@ void CParty::ReloadTreasurePool(CCharEntity* PChar)
             {
                 for (std::size_t i = 0; i < PChar->PParty->m_PAlliance->partyList.at(a)->members.size(); ++i)
                 {
-                    CCharEntity* PPartyMember = (CCharEntity*)PChar->PParty->m_PAlliance->partyList.at(a)->members.at(i);
+                    CCharEntity* PPartyMember = static_cast<CCharEntity*>(PChar->PParty->m_PAlliance->partyList.at(a)->members.at(i));
 
                     if (PPartyMember != PChar && PPartyMember->PTreasurePool != nullptr && PPartyMember->getZone() == PChar->getZone())
                     {
@@ -1049,7 +1052,7 @@ void CParty::ReloadTreasurePool(CCharEntity* PChar)
         {
             for (auto& member : members)
             {
-                CCharEntity* PPartyMember = (CCharEntity*)member;
+                CCharEntity* PPartyMember = static_cast<CCharEntity*>(member);
 
                 if (PPartyMember != PChar && PPartyMember->PTreasurePool != nullptr && PPartyMember->getZone() == PChar->getZone())
                 {
@@ -1116,52 +1119,92 @@ void CParty::SetLeader(const std::string& MemberName)
     }
 }
 
+void CParty::SyncMember(CCharEntity* PChar)
+{
+    // A party reload should never clear buffs or TP again for players who are already synced.
+    if (!m_PSyncTarget || PChar->getZone() != m_PSyncTarget->getZone() || PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync))
+    {
+        return;
+    }
+
+    const auto* sync = m_PSyncTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
+    // Level Sync has a duration only during the cancellation countdown.
+    if (!sync || sync->GetDuration() != 0s)
+    {
+        return;
+    }
+
+    if (PChar->StatusEffectContainer->HasLevelSyncRestriction())
+    {
+        SetSyncTarget("", MsgStd::LevelSyncDeactivateForStatus);
+        return;
+    }
+
+    const auto syncLevel = m_PSyncTarget->GetMLevel();
+    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, syncLevel, MsgStd::LevelSyncActivated);
+    ApplyLevelSync(PChar, syncLevel);
+    PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<CCharSyncPacket>(PChar, CharSyncRecipient::Others));
+}
+
 void CParty::SetSyncTarget(const std::string& MemberName, MsgStd message)
 {
     CBattleEntity* PEntity = GetMemberByName(MemberName);
 
     if (settings::get<bool>("map.LEVEL_SYNC_ENABLE"))
     {
-        if (PEntity && PEntity->objtype == TYPE_PC)
+        if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity); PChar && GetLeader() != nullptr)
         {
-            CCharEntity* PChar = (CCharEntity*)PEntity;
             // enable level sync
+            // The client greys out anonymous players in the Level Sync menu.
+            if (PChar->isAnon())
+            {
+                return;
+            }
+
             if (PChar->GetMLevel() < 10)
             {
-                ((CCharEntity*)GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>((CCharEntity*)GetLeader(), (CCharEntity*)GetLeader(), 0, 10, MsgStd::LevelSyncDesigneeBelowMin);
+                static_cast<CCharEntity*>(GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(static_cast<CCharEntity*>(GetLeader()), static_cast<CCharEntity*>(GetLeader()), 0, 10, MsgStd::LevelSyncDesigneeBelowMin);
+                return;
+            }
+            // A designee who can't gain EXP until their limit break quest is done can't be synced to.
+            // At level 75 and up, players with a full EXP bar can still earn limit points.
+            // https://www.playonline.com/pcd/verup/ff11/detail/3654/detail.html
+            // https://www.playonline.com/pcd/verup/ff11us/detail/3661/detail.html
+            else if (PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] < 75 && PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] >= PChar->jobs.genkai &&
+                     PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] >= charutils::GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]) - 1)
+            {
+                static_cast<CCharEntity*>(GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(static_cast<CCharEntity*>(GetLeader()), static_cast<CCharEntity*>(GetLeader()), 0, 0, MsgStd::LevelSyncIneligibleForExp);
                 return;
             }
             else if (PChar->getZone() != GetLeader()->getZone())
             {
-                ((CCharEntity*)GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>((CCharEntity*)GetLeader(), (CCharEntity*)GetLeader(), 0, 0, MsgStd::LevelSyncDesigneeInOtherArea);
+                static_cast<CCharEntity*>(GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(static_cast<CCharEntity*>(GetLeader()), static_cast<CCharEntity*>(GetLeader()), 0, 0, MsgStd::LevelSyncDesigneeInOtherArea);
                 return;
             }
             else
             {
                 for (auto& member : members)
                 {
-                    if (member->StatusEffectContainer->HasStatusEffect({ EFFECT_LEVEL_RESTRICTION, EFFECT_LEVEL_SYNC, EFFECT_SJ_RESTRICTION, EFFECT_CONFRONTATION, EFFECT_BATTLEFIELD }))
+                    if (member->StatusEffectContainer->HasLevelSyncRestriction() || member->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync))
                     {
-                        ((CCharEntity*)GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>((CCharEntity*)GetLeader(), (CCharEntity*)GetLeader(), 0, 0, MsgStd::LevelSyncPreventedByStatus);
+                        static_cast<CCharEntity*>(GetLeader())->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(static_cast<CCharEntity*>(GetLeader()), static_cast<CCharEntity*>(GetLeader()), 0, 0, MsgStd::LevelSyncPreventedByStatus);
                         return;
                     }
                 }
                 m_PSyncTarget = PChar;
                 for (auto& i : members)
                 {
-                    if (i->objtype != TYPE_PC)
+                    auto* member = dynamic_cast<CCharEntity*>(i);
+                    if (!member)
                     {
                         continue;
                     }
 
-                    CCharEntity* member = (CCharEntity*)i;
-
-                    if (member->status != STATUS_TYPE::DISAPPEAR && member->getZone() == PChar->getZone())
+                    if (member->status != xi::Status::Disappear && member->getZone() == PChar->getZone())
                     {
                         member->pushPacket<GP_SERV_COMMAND_MESSAGE>(PChar->GetMLevel(), 0, 0, 0, message);
-                        member->StatusEffectContainer->AddStatusEffect(new CStatusEffect(EFFECT_LEVEL_SYNC, EFFECT_LEVEL_SYNC, PChar->GetMLevel(), 0s, 0s), EffectNotice::Silent);
-                        member->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_DISPELABLE | EFFECTFLAG_ON_ZONE);
-                        member->loc.zone->PushPacket(member, CHAR_INRANGE, std::make_unique<CCharSyncPacket>(member));
+                        ApplyLevelSync(member, PChar->GetMLevel());
+                        member->loc.zone->PushPacket(member, CHAR_INRANGE, std::make_unique<CCharSyncPacket>(member, CharSyncRecipient::Others));
                     }
                 }
                 db::preparedStmt("UPDATE accounts_parties SET partyflag = partyflag & ~? WHERE partyid = ? AND partyflag & ?",
@@ -1174,23 +1217,22 @@ void CParty::SetSyncTarget(const std::string& MemberName, MsgStd message)
                                  PChar->id);
             }
         }
-        else
+        else if (MemberName.empty())
         {
             if (m_PSyncTarget != nullptr)
             {
                 // disable level sync
                 for (auto& i : members)
                 {
-                    if (i->objtype != TYPE_PC)
+                    auto* member = dynamic_cast<CCharEntity*>(i);
+                    if (!member)
                     {
                         continue;
                     }
 
-                    CCharEntity* member = (CCharEntity*)i;
-
-                    if (member->status != STATUS_TYPE::DISAPPEAR)
+                    if (member->status != xi::Status::Disappear)
                     {
-                        CStatusEffect* sync = member->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
+                        CStatusEffect* sync = member->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
                         if (sync && sync->GetDuration() == 0s)
                         {
                             member->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(member, member, 0, 30, message);
@@ -1205,6 +1247,11 @@ void CParty::SetSyncTarget(const std::string& MemberName, MsgStd message)
                              PARTY_SYNC,
                              m_PartyID,
                              PARTY_SYNC);
+        }
+        // A party member who isn't found here is on another map process, so they're in another area.
+        else if (auto* PLeader = GetLeader())
+        {
+            static_cast<CCharEntity*>(PLeader)->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(static_cast<CCharEntity*>(PLeader), static_cast<CCharEntity*>(PLeader), 0, 0, MsgStd::LevelSyncDesigneeInOtherArea);
         }
     }
 }
@@ -1230,20 +1277,19 @@ void CParty::SetQuarterMaster(const std::string& MemberName)
 // Send a packet to all members of the group if the zone is specified as 0
 // or to the party members in the specified zone.
 // Packet for PPartyMember is not sent in both cases
-void CParty::PushPacket(uint32 senderID, uint16 ZoneID, const std::unique_ptr<CBasicPacket>& packet)
+void CParty::PushPacket(uint32 senderID, xi::ZoneId ZoneID, const std::unique_ptr<CBasicPacket>& packet)
 {
     for (auto& i : members)
     {
-        if (i == nullptr || i->objtype != TYPE_PC)
+        auto* member = dynamic_cast<CCharEntity*>(i);
+        if (!member)
         {
             continue;
         }
 
-        CCharEntity* member = (CCharEntity*)i;
-
-        if (member->id != senderID && member->status != STATUS_TYPE::DISAPPEAR && !jailutils::InPrison(member))
+        if (member->id != senderID && member->status != xi::Status::Disappear && !jailutils::InPrison(member))
         {
-            if (ZoneID == 0 || member->getZone() == ZoneID)
+            if (ZoneID == xi::ZoneId::Unknown || member->getZone() == ZoneID)
             {
                 member->pushPacket(packet->copy());
             }
@@ -1294,44 +1340,56 @@ void CParty::DisableSync()
 
 void CParty::RefreshSync()
 {
-    CCharEntity* sync      = (CCharEntity*)m_PSyncTarget;
-    uint8        syncLevel = sync->jobs.job[sync->GetMJob()];
+    CCharEntity* sync      = static_cast<CCharEntity*>(m_PSyncTarget);
+    uint8        syncLevel = sync->jobs.job[static_cast<uint8>(sync->GetMJob())];
     if (syncLevel < 10)
     {
         SetSyncTarget("", MsgStd::LevelSyncRemoveLowLevel);
+        return;
     }
     for (auto& i : members)
     {
-        if (i->objtype != TYPE_PC || i->getZone() != sync->getZone())
+        auto* member = dynamic_cast<CCharEntity*>(i);
+        if (!member || member->getZone() != sync->getZone())
         {
             continue;
         }
 
-        CCharEntity* member = (CCharEntity*)i;
-
         uint8 NewMLevel = 0;
 
-        if (syncLevel < member->jobs.job[member->GetMJob()])
+        if (syncLevel < member->jobs.job[static_cast<uint8>(member->GetMJob())])
         {
             NewMLevel = syncLevel;
         }
         else
         {
-            NewMLevel = member->jobs.job[member->GetMJob()];
+            NewMLevel = member->jobs.job[static_cast<uint8>(member->GetMJob())];
         }
 
-        CStatusEffect* syncEffect = member->StatusEffectContainer->GetStatusEffect(EFFECT_LEVEL_SYNC);
-        if (syncEffect != nullptr)
+        CStatusEffect* syncEffect = member->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
+        if (!syncEffect || syncEffect->GetDuration() != 0s)
         {
-            syncEffect->SetPower(syncLevel);
+            continue;
         }
+
+        // Charmed pets stay when the sync level goes up.
+        // https://www.playonline.com/pcd/verup/ff11/detail/3891/detail.html
+        // https://www.playonline.com/pcd/verup/ff11us/detail/3893/detail.html
+        if (syncLevel < syncEffect->GetPower())
+        {
+            petutils::DespawnPetAboveLevelSync(member, syncLevel);
+        }
+
+        syncEffect->SetPower(syncLevel);
+
+        // Members below the sync keep their level but must track the new cap or their own next level up stays capped at the old one
+        member->m_LevelRestriction = syncLevel;
 
         if (member->GetMLevel() != NewMLevel)
         {
             charutils::RemoveAllEquipMods(member);
-            member->m_LevelRestriction = NewMLevel;
             member->SetMLevel(NewMLevel);
-            member->SetSLevel(member->jobs.job[member->GetSJob()]);
+            member->SetSLevel(member->jobs.job[static_cast<uint8>(member->GetSJob())]);
             charutils::ApplyAllEquipMods(member);
 
             blueutils::ValidateBlueSpells(member);
@@ -1354,7 +1412,7 @@ void CParty::SetPartyNumber(uint8 number)
     m_PartyNumber = number;
 }
 
-bool CParty::HasOnlyOneMember() const
+auto CParty::HasOnlyOneMember() const -> bool
 {
     if (members.size() != 1)
     {
@@ -1365,7 +1423,7 @@ bool CParty::HasOnlyOneMember() const
     return LoadPartySize() == 1;
 }
 
-bool CParty::IsFull() const
+auto CParty::IsFull() const -> bool
 {
     if (members.size() > 5)
     {
@@ -1376,7 +1434,7 @@ bool CParty::IsFull() const
     return LoadPartySize() > 5;
 }
 
-uint32 CParty::LoadPartySize() const
+auto CParty::LoadPartySize() const -> uint32
 {
     if (m_PartyType != PARTYTYPE::PARTY_PCS)
     {
@@ -1392,7 +1450,7 @@ uint32 CParty::LoadPartySize() const
     return 0;
 }
 
-timer::time_point CParty::GetTimeLastMemberJoined()
+auto CParty::GetTimeLastMemberJoined() -> timer::time_point
 {
     auto* PLeader                    = dynamic_cast<CCharEntity*>(CParty::GetLeader());
     auto  LeaderMemberLastJoinedTime = timer::now();
@@ -1405,7 +1463,7 @@ timer::time_point CParty::GetTimeLastMemberJoined()
     return LeaderMemberLastJoinedTime;
 }
 
-bool CParty::HasTrusts()
+auto CParty::HasTrusts() -> bool
 {
     for (auto* PMember : members)
     {
@@ -1418,6 +1476,16 @@ bool CParty::HasTrusts()
         }
     }
     return false;
+}
+
+void CParty::MarkFormedByTrusts()
+{
+    m_FormedByTrusts = true;
+}
+
+auto CParty::IsFormedByTrusts() const -> bool
+{
+    return m_FormedByTrusts;
 }
 
 void CParty::RefreshFlags(std::vector<partyInfo_t>& info)
@@ -1499,7 +1567,7 @@ void CParty::RefreshFlags(std::vector<partyInfo_t>& info)
     }
 }
 
-std::size_t CParty::GetMemberCountAcrossAllProcesses()
+auto CParty::GetMemberCountAcrossAllProcesses() -> std::size_t
 {
     // TODO: We should detect whether or not we're a multi-process
     // setup. So we can avoid asking the database for more information

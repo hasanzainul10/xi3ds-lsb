@@ -1,9 +1,7 @@
 -----------------------------------
---  Stormwind
---  Description: Creates a whirlwind that deals Wind damage to targets in an area of effect.
---  Type: Magical
---  Utsusemi/Blink absorb: Wipes shadows
---  Range: Unknown radial
+-- Stormwind
+-- Family: Rocs
+-- Description: Creates a whirlwind that deals Wind damage to targets in an area of effect.
 -----------------------------------
 ---@type TMobSkill
 local mobskillObject = {}
@@ -12,25 +10,25 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local dmgMod = 3
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local params = {}
 
-    -- TODO: Use TP for this? Or literally anything else?
-    if mob:getName() == 'Kreutzet' then
-        local stormwindDamage = mob:getLocalVar('stormwindDamage')
-        if stormwindDamage == 2 then
-            dmgMod = 3.25
-        elseif stormwindDamage == 3 then
-            dmgMod = 3.6
-        end
+    params.baseDamage     = mob:getMainLvl() + 2
+    params.fTP            = mob:getfTPModifierOverride(skill:getID()) or { 3.00, 3.00, 3.00 }
+    params.element        = xi.element.WIND
+    params.attackType     = xi.attackType.MAGICAL
+    params.damageType     = xi.damageType.WIND
+    params.shadowBehavior = xi.mobskills.shadowBehavior.WIPE_SHADOWS
+
+    local info = xi.mobskills.mobMagicalMove(mob, target, skill, action, params)
+
+    if xi.mobskills.processDamage(mob, target, skill, action, info) then
+        target:takeDamage(info.damage, mob, info.attackType, info.damageType)
+
+        -- TODO: Nightmare Rocs apply Silence.
     end
 
-    local info = xi.mobskills.mobMagicalMove(mob, target, skill, mob:getMainLvl() + 2, xi.element.WIND, dmgMod, xi.mobskills.magicalTpBonus.NO_EFFECT)
-    local damage = xi.mobskills.mobFinalAdjustments(info, mob, skill, target, xi.attackType.MAGICAL, xi.damageType.WIND, xi.mobskills.shadowBehavior.WIPE_SHADOWS)
-
-    target:takeDamage(damage, mob, xi.attackType.MAGICAL, xi.damageType.WIND)
-
-    return damage
+    return info.damage
 end
 
 return mobskillObject

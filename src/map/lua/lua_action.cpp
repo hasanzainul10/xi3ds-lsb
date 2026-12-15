@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,6 +22,8 @@
 #include "lua_action.h"
 
 #include "action/action.h"
+#include "lua_base_entity.h"
+#include "luautils.h"
 
 CLuaAction::CLuaAction(action_t* Action)
 : m_PLuaAction(Action)
@@ -45,7 +47,7 @@ void CLuaAction::ID(const uint32 actionTargetId, const uint32 newactionTargetId)
 }
 
 // Get the first (primary) target's long ID, if available.
-uint32 CLuaAction::getPrimaryTargetID() const
+auto CLuaAction::getPrimaryTargetID() const -> uint32
 {
     if (!m_PLuaAction->targets.empty())
     {
@@ -72,12 +74,9 @@ void CLuaAction::actionID(const uint16 actionid) const
 
 auto CLuaAction::getParam(const uint32 actionTargetId) const -> uint16
 {
-    for (auto&& actionTarget : m_PLuaAction->targets)
+    if (const auto it = std::ranges::find(m_PLuaAction->targets, actionTargetId, &action_target_t::actorId); it != m_PLuaAction->targets.end())
     {
-        if (actionTarget.actorId == actionTargetId)
-        {
-            return actionTarget.results[0].param;
-        }
+        return it->results[0].param;
     }
 
     return 0;
@@ -95,7 +94,7 @@ void CLuaAction::param(const uint32 actionTargetId, const int32 param) const
     }
 }
 
-void CLuaAction::messageId(const uint32 actionTargetId, const MsgBasic messageId) const
+void CLuaAction::messageId(const uint32 actionTargetId, const xi::MsgBasic messageId) const
 {
     for (auto&& actionTarget : m_PLuaAction->targets)
     {
@@ -107,27 +106,21 @@ void CLuaAction::messageId(const uint32 actionTargetId, const MsgBasic messageId
     }
 }
 
-auto CLuaAction::getMsg(const uint32 actionTargetId) const -> std::optional<MsgBasic>
+auto CLuaAction::getMsg(const uint32 actionTargetId) const -> Maybe<xi::MsgBasic>
 {
-    for (auto&& actionTarget : m_PLuaAction->targets)
+    if (const auto it = std::ranges::find(m_PLuaAction->targets, actionTargetId, &action_target_t::actorId); it != m_PLuaAction->targets.end())
     {
-        if (actionTarget.actorId == actionTargetId)
-        {
-            return actionTarget.results[0].messageID;
-        }
+        return it->results[0].messageID;
     }
 
     return std::nullopt;
 }
 
-auto CLuaAction::getAnimation(const uint32 actionTargetId) const -> std::optional<ActionAnimation>
+auto CLuaAction::getAnimation(const uint32 actionTargetId) const -> Maybe<ActionAnimation>
 {
-    for (auto&& actionTarget : m_PLuaAction->targets)
+    if (const auto it = std::ranges::find(m_PLuaAction->targets, actionTargetId, &action_target_t::actorId); it != m_PLuaAction->targets.end())
     {
-        if (actionTarget.actorId == actionTargetId)
-        {
-            return actionTarget.results[0].animation;
-        }
+        return it->results[0].animation;
     }
 
     return std::nullopt;
@@ -145,14 +138,14 @@ void CLuaAction::setAnimation(const uint32 actionTargetId, const ActionAnimation
     }
 }
 
-auto CLuaAction::getCategory() const -> ActionCategory
+auto CLuaAction::getCategory() const -> xi::ActionCategory
 {
     return m_PLuaAction->actiontype;
 }
 
 void CLuaAction::setCategory(uint8 category) const
 {
-    m_PLuaAction->actiontype = static_cast<ActionCategory>(category);
+    m_PLuaAction->actiontype = static_cast<xi::ActionCategory>(category);
 }
 
 void CLuaAction::resolution(const uint32 actionTargetId, const ActionResolution resolution) const
@@ -203,7 +196,7 @@ void CLuaAction::knockback(const uint32 actionTargetId, const Knockback knockbac
     }
 }
 
-void CLuaAction::recordDamage(const CLuaBaseEntity* PLuaTarget, const ATTACK_TYPE atkType, const int32 damage, const std::optional<bool> isCritical) const
+void CLuaAction::recordDamage(const CLuaBaseEntity* PLuaTarget, const xi::AttackType atkType, const int32 damage, const Maybe<bool> isCritical) const
 {
     if (auto* PTarget = dynamic_cast<CBattleEntity*>(PLuaTarget->GetBaseEntity()))
     {
@@ -260,7 +253,7 @@ void CLuaAction::addEffectParam(const uint32 actionTargetId, const int32 addEffe
     }
 }
 
-void CLuaAction::addEffectMessage(const uint32 actionTargetId, const MsgBasic addEffectMessage) const
+void CLuaAction::addEffectMessage(const uint32 actionTargetId, const xi::MsgBasic addEffectMessage) const
 {
     for (auto&& actionTarget : m_PLuaAction->targets)
     {
@@ -318,7 +311,7 @@ void CLuaAction::Register()
     SOL_REGISTER("addAdditionalTarget", CLuaAction::addAdditionalTarget);
 };
 
-std::ostream& operator<<(std::ostream& os, const CLuaAction& action)
+auto operator<<(std::ostream& os, const CLuaAction& action) -> std::ostream&
 {
     std::string id = action.m_PLuaAction ? std::to_string(action.m_PLuaAction->actorId) : "nullptr";
     return os << "CLuaAction(" << id << ")";

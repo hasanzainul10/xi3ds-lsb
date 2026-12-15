@@ -12,10 +12,15 @@ mixins =
 local entity = {}
 
 entity.onMobSpawn = function(mob)
+    xi.dynamis.mobInfo(mob)
     mob:setLocalVar('dynamis_currency', 1455)
-end
 
-entity.onMobDeath = function(mob, player, optParams)
+    xi.mix.uragnite.config(mob,
+    {
+        inShellSkillList = xi.mobSkillList.DYNAMIS_URAGNITE_SHELL,
+        noShellSkillList = xi.mobSkillList.DYNAMIS_URAGNITE,
+        inShellRegen     = 100,
+    })
 end
 
 return entity

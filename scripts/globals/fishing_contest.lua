@@ -4,13 +4,6 @@
 xi = xi or {}
 xi.fishingContest = xi.fishingContest or {}
 
-local exDataIndex =
-{
-    LENGTH = 0x00,
-    WEIGHT = 0x02,
-    RANKED = 0x04,
-}
-
 xi.fishingContest.fish =
 {
     -- NOTE: If you don't want certain fish included in the contest (era restrictions, or whatever),
@@ -119,8 +112,6 @@ local function findFishSlot(trade, fish)
     return 0
 end
 
--- The npcUtil.giveItem function currently does not support custom exdata
--- Since we need to include the measurements of the fish, we need a modified function
 local function giveFish(player, params)
     params = params or {}
     local ID = zones[player:getZoneID()]
@@ -134,7 +125,12 @@ local function giveFish(player, params)
     end
 
     -- give items to player
-    if player:addItem(params) then
+    local fishItem = player:addItem({ id = fishid, quantity = params.quantity or 1 })
+    if fishItem then
+        if params.exdata then
+            fishItem:setExData(params.exdata)
+        end
+
         player:messageSpecial(ID.text.ITEM_OBTAINED, fishid)
     else
         player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, fishid)
@@ -214,7 +210,7 @@ local function getPlayerReward(player)
             rank > 0 and
             rank <= 20
         then
-            local reward = xi.fishingContest.reward[rank]
+            local reward = utils.append({}, xi.fishingContest.reward[rank])
             if reward.gil then
                 reward.gil = reward.gil / share
             end
@@ -229,56 +225,6 @@ end
 -----------------------------------
 -- GLOBAL FUNCTIONS
 -----------------------------------
-
--- Create the table of exdata
-xi.fishingContest.createExData = function(length, weight, ranked)
-    -- If the provided data table has a nil value, the key will not be passed to the setExData function
-    -- setExData only accepts one-byte keys and vals so we need to break down the 16-bit vars
-    local exData = {}
-    if length ~= nil then
-        exData[exDataIndex.LENGTH    ] = bit.band(length, 0x00FF)
-        exData[exDataIndex.LENGTH + 1] = bit.rshift(bit.band(length, 0xFF00), 8)
-    end
-
-    if weight ~= nil then
-        exData[exDataIndex.WEIGHT    ] = bit.band(weight, 0x00FF)
-        exData[exDataIndex.WEIGHT + 1] = bit.rshift(bit.band(weight, 0xFF00), 8)
-    end
-
-    if ranked ~= nil then
-        exData[exDataIndex.RANKED    ] = ranked
-    end
-
-    return exData
-end
-
--- Read the necessary data from the exdata
-xi.fishingContest.getFishData = function(fishItem)
-    local fishData = fishItem:getExData()
-    local fishTable = {}
-
-    fishTable['length'] = (bit.lshift(fishData[exDataIndex.LENGTH + 1], 8) + fishData[exDataIndex.LENGTH]) or 0
-    fishTable['weight'] = (bit.lshift(fishData[exDataIndex.WEIGHT + 1], 8) + fishData[exDataIndex.WEIGHT]) or 0
-    fishTable['ranked'] = fishData[exDataIndex.RANKED]
-
-    return fishTable
-end
-
--- Update the fish exdata
-xi.fishingContest.setFishData = function(fishItem, length, weight, ranked)
-    -- Data Table should have only three possible options: 'length', 'width', and 'ranked'
-    if fishItem == nil then
-        return
-    end
-
-    -- If the provided data table has a nil value, the key will not be passed to the setExData function
-    -- setExData only accepts one-byte keys and vals so we need to break down the 16-bit vars
-    local newExData = xi.fishingContest.createExData(length, weight, ranked)
-
-    if newExData ~= nil then
-        fishItem:setExData(newExData)
-    end
-end
 
 xi.fishingContest.selectContestFish = function()
     return utils.randomEntry(xi.fishingContest.fish)['id']
@@ -327,25 +273,27 @@ xi.fishingContest.onTrade = function(player, npc, trade)
         npcUtil.tradeHasExactly(trade, contest['fishid'])
     then
         local fishItem = trade:getItem(findFishSlot(trade, contest['fishid']))
-        local fishData = xi.fishingContest.getFishData(fishItem)
+        local fishData = fishItem:getExData()
 
         if fishData == nil then
             return
         elseif
-            fishData['ranked'] == 1 or
-            fishData['length'] == 0 or
-            fishData['weight'] == 0
+            fishData.isRanked or
+            fishData.size == 0 or
+            fishData.weight == 0
         then
             -- Fish has already been ranked previously
+            player:setLocalVar('[FishContest]Length', 0)
+            player:setLocalVar('[FishContest]Weight', 0)
             player:startEvent(10007, { [4] = 1 })
         else
             -- Fish is a valid entry, not previously ranked
             -- Player local vars used to hold submission data until end of event
-            player:setLocalVar('[FishContest]Length', fishData['length'])
-            player:setLocalVar('[FishContest]Weight', fishData['weight'])
+            player:setLocalVar('[FishContest]Length', fishData.size)
+            player:setLocalVar('[FishContest]Weight', fishData.weight)
 
             player:startEvent(10007, {
-                [5] = scoreFish(fishData['length'], fishData['weight'], contest['criteria']),
+                [5] = scoreFish(fishData.size, fishData.weight, contest['criteria']),
                 [6] = player:getContestScore(),
             })
         end
@@ -446,13 +394,18 @@ xi.fishingContest.onEventFinish = function(player, csid, option, npc)
     end
 
     if csid == 10007 then
+        local length = player:getLocalVar('[FishContest]Length')
+        local weight = player:getLocalVar('[FishContest]Weight')
+
         -- Give the player back a fish with the same stats, but tagged for Ranking
-        if option == 145 then
-            local length = player:getLocalVar('[FishContest]Length')
-            local weight = player:getLocalVar('[FishContest]Weight')
+        if
+            option == 145 and
+            length > 0 and
+            player:getGil() >= 500
+        then
             local obtained = giveFish(player, { id = contest['fishid'],
                                                 quantity = 1,
-                                                exdata = xi.fishingContest.createExData(length, weight, 1) })
+                                                exdata = { size = length, weight = weight, isRanked = true } })
             if obtained then
                 player:confirmTrade()
                 player:delGil(500) -- Pay the registration fee of 500 gil.

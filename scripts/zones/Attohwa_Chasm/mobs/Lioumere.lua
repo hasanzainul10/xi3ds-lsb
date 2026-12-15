@@ -2,7 +2,7 @@
 -- Area: Attohwa Chasm
 --  Mob: Lioumere
 -----------------------------------
-mixins = { require('scripts/mixins/families/antlion_ambush_no_rehide') }
+mixins = { require('scripts/mixins/families/antlion_ambush_popped') }
 -----------------------------------
 
 ---@type TMobEntity
@@ -75,7 +75,7 @@ entity.onMobRoam = function(mob)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     -- Travel to home after a mob skill (except initial pit ambush skill)
     if skill:getID() ~= xi.mobSkill.PIT_AMBUSH_1 then
         resetEnmity(mob)

@@ -118,7 +118,7 @@ mission.sections =
             {
                 [176] = function(player, csid, option, npc)
                     if mission:complete(player) then
-                        player:delKeyItem(xi.ki.OLD_PIECE_OF_WOOD)
+                        player:delKeyItem(xi.keyItem.OLD_PIECE_OF_WOOD)
                     end
                 end,
             },
@@ -146,7 +146,7 @@ mission.sections =
                     elseif missionStatus >= 1 and missionStatus < 4 then
                         return mission:event(203)
                     elseif missionStatus == 4 then
-                        return mission:progressEvent(204)
+                        return mission:progressEvent(204, 0, 9250, -129887, 1000, -144780, 1553, 656299, 0)
                     end
                 end,
             },
@@ -159,7 +159,7 @@ mission.sections =
 
                 [204] = function(player, csid, option, npc)
                     player:setMissionStatus(mission.areaId, 5)
-                    player:setPos(23, 0, 4)
+                    player:setPos(-178.352, -8.430, -23.347, 6, xi.zone.BASTOK_MINES)
                 end,
             },
         },
@@ -245,7 +245,7 @@ mission.sections =
 
                 [13] = function(player, csid, option, npc)
                     player:setMissionStatus(mission.areaId, 4)
-                    npcUtil.giveKeyItem(player, xi.ki.OLD_PIECE_OF_WOOD)
+                    npcUtil.giveKeyItem(player, xi.keyItem.OLD_PIECE_OF_WOOD)
                 end,
             },
         },

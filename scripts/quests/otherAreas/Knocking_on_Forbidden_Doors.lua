@@ -91,9 +91,9 @@ quest.sections =
                     --- ??? by end of river
                     if
                         quest:getVar(player, 'Prog') == 2 and
-                        not player:hasKeyItem(xi.ki.MIRE_INCENSE)
+                        not player:hasKeyItem(xi.keyItem.MIRE_INCENSE)
                     then
-                        return quest:keyItem(xi.ki.MIRE_INCENSE)
+                        return quest:keyItem(xi.keyItem.MIRE_INCENSE)
                     end
                 end,
             },
@@ -104,14 +104,17 @@ quest.sections =
                     local progressVar = quest:getVar(player, 'Prog')
                     -- First time clicking on ???
                     if
-                        player:hasKeyItem(xi.ki.MIRE_INCENSE) and
+                        player:hasKeyItem(xi.keyItem.MIRE_INCENSE) and
                         progressVar == 2
                     then
-                        return quest:progressEvent(556, { [1] = xi.ki.MIRE_INCENSE })
+                        return quest:progressEvent(556, { [1] = xi.keyItem.MIRE_INCENSE })
 
                     -- Second time clicking on ???
-                    elseif progressVar == 3 then
-                        return quest:progressEvent(557, { [1] = xi.ki.MIRE_INCENSE })
+                    elseif
+                        progressVar == 3 and
+                        not GetMobByID(misareauxID.mob.ALSHA):isSpawned()
+                    then
+                        return quest:progressEvent(557, { [1] = xi.keyItem.MIRE_INCENSE })
 
                     -- Clicking on the ??? after killing NM
                     elseif progressVar == 4 then
@@ -123,8 +126,15 @@ quest.sections =
             ['Alsha'] =
             {
                 onMobDeath = function(mob, player, optParams)
-                    if quest:getVar(player, 'Prog') == 3 then
-                        quest:setVar(player, 'Prog', 4)
+                    -- Needs backend cpp changes to allow Alsha defeating herself to not allow credit.
+                    if optParams.isKiller then
+                        local alliance = player:getAlliance()
+
+                        for _, member in ipairs(alliance) do
+                            if member:getCharVar('Quest[4][78]Prog') == 3 then
+                                quest:setVar(player, 'Prog', 4)
+                            end
+                        end
                     end
                 end,
             },
@@ -140,13 +150,14 @@ quest.sections =
                         quest:getVar(player, 'Prog') == 3 and
                         npcUtil.popFromQM(player, npc, misareauxID.mob.ALSHA, { claim = true, hide = 0 })
                     then
-                        player:messageSpecial(misareauxID.text.FOUL_STENCH)
+                        player:messageSpecial(misareauxID.text.FOUL_STENCH_OF_DEATH)
                     end
                 end,
 
                 [558] = function(player, csid, option, npc)
                     quest:setVar(player, 'Prog', 5)
-                    npcUtil.giveKeyItem(player, xi.ki.BETTER_HUMES_AND_MANNEQUINS)
+                    player:delKeyItem(xi.keyItem.MIRE_INCENSE)
+                    npcUtil.giveKeyItem(player, xi.keyItem.BETTER_HUMES_AND_MANNEQUINS)
                 end,
             },
         },
@@ -163,7 +174,7 @@ quest.sections =
                             [3] = xi.mannequin.cost.TRADE,
                             [4] = xi.mannequin.cost.POSE,
                             [5] = player:getGil(),
-                            [6] = xi.ki.BETTER_HUMES_AND_MANNEQUINS })
+                            [6] = xi.keyItem.BETTER_HUMES_AND_MANNEQUINS })
                     end
                 end,
             },
@@ -181,7 +192,7 @@ quest.sections =
     {
         check = function(player, status, vars)
             return status == xi.questStatus.QUEST_COMPLETED and
-                player:hasKeyItem(xi.ki.BETTER_HUMES_AND_MANNEQUINS)
+                player:hasKeyItem(xi.keyItem.BETTER_HUMES_AND_MANNEQUINS)
         end,
 
         [xi.zone.MHAURA] =

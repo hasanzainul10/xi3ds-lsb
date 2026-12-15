@@ -7,8 +7,12 @@
 ---@type TNpcEntity
 local entity = {}
 
-local vendorRegion  = xi.region.TAVNAZIANARCH
+local vendorRegion  = xi.region.TAVNAZIAN_ARCHIPELAGO
 local vendorEvent   = 32756
+
+entity.onTrade = function(player, npc, trade)
+    xi.conquest.vendorOnTrade(player, npc, trade)
+end
 
 entity.onTrigger = function(player, npc)
     xi.conquest.vendorOnTrigger(player, vendorRegion, vendorEvent)

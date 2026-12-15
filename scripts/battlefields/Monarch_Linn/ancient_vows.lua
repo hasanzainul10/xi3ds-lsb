@@ -12,7 +12,7 @@ local content = BattlefieldMission:new({
     isMission     = true,
     allowTrusts   = true,
     maxPlayers    = 6,
-    levelCap      = 40,
+    levelCap      = xi.settings.main.MAX_LEVEL,
     timeLimit     = utils.minutes(30),
     index         = 0,
     entryNpc      = 'SD_Entrance',
@@ -58,6 +58,7 @@ content.groups =
             },
         },
 
+        superlink = true,
         allDeath = function(battlefield, mob)
             battlefield:setStatus(xi.battlefield.status.WON)
         end,

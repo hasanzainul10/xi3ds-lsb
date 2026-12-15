@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2018 Darkstar Dev Teams
@@ -19,9 +19,9 @@
 ===========================================================================
 */
 
-#ifndef _TRUSTCONTROLLER_H
-#define _TRUSTCONTROLLER_H
+#pragma once
 
+#include "common/macros.h"
 #include <memory>
 
 #include "mob_controller.h"
@@ -42,33 +42,32 @@ public:
     CTrustController(CCharEntity*, CTrustEntity*);
     ~CTrustController() override;
 
-    void Tick(timer::time_point) override;
+    DISALLOW_COPY_AND_MOVE(CTrustController);
+
+    auto Tick(timer::time_point) -> Task<void> override;
     void Despawn() override;
+    auto Ability(EntityId target, uint16 abilityid) -> bool override;
+    auto Cast(EntityId target, xi::Spell spellid) -> bool override;
+    auto RangedAttack(EntityId target) -> bool override;
 
-    bool Ability(uint16 targid, uint16 abilityid) override;
-    bool Cast(uint16 targid, SpellID spellid) override;
-
-    bool RangedAttack(uint16 targid);
-
-    static constexpr float RoamDistance    = { 2.0f };
+    static constexpr float RoamDistance    = { 3.0f };
     static constexpr float SpawnDistance   = { 3.0f };
     static constexpr float CastingDistance = { 15.0f };
     static constexpr float WarpDistance    = { 30.0f };
 
-    CBattleEntity* GetTopEnmity();
-
-    uint8 GetPartyPosition();
+    auto GetTopEnmity() const -> CBattleEntity*;
+    auto GetPartyPosition() const -> uint8;
 
     std::unique_ptr<gambits::CGambitsContainer> m_GambitsContainer;
 
+protected:
+    auto DoCombatTick(timer::time_point tick) -> Task<void> override;
+    auto DoRoamTick(timer::time_point tick) -> Task<void> override;
+
 private:
-    void DoCombatTick(timer::time_point tick) override;
-    void DoRoamTick(timer::time_point tick) override;
-
-    void Declump(CCharEntity* PMaster, CBattleEntity* PTarget);
-    void PathOutToDistance(CBattleEntity* PTarget, float amount);
-
-    CBattleEntity* m_LastTopEnmity;
+    auto DoNonCombatTick(timer::time_point tick) -> Task<void>;
+    void Declump(const CCharEntity* PMaster, const CBattleEntity* PTarget) const;
+    void PathOutToDistance(const CBattleEntity* PTarget, float amount);
 
     timer::time_point m_LastRepositionTime;
     uint8             m_failedRepositionAttempts;
@@ -81,5 +80,3 @@ private:
 
     timer::time_point m_LastRangedAttackTime;
 };
-
-#endif // _TRUSTCONTROLLER

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2024 LandSandBoat Dev Teams
@@ -23,14 +23,13 @@
 
 #include "common/utils.h"
 
+#include <common/types/hash_map.h>
+
 #include <algorithm>
-#include <cstring>
-#include <vector>
 
 #include "battleutils.h"
-#include "charutils.h"
+#include "data/loader.h"
 #include "mobutils.h"
-#include "zoneutils.h"
 
 #include "grades.h"
 #include "mob_spell_list.h"
@@ -38,13 +37,15 @@
 #include "ai/ai_container.h"
 #include "ai/controllers/trust_controller.h"
 #include "ai/helpers/gambits_container.h"
-#include "entities/mobentity.h"
-#include "entities/trustentity.h"
+#include "entities/trust_entity.h"
 #include "items/item_weapon.h"
 #include "mobskill.h"
 #include "status_effect_container.h"
 #include "weapon_skill.h"
-#include "zone_instance.h"
+#include "zone.h"
+
+namespace
+{
 
 //
 // Forward declarations
@@ -54,24 +55,36 @@ void BuildTrustData(uint32 TrustID);
 auto LoadTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntity*;
 void LoadTrustStatsAndSkills(CTrustEntity* PTrust);
 
+// List of trusts that are essentially walking GEO bubbles that should not be targetable
+std::unordered_set<xi::Spell> passiveTrustIDs = {
+    xi::Spell::Sakura,
+    xi::Spell::Moogle,
+    xi::Spell::StarSibyl,
+    xi::Spell::KuyinHathdenna,
+    xi::Spell::Brygid,
+    xi::Spell::Kupofried,
+    xi::Spell::Cornelia,
+};
+
 struct TrustData
 {
-    uint32      trustID{};
-    uint32      pool{};
-    look_t      look;        // appearance data
-    std::string name;        // script name string
-    std::string packet_name; // packet name string
-    ECOSYSTEM   EcoSystem{}; // ecosystem
+    uint32        trustID{};
+    bool          isPassiveTrust{};
+    uint32        pool{};
+    look_t        look;        // appearance data
+    std::string   name;        // script name string
+    std::string   packet_name; // packet name string
+    xi::Ecosystem EcoSystem{}; // ecosystem
 
     uint8  name_prefix{};
     uint8  modelSize{ 0 };
     float  modelHitboxSize{ 0.0f };
-    uint16 m_Family{};
+    uint16 m_Species{};
 
     uint8 mJob{};
     uint8 sJob{};
-    float HPscale{}; // HP boost percentage
-    float MPscale{}; // MP boost percentage
+    float HPscale{ 1.f };
+    float MPscale{ 1.f };
 
     uint8  cmbSkill{};
     uint16 cmbDmgMult{};
@@ -95,7 +108,7 @@ struct TrustData
     uint16 m_MobSkillList{};
 
     // magic stuff
-    uint16 spellList{};
+    xi::MobSpellList spellList{};
 
     // resists
     int16 slash_sdt{};
@@ -131,23 +144,22 @@ struct TrustData
     int8 light_sleep_res_rank{};
     int8 dark_sleep_res_rank{};
     int8 blind_res_rank{};
+    int8 stun_res_rank{};
+    int8 gravity_res_rank{};
 };
 
-std::unordered_map<uint16, std::unique_ptr<TrustData>> g_PTrustData;
+HashMap<uint16, std::unique_ptr<TrustData>> g_PTrustData;
+
+} // namespace
 
 void trustutils::LoadTrustList()
 {
-    const auto rset = db::preparedStmt("SELECT "
-                                       "spell_list.spellid, mob_pools.poolid "
-                                       "FROM spell_list, mob_pools "
-                                       "WHERE spell_list.spellid >= 896 AND mob_pools.poolid = (spell_list.spellid + 5000) ORDER BY spell_list.spellid");
-
-    if (rset && rset->rowsCount())
+    for (uint16 spellId = 0; spellId < MAX_SPELL_ID; ++spellId)
     {
-        while (rset->next())
+        const auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
+        if (PSpell != nullptr && PSpell->getSpellGroup() == xi::SpellGroup::Trust)
         {
-            const auto trustSpellId = rset->get<uint32>(0);
-            BuildTrustData(trustSpellId);
+            BuildTrustData(spellId);
         }
     }
 }
@@ -163,6 +175,7 @@ auto trustutils::SpawnTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntit
     if (PMaster->PParty == nullptr)
     {
         PMaster->PParty = new CParty(PMaster);
+        PMaster->PParty->MarkFormedByTrusts();
     }
 
     PMaster->PTrusts.insert(PMaster->PTrusts.end(), PTrust);
@@ -187,6 +200,9 @@ auto trustutils::SpawnTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntit
     return PTrust;
 }
 
+namespace
+{
+
 void BuildTrustData(uint32 TrustID)
 {
     const auto rset = db::preparedStmt("SELECT "
@@ -194,7 +210,7 @@ void BuildTrustData(uint32 TrustID)
                                        "mob_pools.name, "
                                        "mob_pools.packet_name, "
                                        "mob_pools.modelid, "
-                                       "mob_pools.familyid, "
+                                       "mob_pools.speciesid, "
                                        "mob_pools.mJob, "
                                        "mob_pools.sJob, "
                                        "mob_pools.spellList, "
@@ -205,22 +221,6 @@ void BuildTrustData(uint32 TrustID)
                                        "mob_pools.skill_list_id, "
                                        "mob_pools.modelSize, "
                                        "mob_pools.modelHitboxSize, "
-                                       "spell_list.spellid, "
-                                       "mob_family_system.ecosystemID, "
-                                       "(mob_family_system.HP / 100) AS HP, "
-                                       "(mob_family_system.MP / 100) AS MP, "
-                                       "mob_family_system.speed, "
-                                       "mob_family_system.STR, "
-                                       "mob_family_system.DEX, "
-                                       "mob_family_system.VIT, "
-                                       "mob_family_system.AGI, "
-                                       "mob_family_system.INT, "
-                                       "mob_family_system.MND, "
-                                       "mob_family_system.CHR, "
-                                       "mob_family_system.DEF, "
-                                       "mob_family_system.ATT, "
-                                       "mob_family_system.ACC, "
-                                       "mob_family_system.EVA, "
                                        "mob_resistances.slash_sdt, mob_resistances.pierce_sdt, "
                                        "mob_resistances.h2h_sdt, mob_resistances.impact_sdt, "
                                        "mob_resistances.magical_sdt, "
@@ -235,14 +235,12 @@ void BuildTrustData(uint32 TrustID)
                                        "mob_resistances.paralyze_res_rank, mob_resistances.bind_res_rank, "
                                        "mob_resistances.silence_res_rank, mob_resistances.slow_res_rank, "
                                        "mob_resistances.poison_res_rank, mob_resistances.light_sleep_res_rank, "
-                                       "mob_resistances.dark_sleep_res_rank, mob_resistances.blind_res_rank "
-                                       "FROM spell_list, mob_pools, mob_family_system, mob_resistances "
-                                       "WHERE spell_list.spellid = ? "
-                                       "AND (spell_list.spellid + 5000) = mob_pools.poolid "
-                                       "AND mob_pools.resist_id = mob_resistances.resist_id "
-                                       "AND mob_pools.familyid = mob_family_system.familyID "
-                                       "ORDER BY spell_list.spellid",
-                                       TrustID);
+                                       "mob_resistances.dark_sleep_res_rank, mob_resistances.blind_res_rank, "
+                                       "mob_resistances.stun_res_rank, mob_resistances.gravity_res_rank "
+                                       "FROM mob_pools, mob_resistances "
+                                       "WHERE mob_pools.poolid = ? "
+                                       "AND mob_pools.resist_id = mob_resistances.resist_id",
+                                       TrustID + 5000);
 
     if (rset && rset->rowsCount())
     {
@@ -252,16 +250,21 @@ void BuildTrustData(uint32 TrustID)
 
             data->trustID = TrustID;
 
+            if (passiveTrustIDs.contains(static_cast<xi::Spell>(data->trustID)))
+            {
+                data->isPassiveTrust = true;
+            }
+
             data->pool        = rset->get<uint32>("poolid");
             data->name        = rset->get<std::string>("name");
             data->packet_name = rset->get<std::string>("packet_name");
 
             db::extractFromBlob(rset, "modelid", data->look);
 
-            data->m_Family  = rset->get<uint16>("familyid");
+            data->m_Species = rset->get<uint16>("speciesid");
             data->mJob      = rset->get<uint8>("mJob");
             data->sJob      = rset->get<uint8>("sJob");
-            data->spellList = rset->get<uint16>("spellList");
+            data->spellList = rset->get<xi::MobSpellList>("spellList");
 
             data->cmbSkill   = rset->get<uint8>("cmbSkill");
             data->cmbDelay   = rset->get<uint16>("cmbDelay");
@@ -272,24 +275,14 @@ void BuildTrustData(uint32 TrustID)
 
             data->modelSize       = rset->getOrDefault<uint8>("modelSize", 0);
             data->modelHitboxSize = std::max<float>(0.0f, rset->getOrDefault<float>("modelHitboxSize", 0) / 10.f);
-            data->EcoSystem       = rset->get<ECOSYSTEM>("ecosystemID");
-            data->HPscale         = rset->get<float>("HP");
-            data->MPscale         = rset->get<float>("MP");
+            const auto& species   = mobutils::GetSpeciesData(data->m_Species);
+
+            data->EcoSystem = species.Ecosystem;
 
             data->baseSpeed      = 62;
             data->animationSpeed = 50;
 
-            data->strRank = rset->get<uint8>("STR");
-            data->dexRank = rset->get<uint8>("DEX");
-            data->vitRank = rset->get<uint8>("VIT");
-            data->agiRank = rset->get<uint8>("AGI");
-            data->intRank = rset->get<uint8>("INT");
-            data->mndRank = rset->get<uint8>("MND");
-            data->chrRank = rset->get<uint8>("CHR");
-            data->defRank = rset->get<uint8>("DEF");
-            data->attRank = rset->get<uint8>("ATT");
-            data->accRank = rset->get<uint8>("ACC");
-            data->evaRank = rset->get<uint8>("EVA");
+            mobutils::ApplyStatRanks(*data, species.MobAttributes.Stats);
 
             // resistances
             data->slash_sdt  = rset->get<int16>("slash_sdt");
@@ -325,6 +318,8 @@ void BuildTrustData(uint32 TrustID)
             data->light_sleep_res_rank = rset->get<int8>("light_sleep_res_rank");
             data->dark_sleep_res_rank  = rset->get<int8>("dark_sleep_res_rank");
             data->blind_res_rank       = rset->get<int8>("blind_res_rank");
+            data->stun_res_rank        = rset->get<int8>("stun_res_rank");
+            data->gravity_res_rank     = rset->get<int8>("gravity_res_rank");
 
             g_PTrustData[TrustID] = std::move(data);
         }
@@ -342,11 +337,10 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntity*
 
     auto* trustData = itr->second.get();
 
-    auto* PTrust = new CTrustEntity(PMaster);
+    auto* PTrust = new CTrustEntity(PMaster, trustData->trustID, IsPassiveTrust{ trustData->isPassiveTrust });
 
-    PTrust->loc              = PMaster->loc;
-    PTrust->m_OwnerID.id     = PMaster->id;
-    PTrust->m_OwnerID.targid = PMaster->targid;
+    PTrust->loc       = PMaster->loc;
+    PTrust->m_OwnerID = EntityId(PMaster);
 
     // spawn me randomly around master
     PTrust->loc.p = nearPosition(PMaster->loc.p, CTrustController::SpawnDistance + (PMaster->PTrusts.size() * CTrustController::SpawnDistance), (float)M_PI);
@@ -356,15 +350,16 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntity*
     PTrust->m_Pool         = trustData->pool;
     PTrust->packetName     = trustData->packet_name;
     PTrust->m_name_prefix  = trustData->name_prefix;
-    PTrust->m_Family       = trustData->m_Family;
+    PTrust->m_Species      = trustData->m_Species;
     PTrust->m_MobSkillList = trustData->m_MobSkillList;
     PTrust->HPscale        = trustData->HPscale;
     PTrust->MPscale        = trustData->MPscale;
     PTrust->baseSpeed      = trustData->baseSpeed;
     PTrust->animationSpeed = trustData->animationSpeed;
+
     PTrust->UpdateSpeed();
-    PTrust->m_TrustID       = trustData->trustID;
-    PTrust->status          = STATUS_TYPE::NORMAL;
+
+    PTrust->status          = xi::Status::Normal;
     PTrust->modelSize       = trustData->modelSize;
     PTrust->modelHitboxSize = trustData->modelHitboxSize;
     PTrust->m_EcoSystem     = trustData->EcoSystem;
@@ -379,7 +374,8 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntity*
     LoadTrustStatsAndSkills(PTrust);
 
     // Use Mob formulas to work out base "weapon" damage, but scale down to reasonable values.
-    const float  mobStyleDamage   = static_cast<float>(mobutils::GetWeaponDamage(PTrust, SLOT_MAIN));
+    // TODO: Verify trust base damage.
+    const float  mobStyleDamage   = static_cast<float>(mobutils::GetBaseWeaponDamage(PTrust, SLOT_MAIN));
     const float  baseDamage       = mobStyleDamage * 0.5f;
     const float  damageMultiplier = static_cast<float>(trustData->cmbDmgMult) / 100.0f;
     const float  adjustedDamage   = baseDamage * damageMultiplier;
@@ -390,38 +386,64 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID) -> CTrustEntity*
     if (auto* mainWeapon = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_MAIN]))
     {
         mainWeapon->setMaxHit(1);
-        mainWeapon->setSkillType(trustData->cmbSkill);
+        mainWeapon->setSkillType(static_cast<xi::SkillType>(trustData->cmbSkill));
 
         mainWeapon->setDamage(finalDamage);
-        mainWeapon->setDelay((trustData->cmbDelay * 1000) / 60);
-        mainWeapon->setBaseDelay((trustData->cmbDelay * 1000) / 60);
+        mainWeapon->setDelay(trustData->cmbDelay);
+        mainWeapon->setBaseDelay(trustData->cmbDelay);
+
+        // Compute DPS so rune/enchantment calculations that rely on getDPS() return meaningful values for trusts.
+        // Use damage per second: damage / (delay_seconds). Delay is stored in ms.
+        if (mainWeapon->getDelay() > 0)
+        {
+            double dps = static_cast<double>(mainWeapon->getDamage()) / (static_cast<double>(mainWeapon->getDelay()) / 1000.0);
+            mainWeapon->setDPS(dps);
+        }
     }
 
     if (auto* subWeapon = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_SUB]))
     {
         subWeapon->setDamage(finalDamage);
-        subWeapon->setDelay((trustData->cmbDelay * 1000) / 60);
-        subWeapon->setBaseDelay((trustData->cmbDelay * 1000) / 60);
+        subWeapon->setDelay(trustData->cmbDelay);
+        subWeapon->setBaseDelay(trustData->cmbDelay);
+
+        if (subWeapon->getDelay() > 0)
+        {
+            double dps = static_cast<double>(subWeapon->getDamage()) / (static_cast<double>(subWeapon->getDelay()) / 1000.0);
+            subWeapon->setDPS(dps);
+        }
     }
 
     if (auto* rangedWeapon = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_RANGED]))
     {
         rangedWeapon->setDamage(finalDamage);
-        rangedWeapon->setDelay((trustData->cmbDelay * 1000) / 60);
-        rangedWeapon->setBaseDelay((trustData->cmbDelay * 1000) / 60);
+        rangedWeapon->setDelay(trustData->cmbDelay);
+        rangedWeapon->setBaseDelay(trustData->cmbDelay);
+
+        if (rangedWeapon->getDelay() > 0)
+        {
+            double dps = static_cast<double>(rangedWeapon->getDamage()) / (static_cast<double>(rangedWeapon->getDelay()) / 1000.0);
+            rangedWeapon->setDPS(dps);
+        }
     }
 
     if (auto* ammoWeapon = dynamic_cast<CItemWeapon*>(PTrust->m_Weapons[SLOT_AMMO]))
     {
         ammoWeapon->setDamage(finalDamage);
-        ammoWeapon->setDelay((trustData->cmbDelay * 1000) / 60);
-        ammoWeapon->setBaseDelay((trustData->cmbDelay * 1000) / 60);
+        ammoWeapon->setDelay(trustData->cmbDelay);
+        ammoWeapon->setBaseDelay(trustData->cmbDelay);
+
+        if (ammoWeapon->getDelay() > 0)
+        {
+            double dps = static_cast<double>(ammoWeapon->getDamage()) / (static_cast<double>(ammoWeapon->getDelay()) / 1000.0);
+            ammoWeapon->setDPS(dps);
+        }
     }
 
     // NOTE: Trusts don't really have weapons, and they don't really have combat skills. They only have
     // a damage type, and whether or not they are multi-hit. We handle this wrong everywhere.
-    // To give any Trust multi-hit, you need to give them cmbSkill == SKILL_HAND_TO_HAND (1).
-    if (trustData->cmbSkill == SKILL_HAND_TO_HAND)
+    // To give any Trust multi-hit, you need to give them cmbSkill == xi::SkillType::HandToHand (1).
+    if (trustData->cmbSkill == static_cast<uint8>(xi::SkillType::HandToHand))
     {
         PTrust->m_dualWield = true;
     }
@@ -438,16 +460,16 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
 {
     if (settings::get<uint8>("main.ENABLE_TRUST_ALTER_EGO_EXPO") > 0) // Alter Ego Expo HPP/MPP +50%, All Status Resistance +25%
     {
-        PTrust->addModifier(Mod::HPP, 50);
-        PTrust->addModifier(Mod::MPP, 50);
-        PTrust->addModifier(Mod::STATUSRES, 25);
+        PTrust->addModifier(xi::Mod::HPP, 50);
+        PTrust->addModifier(xi::Mod::MPP, 50);
+        PTrust->addModifier(xi::Mod::STATUSRES, 25);
     }
 
     // add mob pool mods ahead of applying stats
     mobutils::AddSqlModifiers(PTrust);
 
-    JOBTYPE mJob = PTrust->GetMJob();
-    JOBTYPE sJob = PTrust->GetSJob();
+    xi::Job mJob = PTrust->GetMJob();
+    xi::Job sJob = PTrust->GetSJob();
     uint8   mLvl = PTrust->GetMLevel();
     uint8   sLvl = PTrust->GetSLevel();
 
@@ -473,7 +495,7 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
 
     // HP/MP ========================
     // This is the same system as used in charutils.cpp, but modified
-    // to use parts from mob_family_system instead of hardcoded player
+    // to use parts from data/ecosystems.yaml instead of hardcoded player
     // race tables.
 
     // http://ffxi-stat-calc.sourceforge.net/cgi-bin/ffxistats.cgi?mode=document
@@ -632,9 +654,9 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
     PTrust->stats.CHR   = static_cast<uint16>((fCHR + mCHR + sCHR) * statMultiplier);
 
     // Skills =======================
-    for (int i = SKILL_DIVINE_MAGIC; i <= SKILL_BLUE_MAGIC; i++)
+    for (int i = static_cast<int>(xi::SkillType::DivineMagic); i <= static_cast<int>(xi::SkillType::BlueMagic); i++)
     {
-        uint16 maxSkill = battleutils::GetMaxSkill((SKILLTYPE)i, mJob, mLvl > 99 ? 99 : mLvl);
+        uint16 maxSkill = battleutils::GetMaxSkill((xi::SkillType)i, mJob, std::min<uint8>(mLvl, 99));
         if (maxSkill != 0)
         {
             PTrust->WorkingSkills.skill[i] = static_cast<uint16>(maxSkill * settings::get<float>("map.ALTER_EGO_SKILL_MULTIPLIER"));
@@ -642,7 +664,7 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
         else // if the mob is WAR/BLM and can cast spell
         {
             // set skill as high as main level, so their spells won't get resisted
-            uint16 maxSubSkill = battleutils::GetMaxSkill((SKILLTYPE)i, sJob, mLvl > 99 ? 99 : mLvl);
+            uint16 maxSubSkill = battleutils::GetMaxSkill((xi::SkillType)i, sJob, std::min<uint8>(mLvl, 99));
 
             if (maxSubSkill != 0)
             {
@@ -651,25 +673,25 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
         }
     }
 
-    for (int i = SKILL_HAND_TO_HAND; i <= SKILL_STAFF; i++)
+    for (int i = static_cast<int>(xi::SkillType::HandToHand); i <= static_cast<int>(xi::SkillType::Staff); i++)
     {
-        uint16 maxSkill = battleutils::GetMaxSkill((SKILLTYPE)i, mLvl > 99 ? 99 : mLvl);
+        uint16 maxSkill = battleutils::GetMaxSkill(static_cast<uint8>(i), std::min<uint8>(mLvl, 99));
         if (maxSkill != 0)
         {
             PTrust->WorkingSkills.skill[i] = static_cast<uint16>(maxSkill * settings::get<float>("map.ALTER_EGO_SKILL_MULTIPLIER"));
         }
     }
 
-    PTrust->addModifier(Mod::DEF, mobutils::GetBaseSkill(PTrust, PTrust->defRank));
-    PTrust->addModifier(Mod::EVA, mobutils::GetBaseSkill(PTrust, PTrust->evaRank));
-    PTrust->addModifier(Mod::ATT, mobutils::GetBaseSkill(PTrust, PTrust->attRank));
-    PTrust->addModifier(Mod::ACC, mobutils::GetBaseSkill(PTrust, PTrust->accRank));
+    PTrust->addModifier(xi::Mod::DEF, mobutils::GetBaseSkill(PTrust, PTrust->defRank));
+    PTrust->addModifier(xi::Mod::EVA, mobutils::GetBaseSkill(PTrust, PTrust->evaRank));
+    PTrust->addModifier(xi::Mod::ATT, mobutils::GetBaseSkill(PTrust, PTrust->attRank));
+    PTrust->addModifier(xi::Mod::ACC, mobutils::GetBaseSkill(PTrust, PTrust->accRank));
 
-    PTrust->addModifier(Mod::RATT, mobutils::GetBaseSkill(PTrust, PTrust->attRank));
-    PTrust->addModifier(Mod::RACC, mobutils::GetBaseSkill(PTrust, PTrust->accRank));
+    PTrust->addModifier(xi::Mod::RATT, mobutils::GetBaseSkill(PTrust, PTrust->attRank));
+    PTrust->addModifier(xi::Mod::RACC, mobutils::GetBaseSkill(PTrust, PTrust->accRank));
 
     // Natural magic evasion
-    PTrust->addModifier(Mod::MEVA, mobutils::GetMagicEvasion(PTrust));
+    PTrust->addModifier(xi::Mod::MEVA, mobutils::GetMagicEvasion(PTrust));
 
     // Add traits for sub and main
     battleutils::AddTraits(PTrust, traits::GetTraits(mJob), mLvl);
@@ -692,49 +714,50 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
     controller->m_GambitsContainer->tp_select  = G_SELECT::RANDOM;
 
     auto skillList = battleutils::GetMobSkillList(PTrust->m_MobSkillList);
-    for (uint16 skill_id : skillList)
+    for (const auto mobSkill : skillList)
     {
+        const auto   skillId = std::to_underlying(mobSkill);
         TrustSkill_t skill;
-        if (skill_id <= 255) // Player WSs
+        if (skillId <= 255) // Player WSs
         {
-            CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(skill_id);
+            CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(skillId);
             if (!PWeaponSkill)
             {
-                ShowWarning("LoadTrustStatsAndSkills: Error loading WeaponSkill id %d for trust %s", skill_id, PTrust->name);
+                ShowWarning("LoadTrustStatsAndSkills: Error loading WeaponSkill id %d for trust %s", skillId, PTrust->name);
                 break;
             }
 
             skill = TrustSkill_t{
                 G_REACTION::WS,
-                skill_id,
+                skillId,
                 PWeaponSkill->getPrimarySkillchain(),
                 PWeaponSkill->getSecondarySkillchain(),
                 PWeaponSkill->getTertiarySkillchain(),
-                battleutils::isValidSelfTargetWeaponskill(skill_id) ? TARGET_SELF : TARGET_ENEMY,
+                battleutils::isValidSelfTargetWeaponskill(skillId) ? xi::TargetType::Self : xi::TargetType::Enemy,
             };
         }
         else // MobSkills
         {
-            CMobSkill* PMobSkill = battleutils::GetMobSkill(skill_id);
+            CMobSkill* PMobSkill = battleutils::GetMobSkill(mobSkill);
             if (!PMobSkill)
             {
-                ShowWarning("LoadTrustStatsAndSkills: Error loading MobSkill id %d for trust %s", skill_id, PTrust->name);
+                ShowWarning("LoadTrustStatsAndSkills: Error loading MobSkill id %d for trust %s", skillId, PTrust->name);
                 break;
             }
             skill = {
                 G_REACTION::MS,
-                skill_id,
+                skillId,
                 PMobSkill->getPrimarySkillchain(),
                 PMobSkill->getSecondarySkillchain(),
                 PMobSkill->getTertiarySkillchain(),
-                static_cast<TARGETTYPE>(PMobSkill->getValidTargets()),
+                PMobSkill->getValidTargets(),
             };
 
             controller->m_GambitsContainer->tp_skills.emplace_back(skill);
         }
 
         // Only get access to skills that produce Lv3 SCs after Lv60
-        bool canFormLv3Skillchain = skill.primary >= SC_GRAVITATION || skill.secondary >= SC_GRAVITATION || skill.tertiary >= SC_GRAVITATION;
+        bool canFormLv3Skillchain = skill.primary >= std::to_underlying(xi::SkillchainType::Gravitation) || skill.secondary >= std::to_underlying(xi::SkillchainType::Gravitation) || skill.tertiary >= std::to_underlying(xi::SkillchainType::Gravitation);
 
         // Special case for Zeid II and others who only have Lv3+ skills
         bool onlyHasLv3Skillchains = canFormLv3Skillchain && controller->m_GambitsContainer->tp_skills.empty();
@@ -745,3 +768,5 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
         }
     }
 }
+
+} // namespace

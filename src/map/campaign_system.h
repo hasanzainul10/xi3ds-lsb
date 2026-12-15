@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,15 +19,12 @@
 ===========================================================================
 */
 
-#ifndef _CAMPAIGNSYSTEM_H
-#define _CAMPAIGNSYSTEM_H
+#pragma once
 
 #include "campaign_handler.h"
 #include "common/cbasetypes.h"
-#include <vector>
 
 class CCharEntity;
-class CZoneCampaign;
 
 namespace campaign
 {
@@ -40,15 +37,14 @@ void SetMorale(CampaignArmy army, int8 amount);         // Change the morale lev
 void SetProsperity(CampaignArmy army, int8 amount);     // Change the prosperity level for the army by the amount.
 void SetAlliedNotes(CCharEntity* chr, int32 amount);    // Each week, certain aspects of the campaign are set back to defaults.
 
-CampaignState GetCampaignState();
-uint8         GetReconnaissance(CampaignArmy army); // Change the reconnaissance level for the army by the amount.
-uint8         GetMorale(CampaignArmy army);         // Change the morale level for the army by the amount.
-uint8         GetProsperity(CampaignArmy army);     // Change the prosperity level for the army by the amount.
-int32         GetAlliedNotes(CCharEntity* chr);     // Change the prosperity level for the army by the amount.
+auto GetCampaignState() -> CampaignState;
+auto GetReconnaissance(CampaignArmy army) -> uint8; // Change the reconnaissance level for the army by the amount.
+auto GetMorale(CampaignArmy army) -> uint8;         // Change the morale level for the army by the amount.
+auto GetProsperity(CampaignArmy army) -> uint8;     // Change the prosperity level for the army by the amount.
+auto GetAlliedNotes(CCharEntity* chr) -> int32;     // Change the prosperity level for the army by the amount.
 
 void SendUpdate(CCharEntity* PChar);
 
 // CampaignState state;
 
 }; // namespace campaign
-#endif

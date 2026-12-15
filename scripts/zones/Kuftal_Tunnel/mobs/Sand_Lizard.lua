@@ -3,8 +3,6 @@
 --  Mob: Sand Lizard
 -- Note: Place Holder for Amemet
 -----------------------------------
-local ID = zones[xi.zone.KUFTAL_TUNNEL]
------------------------------------
 ---@type TMobEntity
 local entity = {}
 
@@ -13,8 +11,7 @@ entity.onMobDeath = function(mob, player, optParams)
 end
 
 entity.onMobDespawn = function(mob)
-    local params = {}
-    xi.mob.phOnDespawn(mob, ID.mob.AMEMET, 5, 7200, params) -- 2 hours
+    -- 1 hour 15 min -> Confirmed on retail it popped 2PH after 1 hour
 end
 
 return entity

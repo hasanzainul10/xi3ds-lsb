@@ -413,11 +413,13 @@ xi.festiveMoogle.onTrade = function(player, npc, trade)
             -- appears to only be valid for the equipment category, and not for items.
             if rewardItems[pellType][1] then
                 for bitPos, rewardItemId in pairs(rewardItems[pellType][1]) do
-                    local itemObj = GetItemByID(rewardItemId)
+                    local itemObj      = GetItemByID(rewardItemId)
+                    local itemObjFlags = GetItemFlagsByID(rewardItemId)
 
+                    -- check nil of item, since GetItemFlagsByID can't return nil (but we can't fetch from it yet either)
                     if
                         itemObj and
-                        bit.band(itemObj:getFlag(), xi.itemFlag.RARE) ~= 0 and
+                        bit.band(itemObjFlags, xi.itemFlag.RARE) ~= 0 and
                         player:hasItem(rewardItemId)
                     then
                         equipmentMask = utils.mask.setBit(equipmentMask, bitPos, true)
@@ -466,10 +468,15 @@ xi.festiveMoogle.onEventFinish = function(player, csid, option, npc)
         local ID = zones[zoneId]
 
         if option ~= utils.EVENT_CANCELLED_OPTION then
-            local pellType     = bit.band(bit.rshift(option, 8), 0xFF)
-            local itemCategory = bit.band(option, 0xFF)
-            local selectedItem = bit.rshift(option, 16)
-            local rewardEntry  = rewardItems[pellType][itemCategory][selectedItem]
+            local pellType        = tradeItems[player:getLocalVar('tradedPell')]
+            local itemCategory    = bit.band(option, 0xFF)
+            local selectedItem    = bit.rshift(option, 16)
+            local categoryRewards = pellType and rewardItems[pellType][itemCategory] or {}
+            local rewardEntry     = categoryRewards[selectedItem]
+
+            if not rewardEntry then
+                return
+            end
 
             if itemCategory == 3 then
                 if rewardEntry[1] == 'conquest_points' then

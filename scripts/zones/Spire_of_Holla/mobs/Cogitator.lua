@@ -24,14 +24,14 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
         xi.mobSkill.EMPTY_CUTTER
     }
 
-    if math.random(1, 100) <= 50 then
+    if math.randomInt(1, 100) <= 50 then
         return xi.mobSkill.TRINARY_TAP
     else
-        return skills[math.random(1, #skills)]
+        return skills[math.randomInt(1, #skills)]
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     if skill:getID() == xi.mobSkill.TRINARY_TAP then
         mob:useMobAbility(xi.mobSkill.TRINARY_ABSORPTION)
     end

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -28,7 +28,11 @@ namespace
 
 auto getZMQEndpointString() -> std::string
 {
-    return fmt::format("tcp://{}:{}", settings::get<std::string>("network.ZMQ_IP"), settings::get<uint16>("network.ZMQ_PORT"));
+    return fmt::format(
+        "{}://{}:{}",
+        settings::get<std::string>("network.ZMQ_TRANSPORT"),
+        settings::get<std::string>("network.ZMQ_IP"),
+        settings::get<uint16>("network.ZMQ_PORT"));
 }
 
 auto getZMQRoutingId() -> uint64
@@ -40,63 +44,54 @@ auto getZMQRoutingId() -> uint64
 
     return IPP(ip, port).getRawIPP();
 }
+
 constexpr auto kSessionCleanTime = 15min;
 
 } // namespace
 
-ConnectEngine::ConnectEngine(asio::io_context& io_context)
-: zmqDealerWrapper_(getZMQEndpointString(), getZMQRoutingId())
-, m_authHandler(io_context, settings::get<uint32>("network.LOGIN_AUTH_PORT"), zmqDealerWrapper_)
-, m_dataHandler(io_context, settings::get<uint32>("network.LOGIN_DATA_PORT"), zmqDealerWrapper_)
-, m_viewHandler(io_context, settings::get<uint32>("network.LOGIN_VIEW_PORT"), zmqDealerWrapper_)
-, m_sessionCleanupTimer(io_context, kSessionCleanTime)
+ConnectEngine::ConnectEngine(Scheduler& scheduler, ZMQService& zmqService)
+: scheduler_(scheduler)
+, dealerChannel_(zmqService.registerDealer(getZMQEndpointString(), getZMQRoutingId()))
+, m_authHandler(scheduler_, settings::get<uint32>("network.LOGIN_AUTH_PORT"), dealerChannel_)
+, m_dataHandler(scheduler_, settings::get<uint32>("network.LOGIN_DATA_PORT"), dealerChannel_)
+, m_viewHandler(scheduler_, settings::get<uint32>("network.LOGIN_VIEW_PORT"), dealerChannel_)
 {
-    m_sessionCleanupTimer.async_wait(std::bind(&ConnectEngine::periodicCleanup, this, std::placeholders::_1));
+    periodicCleanupToken_ = scheduler.intervalOnMainThread(
+        kSessionCleanTime,
+        [this]()
+        {
+            periodicCleanup();
+        });
 }
 
 ConnectEngine::~ConnectEngine()
 {
-    m_sessionCleanupTimer.cancel();
-};
+    // authenticatedSessions_ is a file-scope global, so it is torn down by the
+    // C++ runtime _after_ main() returns. We should clear it manually now.
+    // TODO: Proper lifetime management for authenticatedSessions_.
+    loginHelpers::getAuthenticatedSessions().clear();
+}
 
-void ConnectEngine::periodicCleanup(const asio::error_code& error)
+void ConnectEngine::periodicCleanup()
 {
-    if (!error)
+    auto& sessions = loginHelpers::getAuthenticatedSessions();
+    for (auto& [_, ipSessions] : sessions)
     {
-        auto& sessions       = loginHelpers::getAuthenticatedSessions();
-        auto  ipAddrIterator = sessions.begin();
-        while (ipAddrIterator != sessions.end())
-        {
-            auto sessionIterator = ipAddrIterator->second.begin();
-            while (sessionIterator != ipAddrIterator->second.end())
-            {
-                session_t& session = sessionIterator->second;
-
-                // If it's been 15 minutes, erase it from the session list
-                if (!session.data_session &&
-                    !session.view_session &&
-                    timer::now() > session.authorizedTime + kSessionCleanTime)
-                {
-                    sessionIterator = ipAddrIterator->second.erase(sessionIterator);
-                }
-                else
-                {
-                    ++sessionIterator;
-                }
-            }
-
-            // If this map entry is empty, clean it up
-            if (ipAddrIterator->second.size() == 0)
-            {
-                ipAddrIterator = sessions.erase(ipAddrIterator);
-            }
-            else
-            {
-                ++ipAddrIterator;
-            }
-        }
-
-        m_sessionCleanupTimer.expires_at(m_sessionCleanupTimer.expiry() + kSessionCleanTime);
-        m_sessionCleanupTimer.async_wait(std::bind(&ConnectEngine::periodicCleanup, this, std::placeholders::_1));
+        // If it's been 15 minutes, erase it from the session list
+        std::erase_if(ipSessions,
+                      [](const auto& entry)
+                      {
+                          const session_t& session = entry.second;
+                          return !session.data_session &&
+                                 !session.view_session &&
+                                 timer::now() > session.authorizedTime + kSessionCleanTime;
+                      });
     }
+
+    // If this map entry is empty, clean it up
+    std::erase_if(sessions,
+                  [](const auto& entry)
+                  {
+                      return entry.second.empty();
+                  });
 }

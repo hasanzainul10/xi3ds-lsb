@@ -14,7 +14,7 @@ entity.onTrade = function(player, npc, trade)
 end
 
 entity.onTrigger = function(player, npc)
-    if player:hasKeyItem(xi.ki.ADOULINIAN_CHARTER_PERMIT) then
+    if player:hasKeyItem(xi.keyItem.ADOULINIAN_CHARTER_PERMIT) then
         xi.waypoint.onTrigger(player, npc)
     else
         player:messageSpecial(ID.text.WAYPOINT_EXAMINE)
@@ -22,11 +22,15 @@ entity.onTrigger = function(player, npc)
 end
 
 entity.onEventUpdate = function(player, csid, option, npc)
-    xi.waypoint.onEventUpdate(player, csid, option, npc)
+    if csid == 10121 then
+        xi.waypoint.onEventUpdate(player, csid, option, npc)
+    end
 end
 
 entity.onEventFinish = function(player, csid, option, npc)
-    xi.waypoint.onEventFinish(player, csid, option, npc)
+    if csid == 10121 then
+        xi.waypoint.onEventFinish(player, csid, option, npc)
+    end
 end
 
 return entity

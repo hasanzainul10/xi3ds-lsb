@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -24,6 +24,13 @@
 
 #include "common/cbasetypes.h"
 #include "common/mmo.h"
+#include "data/enums/damage_type.h"
+#include "data/enums/ecosystem.h"
+#include "data/enums/mob_spell_list.h"
+#include "data/enums/skill_type.h"
+#include "modifier.h"
+
+#include <string>
 
 enum PETID
 {
@@ -161,10 +168,10 @@ enum PETID
 
 struct Pet_t
 {
-    uint16      PetID; // ID in pet_list.sql
-    look_t      look;
-    std::string name;
-    ECOSYSTEM   EcoSystem;
+    uint16        PetID; // ID in pet_list.sql
+    look_t        look;
+    std::string   name;
+    xi::Ecosystem EcoSystem;
 
     uint8 minLevel;
     uint8 maxLevel;
@@ -172,7 +179,7 @@ struct Pet_t
     uint8           name_prefix;
     uint8           modelSize{ 0 };
     float           modelHitboxSize{ 0.0f };
-    uint16          m_Family;
+    uint16          m_Species;
     timer::duration time; // Duration of pet's "life span" before despawning
 
     uint8 mJob;
@@ -181,9 +188,10 @@ struct Pet_t
     float HPscale; // HP boost percentage
     float MPscale; // MP boost percentage
 
-    uint16      cmbDelay;
-    DAMAGE_TYPE m_dmgType;
-    uint8       speed;
+    xi::SkillType  cmbSkill;
+    uint16         cmbDelay;
+    xi::DamageType m_dmgType;
+    uint8          speed;
     // stat ranks
     uint8 strRank;
     uint8 dexRank;
@@ -200,8 +208,8 @@ struct Pet_t
     uint16 m_MobSkillList;
 
     // magic stuff
-    bool   hasSpellScript;
-    uint16 spellList;
+    bool             hasSpellScript;
+    xi::MobSpellList spellList;
 
     // resists
     int16 slash_sdt;
@@ -237,22 +245,25 @@ struct Pet_t
     int8 light_sleep_res_rank;
     int8 dark_sleep_res_rank;
     int8 blind_res_rank;
+    int8 stun_res_rank;
+    int8 gravity_res_rank;
 
     Pet_t()
     : PetID(0)
-    , EcoSystem(ECOSYSTEM::ECO_ERROR)
+    , EcoSystem(xi::Ecosystem::Unclassified)
     , minLevel(-1)
     , maxLevel(99)
     , name_prefix(0)
-    , m_Family(0)
+    , m_Species(0)
     , time(0s)
     , mJob(0)
     , sJob(0)
     , m_Element(0)
-    , HPscale(0.f)
-    , MPscale(0.f)
+    , HPscale(1.f)
+    , MPscale(1.f)
+    , cmbSkill(xi::SkillType::None)
     , cmbDelay(0)
-    , m_dmgType(DAMAGE_TYPE::NONE)
+    , m_dmgType(xi::DamageType::None)
     , speed(0)
     , strRank(0)
     , dexRank(0)
@@ -267,7 +278,7 @@ struct Pet_t
     , accRank(0)
     , m_MobSkillList(0)
     , hasSpellScript(false)
-    , spellList(0)
+    , spellList(xi::MobSpellList::None)
     , slash_sdt(0)
     , pierce_sdt(0)
     , hth_sdt(0)
@@ -297,6 +308,8 @@ struct Pet_t
     , light_sleep_res_rank(0)
     , dark_sleep_res_rank(0)
     , blind_res_rank(0)
+    , stun_res_rank(0)
+    , gravity_res_rank(0)
     {
     }
 };
@@ -310,16 +323,16 @@ namespace petutils
 void LoadPetList();
 void FreePetList();
 
-void   SpawnPet(CBattleEntity* PMaster, uint32 PetID, bool spawningFromZone);
-void   SpawnMobPet(CBattleEntity* PMaster, uint32 PetID);
-void   DetachPet(CBattleEntity* PMaster);
-void   DespawnPet(CBattleEntity* PMaster);
-void   AttackTarget(CBattleEntity* PMaster, CBattleEntity* PTarget);
-uint16 GetJugWeaponDamage(CPetEntity* PPet);
-void   RetreatToMaster(CBattleEntity* PMaster);
-int16  PerpetuationCost(uint32 id, uint8 level);
-void   ExtendCharm(CBattleEntity* PPet, uint16 minSeconds, uint16 maxSeconds);
-void   LoadPet(CBattleEntity* PMaster, uint32 PetID, bool spawningFromZone);
+void SpawnPet(CBattleEntity* PMaster, uint32 PetID, bool spawningFromZone);
+void SpawnMobPet(CBattleEntity* PMaster, uint32 PetID, bool preserveName = false);
+void DetachPet(CBattleEntity* PMaster);
+void DespawnPet(CBattleEntity* PMaster);
+void DespawnPetAboveLevelSync(CBattleEntity* PMaster, uint8 syncLevel);
+void AttackTarget(CBattleEntity* PMaster, CBattleEntity* PTarget);
+void RetreatToMaster(CBattleEntity* PMaster);
+auto PerpetuationCost(uint32 id, uint8 level) -> int16;
+void ExtendCharm(CBattleEntity* PPet, uint16 minSeconds, uint16 maxSeconds);
+void LoadPet(CBattleEntity* PMaster, uint32 PetID, bool spawningFromZone);
 
 void CalculateAvatarStats(CBattleEntity* PMaster, CPetEntity* PPet);
 void CalculateWyvernStats(CBattleEntity* PMaster, CPetEntity* PPet);
@@ -330,9 +343,9 @@ void FinalizePetStatistics(CBattleEntity* PMaster, CPetEntity* PPet);
 
 void SetupPetWithMaster(CBattleEntity* PMaster, CPetEntity* PPet);
 
-bool CheckPetModType(CBattleEntity* PPet, PetModType petmod);
-bool IsTandemActive(CBattleEntity* PAttacker);
+auto CheckPetModType(CBattleEntity* PPet, PetModType petmod) -> bool;
+auto IsTandemActive(CBattleEntity* PAttacker) -> bool;
 
-Pet_t* GetPetInfo(uint32 PetID);
+auto GetPetInfo(uint32 PetID) -> Pet_t*;
 
 }; // namespace petutils

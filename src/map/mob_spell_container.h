@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,17 +19,14 @@
 ===========================================================================
 */
 
-#ifndef _CMOBSPELLCONTAINER_H
-#define _CMOBSPELLCONTAINER_H
+#pragma once
 
 #include <vector>
 
-#include "common/cbasetypes.h"
 #include "common/mmo.h"
 
-#include "entities/mobentity.h"
+#include "entities/mob_entity.h"
 #include "spell.h"
-#include <optional>
 
 class CMobSpellContainer
 {
@@ -37,57 +34,56 @@ public:
     CMobSpellContainer(CMobEntity* PMob);
 
     // These methods return a random spell
-    std::optional<SpellID> GetAggroSpell();  // -ga spell, dia, bio, paralyze, silence, blind
-    std::optional<SpellID> GetGaSpell();     // AoE damage spells, stonega, diaga
-    std::optional<SpellID> GetDamageSpell(); // Single target damage spells, stone
-    std::optional<SpellID> GetBuffSpell();   // stoneskin, utsusemi, blink
-    std::optional<SpellID> GetDebuffSpell();
-    std::optional<SpellID> GetHealSpell();   // cures, regen, armys paeon
-    std::optional<SpellID> GetNaSpell();     // silena, blindna etc
-    std::optional<SpellID> GetSevereSpell(); // select spells like death, impact, meteor
-    std::optional<SpellID> GetSpell();       // return a random spell
+    auto GetAggroSpell() -> Maybe<xi::Spell>;                                // -ga spell, dia, bio, paralyze, silence, blind
+    auto GetGaSpell() -> Maybe<xi::Spell>;                                   // AoE damage spells, stonega, diaga
+    auto GetDamageSpell() -> Maybe<xi::Spell>;                               // Single target damage spells, stone
+    auto GetBuffSpell() -> Maybe<xi::Spell>;                                 // stoneskin, utsusemi, blink
+    auto GetBuffSpellsFor(CBattleEntity* PTarget) -> std::vector<xi::Spell>; // castable buffs the target still lacks
+    auto GetDebuffSpell() -> Maybe<xi::Spell>;
+    auto GetHealSpell() -> Maybe<xi::Spell>;   // cures, regen, armys paeon
+    auto GetNaSpell() -> Maybe<xi::Spell>;     // silena, blindna etc
+    auto GetSevereSpell() -> Maybe<xi::Spell>; // select spells like death, impact, meteor
+    auto GetSpell() -> Maybe<xi::Spell>;       // return a random spell
 
-    bool IsAnySpellAvailable();
+    auto IsAnySpellAvailable() -> bool;
 
-    bool HasSpells() const;
-    bool HasMPSpells() const;
-    bool HasNaSpell(SpellID spellId) const;
-    bool HasGaSpells() const;
-    bool HasDamageSpells() const;
-    bool HasBuffSpells() const;
-    bool HasHealSpells() const;
-    bool HasNaSpells() const;
-    bool HasRaiseSpells() const;
-    bool HasDebuffSpells() const;
-    bool HasSevereSpells() const;
+    auto HasSpells() const -> bool;
+    auto HasMPSpells() const -> bool;
+    auto HasNaSpell(xi::Spell spellId) const -> bool;
+    auto HasGaSpells() const -> bool;
+    auto HasDamageSpells() const -> bool;
+    auto HasBuffSpells() const -> bool;
+    auto HasHealSpells() const -> bool;
+    auto HasNaSpells() const -> bool;
+    auto HasRaiseSpells() const -> bool;
+    auto HasDebuffSpells() const -> bool;
+    auto HasSevereSpells() const -> bool;
 
     void ClearSpells();
-    void AddSpell(SpellID spellId);
-    void RemoveSpell(SpellID spellId);
+    void AddSpell(xi::Spell spellId);
+    void RemoveSpell(xi::Spell spellId);
 
-    std::optional<SpellID> GetAvailable(SpellID spellId);
-    std::optional<SpellID> GetBestAvailable(SPELLFAMILY family);
-    std::optional<SpellID> GetBestIndiSpell(CBattleEntity* PMaster);
-    std::optional<SpellID> GetBestEntrustedSpell(CBattleEntity* PMaster);
-    std::optional<SpellID> GetBestAgainstTargetWeakness(CBattleEntity* PTarget, SpellID spellId);
-    std::optional<SpellID> EnSpellAgainstTargetWeakness(CBattleEntity* PTarget);
-    std::optional<SpellID> StormDayAgainstTargetWeakness(CBattleEntity* PTarget);
-    std::optional<SpellID> HelixAgainstTargetWeakness(CBattleEntity* PTarget);
-    std::optional<SpellID> GetStormDay();
-    std::optional<SpellID> GetHelixDay();
+    auto GetAvailable(xi::Spell spellId) -> Maybe<xi::Spell>;
+    auto GetBestAvailable(xi::SpellFamily family) -> Maybe<xi::Spell>;
+    auto GetBestIndiSpell(CBattleEntity* PMaster) -> Maybe<xi::Spell>;
+    auto GetBestEntrustedSpell(CBattleEntity* PMaster) -> Maybe<xi::Spell>;
+    auto GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi::Spell spellId) -> Maybe<xi::Spell>;
+    auto EnSpellAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<xi::Spell>;
+    auto StormDayAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<xi::Spell>;
+    auto HelixAgainstTargetWeakness(CBattleEntity* PTarget) -> Maybe<xi::Spell>;
+    auto GetStormDay() -> Maybe<xi::Spell>;
+    auto GetHelixDay() -> Maybe<xi::Spell>;
 
-    std::vector<SpellID> m_gaList;
-    std::vector<SpellID> m_damageList;
-    std::vector<SpellID> m_buffList;
-    std::vector<SpellID> m_debuffList;
-    std::vector<SpellID> m_healList;
-    std::vector<SpellID> m_naList;
-    std::vector<SpellID> m_raiseList;
-    std::vector<SpellID> m_severeList;
+    std::vector<xi::Spell> m_gaList;
+    std::vector<xi::Spell> m_damageList;
+    std::vector<xi::Spell> m_buffList;
+    std::vector<xi::Spell> m_debuffList;
+    std::vector<xi::Spell> m_healList;
+    std::vector<xi::Spell> m_naList;
+    std::vector<xi::Spell> m_raiseList;
+    std::vector<xi::Spell> m_severeList;
 
 private:
     CMobEntity* m_PMob;
-    bool        m_hasSpells;
+    bool        m_hasSpells{};
 };
-
-#endif

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2020-2021 Eden Dev Teams
@@ -19,12 +19,12 @@
 ===========================================================================
 */
 
-#ifndef _EVENT_INFO_H
-#define _EVENT_INFO_H
+#pragma once
 
 #include "common/cbasetypes.h"
 #include "common/mmo.h"
 
+#include <algorithm>
 #include <bitset>
 #include <deque>
 #include <map>
@@ -39,7 +39,7 @@ struct EventPrep
 
     void reset()
     {
-        targetEntity = 0;
+        targetEntity = nullptr;
         scriptFile.clear();
     }
 };
@@ -63,12 +63,15 @@ struct EventInfo : EventPrep
     std::vector<int32> cutsceneOptions;
     uint16             interruptText = 0;
     uint32             eventFlags    = 0;
+    bool               canSkip       = false;
+    bool               isHidden      = false;
 
-    bool hasCutsceneOption(int32 _option)
+    auto hasCutsceneOption(int32 _option) -> bool
     {
-        return std::find(cutsceneOptions.begin(), cutsceneOptions.end(), _option) != cutsceneOptions.end();
+        return std::ranges::contains(cutsceneOptions, _option);
     }
 
+    // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method): non-virtual aggregate, hides and calls the base reset.
     void reset()
     {
         EventPrep::reset();
@@ -79,7 +82,8 @@ struct EventInfo : EventPrep
         strings.clear();
         textTable  = -1;
         eventFlags = 0;
+        type       = NORMAL;
+        canSkip    = false;
+        isHidden   = false;
     }
 };
-
-#endif

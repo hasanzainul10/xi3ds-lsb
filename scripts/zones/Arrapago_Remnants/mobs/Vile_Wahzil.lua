@@ -17,16 +17,15 @@ entity.onMobSpawn = function(mob)
 end
 
 entity.onMobDeath = function(mob, player, optParams)
-    local cellType = mob:getLocalVar('Cell')
-    local numCells = mob:getLocalVar('Qnt') * 2
+    if optParams.isKiller then
+        local cellType = mob:getLocalVar('Cell')
+        local numCells = mob:getLocalVar('Qnt') * 2
 
-    while numCells > 0 do
-        player:addTreasure(cellType)
-        numCells = numCells -1
+        while numCells > 0 do
+            player:addTreasure(cellType)
+            numCells = numCells - 1
+        end
     end
-end
-
-entity.onMobDespawn = function(mob)
 end
 
 return entity

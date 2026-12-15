@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,14 +21,17 @@
 
 #include "item_state.h"
 
+#include "enums/four_cc.h"
+
 #include "ai/ai_container.h"
-#include "entities/battleentity.h"
-#include "entities/charentity.h"
+#include "entities/battle_entity.h"
+#include "entities/char_entity.h"
 
 #include "action/action.h"
 #include "action/interrupts.h"
 #include "enums/item_lockflg.h"
 #include "item_container.h"
+#include "items/transactions/item_use.h"
 #include "status_effect_container.h"
 #include "universal_container.h"
 
@@ -38,17 +41,27 @@
 #include "packets/s2c/0x028_battle2.h"
 #include "packets/s2c/0x029_battle_message.h"
 
+#include "data/enums/msg_basic.h"
+#include "items/item_equipment.h"
+#include "items/item_usable.h"
+#include "lua/luautils.h"
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
+#include "zone.h"
 
-CItemState::CItemState(CCharEntity* PEntity, const uint16 targid, const uint8 loc, const uint8 slotid)
-: CState(PEntity, targid)
+CItemState::CItemState(xi::Badge<CState>, CCharEntity* PEntity, const EntityId& target, const uint8 loc, const uint8 slotid)
+: CState(PEntity, target)
 , m_PEntity(PEntity)
 , m_PItem(nullptr)
-, m_location(loc)
+, m_location(static_cast<xi::Container>(loc))
 , m_slot(slotid)
 {
-    auto* PItem = dynamic_cast<CItemUsable*>(m_PEntity->getStorage(loc)->GetItem(slotid));
+    // Capture constructor arguments into members and nothing else. All other logic goes into init().
+}
+
+auto CItemState::init() -> StateErrorOr<void>
+{
+    auto* PItem = dynamic_cast<CItemUsable*>(m_PEntity->getStorage(m_location)->GetItem(m_slot));
     m_PItem     = PItem;
 
     if (m_PItem && m_PItem->isType(ITEM_USABLE))
@@ -72,7 +85,7 @@ CItemState::CItemState(CCharEntity* PEntity, const uint16 targid, const uint8 lo
                 m_PItem = nullptr;
             }
         }
-        else if (m_PItem->isSubType(ITEM_LOCKED))
+        else if (m_PItem->isBusy())
         {
             m_PItem = nullptr;
         }
@@ -80,59 +93,59 @@ CItemState::CItemState(CCharEntity* PEntity, const uint16 targid, const uint8 lo
 
     if (!m_PItem)
     {
-        throw CStateInitException(std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, 0, 0, MsgBasic::UNABLE_TO_USE_ITEM));
+        return Error{ std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, 0, 0, xi::MsgBasic::ItemUnableToUse2) };
     }
 
-    UpdateTarget(PEntity->IsValidTarget(targid, m_PItem->getValidTarget(), m_errorMsg));
-    auto* PTarget = GetTarget();
+    auto* PTarget = validatedTarget();
 
     if (!PTarget || this->HasErrorMsg())
     {
-        if (this->HasErrorMsg())
-        {
-            throw CStateInitException(m_errorMsg->copy());
-        }
-        else
-        {
-            throw CStateInitException(std::make_unique<CBasicPacket>());
-        }
+        return refuseWithErrorMsg();
     }
 
-    auto [error, param, value] = luautils::OnItemCheck(PTarget, m_PItem, ITEMCHECK::NONE, m_PEntity);
+    auto [error, param, value] = luautils::OnItemCheck(PTarget, m_PItem, m_PEntity);
     if (error || m_PEntity->StatusEffectContainer->HasPreventActionEffect())
     {
         if (error == -1)
         {
-            throw CStateInitException(nullptr);
+            return RefuseSilently();
         }
         else
         {
             if (value == 0)
             {
-                param = m_PItem->getFlag() & ITEM_FLAG_SCROLL ? m_PItem->getSubID() : m_PItem->getID();
+                param = m_PItem->hasFlag(xi::ItemFlag::Scroll) ? m_PItem->getSubID() : m_PItem->getID();
             }
-            throw CStateInitException(std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, PTarget ? PTarget : m_PEntity, param, value, static_cast<MsgBasic>(error)));
+            return Error{ std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, PTarget ? PTarget : m_PEntity, param, value, static_cast<xi::MsgBasic>(error)) };
         }
     }
 
     m_PEntity->UContainer->SetType(UCONTAINER_USEITEM);
     m_PEntity->UContainer->SetItem(0, m_PItem);
 
+    tx_ = m_PEntity->addTransaction(ItemUseTransaction::start(m_PEntity, m_PItem));
+    if (!tx_)
+    {
+        return Error{ std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, 0, 0, xi::MsgBasic::ItemUnableToUse2) };
+    }
+
     m_startPos      = m_PEntity->loc.p;
     m_castTime      = m_PItem->getActivationTime();
     m_animationTime = m_PItem->getAnimationTime();
 
+    const auto targetID = PTarget->id;
+
     action_t action{
         .actorId    = m_PEntity->id,
-        .actiontype = ActionCategory::ItemStart,
+        .actiontype = xi::ActionCategory::ItemStart,
         .actionid   = static_cast<uint32_t>(FourCC::ItemUse),
         .targets    = {
             {
-                   .actorId = PTarget->id,
-                   .results = {
+                .actorId = targetID,
+                .results = {
                     {
-                           .param     = m_PItem->getID(),
-                           .messageID = MsgBasic::ITEM_USE,
+                        .param     = m_PItem->getID(),
+                        .messageID = xi::MsgBasic::ItemUses,
                     },
                 },
             },
@@ -142,45 +155,32 @@ CItemState::CItemState(CCharEntity* PEntity, const uint16 targid, const uint8 lo
     m_PEntity->PAI->EventHandler.triggerListener("ITEM_START", PTarget, m_PItem, &action);
     m_PEntity->loc.zone->PushPacket(m_PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
 
-    m_PItem->setSubType(ITEM_LOCKED);
-
     m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(m_PItem, ItemLockFlg::NoSelect);
-    m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+    m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(m_PEntity);
+
+    return Success();
 }
 
-void CItemState::UpdateTarget(CBaseEntity* target)
-{
-    if (target != nullptr)
-    {
-        UpdateTarget(target->targid);
-    }
-}
+CItemState::~CItemState() = default;
 
-void CItemState::UpdateTarget(const uint16 targid)
+auto CItemState::validatedTarget() -> CBaseEntity*
 {
-    CState::UpdateTarget(targid);
-    CState::SetTarget(targid);
-
     if (!m_PItem)
     {
-        return;
+        return nullptr;
     }
 
-    // Special case for Soultrapper usage:
-    // Valid to use on mobs that are:
-    //     - unclaimed
-    //     - claimed by you
-    //     - claimed by someone else
-    // This is handled this way to avoid bringing in a new very specialized targetting flag
-    // just for soultrapping.
-    if (m_PItem->isSoultrapper())
+    auto* PTarget = m_PEntity->IsValidTarget(target(), m_PItem->getValidTarget(), m_errorMsg);
+
+    // Soultrappers work on mobs claimed by anyone, so re-check with the base IsValidTarget
+    // (which ignores claim) and clear the resulting "already claimed" error.
+    if (PTarget && m_PItem->isSoultrapper())
     {
-        // Reset possible "already claimed" error from previous lookup
         m_errorMsg.reset();
-
-        // Call CBattleEntity's simpler IsValidTarget()
-        CState::UpdateTarget(m_PEntity->CBattleEntity::IsValidTarget(m_targid, m_PItem->getValidTarget(), m_errorMsg));
+        PTarget = m_PEntity->CBattleEntity::IsValidTarget(target(), m_PItem->getValidTarget(), m_errorMsg);
     }
+
+    return PTarget;
 }
 
 auto CItemState::Update(const timer::time_point tick) -> bool
@@ -189,7 +189,6 @@ auto CItemState::Update(const timer::time_point tick) -> bool
     {
         m_interrupted   = false;
         m_interruptable = false;
-        UpdateTarget(m_PEntity->IsValidTarget(m_targid, m_PItem->getValidTarget(), m_errorMsg));
 
         action_t action{};
 
@@ -200,7 +199,7 @@ auto CItemState::Update(const timer::time_point tick) -> bool
         {
             m_PEntity->PAI->EventHandler.triggerListener("ITEM_USE", m_PEntity, m_PItem, &action);
 
-            bool consumed = FinishItem(action);
+            const bool consumed = FinishItem(action);
             if (consumed)
             {
                 m_PItem = nullptr;
@@ -209,6 +208,7 @@ auto CItemState::Update(const timer::time_point tick) -> bool
             // Only send packet if action was populated (e.g. interrupts return early)
             if (!action.targets.empty())
             {
+                m_PEntity->processActionEffectFlags(action);
                 m_PEntity->loc.zone->PushPacket(m_PEntity, CHAR_INRANGE_SELF, std::make_unique<GP_SERV_COMMAND_BATTLE2>(action));
             }
         }
@@ -221,11 +221,7 @@ auto CItemState::Update(const timer::time_point tick) -> bool
     }
     else if (IsCompleted() && tick > GetEntryTime() + m_castTime + m_animationTime)
     {
-        if (m_PEntity->objtype == TYPE_PC)
-        {
-            CCharEntity* PChar = m_PEntity;
-            PChar->m_charHistory.itemsUsed++;
-        }
+        m_PEntity->m_charHistory.itemsUsed++;
         m_PEntity->PAI->EventHandler.triggerListener("ITEM_STATE_EXIT", m_PEntity, m_PItem);
         return true;
     }
@@ -234,14 +230,27 @@ auto CItemState::Update(const timer::time_point tick) -> bool
 
 void CItemState::Cleanup(timer::time_point tick)
 {
-    m_PEntity->UContainer->Clean();
-
-    if (m_PItem && (m_interrupted || !IsCompleted()) && !m_PItem->isType(ITEM_EQUIPMENT))
+    if (!IsCompleted() && !m_interrupted && m_PItem)
     {
-        m_PItem->setSubType(ITEM_UNLOCKED);
+        ActionInterrupts::ItemInterrupt(m_PEntity);
+        m_PEntity->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, m_PItem->getID(), 0, xi::MsgBasic::ItemFailsToActivate);
+        m_interrupted = true;
     }
 
-    auto* PItem = m_PEntity->getStorage(m_location)->GetItem(m_slot);
+    m_PEntity->UContainer->Clean();
+
+    if (tx_)
+    {
+        if (tx_->isOpen())
+        {
+            tx_->rollback();
+        }
+
+        m_PEntity->removeTransaction(tx_);
+        tx_ = nullptr;
+    }
+
+    const auto* PItem = m_PEntity->getStorage(m_location)->GetItem(m_slot);
 
     if (PItem && PItem == m_PItem)
     {
@@ -252,8 +261,8 @@ void CItemState::Cleanup(timer::time_point tick)
         m_PItem = nullptr;
     }
 
-    m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(m_PItem, static_cast<CONTAINER_ID>(m_location), m_slot);
-    m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+    m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(m_PItem, m_location, m_slot);
+    m_PEntity->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(m_PEntity);
 }
 
 auto CItemState::CanChangeState() -> bool
@@ -261,47 +270,43 @@ auto CItemState::CanChangeState() -> bool
     return false;
 }
 
-void CItemState::TryInterrupt(CBattleEntity* PTarget)
+void CItemState::TryInterrupt(CBattleEntity* PAttacker)
 {
-    // todo: interrupt on being hit
-
-    if (PTarget)
+    if (!m_PItem)
     {
-        UpdateTarget(m_PEntity->IsValidTarget(PTarget->targid, m_PItem->getValidTarget(), m_errorMsg));
-    }
-    else
-    {
-        UpdateTarget(m_PEntity->IsValidTarget(m_targid, m_PItem->getValidTarget(), m_errorMsg));
+        return;
     }
 
-    auto msg = MsgBasic::CANNOT_USE_ITEMS;
+    auto* PTarget = validatedTarget();
+
+    auto msg = xi::MsgBasic::CannotUseItems;
 
     if (HasMoved() || m_PEntity->StatusEffectContainer->HasPreventActionEffect())
     {
         ActionInterrupts::ItemInterrupt(m_PEntity);
-        msg           = MsgBasic::ITEM_FAILS_TO_ACTIVATE;
+        msg           = xi::MsgBasic::ItemFailsToActivate;
         m_interrupted = true;
     }
     else if (battleutils::IsParalyzed(m_PEntity))
     {
-        ActionInterrupts::ItemParalyzed(m_PEntity, PTarget);
-        msg           = MsgBasic::NONE; // The action packet already notifies.
+        ActionInterrupts::ItemParalyzed(m_PEntity, PAttacker);
+        msg           = xi::MsgBasic::None; // The action packet already notifies.
         m_interrupted = true;
     }
-    else if (!GetTarget())
+    else if (!PTarget)
     {
         m_interrupted = true;
     }
-    else if (battleutils::IsIntimidated(m_PEntity, static_cast<CBattleEntity*>(GetTarget())))
+    else if (battleutils::IsIntimidated(m_PEntity, static_cast<CBattleEntity*>(PTarget)))
     {
-        ActionInterrupts::ItemIntimidated(m_PEntity, PTarget);
-        msg           = MsgBasic::NONE; // The action packet already notifies.
+        ActionInterrupts::ItemIntimidated(m_PEntity, PAttacker);
+        msg           = xi::MsgBasic::None; // The action packet already notifies.
         m_interrupted = true;
     }
 
-    if (m_interrupted && !m_errorMsg && msg != MsgBasic::NONE)
+    if (m_interrupted && !m_errorMsg && msg != xi::MsgBasic::None)
     {
-        m_errorMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, m_PItem->getID(), 0, static_cast<MsgBasic>(msg));
+        m_errorMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(m_PEntity, m_PEntity, m_PItem->getID(), 0, static_cast<xi::MsgBasic>(msg));
     }
 }
 
@@ -312,7 +317,7 @@ auto CItemState::GetItem() const -> CItemUsable*
 
 void CItemState::InterruptItem(action_t& action)
 {
-    TryInterrupt(static_cast<CBattleEntity*>(GetTarget()));
+    TryInterrupt(target().resolve<CBattleEntity>());
 
     if (m_interrupted)
     {
@@ -325,11 +330,37 @@ void CItemState::InterruptItem(action_t& action)
 
 auto CItemState::FinishItem(action_t& action) -> bool
 {
-    return m_PEntity->OnItemFinish(*this, action);
+    // OnItemFinish returns true to signal the tx should commit (consumable),
+    // false for equipment / rejected use.
+    const bool shouldCommit = m_PEntity->OnItemFinish(*this, action);
+    if (!shouldCommit || !tx_)
+    {
+        return false;
+    }
+
+    const bool willBeDestroyed = m_PItem != nullptr && m_PItem->getQuantity() == 1;
+    if (!tx_->commit())
+    {
+        ShowWarningFmt("CItemState: ItemUseTransaction commit failed for item {}",
+                       m_PItem ? m_PItem->getID() : 0);
+        return false;
+    }
+
+    return willBeDestroyed;
 }
 
 auto CItemState::HasMoved() const -> bool
 {
     return floorf(m_startPos.x * 10 + 0.5f) / 10 != floorf(m_PEntity->loc.p.x * 10 + 0.5f) / 10 ||
            floorf(m_startPos.z * 10 + 0.5f) / 10 != floorf(m_PEntity->loc.p.z * 10 + 0.5f) / 10;
+}
+
+auto CItemState::CanFollowPath() -> bool
+{
+    return false;
+}
+
+auto CItemState::CanInterrupt() -> bool
+{
+    return m_interruptable;
 }

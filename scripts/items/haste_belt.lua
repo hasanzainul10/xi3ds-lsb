@@ -1,23 +1,28 @@
 -----------------------------------
 -- ID: 15290
 -- Item: Haste Belt
--- Item Effect: 10% haste
+-- Item Effect: Haste +10% (Magic)
+-- Duration: 3 Minutes
+-- Stacks with Haste (spell)
 -----------------------------------
 ---@type TItem
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     return 0
 end
 
-itemObject.onItemUnequip = function(target, item)
-    target:delStatusEffect(xi.effect.HASTE, nil, xi.effectSourceType.EQUIPPED_ITEM, xi.item.HASTE_BELT)
-end
-
-itemObject.onItemUse = function(target)
+itemObject.onItemUse = function(target, user)
     if target:hasEquipped(xi.item.HASTE_BELT) then
-        -- TODO: Haste applied by the belt should a separate buff from Spell Haste and stacks. Currently overwrites.
-        target:addStatusEffect(xi.effect.HASTE, 0, 0, 180, 0, 0, 0, xi.effectSourceType.EQUIPPED_ITEM, xi.item.HASTE_BELT)
+        local effect = target:getStatusEffectBySource(xi.effect.ENCHANTMENT, xi.effectSourceType.EQUIPPED_ITEM, xi.item.HASTE_BELT)
+        if effect then
+            effect:resetStartTime()
+            effect:setIcon(xi.effect.HASTE)
+        else
+            target:addStatusEffect(xi.effect.ENCHANTMENT, { duration = 180, icon = xi.effect.HASTE, origin = user, sourceType = xi.effectSourceType.EQUIPPED_ITEM, sourceTypeParam = xi.item.HASTE_BELT, flag = xi.effectFlag.NO_LOSS_MESSAGE })
+        end
+
+        target:messageBasic(xi.msg.basic.GAINS_EFFECT_OF_STATUS, xi.effect.HASTE)
     end
 end
 
@@ -25,7 +30,12 @@ itemObject.onEffectGain = function(target, effect)
     effect:addMod(xi.mod.HASTE_MAGIC, 1000)
 end
 
+itemObject.onItemUnequip = function(target, item)
+    target:delStatusEffect(xi.effect.ENCHANTMENT, nil, xi.effectSourceType.EQUIPPED_ITEM, xi.item.HASTE_BELT)
+end
+
 itemObject.onEffectLose = function(target, effect)
+    target:messageBasic(xi.msg.basic.STATUS_WEARS_OFF, xi.effect.HASTE)
 end
 
 return itemObject

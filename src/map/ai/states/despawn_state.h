@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,29 +19,26 @@
 ===========================================================================
 */
 
-#ifndef _CSPAWN_STATE_H
-#define _CSPAWN_STATE_H
+#pragma once
 
 #include "state.h"
 
 class CDespawnState : public CState
 {
 public:
-    CDespawnState(CBaseEntity* PEntity, bool instantDespawn);
-    virtual bool Update(timer::time_point tick) override;
-    virtual void Cleanup(timer::time_point tick) override;
-    virtual bool CanChangeState() override;
-    virtual bool CanFollowPath() override
-    {
-        return false;
-    }
-    virtual bool CanInterrupt() override
-    {
-        return false;
-    }
+    CDespawnState(xi::Badge<CState>, CBaseEntity* PEntity, bool instantDespawn);
+
+    auto init() -> StateErrorOr<void> override;
+
+    void Cleanup(timer::time_point tick) override;
+    auto CanChangeState() -> bool override;
+    auto CanFollowPath() -> bool override;
+    auto CanInterrupt() -> bool override;
+
+protected:
+    auto Update(timer::time_point tick) -> bool override;
 
 private:
+    const bool        instantDespawn_;
     timer::time_point despawnTime_;
 };
-
-#endif

@@ -6,16 +6,25 @@ local func = require('scripts/zones/Carpenters_Landing/globals')
 ---@type TZone
 local zoneObject = {}
 
+-- Dock spot for each barge boarding area.
+local docks =
+{
+    [1] = { -302.415, -1.982,  505.614,  96 }, -- North landing
+    [2] = {  230.785, -1.986, -530.009, 129 }, -- South landing
+    [3] = { -136.983, -2.000,   60.653,  96 }, -- Central landing
+}
+
 zoneObject.onInitialize = function(zone)
-    -- TODO create a registerRotatedCuboidTriggerArea binding
-    -- barge is a large rectangle with barely any plank, but 2 of the docks don't face a cardinal direction.
-    -- cylinder technically can encompass the whole boat but it's not optimal and requires precision center/radius selection
-    zone:registerCylindricalTriggerArea(1, -274.5, 532.4, 38)        -- Barge at north landing
-    zone:registerCuboidTriggerArea(2, 232, -15, -555, 270, 15, -500) -- Barge at south landing
-    zone:registerCylindricalTriggerArea(3, -108, 88.5, 38)           -- Barge at central landing
+    zone:registerCuboidTriggerArea(1, -313.76, -15.0,  503.71, -270.63, 2.2,  531.71, -0.7854) -- Barge at north landing
+    zone:registerCuboidTriggerArea(2,  232.38, -15.0, -552.54,  260.38, 2.2, -509.42)          -- Barge at south landing
+    zone:registerCuboidTriggerArea(3, -145.76, -15.0,   57.95, -102.64, 2.2,   85.95, -0.7854) -- Barge at central landing
 
     xi.helm.initZone(zone, xi.helmType.LOGGING)
     func.herculesTreeOnGameHour()
+end
+
+zoneObject.onZoneTick = function(zone)
+    xi.barge.onZoneTick(zone)
 end
 
 zoneObject.onZoneIn = function(player, prevZone)
@@ -29,6 +38,17 @@ zoneObject.onZoneIn = function(player, prevZone)
         end
 
         player:setPos(6.509, -9.163, -819.333, 239)
+    end
+
+    -- Logged out on the docked barge. Move them to the landing.
+    -- Capture needed. Assumed the same as the Mhaura capture.
+    local zone = player:getZone()
+    local pos  = player:getPos()
+    for area, dock in pairs(docks) do
+        if zone and zone:isPointInTriggerArea(area, pos) then
+            player:setPos(dock[1], dock[2], dock[3], dock[4])
+            break
+        end
     end
 
     return -1
@@ -58,8 +78,8 @@ zoneObject.onTriggerAreaLeave = function(player, triggerArea)
     player:setLocalVar('[barge]aboard', 0)
 end
 
-zoneObject.onTransportEvent = function(player, prevZoneId, transportId)
-    xi.barge.onTransportEvent(player, prevZoneId, transportId)
+zoneObject.onTransportEvent = function(player, prevZoneId, transportName)
+    xi.barge.onTransportEvent(player, prevZoneId, transportName)
 end
 
 zoneObject.onEventUpdate = function(player, csid, option, npc)
@@ -69,6 +89,10 @@ zoneObject.onEventFinish = function(player, csid, option, npc)
     if csid == 14 or csid == 16 or csid == 40 then -- Barge departing
         player:setPos(0, 0, 0, 0, xi.zone.PHANAUET_CHANNEL)
     end
+end
+
+zoneObject.onZoneOut = function(player)
+    xi.helm.onZoneOut(player)
 end
 
 return zoneObject

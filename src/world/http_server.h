@@ -21,45 +21,35 @@
 
 #pragma once
 
-#include "common/logging.h"
+#include "common/macros.h"
 #include "common/synchronized.h"
 #include "common/timer.h"
 
 #include "map/zone.h"
 
-#include <mutex>
-
-#ifdef XI_3DS
-// The 3DS build serves no HTTP status API.
-class HTTPServer
-{
-public:
-    void LockingUpdate()
-    {
-    }
-};
-#else
 #include <httplib.h>
 
 class HTTPServer
 {
 public:
-    HTTPServer();
+    HTTPServer(Scheduler& scheduler);
     ~HTTPServer();
+
+    DISALLOW_COPY_AND_MOVE(HTTPServer);
 
     void LockingUpdate();
 
 private:
-    httplib::Server                m_httpServer;
-    std::atomic<timer::time_point> m_lastUpdate;
+    Scheduler&                     scheduler_;
+    httplib::Server                httpServer_;
+    std::atomic<timer::time_point> lastUpdate_;
 
     struct APIDataCache
     {
-        uint32                                 activeSessionCount;
-        uint32                                 activeUniqueIPCount;
-        std::array<uint32, ZONEID::MAX_ZONEID> zonePlayerCounts;
+        uint32                         activeSessionCount;
+        uint32                         activeUniqueIPCount;
+        std::array<uint32, MAX_ZONEID> zonePlayerCounts;
     };
 
-    SynchronizedShared<APIDataCache> m_apiDataCache;
+    SynchronizedShared<APIDataCache> apiDataCache_;
 };
-#endif

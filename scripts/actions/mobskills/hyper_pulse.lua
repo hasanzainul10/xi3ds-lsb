@@ -1,8 +1,7 @@
 -----------------------------------
---  Hyper_Pulse
---
---  Description:  300 magic damage, Gravity and short Bind, wipes Utsusemi
---  Type: Physical
+-- Hyper Pulse
+-- Family: Omega
+-- Description: Deals damage. Additional Effect: Bind, Gravity
 -----------------------------------
 ---@type TMobSkill
 local mobskillObject = {}
@@ -11,18 +10,31 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local numhits = 1
-    local accmod = 1
-    local ftp    = 1
-    local info = xi.mobskills.mobPhysicalMove(mob, target, skill, numhits, accmod, ftp, xi.mobskills.physicalTpBonus.NO_EFFECT)
-    local dmg = xi.mobskills.mobFinalAdjustments(info, mob, skill, target, xi.attackType.PHYSICAL, xi.damageType.SLASHING, xi.mobskills.shadowBehavior.WIPE_SHADOWS)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local params = {}
 
-    target:takeDamage(dmg, mob, xi.attackType.PHYSICAL, xi.damageType.SLASHING, { breakBind = false })
+    params.baseDamage     = mob:getMainLvl() + 2
+    params.fTP            = { 4.5, 4.5, 4.5 }
+    params.element        = xi.element.NONE -- TODO: Capture element.
+    params.attackType     = xi.attackType.MAGICAL
+    params.damageType     = xi.damageType.ELEMENTAL
+    params.shadowBehavior = xi.mobskills.shadowBehavior.WIPE_SHADOWS
 
-    xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.BIND, 1, 0, 15)
+    local info = xi.mobskills.mobMagicalMove(mob, target, skill, action, params)
 
-    return dmg
+    if xi.mobskills.processDamage(mob, target, skill, action, info) then
+        target:takeDamage(info.damage, mob, info.attackType, info.damageType, { breakBind = false })
+
+        local effectTable =
+        {
+            [1] = { effectId = xi.effect.BIND,   power = 1,  duration = 15 },
+            [2] = { effectId = xi.effect.WEIGHT, power = 25, duration = 60 },
+        }
+
+        xi.combat.action.executeMobskillStatusEffect(mob, target, skill, effectTable, { messageBypass = true })
+    end
+
+    return info.damage
 end
 
 return mobskillObject

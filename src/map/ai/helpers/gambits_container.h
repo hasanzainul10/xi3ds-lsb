@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -21,15 +21,20 @@
 
 #pragma once
 
+#include "common/cbasetypes.h"
+#include "common/macros.h"
+
+#include <common/types/hash_map.h>
+
 #include "ai/ai_container.h"
 #include "ai/controllers/trust_controller.h"
-#include "common/cbasetypes.h"
-#include "entities/charentity.h"
-#include "entities/trustentity.h"
+#include "entities/char_entity.h"
+#include "entities/trust_entity.h"
 #include "mob_spell_container.h"
 #include "status_effect.h"
 #include "status_effect_container.h"
 
+#include "data/enums/target_type.h"
 #include <set>
 #include <utility>
 
@@ -38,18 +43,20 @@ namespace gambits
 
 enum class G_TARGET : uint16
 {
-    SELF        = 0,
-    PARTY       = 1,
-    TARGET      = 2,
-    MASTER      = 3,
-    TANK        = 4,
-    MELEE       = 5,
-    RANGED      = 6,
-    CASTER      = 7,
-    TOP_ENMITY  = 8,
-    CURILLA     = 9, // Special case for Rainemard
-    PARTY_DEAD  = 10,
-    PARTY_MULTI = 11,
+    SELF                       = 0,
+    PARTY                      = 1,
+    TARGET                     = 2,
+    MASTER                     = 3,
+    TANK                       = 4,
+    MELEE                      = 5,
+    RANGED                     = 6,
+    CASTER                     = 7,
+    TOP_ENMITY                 = 8,
+    CURILLA                    = 9, // Special case for Rainemard
+    PARTY_DEAD                 = 10,
+    PARTY_MULTI                = 11,
+    TRIGGER_SELF_ACTION_TARGET = 12,
+    TRIGGER_TARGET_ACTION_SELF = 13,
 };
 
 enum class G_LOGIC : uint16
@@ -64,37 +71,53 @@ enum class G_CONDITION : uint16
     HPP_LT             = 1,
     HPP_GTE            = 2,
     MPP_LT             = 3,
-    TP_LT              = 4,
-    TP_GTE             = 5,
-    STATUS             = 6,
-    NOT_STATUS         = 7,
-    STATUS_FLAG        = 8,
-    HAS_TOP_ENMITY     = 9,
-    NOT_HAS_TOP_ENMITY = 10,
-    SC_AVAILABLE       = 11,
-    NOT_SC_AVAILABLE   = 12,
-    MB_AVAILABLE       = 13,
-    READYING_WS        = 14,
-    READYING_MS        = 15,
-    READYING_JA        = 16,
-    CASTING_MA         = 17,
-    RANDOM             = 18,
-    NO_SAMBA           = 19,
-    NO_STORM           = 20,
-    PT_HAS_TANK        = 21,
-    NOT_PT_HAS_TANK    = 22,
-    IS_ECOSYSTEM       = 23,
-    HP_MISSING         = 24,
+    MPP_GTE            = 4,
+    TP_LT              = 5,
+    TP_GTE             = 6,
+    LVL_LT             = 7,
+    LVL_GTE            = 8,
+    STATUS             = 9,
+    NOT_STATUS         = 10,
+    STATUS_FLAG        = 11,
+    HAS_TOP_ENMITY     = 12,
+    NOT_HAS_TOP_ENMITY = 13,
+    SC_AVAILABLE       = 14,
+    NOT_SC_AVAILABLE   = 15,
+    MB_AVAILABLE       = 16,
+    READYING_WS        = 17,
+    READYING_MS        = 18,
+    READYING_JA        = 19,
+    CASTING_MA         = 20,
+    CASTING_DEBUFF     = 21,
+    RANDOM             = 22,
+    NO_SAMBA           = 23,
+    NO_STORM           = 24,
+    PT_HAS_TANK        = 25,
+    NOT_PT_HAS_TANK    = 26,
+    IS_ECOSYSTEM       = 27,
+    HP_MISSING         = 28,
+    CASTING_ELEMENT_MA = 29,
+    CAST_ELE_MA_SELF   = 30,
+    CASTING_ELE_MA_AOE = 31,
+    NEED_ELE_BAREFFECT = 32,
+    NO_MAX_RUNE        = 33,
+    HAS_RUNES          = 34,
+    LUNGE_MB_AVAILABLE = 35,
+    SUB_ANIMATION      = 36,
+    JA_ON_COOLDOWN     = 37,
+    VAL_URIEL_CHECK    = 38,
+    TIMER              = 39, // condition_arg in seconds
 };
 
 enum class G_REACTION : uint16
 {
-    ATTACK  = 0,
-    RATTACK = 1,
-    MA      = 2,
-    JA      = 3,
-    WS      = 4,
-    MS      = 5,
+    ATTACK      = 0,
+    RATTACK     = 1,
+    MA          = 2,
+    JA          = 3,
+    WS          = 4,
+    MS          = 5,
+    ANIM_STRING = 6,
 };
 
 enum class G_SELECT : uint16
@@ -105,16 +128,20 @@ enum class G_SELECT : uint16
     RANDOM              = 3,
     MB_ELEMENT          = 4,
     SPECIAL_AYAME       = 5,
-    BEST_AGAINST_TARGET = 6,
-    BEST_SAMBA          = 7,
-    HIGHEST_WALTZ       = 8,
-    ENTRUSTED           = 9,
-    BEST_INDI           = 10,
-    STORM_DAY           = 11,
-    HELIX_DAY           = 12,
-    EN_MOB_WEAKNESS     = 13,
-    STORM_MOB_WEAKNESS  = 14,
-    HELIX_MOB_WEAKNESS  = 15,
+    SPECIAL_AUGUST      = 6,
+    BEST_AGAINST_TARGET = 7,
+    BEST_SAMBA          = 8,
+    HIGHEST_WALTZ       = 9,
+    ENTRUSTED           = 10,
+    BEST_INDI           = 11,
+    STORM_DAY           = 12,
+    HELIX_DAY           = 13,
+    EN_MOB_WEAKNESS     = 14,
+    STORM_MOB_WEAKNESS  = 15,
+    HELIX_MOB_WEAKNESS  = 16,
+    DEF_BAR_ELEMENT     = 17,
+    RUNE_DAY            = 18,
+    RANDOM_ANIMATION    = 19,
 };
 
 enum class G_TP_TRIGGER : uint16
@@ -128,7 +155,7 @@ enum class G_TP_TRIGGER : uint16
 
 struct Predicate_t
 {
-    G_CONDITION condition;
+    G_CONDITION condition{};
     uint32      condition_arg;
 
     Predicate_t()
@@ -142,7 +169,7 @@ struct Predicate_t
     {
     }
 
-    bool parseInput(const std::string& key, uint32 value)
+    auto parseInput(const std::string& key, uint32 value) -> bool
     {
         if (key.compare("condition") == 0)
         {
@@ -186,7 +213,7 @@ struct Action_t
     {
     }
 
-    bool parseInput(const std::string& key, uint32 value)
+    auto parseInput(const std::string& key, uint32 value) -> bool
     {
         if (key.compare("reaction") == 0)
         {
@@ -213,7 +240,7 @@ struct Gambit_t
 {
     std::vector<PredicateGroup_t> predicate_groups;
     std::vector<Action_t>         actions;
-    G_TARGET                      target_selector;
+    G_TARGET                      target_selector{};
     uint16                        retry_delay;
     timer::time_point             last_used;
     std::string                   identifier;
@@ -229,20 +256,18 @@ struct Chain_t
 {
     std::vector<Gambit_t> gambits;
 
-    Chain_t()
-    {
-    }
+    Chain_t() = default;
 };
 
 // TODO: smaller types, make less bad.
 struct TrustSkill_t
 {
-    G_REACTION skill_type;
-    uint32     skill_id;
-    uint8      primary;
-    uint8      secondary;
-    uint8      tertiary;
-    TARGETTYPE valid_targets;
+    G_REACTION     skill_type{};
+    uint32         skill_id;
+    uint8          primary;
+    uint8          secondary;
+    uint8          tertiary;
+    xi::TargetType valid_targets{};
 
     TrustSkill_t()
     : skill_id(0)
@@ -252,7 +277,7 @@ struct TrustSkill_t
     {
     }
 
-    TrustSkill_t(G_REACTION _skill_type, uint32 _skill_id, uint8 _primary, uint8 _secondary, uint8 _tertiary, TARGETTYPE _valid_targets)
+    TrustSkill_t(G_REACTION _skill_type, uint32 _skill_id, uint8 _primary, uint8 _secondary, uint8 _tertiary, xi::TargetType _valid_targets)
     : skill_type(_skill_type)
     , skill_id(_skill_id)
     , primary(_primary)
@@ -270,56 +295,61 @@ public:
     : POwner(trust)
     {
     }
+
     ~CGambitsContainer() = default;
+
+    DISALLOW_COPY_AND_MOVE(CGambitsContainer);
 
     auto NewGambitIdentifier(const Gambit_t& gambit) const -> std::string;
     auto AddGambit(const Gambit_t& gambit) -> std::string;
     void RemoveGambit(const std::string& id);
     void RemoveAllGambits();
-    void Tick(timer::time_point tick);
+    auto Tick(timer::time_point tick) -> Task<void>;
 
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;
-    G_TP_TRIGGER              tp_trigger;
-    G_SELECT                  tp_select;
-    uint16                    tp_value;
+    G_TP_TRIGGER              tp_trigger{};
+    G_SELECT                  tp_select{};
+    uint16                    tp_value{};
 
 private:
-    bool CheckTrigger(const CBattleEntity* triggerTarget, PredicateGroup_t& predicateGroup);
-    bool TryTrustSkill();
-    bool PartyHasHealer();
-    bool PartyHasTank();
+    auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
+    auto TryTrustSkill() -> bool;
+    auto PartyHasHealer() -> bool;
+    auto PartyHasTank() -> bool;
 
     CTrustEntity*         POwner;
     timer::time_point     m_lastAction;
     std::vector<Gambit_t> gambits;
 
-    std::set<JOBTYPE> melee_jobs = {
-        JOB_WAR,
-        JOB_MNK,
-        JOB_THF,
-        JOB_PLD,
-        JOB_DRK,
-        JOB_BST,
-        JOB_SAM,
-        JOB_NIN,
-        JOB_DRG,
-        JOB_BLU,
-        JOB_PUP,
-        JOB_DNC,
-        JOB_RUN,
+    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
+
+    std::set<xi::Job> melee_jobs = {
+        xi::Job::WAR,
+        xi::Job::MNK,
+        xi::Job::THF,
+        xi::Job::PLD,
+        xi::Job::DRK,
+        xi::Job::BST,
+        xi::Job::SAM,
+        xi::Job::NIN,
+        xi::Job::DRG,
+        xi::Job::BLU,
+        xi::Job::PUP,
+        xi::Job::DNC,
+        xi::Job::RUN,
     };
 
-    std::set<JOBTYPE> caster_jobs = {
-        JOB_WHM,
-        JOB_BLM,
-        JOB_RDM,
-        JOB_BRD,
-        JOB_SMN,
-        JOB_BLU,
-        JOB_SCH,
-        JOB_GEO,
-        JOB_RUN,
+    std::set<xi::Job> caster_jobs = {
+        xi::Job::WHM,
+        xi::Job::BLM,
+        xi::Job::RDM,
+        xi::Job::BRD,
+        xi::Job::SMN,
+        xi::Job::BLU,
+        xi::Job::SCH,
+        xi::Job::GEO,
+        xi::Job::RUN,
     };
 };
 

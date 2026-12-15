@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,36 +21,35 @@
 
 #include "item_furnishing.h"
 
-#include "common/utils.h"
+#include "exdata/base.h"
+#include "exdata/furniture.h"
+#include "exdata/mannequin.h"
 
 CItemFurnishing::CItemFurnishing(uint16 id)
 : CItem(id)
+, m_storage(0)
+, m_moghancement(0)
+, m_element(0)
+, m_aura(0)
+, size_{ 1, 1 }
+, height_(0)
+, placement_(FurnishingPlacement::Floor)
 {
     setType(ITEM_FURNISHING);
-
-    m_storage      = 0;
-    m_moghancement = 0;
-    m_element      = 0;
-    m_aura         = 0;
 }
+
+CItemFurnishing::CItemFurnishing(const CItemFurnishing& other) = default;
 
 CItemFurnishing::~CItemFurnishing() = default;
 
 void CItemFurnishing::setInstalled(bool installed)
 {
-    if (installed)
-    {
-        ref<uint8>(m_extra, 0x01) |= 0x40;
-    }
-    else
-    {
-        ref<uint8>(m_extra, 0x01) &= ~0x40;
-    }
+    this->exdata<Exdata::Furniture>().Installed = installed ? 1 : 0;
 }
 
-bool CItemFurnishing::isInstalled()
+auto CItemFurnishing::isInstalled() const -> bool
 {
-    return ref<uint8>(m_extra, 0x01) & 0x40;
+    return this->exdata<Exdata::Furniture>().Installed;
 }
 
 void CItemFurnishing::setStorage(uint8 storage)
@@ -58,7 +57,7 @@ void CItemFurnishing::setStorage(uint8 storage)
     m_storage = std::min<uint8>(storage, 80);
 }
 
-uint8 CItemFurnishing::getStorage() const
+auto CItemFurnishing::getStorage() const -> uint8
 {
     return m_storage;
 }
@@ -68,7 +67,7 @@ void CItemFurnishing::setMoghancement(uint16 moghancement)
     m_moghancement = moghancement;
 }
 
-uint16 CItemFurnishing::getMoghancement() const
+auto CItemFurnishing::getMoghancement() const -> uint16
 {
     return m_moghancement;
 }
@@ -78,7 +77,7 @@ void CItemFurnishing::setElement(uint8 element)
     m_element = element;
 }
 
-uint8 CItemFurnishing::getElement() const
+auto CItemFurnishing::getElement() const -> uint8
 {
     return m_element;
 }
@@ -88,108 +87,122 @@ void CItemFurnishing::setAura(uint8 aura)
     m_aura = aura;
 }
 
-uint8 CItemFurnishing::getAura() const
+auto CItemFurnishing::getAura() const -> uint8
 {
     return m_aura;
 }
 
-void CItemFurnishing::setCol(uint8 col)
+void CItemFurnishing::setSize(uint8 size_x, uint8 size_y)
 {
-    ref<uint8>(m_extra, 0x06) = col;
+    size_ = { size_x, size_y };
 }
 
-uint8 CItemFurnishing::getCol()
+auto CItemFurnishing::size() const -> std::pair<uint8, uint8>
 {
-    return ref<uint8>(m_extra, 0x06);
+    return size_;
+}
+
+void CItemFurnishing::setHeight(uint16 height)
+{
+    height_ = height;
+}
+
+auto CItemFurnishing::height() const -> uint16
+{
+    return height_;
+}
+
+void CItemFurnishing::setPlacement(FurnishingPlacement placement)
+{
+    placement_ = placement;
+}
+
+auto CItemFurnishing::placement() const -> FurnishingPlacement
+{
+    return placement_;
+}
+
+void CItemFurnishing::setCol(uint8 col)
+{
+    this->exdata<Exdata::Furniture>().X = col;
+}
+
+auto CItemFurnishing::getCol() -> uint8
+{
+    return this->exdata<Exdata::Furniture>().X;
 }
 
 void CItemFurnishing::setRow(uint8 row)
 {
-    ref<uint8>(m_extra, 0x08) = row;
+    this->exdata<Exdata::Furniture>().Y = row;
 }
 
-uint8 CItemFurnishing::getRow()
+auto CItemFurnishing::getRow() -> uint8
 {
-    return ref<uint8>(m_extra, 0x08);
+    return this->exdata<Exdata::Furniture>().Y;
 }
 
 void CItemFurnishing::setLevel(uint8 level)
 {
-    ref<uint8>(m_extra, 0x07) = level;
+    this->exdata<Exdata::Furniture>().Z = level;
 }
 
-uint8 CItemFurnishing::getLevel()
+auto CItemFurnishing::getLevel() -> uint8
 {
-    return ref<uint8>(m_extra, 0x07);
+    return this->exdata<Exdata::Furniture>().Z;
 }
 
 void CItemFurnishing::setRotation(uint8 rotation)
 {
-    ref<uint8>(m_extra, 0x09) = rotation;
+    this->exdata<Exdata::Furniture>().Rotation = rotation;
 }
 
-uint8 CItemFurnishing::getRotation()
+auto CItemFurnishing::getRotation() -> uint8
 {
-    return ref<uint8>(m_extra, 0x09);
-}
-
-void CItemFurnishing::setOrder(uint8 order)
-{
-    ref<uint8>(m_extra, 0x0A) = order;
-}
-
-uint8 CItemFurnishing::getOrder()
-{
-    return ref<uint8>(m_extra, 0x0A);
+    return this->exdata<Exdata::Furniture>().Rotation;
 }
 
 void CItemFurnishing::setMannequinRace(uint8 race)
 {
-    ref<uint8>(m_extra, 0x12) = race;
+    this->exdata<Exdata::Mannequin>().Race = race;
 }
 
-uint8 CItemFurnishing::getMannequinRace()
+auto CItemFurnishing::getMannequinRace() -> uint8
 {
-    return ref<uint8>(m_extra, 0x12);
+    return this->exdata<Exdata::Mannequin>().Race;
 }
+
 void CItemFurnishing::setMannequinPose(uint8 pose)
 {
-    ref<uint8>(m_extra, 0x13) = pose;
+    this->exdata<Exdata::Mannequin>().Pose = pose;
 }
 
-uint8 CItemFurnishing::getMannequinPose()
+auto CItemFurnishing::getMannequinPose() -> uint8
 {
-    return ref<uint8>(m_extra, 0x13);
+    return this->exdata<Exdata::Mannequin>().Pose;
 }
 
 void CItemFurnishing::setOn2ndFloor(bool on2ndFloor)
 {
-    if (on2ndFloor)
-    {
-        ref<uint8>(m_extra, 0x01) |= 0x01;
-    }
-    else
-    {
-        ref<uint8>(m_extra, 0x01) &= ~0x01;
-    }
+    this->exdata<Exdata::Furniture>().On2ndFloor = on2ndFloor ? 1 : 0;
 }
 
-bool CItemFurnishing::getOn2ndFloor()
+auto CItemFurnishing::getOn2ndFloor() -> bool
 {
-    return ref<uint8>(m_extra, 0x01) & 01;
+    return this->exdata<Exdata::Furniture>().On2ndFloor;
 }
 
-bool CItemFurnishing::isGardeningPot()
+auto CItemFurnishing::getSignature() const -> std::string
 {
-    const auto id = CItem::getID();
-    return id == 216 ||  // porcelain_flowerpot
-           id == 217 ||  // brass_flowerpot
-           id == 218 ||  // earthen_flowerpot
-           id == 219 ||  // ceramic_flowerpot
-           id == 220 ||  // wooden_flowerpot
-           id == 221 ||  // arcane_flowerpot
-           id == 3744 || // mandragora_pot
-           id == 3745 || // korrigan_pot
-           id == 3746 || // adenium_pot
-           id == 3747;   // citrullus_pot
+    return Exdata::decodeSignature(this->exdata<Exdata::Furniture>().Signature);
+}
+
+void CItemFurnishing::setSignature(const std::string& signature)
+{
+    Exdata::encodeSignature(signature, this->exdata<Exdata::Furniture>().Signature);
+}
+
+auto CItemFurnishing::isGardeningPot() const -> bool
+{
+    return this->isType(ITEM_FLOWERPOT);
 }

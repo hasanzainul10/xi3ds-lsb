@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,6 +21,8 @@
 
 #include "battlefield.h"
 
+#include <algorithm>
+
 #include "common/settings.h"
 #include "common/timer.h"
 
@@ -29,23 +31,22 @@
 
 #include "enmity_container.h"
 
-#include "entities/baseentity.h"
-#include "entities/battleentity.h"
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
-#include "entities/npcentity.h"
-#include "entities/trustentity.h"
+#include "entities/base_entity.h"
+#include "entities/battle_entity.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
+#include "entities/npc_entity.h"
+#include "entities/trust_entity.h"
 
 #include "lua/luautils.h"
 
-#include "packets/entity_update.h"
 #include "packets/s2c/0x038_schedulor.h"
 
 #include "status_effect_container.h"
 
+#include "entities/pet_entity.h"
 #include "enums/four_cc.h"
 #include "utils/charutils.h"
-#include "utils/itemutils.h"
 #include "utils/petutils.h"
 #include "utils/zoneutils.h"
 #include "zone.h"
@@ -60,16 +61,16 @@ CBattlefield::CBattlefield(uint16 id, CZone* PZone, uint8 area, CCharEntity* PIn
 , m_Record(BattlefieldRecord_t())
 , m_Rules(0)
 , m_StartTime(timer::now())
+, m_Tick(m_StartTime)
 , m_LastPromptTime(0s)
 , m_MaxParticipants(8)
 , m_LevelCap(0)
 {
     m_Initiator.id     = PInitiator->id;
     m_Initiator.name   = PInitiator->name;
-    m_Record.name      = "Meme";
+    m_Record.name      = "Someone";
     m_Record.time      = 24h;
-    m_Record.partySize = 69;
-    m_Tick             = m_StartTime;
+    m_Record.partySize = 6;
     m_RegisteredPlayers.emplace(PInitiator->id);
 }
 
@@ -79,113 +80,108 @@ CBattlefield::~CBattlefield()
     luautils::OnBattlefieldDestroy(this);
 }
 
-uint16 CBattlefield::GetID() const
+auto CBattlefield::GetID() const -> uint16
 {
     return m_ID;
 }
 
-CZone* CBattlefield::GetZone() const
+auto CBattlefield::GetZone() const -> CZone*
 {
     return m_Zone;
 }
 
-uint16 CBattlefield::GetZoneID() const
+auto CBattlefield::GetZoneID() const -> xi::ZoneId
 {
     return m_Zone->GetID();
 }
 
-const std::string& CBattlefield::GetName() const
+auto CBattlefield::GetName() const -> const std::string&
 {
     return m_Name;
 }
 
-const BattlefieldInitiator_t& CBattlefield::GetInitiator() const
+auto CBattlefield::GetInitiator() const -> const BattlefieldInitiator_t&
 {
     return m_Initiator;
 }
 
-uint8 CBattlefield::GetArea() const
+auto CBattlefield::GetArea() const -> uint8
 {
     return m_Area;
 }
 
-const BattlefieldRecord_t& CBattlefield::GetRecord() const
+auto CBattlefield::GetRecord() const -> const BattlefieldRecord_t&
 {
     return m_Record;
 }
 
-uint8 CBattlefield::GetStatus() const
+auto CBattlefield::GetStatus() const -> uint8
 {
     return m_Status;
 }
 
-uint16 CBattlefield::GetRuleMask() const
+auto CBattlefield::GetRuleMask() const -> uint16
 {
     return m_Rules;
 }
 
-timer::time_point CBattlefield::GetStartTime() const
+auto CBattlefield::GetStartTime() const -> timer::time_point
 {
     return m_StartTime;
 }
 
-timer::duration CBattlefield::GetTimeInside() const
+auto CBattlefield::GetTimeInside() const -> timer::duration
 {
     return m_Tick - m_StartTime;
 }
 
-timer::time_point CBattlefield::GetFightTime() const
-{
-    return m_FightTick;
-}
-
-timer::duration CBattlefield::GetTimeLimit() const
+auto CBattlefield::GetTimeLimit() const -> timer::duration
 {
     return m_TimeLimit;
 }
 
-timer::time_point CBattlefield::GetWipeTime() const
+auto CBattlefield::GetWipeTime() const -> timer::time_point
 {
     return m_WipeTime;
 }
 
-timer::duration CBattlefield::GetFinishTime() const
+auto CBattlefield::GetFinishTime() const -> timer::duration
 {
     return m_FinishTime;
 }
 
-timer::duration CBattlefield::GetRemainingTime() const
+auto CBattlefield::GetRemainingTime() const -> timer::duration
 {
     return GetTimeLimit() > GetTimeInside() ? GetTimeLimit() - GetTimeInside() : timer::duration(0);
 }
 
-timer::duration CBattlefield::GetLastTimeUpdate() const
+auto CBattlefield::GetLastTimeUpdate() const -> timer::duration
 {
     return m_LastPromptTime;
 }
 
-uint64_t CBattlefield::GetLocalVar(const std::string& name) const
+auto CBattlefield::GetLocalVar(const std::string& name) const -> uint64_t
 {
-    auto var = m_LocalVars.find(name);
-    return var != m_LocalVars.end() ? var->second : 0;
+    auto var = localVars_.find(name);
+    return var != localVars_.end() ? var->second : 0;
 }
 
-size_t CBattlefield::GetMaxParticipants() const
+auto CBattlefield::GetMaxParticipants() const -> size_t
 {
     return m_MaxParticipants;
 }
 
-size_t CBattlefield::GetPlayerCount() const
+auto CBattlefield::GetPlayerCount() const -> size_t
 {
     return m_EnteredPlayers.size();
 }
 
-uint8 CBattlefield::GetLevelCap() const
+auto CBattlefield::GetLevelCap() const -> uint8
 {
     return m_LevelCap;
 }
 
-uint32 CBattlefield::GetArmouryCrate() const
+auto CBattlefield::GetArmouryCrate() const -> uint32
 {
     return m_armouryCrate;
 }
@@ -254,7 +250,7 @@ void CBattlefield::SetLevelCap(uint8 cap)
 
 void CBattlefield::SetLocalVar(const std::string& name, uint64_t value)
 {
-    m_LocalVars[name] = value;
+    localVars_[name] = value;
 }
 
 void CBattlefield::SetLastTimeUpdate(timer::duration time)
@@ -282,32 +278,35 @@ void CBattlefield::ApplyLevelRestrictions(CCharEntity* PChar) const
             cap = settings::get<uint8>("main.MAX_LEVEL"); // Cap to server max level to strip buffs - this is the retail diff between uncapped and capped to max lv.
         }
 
-        PChar->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_DISPELABLE, EffectNotice::Silent);
-        PChar->StatusEffectContainer->AddStatusEffect(new CStatusEffect(EFFECT_LEVEL_RESTRICTION, EFFECT_LEVEL_RESTRICTION, cap, 0s, 0s));
+        PChar->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Dispelable, EffectNotice::Silent);
+        PChar->StatusEffectContainer->DelStatusEffectSilent(xi::StatusEffect::Reraise);
+        PChar->health.tp = 0;
+        PChar->updatemask |= UPDATE_HP;
+        PChar->StatusEffectContainer->AddStatusEffect(xi::StatusEffect::LevelRestriction, static_cast<uint16>(xi::StatusEffect::LevelRestriction), cap, 0s, 0s);
     }
     else
     {
-        PChar->StatusEffectContainer->DelStatusEffect(EFFECT_LEVEL_RESTRICTION);
+        PChar->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::LevelRestriction);
     }
 
     // Check if we should remove SJ, whether or not there is a lv cap.
     if (!(m_Rules & BCRULES::RULES_ALLOW_SUBJOBS))
     {
-        PChar->StatusEffectContainer->AddStatusEffect(new CStatusEffect(EFFECT_SJ_RESTRICTION, EFFECT_SJ_RESTRICTION, 0, 0s, 0s));
+        PChar->StatusEffectContainer->AddStatusEffect(xi::StatusEffect::SjRestriction, static_cast<uint16>(xi::StatusEffect::SjRestriction), 0, 0s, 0s);
     }
 }
 
-bool CBattlefield::IsOccupied() const
+auto CBattlefield::IsOccupied() const -> bool
 {
     return !m_EnteredPlayers.empty();
 }
 
-bool CBattlefield::isEntered(CCharEntity* PChar) const
+auto CBattlefield::isEntered(CCharEntity* PChar) const -> bool
 {
-    return m_EnteredPlayers.find(PChar->id) != m_EnteredPlayers.end();
+    return m_EnteredPlayers.contains(PChar->id);
 }
 
-bool CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOBCONDITION conditions, bool ally)
+auto CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOBCONDITION conditions, bool ally) -> bool
 {
     if (PEntity == nullptr)
     {
@@ -320,11 +319,10 @@ bool CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOB
         return false;
     }
 
-    if (PEntity->objtype == TYPE_PC)
+    if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity))
     {
         if (GetPlayerCount() < GetMaxParticipants())
         {
-            CCharEntity* PChar = static_cast<CCharEntity*>(PEntity);
             if (enter)
             {
                 ApplyLevelRestrictions(PChar);
@@ -356,7 +354,7 @@ bool CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOB
     }
     else if (PEntity->objtype == TYPE_NPC)
     {
-        PEntity->status = (conditions & CONDITION_DISAPPEAR_AT_START) == CONDITION_DISAPPEAR_AT_START ? STATUS_TYPE::DISAPPEAR : STATUS_TYPE::NORMAL;
+        PEntity->status = (conditions & CONDITION_DISAPPEAR_AT_START) == CONDITION_DISAPPEAR_AT_START ? xi::Status::Disappear : xi::Status::Normal;
         PEntity->loc.zone->UpdateEntityPacket(PEntity, ENTITY_SPAWN, UPDATE_ALL_MOB);
         m_NpcList.emplace_back(static_cast<CNpcEntity*>(PEntity));
     }
@@ -367,7 +365,7 @@ bool CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOB
         {
             auto* pet = dynamic_cast<CPetEntity*>(PEntity);
 
-            if (pet && pet->PMaster && pet->PMaster->objtype == TYPE_PC)
+            if (pet && pet->PMaster && dynamic_cast<const CCharEntity*>(pet->PMaster) != nullptr)
             {
                 // Properly set the existing pet to exist within this battlefield
                 pet->m_bcnmID        = GetID();
@@ -420,7 +418,7 @@ bool CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOB
     // mob, initiator or ally
     if (entity)
     {
-        CStatusEffect* PBattlefieldEffect = entity->StatusEffectContainer->GetStatusEffect(EFFECT_BATTLEFIELD);
+        CStatusEffect* PBattlefieldEffect = entity->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield);
         // Update battlefield ID if battlefield effect exists
         // Tango with a Tracker/Requiem of Sin corner case where NPC IDs are shared between BCs as per retail caps
         if (PBattlefieldEffect)
@@ -429,22 +427,22 @@ bool CBattlefield::InsertEntity(CBaseEntity* PEntity, bool enter, BATTLEFIELDMOB
         }
         else
         {
-            entity->StatusEffectContainer->AddStatusEffect(
-                new CStatusEffect(EFFECT_BATTLEFIELD, EFFECT_BATTLEFIELD, this->GetID(), 0s, 0s, m_Initiator.id, this->GetArea()), EffectNotice::Silent);
+            entity->StatusEffectContainer->AddStatusEffectSilent(
+                xi::StatusEffect::Battlefield, static_cast<uint16>(xi::StatusEffect::Battlefield), this->GetID(), 0s, 0s, m_Initiator.id, this->GetArea());
         }
     }
 
     return true;
 }
 
-CBaseEntity* CBattlefield::GetEntity(CBaseEntity* PEntity)
+auto CBattlefield::GetEntity(CBaseEntity* PEntity) -> CBaseEntity*
 {
     if (!PEntity)
     {
         return nullptr;
     }
 
-    if (PEntity->objtype == TYPE_PC)
+    if (dynamic_cast<const CCharEntity*>(PEntity) != nullptr)
     {
         for (const auto id : m_EnteredPlayers)
         {
@@ -456,7 +454,7 @@ CBaseEntity* CBattlefield::GetEntity(CBaseEntity* PEntity)
     }
     else if (PEntity->objtype == TYPE_MOB)
     {
-        if (PEntity->allegiance == ALLEGIANCE_TYPE::MOB)
+        if (PEntity->allegiance == xi::Allegiance::Mob)
         {
             for (const auto& mob : m_AdditionalEnemyList)
             {
@@ -473,7 +471,7 @@ CBaseEntity* CBattlefield::GetEntity(CBaseEntity* PEntity)
                 }
             }
         }
-        else if (PEntity->allegiance == ALLEGIANCE_TYPE::PLAYER)
+        else if (PEntity->allegiance == xi::Allegiance::Player)
         {
             for (auto* PAlly : m_AllyList)
             {
@@ -510,12 +508,32 @@ CBaseEntity* CBattlefield::GetEntity(CBaseEntity* PEntity)
     return nullptr;
 }
 
-bool CBattlefield::IsRegistered(CCharEntity* PChar)
+auto CBattlefield::IsRegistered(CCharEntity* PChar) const -> bool
 {
-    return PChar && m_RegisteredPlayers.find(PChar->id) != m_RegisteredPlayers.end();
+    return PChar && m_RegisteredPlayers.contains(PChar->id);
 }
 
-bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
+// The Battlefield effect is the players clearance and names the battlefield it was granted for
+auto CBattlefield::HasClearance(CCharEntity* PChar) const -> bool
+{
+    const auto* PEffect = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield);
+    return PEffect != nullptr && PEffect->GetPower() == GetID() && PEffect->GetSubPower() == GetArea();
+}
+
+// Forgets a registration that no clearance backs any more, so an old party's battlefield cannot claim the player again
+void CBattlefield::RemoveRegistration(CCharEntity* PChar)
+{
+    m_RegisteredPlayers.erase(PChar->id);
+}
+
+// Hands a registered player the clearance effect back after zoning dropped it, as if the initiator had just copied it on
+void CBattlefield::GrantClearance(CCharEntity* PChar)
+{
+    PChar->StatusEffectContainer->AddStatusEffectSilent(
+        xi::StatusEffect::Battlefield, static_cast<uint16>(xi::StatusEffect::Battlefield), GetID(), 0s, 0s, m_Initiator.id, GetArea());
+}
+
+auto CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode) -> bool
 {
     // player's already zoned, we don't need to do anything
     if (!PEntity)
@@ -548,7 +566,7 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
 
         if (!(m_Rules & BCRULES::RULES_ALLOW_SUBJOBS))
         {
-            PChar->StatusEffectContainer->DelStatusEffect(EFFECT_SJ_RESTRICTION);
+            PChar->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::SjRestriction);
         }
 
         // Release charmed pet when master leaves battlefield
@@ -557,13 +575,25 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
             petutils::DetachPet(PChar);
         }
 
+        // Remove Battlefield effect from Trusts
+        if (!PChar->PTrusts.empty())
+        {
+            for (auto* PTrust : PChar->PTrusts)
+            {
+                if (PTrust && PTrust->StatusEffectContainer)
+                {
+                    PTrust->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Confrontation, EffectNotice::Silent);
+                }
+            }
+        }
+
         m_Zone->updateCharLevelRestriction(PChar);
 
-        if (leavecode == BATTLEFIELD_LEAVE_CODE_EXIT && PChar->StatusEffectContainer->HasStatusEffectByFlag(EFFECTFLAG_CONFRONTATION))
+        if (leavecode == BATTLEFIELD_LEAVE_CODE_EXIT && PChar->StatusEffectContainer->HasStatusEffectByFlag(xi::StatusEffectFlag::Confrontation))
         {
             if (GetStatus() == BATTLEFIELD_STATUS_LOCKED)
             {
-                PChar->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_CONFRONTATION, EffectNotice::Silent);
+                PChar->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Confrontation, EffectNotice::Silent);
             }
             else
             {
@@ -582,16 +612,6 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
 
         m_EnteredPlayers.erase(PEntity->id);
 
-        if (leavecode != 255)
-        {
-            // todo: probably shouldnt hardcode this
-            if (leavecode == BATTLEFIELD_LEAVE_CODE_WARPDC)
-            {
-                PEntity->loc.p.x = 0;
-                PEntity->loc.p.y = 0;
-                PEntity->loc.p.z = 0;
-            }
-        }
         charutils::SendClearTimerPacket(PChar);
 
         // Remove enmity from character and their pet with all mobs
@@ -622,14 +642,14 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
 
         if (PEntity->objtype == TYPE_NPC)
         {
-            PEntity->status = STATUS_TYPE::DISAPPEAR;
+            PEntity->status = xi::Status::Disappear;
             PEntity->loc.zone->UpdateEntityPacket(PEntity, ENTITY_DESPAWN, UPDATE_ALL_MOB);
 
             if (auto* PNpcEntity = dynamic_cast<CNpcEntity*>(PEntity))
             {
-                if (std::find(m_NpcList.begin(), m_NpcList.end(), PNpcEntity) != m_NpcList.end())
+                if (std::ranges::contains(m_NpcList, PNpcEntity))
                 {
-                    m_NpcList.erase(std::remove_if(m_NpcList.begin(), m_NpcList.end(), check), m_NpcList.end());
+                    std::erase_if(m_NpcList, check);
                 }
             }
         }
@@ -641,24 +661,24 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
             {
                 // Disappear pets that do not belong to players
                 auto* PPetEntity = dynamic_cast<CPetEntity*>(PEntity);
-                if (PPetEntity && (!PPetEntity->PMaster || PPetEntity->PMaster->objtype != TYPE_PC))
+                if (PPetEntity && (!PPetEntity->PMaster || dynamic_cast<const CCharEntity*>(PPetEntity->PMaster) == nullptr))
                 {
-                    PEntity->status = STATUS_TYPE::DISAPPEAR;
+                    PEntity->status = xi::Status::Disappear;
                 }
 
                 if (auto* PMobEntity = dynamic_cast<CMobEntity*>(PEntity))
                 {
-                    if (std::find(m_AllyList.begin(), m_AllyList.end(), PMobEntity) != m_AllyList.end())
+                    if (std::ranges::contains(m_AllyList, PMobEntity))
                     {
                         // We should not put an isAlive check here because some ally can be dead at cleanup
                         // but not despawned (for example Prishe in Dawn fight)
                         if (PMobEntity->PAI->IsSpawned())
                         {
-                            PEntity->status = STATUS_TYPE::DISAPPEAR;
+                            PEntity->status = xi::Status::Disappear;
                             PEntity->loc.zone->UpdateEntityPacket(PEntity, ENTITY_DESPAWN, UPDATE_NONE);
                         }
 
-                        m_AllyList.erase(std::remove_if(m_AllyList.begin(), m_AllyList.end(), check), m_AllyList.end());
+                        std::erase_if(m_AllyList, check);
                     }
                 }
             }
@@ -673,8 +693,8 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
                     }
                     return false;
                 };
-                m_RequiredEnemyList.erase(std::remove_if(m_RequiredEnemyList.begin(), m_RequiredEnemyList.end(), checkEnemy), m_RequiredEnemyList.end());
-                m_AdditionalEnemyList.erase(std::remove_if(m_AdditionalEnemyList.begin(), m_AdditionalEnemyList.end(), checkEnemy), m_AdditionalEnemyList.end());
+                std::erase_if(m_RequiredEnemyList, checkEnemy);
+                std::erase_if(m_AdditionalEnemyList, checkEnemy);
             }
 
             // Clear the mob's enmity
@@ -694,6 +714,7 @@ bool CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode)
 void CBattlefield::onTick(timer::time_point time)
 {
     TracyZoneScoped;
+
     if (!m_Attacked)
     {
         CheckInProgress();
@@ -710,7 +731,7 @@ void CBattlefield::onTick(timer::time_point time)
     }
 }
 
-bool CBattlefield::CanCleanup(bool cleanup)
+auto CBattlefield::CanCleanup(bool cleanup) -> bool
 {
     if (cleanup)
     {
@@ -720,7 +741,7 @@ bool CBattlefield::CanCleanup(bool cleanup)
     return m_Cleanup || m_EnteredPlayers.empty();
 }
 
-bool CBattlefield::Cleanup(timer::time_point time, bool force)
+auto CBattlefield::Cleanup(timer::time_point time, bool force) -> bool
 {
     // Wait until
     if (!force && !m_EnteredPlayers.empty() && m_cleanupTime > time)
@@ -748,6 +769,12 @@ bool CBattlefield::Cleanup(timer::time_point time, bool force)
 
     for (const auto& mob : m_RequiredEnemyList)
     {
+        // Negate the no despawn bit to allow mobs that may use no despawn mechanics to despawn properly
+        if ((mob.PMob->m_Behavior & xi::Behavior::NoDespawn) != xi::Behavior::None)
+        {
+            mob.PMob->m_Behavior &= ~xi::Behavior::NoDespawn;
+        }
+
         if (mob.PMob->isAlive() && mob.PMob->PAI->IsSpawned())
         {
             mob.PMob->PAI->Despawn();
@@ -756,6 +783,12 @@ bool CBattlefield::Cleanup(timer::time_point time, bool force)
 
     for (const auto& mob : m_AdditionalEnemyList)
     {
+        // Negate the no despawn bit to allow mobs that may use no despawn mechanics to despawn properly
+        if ((mob.PMob->m_Behavior & xi::Behavior::NoDespawn) != xi::Behavior::None)
+        {
+            mob.PMob->m_Behavior &= ~xi::Behavior::NoDespawn;
+        }
+
         if (mob.PMob->isAlive() && mob.PMob->PAI->IsSpawned())
         {
             mob.PMob->PAI->Despawn();
@@ -800,13 +833,13 @@ bool CBattlefield::Cleanup(timer::time_point time, bool force)
         }
     }
 
-    // Remove all registered players as long as they're in the zone
+    // Remove all registered players as long as they're in the zone and still hold clearance for this battlefield
     for (auto id : m_RegisteredPlayers)
     {
         auto* PChar = GetZone()->GetCharByID(id);
-        if (PChar)
+        if (PChar && HasClearance(PChar))
         {
-            PChar->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_CONFRONTATION, EffectNotice::Silent);
+            PChar->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Confrontation, EffectNotice::Silent);
             m_Zone->updateCharLevelRestriction(PChar);
 
             // Remove allies from player's spawn list
@@ -821,7 +854,7 @@ bool CBattlefield::Cleanup(timer::time_point time, bool force)
 
             if (PChar->PPet)
             {
-                PChar->PPet->StatusEffectContainer->DelStatusEffectsByFlag(EFFECTFLAG_CONFRONTATION, EffectNotice::Silent);
+                PChar->PPet->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Confrontation, EffectNotice::Silent);
             }
         }
     }
@@ -853,12 +886,12 @@ bool CBattlefield::Cleanup(timer::time_point time, bool force)
     return true;
 }
 
-bool CBattlefield::CheckInProgress()
+auto CBattlefield::CheckInProgress() -> bool
 {
     ForEachEnemy([&](const CMobEntity* PMob)
                  {
                      // Any entry in enmity list or currently chasing someone
-                     if (!PMob->PEnmityContainer->GetEnmityList()->empty() || PMob->GetBattleTargetID())
+                     if (!PMob->PEnmityContainer->GetEnmityList()->empty() || PMob->battleTarget().isSet())
                      {
                          if (m_Status == BATTLEFIELD_STATUS_OPEN)
                          {
@@ -873,7 +906,7 @@ bool CBattlefield::CheckInProgress()
     return m_Status != BATTLEFIELD_STATUS_OPEN;
 }
 
-void CBattlefield::ForEachPlayer(const std::function<void(CCharEntity*)>& func)
+void CBattlefield::ForEachPlayer(FnRef<void(CCharEntity*)> func)
 {
     for (auto player : m_EnteredPlayers)
     {
@@ -881,13 +914,13 @@ void CBattlefield::ForEachPlayer(const std::function<void(CCharEntity*)>& func)
     }
 }
 
-void CBattlefield::ForEachEnemy(const std::function<void(CMobEntity*)>& func)
+void CBattlefield::ForEachEnemy(FnRef<void(CMobEntity*)> func)
 {
     ForEachRequiredEnemy(func);
     ForEachAdditionalEnemy(func);
 }
 
-void CBattlefield::ForEachRequiredEnemy(const std::function<void(CMobEntity*)>& func)
+void CBattlefield::ForEachRequiredEnemy(FnRef<void(CMobEntity*)> func)
 {
     for (auto mob : m_RequiredEnemyList)
     {
@@ -895,7 +928,7 @@ void CBattlefield::ForEachRequiredEnemy(const std::function<void(CMobEntity*)>& 
     }
 }
 
-void CBattlefield::ForEachAdditionalEnemy(const std::function<void(CMobEntity*)>& func)
+void CBattlefield::ForEachAdditionalEnemy(FnRef<void(CMobEntity*)> func)
 {
     for (auto mob : m_AdditionalEnemyList)
     {
@@ -903,7 +936,7 @@ void CBattlefield::ForEachAdditionalEnemy(const std::function<void(CMobEntity*)>
     }
 }
 
-void CBattlefield::ForEachNpc(const std::function<void(CNpcEntity*)>& func)
+void CBattlefield::ForEachNpc(FnRef<void(CNpcEntity*)> func)
 {
     for (auto* npc : m_NpcList)
     {
@@ -911,7 +944,7 @@ void CBattlefield::ForEachNpc(const std::function<void(CNpcEntity*)>& func)
     }
 }
 
-void CBattlefield::ForEachAlly(const std::function<void(CMobEntity*)>& func)
+void CBattlefield::ForEachAlly(FnRef<void(CMobEntity*)> func)
 {
     for (auto* ally : m_AllyList)
     {
@@ -996,7 +1029,7 @@ void CBattlefield::handleDeath(CBaseEntity* PEntity)
 
 void CBattlefield::setPlayerEntered(CCharEntity* PChar, bool entered)
 {
-    CStatusEffect* effect = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_BATTLEFIELD);
+    CStatusEffect* effect = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield);
 
     if (effect == nullptr)
     {
@@ -1007,17 +1040,17 @@ void CBattlefield::setPlayerEntered(CCharEntity* PChar, bool entered)
     effect->SetTier(entered ? 1 : 0);
 }
 
-bool CBattlefield::hasPlayerEntered(CCharEntity* PChar)
+auto CBattlefield::hasPlayerEntered(CCharEntity* PChar) -> bool
 {
-    if (!PChar->StatusEffectContainer->HasStatusEffect(EFFECT_BATTLEFIELD))
+    if (!PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Battlefield))
     {
         return false;
     }
 
-    return PChar->StatusEffectContainer->GetStatusEffect(EFFECT_BATTLEFIELD)->GetTier() == 1;
+    return PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield)->GetTier() == 1;
 }
 
-uint16 CBattlefield::getBattlefieldArea(CCharEntity* PChar)
+auto CBattlefield::getBattlefieldArea(CCharEntity* PChar) -> uint16
 {
-    return PChar->StatusEffectContainer->GetStatusEffect(EFFECT_BATTLEFIELD)->GetSubPower();
+    return PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield)->GetSubPower();
 }

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,23 +19,13 @@
 ===========================================================================
 */
 
-#ifndef _CITEMLINKSHELL_H
-#define _CITEMLINKSHELL_H
+#pragma once
 
 #include "common/cbasetypes.h"
 
+#include "exdata/linkshell.h"
 #include "item.h"
 
-struct lscolor_t
-{
-    uint8 R : 4;
-    uint8 G : 4;
-    uint8 B : 4;
-    uint8 A : 4;
-};
-
-// TODO: The LSTYPE definition is wrong here and values are off by 1 compared to what is actually passed
-// by the client. The correct values are listed in 0x0e2_set_lsmsg.h in GP_CLI_COMMAND_SET_LSMSG_WRITELEVEL
 enum LSTYPE : uint8
 {
     LSTYPE_NEW_LINKSHELL,
@@ -49,19 +39,19 @@ class CItemLinkshell : public CItem
 {
 public:
     CItemLinkshell(uint16);
-    virtual ~CItemLinkshell();
+    CItemLinkshell(const CItemLinkshell& other);
+    auto operator=(const CItemLinkshell&) -> CItemLinkshell& = delete;
+    CItemLinkshell(CItemLinkshell&&)                         = delete;
+    auto operator=(CItemLinkshell&&) -> CItemLinkshell&      = delete;
+    ~CItemLinkshell() override;
 
-    uint32            GetLSID();
-    LSTYPE            GetLSType();
-    lscolor_t         GetLSColor();
-    uint16            GetLSRawColor();
-    void              SetLSID(uint32 lsid);
-    void              SetLSColor(uint16 color);
-    const std::string getSignature() override;
-    void              setSignature(const std::string& signature) override;
-    void              SetLSType(LSTYPE value);
-
-private:
+    auto GetLSID() -> uint32;
+    auto GetLSType() -> LSTYPE;
+    auto GetLSColor() -> Exdata::lscolor_t;
+    auto GetLSRawColor() -> uint16;
+    void SetLSID(uint32 lsid);
+    void SetLSColor(uint16 color);
+    auto getSignature() const -> std::string override;
+    void setSignature(const std::string& signature) override;
+    void SetLSType(LSTYPE value);
 };
-
-#endif

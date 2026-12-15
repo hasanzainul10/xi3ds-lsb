@@ -21,43 +21,44 @@
 
 #include "0x04b_fragments.h"
 
-#include "entities/charentity.h"
-#include "enums/chat_message_type.h"
+#include "entities/char_entity.h"
 #include "fishingcontest.h"
 #include "lua/luautils.h"
-#include "packets/char_sync.h"
-#include "packets/s2c/0x017_chat_std.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x04d_fragments_fishranking.h"
 #include "packets/s2c/0x04d_fragments_servmes.h"
 
 auto GP_CLI_COMMAND_FRAGMENTS::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
     // TODO: Document field values and validate.
-    return PacketValidator();
+    return PacketValidator(PChar);
 }
 
 void GP_CLI_COMMAND_FRAGMENTS::process(MapSession* PSession, CCharEntity* PChar) const
 {
     // TODO: Verify all of this
-    uint8       msgChunk    = Command; // The current chunk of the message to send (1 = start, 2 = rest of message)
-    const uint8 msgType     = value1;  // 1 = Server message, 2 = Fishing Rank
-    uint8       msgLanguage = value2;  // Language request id (2 = English, 4 = French)
+    uint8       msgChunk    = this->Command; // The current chunk of the message to send (1 = start, 2 = rest of message)
+    const uint8 msgType     = this->value1;  // 1 = Server message, 2 = Fishing Rank
+    uint8       msgLanguage = this->value2;  // Language request id (2 = English, 4 = French)
 
     if (msgType == 1) // Standard Server Message
     {
-        std::string loginMessage = luautils::GetServerMessage(msgLanguage);
-
-        PChar->pushPacket<GP_SERV_COMMAND_FRAGMENTS::SERVMES>(loginMessage, msgLanguage, timestamp, offset);
-        PChar->pushPacket<CCharSyncPacket>(PChar);
-
-        // TODO: kill player til theyre dead and bsod
-        const auto rset = db::preparedStmt("SELECT version_mismatch FROM accounts_sessions WHERE charid = (?)", PChar->id);
-        if (rset && rset->rowsCount() > 0 && rset->next())
+        // Deduplicate fragment retries caused by slow zone-in response times.
+        if (PChar->servmesLastOffset_ == this->offset)
         {
-            if (rset->get<bool>("version_mismatch"))
-            {
-                PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, CHAT_MESSAGE_TYPE::MESSAGE_SYSTEM_1, "Server does not support this client version.");
-            }
+            return;
+        }
+
+        std::string loginMessage = luautils::GetServerMessage(msgLanguage);
+        PChar->pushPacket<GP_SERV_COMMAND_FRAGMENTS::SERVMES>(loginMessage, msgLanguage, this->timestamp, this->offset);
+        PChar->servmesLastOffset_ = this->offset;
+
+        // Reset tracking after the final fragment so /servmes works later
+        const auto msgSize   = loginMessage.length() + 1;
+        const auto sndLength = msgSize - this->offset > 236 ? 236 : (msgSize - this->offset);
+        if (this->offset + sndLength >= msgSize)
+        {
+            PChar->servmesLastOffset_ = std::nullopt;
         }
     }
     else if (msgType == 2) // Fish Ranking Packet
@@ -73,12 +74,13 @@ void GP_CLI_COMMAND_FRAGMENTS::process(MapSession* PSession, CCharEntity* PChar)
         // Create a holding vector for entries to be transmitted
         std::vector<FishingContestEntry> entries;
 
-        const int   maxFakes     = settings::get<int>("main.MAX_FAKE_ENTRIES");
-        const uint8 realEntries  = fishingcontest::FishingRankEntryCount();
-        const uint8 fakeEntries  = realEntries >= maxFakes ? 0 : maxFakes - realEntries;
-        uint8       totalEntries = realEntries + fakeEntries;
-        uint8       entryVal     = 0;
-        const uint8 blockSize    = sizeof(FishingContestEntry); // Should be 36
+        const int   maxFakes            = settings::get<int>("main.MAX_FAKE_ENTRIES");
+        const uint8 realEntries         = fishingcontest::FishingRankEntryCount();
+        const uint8 fakeEntries         = realEntries >= maxFakes ? 0 : maxFakes - realEntries;
+        uint8       totalEntries        = realEntries + fakeEntries;
+        uint8       entryVal            = 0;
+        const uint8 blockSize           = sizeof(FishingContestEntry); // Should be 36
+        const uint8 maxEntriesPerPacket = 6;                           // self block plus five leaderboard entries
 
         FishingContestEntry selfEntry = {};
 
@@ -92,7 +94,7 @@ void GP_CLI_COMMAND_FRAGMENTS::process(MapSession* PSession, CCharEntity* PChar)
             const FishingContestEntry* PEntry = fishingcontest::GetPlayerEntry(PChar);
 
             // For any chunk, we include at least the char name and the total number of entries
-            std::strncpy(selfEntry.name, PChar->name.c_str(), PChar->name.size());
+            PChar->name.copy(selfEntry.name, sizeof(selfEntry.name) - 1);
             selfEntry.resultCount = totalEntries;
 
             if (PEntry != nullptr)
@@ -118,7 +120,7 @@ void GP_CLI_COMMAND_FRAGMENTS::process(MapSession* PSession, CCharEntity* PChar)
                 selfEntry.slvl       = PChar->GetSLevel();
                 selfEntry.race       = PChar->mainlook.race;
                 selfEntry.allegiance = static_cast<uint8>(PChar->allegiance);
-                selfEntry.fishRank   = PChar->RealSkills.rank[SKILLTYPE::SKILL_FISHING];
+                selfEntry.fishRank   = PChar->RealSkills.rank[static_cast<uint8>(xi::SkillType::Fishing)];
                 selfEntry.submitTime = earth_time::vanadiel_timestamp();
             }
         }
@@ -128,11 +130,11 @@ void GP_CLI_COMMAND_FRAGMENTS::process(MapSession* PSession, CCharEntity* PChar)
         // Add the next five blocks until we are out of entries
         if (msgChunk == 1 || msgChunk == 2)
         {
-            while (entries.size() <= (data_size / blockSize))
+            while (entries.size() < maxEntriesPerPacket && entries.size() <= (this->data_size / blockSize))
             {
                 // Create a copy of the ranking entry and hold it in the local entry vector
                 // This vector is cleared once the packets are sent
-                const uint8          position    = offset / blockSize + entryVal++;
+                const uint8          position    = this->offset / blockSize + entryVal++;
                 FishingContestEntry* packetEntry = fishingcontest::GetFishRankEntry(position);
                 if (packetEntry != nullptr)
                 {
@@ -146,7 +148,7 @@ void GP_CLI_COMMAND_FRAGMENTS::process(MapSession* PSession, CCharEntity* PChar)
             }
         }
 
-        PChar->pushPacket<GP_SERV_COMMAND_FRAGMENTS::FISHRANKING>(entries, msgLanguage, timestamp, offset, totalEntries, msgChunk);
+        PChar->pushPacket<GP_SERV_COMMAND_FRAGMENTS::FISHRANKING>(entries, msgLanguage, this->timestamp, this->offset, totalEntries, msgChunk);
         entries.clear();
     }
 }

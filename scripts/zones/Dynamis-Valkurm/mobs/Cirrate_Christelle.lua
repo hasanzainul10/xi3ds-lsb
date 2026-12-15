@@ -7,13 +7,14 @@
 local entity = {}
 
 entity.onMobSpawn = function(mob)
-    mob:setMobSkillAttack(2010)
+    xi.dynamis.mobInfo(mob)
+    mob:setMobSkillAttack(xi.mobSkillList.CIRRATE_CHRISTELLE)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
     mob:addImmunity(xi.immunity.BIND)
     mob:addImmunity(xi.immunity.GRAVITY)
     mob:addImmunity(xi.immunity.SILENCE)
-    mob:setMobMod(xi.mobMod.WEAPON_BONUS, 50)
+    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MODIFIER, 50)
 end
 
 entity.onMobMobskillChoose = function(mob, target, skillId)

@@ -6,15 +6,24 @@
 ---@type TItem
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     return 0
 end
 
-itemObject.onItemUse = function(target)
-    if not target:hasStatusEffect(xi.effect.REFRESH) then
-        target:addStatusEffect(xi.effect.REFRESH, 2, 3, 180)
+itemObject.onItemUse = function(target, user, item, action)
+    local refreshEffect = target:getStatusEffect(xi.effect.REFRESH)
+
+    if
+        not refreshEffect or
+        refreshEffect:getTier() == 0
+    then
+        target:delStatusEffectSilent(xi.effect.REFRESH) -- All Refresh items overwrite freely, and their effect expires silently if overwritten.
+
+        target:addStatusEffect(xi.effect.REFRESH, { power = 2, duration = 180, origin = user, tick = 3 })
     else
-        target:messageBasic(xi.msg.basic.NO_EFFECT)
+        action:messageID(target:getID(), xi.msg.basic.ITEM_NO_EFFECT) -- Displays no effect when attempting to overwrite tier 1, 2 or 3 Refresh.
+
+        return 0
     end
 end
 

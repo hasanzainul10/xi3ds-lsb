@@ -20,110 +20,149 @@
 */
 
 #include "0x0fb_myroom_bankin.h"
+#include "data/enums/item_state.h"
+#include "items/item_access.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
 #include "enums/item_lockflg.h"
+#include "items/exdata/mannequin.h"
+#include "items/item_flowerpot.h"
 #include "items/item_furnishing.h"
 #include "lua/luautils.h"
-#include "packets/char_status.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x01c_item_max.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x01f_item_list.h"
 #include "packets/s2c/0x020_item_attr.h"
 #include "packets/s2c/0x026_item_subcontainer.h"
 #include "utils/charutils.h"
+#include "zone.h"
+
 namespace
 {
 
-const std::set<uint8_t> validContainers = { LOC_MOGSAFE, LOC_MOGSAFE2 };
+const std::set<xi::Container> validContainers = { xi::Container::MogSafe, xi::Container::MogSafe2 };
 
 }
 
 auto GP_CLI_COMMAND_MYROOM_BANKIN::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .mustNotEqual(MyroomItemNo, 0, "MyroomItemNo must not equal 0")
-        .oneOf("MyroomCategory", MyroomCategory, validContainers);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .isInMogHouse(xi::MogHouse::Own)
+        .mustEqual(PChar->moghouse().isOpen(), false, "Mog House is open to visitors")
+        .mustNotEqual(this->MyroomItemNo, 0, "MyroomItemNo must not equal 0")
+        .oneOf("MyroomCategory", static_cast<xi::Container>(this->MyroomCategory), validContainers);
 }
 
 void GP_CLI_COMMAND_MYROOM_BANKIN::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    CItemContainer*  PItemContainer = PChar->getStorage(MyroomCategory);
-    CItemFurnishing* PItem          = static_cast<CItemFurnishing*>(PItemContainer->GetItem(MyroomItemIndex));
-
-    if (PItem != nullptr && PItem->getID() == MyroomItemNo && PItem->isType(ITEM_FURNISHING))
+    const CItemContainer* PItemContainer = PChar->getStorage(static_cast<xi::Container>(this->MyroomCategory));
+    if (this->MyroomItemIndex > PItemContainer->GetSize())
     {
-        PItemContainer = PChar->getStorage(LOC_STORAGE);
+        ShowErrorFmt("Invalid slot requested: {}", PChar->getName());
+        return;
+    }
 
-        uint8 RemovedSize = PItemContainer->GetSize() - std::min<uint8>(PItemContainer->GetSize(), PItemContainer->GetBuff() - PItem->getStorage());
+    CItem* PItem = PItemContainer->GetItem(this->MyroomItemIndex);
+    if (PItem == nullptr || !PItem->isType(ITEM_FURNISHING))
+    {
+        return;
+    }
 
-        if (PItemContainer->GetFreeSlotsCount() >= RemovedSize)
+    auto* PFurnishing = static_cast<CItemFurnishing*>(PItem);
+
+    if (PFurnishing->getID() != this->MyroomItemNo)
+    {
+        ShowErrorFmt("Bankin item id mismatch: {}", PChar->getName());
+        return;
+    }
+
+    if (!PFurnishing->isInstalled())
+    {
+        ShowErrorFmt("Bankin requested for an uninstalled item: {}", PChar->getName());
+        return;
+    }
+
+    PItemContainer          = PChar->getStorage(xi::Container::Storage);
+    const uint8 RemovedSize = PItemContainer->GetSize() - std::min<uint8>(PItemContainer->GetSize(), PItemContainer->GetBuff() - PFurnishing->getStorage());
+    if (PItemContainer->GetFreeSlotsCount() < RemovedSize)
+    {
+        ShowError("GP_CLI_COMMAND_MYROOM_BANKIN: furnishing can't be removed");
+        return;
+    }
+
+    if (!xi::items::mark(PFurnishing, xi::ItemState::Free))
+    {
+        ShowWarningFmt("GP_CLI_COMMAND_MYROOM_BANKIN: could not release furnishing {}", PFurnishing->getID());
+        return;
+    }
+
+    PFurnishing->setInstalled(false);
+    PFurnishing->setCol(0);
+    PFurnishing->setRow(0);
+    PFurnishing->setLevel(0);
+    PFurnishing->setRotation(0);
+
+    // If this furniture is a flowerpot, destroy anything planted in it.
+    if (auto* PPotItem = dynamic_cast<CItemFlowerpot*>(PFurnishing))
+    {
+        PPotItem->cleanPot();
+    }
+
+    // If this furniture is a mannequin, clear its appearance and unlock all items that were on it!
+    if (PFurnishing->isMannequin())
+    {
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SUBCONTAINER>(static_cast<xi::Container>(this->MyroomCategory), this->MyroomItemIndex, 0, 0, 0, 0, 0, 0, 0, 0);
+        auto&    mannequin = PFurnishing->exdata<Exdata::Mannequin>();
+        uint8_t* slots[]   = { &mannequin.EquipMain, &mannequin.EquipSub, &mannequin.EquipRanged, &mannequin.EquipHead, &mannequin.EquipBody, &mannequin.EquipHands, &mannequin.EquipLegs, &mannequin.EquipFeet };
+        for (auto* slot : slots)
         {
-            PItem->setInstalled(false);
-            PItem->setCol(0);
-            PItem->setRow(0);
-            PItem->setLevel(0);
-            PItem->setRotation(0);
-
-            PItem->setSubType(ITEM_UNLOCKED);
-
-            // If this furniture is a mannequin, clear its appearance and unlock all items that were on it!
-            if (PItem->isMannequin())
+            if (*slot > 0)
             {
-                PChar->pushPacket<GP_SERV_COMMAND_ITEM_SUBCONTAINER>(static_cast<CONTAINER_ID>(MyroomCategory), MyroomItemIndex, 0, 0, 0, 0, 0, 0, 0, 0);
-                for (uint8 i = 0; i < 8; ++i)
+                auto* PEquippedItem = PChar->getStorage(xi::Container::Storage)->GetItem(*slot);
+                if (PEquippedItem != nullptr)
                 {
-                    if (PItem->m_extra[10 + i] > 0)
-                    {
-                        auto* PEquippedItem = PChar->getStorage(LOC_STORAGE)->GetItem(i);
-                        if (PEquippedItem == nullptr)
-                        {
-                            continue;
-                        }
-                        PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PEquippedItem, ItemLockFlg::Normal);
-                        PItem->m_extra[10 + i] = 0;
-                    }
+                    PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PEquippedItem, ItemLockFlg::Normal);
                 }
+
+                *slot = 0;
             }
-
-            const auto rset = db::preparedStmt("UPDATE char_inventory "
-                                               "SET "
-                                               "extra = ? "
-                                               "WHERE location = ? AND slot = ? AND charid = ? LIMIT 1",
-                                               PItem->m_extra,
-                                               MyroomCategory,
-                                               MyroomItemIndex,
-                                               PChar->id);
-
-            if (rset && rset->rowsAffected())
-            {
-                uint8 NewSize = PItemContainer->GetSize() - RemovedSize;
-                for (uint8 SlotID = PItemContainer->GetSize(); SlotID > NewSize; --SlotID)
-                {
-                    if (PItemContainer->GetItem(SlotID) != nullptr)
-                    {
-                        charutils::MoveItem(PChar, LOC_STORAGE, SlotID, ERROR_SLOTID);
-                    }
-                }
-
-                // Storage mods only apply on the 1st floor
-                if (!PItem->getOn2ndFloor())
-                {
-                    PChar->getStorage(LOC_STORAGE)->AddBuff(-(int8)PItem->getStorage());
-                }
-
-                PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
-
-                luautils::OnFurnitureRemoved(PChar, PItem);
-
-                PChar->loc.zone->SpawnConditionalNPCs(PChar);
-            }
-            PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, static_cast<CONTAINER_ID>(MyroomCategory), PItem->getSlotID());
-            PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
-        }
-        else
-        {
-            ShowError("GP_CLI_COMMAND_MYROOM_BANKIN: furnishing can't be removed");
         }
     }
+
+    const auto rset = db::preparedStmt("UPDATE char_inventory "
+                                       "SET "
+                                       "extra = ? "
+                                       "WHERE location = ? AND slot = ? AND charid = ? LIMIT 1",
+                                       PFurnishing->m_extra,
+                                       this->MyroomCategory,
+                                       this->MyroomItemIndex,
+                                       PChar->id);
+
+    if (rset && rset->rowsAffected())
+    {
+        const uint8 NewSize = PItemContainer->GetSize() - RemovedSize;
+        for (uint8 SlotID = PItemContainer->GetSize(); SlotID > NewSize; --SlotID)
+        {
+            if (PItemContainer->GetItem(SlotID) != nullptr)
+            {
+                charutils::MoveItem(PChar, xi::Container::Storage, SlotID, ERROR_SLOTID);
+            }
+        }
+
+        // Storage mods only apply on the 1st floor
+        if (!PFurnishing->getOn2ndFloor())
+        {
+            PChar->getStorage(xi::Container::Storage)->AddBuff(-(int8)PFurnishing->getStorage());
+        }
+
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
+
+        luautils::OnFurnitureRemoved(PChar, PFurnishing);
+
+        PChar->loc.zone->SpawnConditionalNPCs(PChar);
+    }
+    PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PFurnishing, static_cast<xi::Container>(this->MyroomCategory), PFurnishing->getSlotID());
+    PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
 }

@@ -70,13 +70,16 @@ entity.onMobSpawn = function(mob)
     -- Cache instance calculation once on spawn
     local inst = math.floor((mob:getID() - ID.mob.DIABOLOS) / 7)
     mob:setLocalVar('instance', inst)
-    mob:setLocalVar('nightmarePercent', math.random(25, 75))
+    mob:setLocalVar('nightmarePercent', math.randomInt(25, 75))
     mob:setMagicCastingEnabled(false)
     mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
+    mob:setMobMod(xi.mobMod.NO_STANDBACK, 1)
+    -- Aggroes players who con him too weak.
+    mob:setMobMod(xi.mobMod.ALWAYS_AGGRO, 1)
 
-    mob:addListener('WEAPONSKILL_STATE_EXIT', 'DIABOLOS_NIGHTMARE_WS', function(mobArg, skillID)
+    mob:addListener('WEAPONSKILL_STATE_EXIT', 'DIABOLOS_NIGHTMARE_WS', function(mobArg, skillId, wasExecuted)
         if
-            skillID == xi.mobSkill.NIGHTMARE_1 and
+            skillId == xi.mobSkill.NIGHTMARE_1 and
             mobArg:getLocalVar('specialNightmare') == 1
         then
             mobArg:setLocalVar('specialNightmare', 0)
@@ -89,11 +92,11 @@ entity.onMobSpawn = function(mob)
                 local tileId = baseOffset + index
                 local tile = GetNPCByID(tileId)
 
-                if tile and tile:getAnimation() == xi.anim.CLOSE_DOOR then
+                if tile and tile:getAnimation() == xi.animation.CLOSE_DOOR then
                     SendEntityVisualPacket(tileId, tileDropAnimations[index + 1][instance + 1])
                     SendEntityVisualPacket(tileId, 's123')
-                    tile:timer(5000, function(tileArg)
-                        tileArg:setAnimation(xi.anim.OPEN_DOOR)
+                    tile:timer(2500, function(tileArg)
+                        tileArg:setAnimation(xi.animation.OPEN_DOOR)
                     end)
                 end
             end
@@ -115,7 +118,7 @@ entity.onMobEngage = function(mob, target)
             local positions = drawInPositions[inst + 1]
 
             for _, member in ipairs(battlefield:getPlayers()) do
-                local randomPos = positions[math.random(#positions)]
+                local randomPos = positions[math.randomInt(1, #positions)]
                 mob:drawIn(member, 0, 0, randomPos)
             end
         end
@@ -152,7 +155,7 @@ entity.onMobFight = function(mob, target)
     if target:getYPos() > drawInYThresholds[inst + 1] then
         mob:setMobMod(xi.mobMod.NO_MOVE, 1)
         local positions = drawInPositions[inst + 1]
-        local randomPos = positions[math.random(#positions)]
+        local randomPos = positions[math.randomInt(1, #positions)]
         randomPos.rot = target:getRotPos()
         mob:drawIn(target, 0, 0, randomPos)
     else
@@ -163,12 +166,13 @@ end
 entity.onMobMobskillChoose = function(mob, target, skillId)
     local skills =
     {
-        { skill = xi.mobSkill.NOCTOSHIELD_1,     weight = 50 },
-        { skill = xi.mobSkill.ULTIMATE_TERROR_1, weight = 30 },
-        { skill = xi.mobSkill.NIGHTMARE_1,       weight = 20 },
+        { skill = xi.mobSkill.NOCTOSHIELD_1,     weight = 33 },
+        { skill = xi.mobSkill.CAMISADO_1,        weight = 31 },
+        { skill = xi.mobSkill.ULTIMATE_TERROR_1, weight = 21 },
+        { skill = xi.mobSkill.NIGHTMARE_1,       weight = 15 },
     }
 
-    local roll = math.random(1, 100)
+    local roll = math.randomInt(1, 100)
     local cumulative = 0
 
     for _, entry in ipairs(skills) do
@@ -181,30 +185,42 @@ entity.onMobMobskillChoose = function(mob, target, skillId)
     return xi.mobSkill.NOCTOSHIELD_1
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
-    local skillId = skill:getID()
-
-    if
-        skillId == xi.mobSkill.NIGHTMARE_1 or
-        skillId == xi.mobSkill.ULTIMATE_TERROR_1
-    then
-        mob:queue(0, function(mobArg)
-            mobArg:useMobAbility(xi.mobSkill.CAMISADO_1)
-        end)
+-- Camisado readies in 1 second.
+entity.onMobSkillReadyTime = function(target, mob, skill)
+    if skill:getID() == xi.mobSkill.CAMISADO_1 then
+        return 1000
     end
 end
 
-entity.onMobSpellChoose = function(mob, target)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
+    if target:getID() == action:getPrimaryTargetID() then
+        local skillId = skill:getID()
+
+        -- Camisado starts about 4 seconds after these moves finish.
+        if
+            skillId == xi.mobSkill.NIGHTMARE_1 or
+            skillId == xi.mobSkill.ULTIMATE_TERROR_1
+        then
+            mob:queue(3600, function(mobArg)
+                mobArg:useMobAbility(xi.mobSkill.CAMISADO_1, nil, 1000)
+            end)
+        end
+    end
+end
+
+entity.onMobSpellChoose = function(mob, target, spellId)
     local spellList =
     {
-        xi.magic.spell.DRAIN,
-        xi.magic.spell.ASPIR,
-        xi.magic.spell.SLEEP_II,
-        xi.magic.spell.SLEEPGA,
-        xi.magic.spell.BLIND,
+        [1] = { xi.magic.spell.DISPEL,   target, false, xi.action.type.DAMAGE_TARGET,     nil,                 0, 100 },
+        [2] = { xi.magic.spell.DRAIN,    target, false, xi.action.type.DRAIN_HP,          nil,                 0, 100 },
+        [3] = { xi.magic.spell.ASPIR,    target, false, xi.action.type.DRAIN_MP,          nil,                 0, 100 },
+        [4] = { xi.magic.spell.BIO_II,   target, false, xi.action.type.ENFEEBLING_TARGET, xi.effect.BIO,       4, 100 },
+        [5] = { xi.magic.spell.BLIND,    target, false, xi.action.type.ENFEEBLING_TARGET, xi.effect.BLINDNESS, 1, 100 },
+        [6] = { xi.magic.spell.SLEEP_II, target, false, xi.action.type.ENFEEBLING_TARGET, xi.effect.SLEEP_I,   2, 100 },
+        [7] = { xi.magic.spell.SLEEPGA,  target, false, xi.action.type.ENFEEBLING_TARGET, xi.effect.SLEEP_I,   1, 100 },
     }
 
-    return spellList[math.random(1, #spellList)]
+    return xi.combat.behavior.chooseAction(mob, target, nil, spellList)
 end
 
 return entity

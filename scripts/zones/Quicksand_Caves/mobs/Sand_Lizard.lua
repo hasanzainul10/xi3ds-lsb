@@ -3,17 +3,11 @@
 --  Mob: Sand Lizard
 -- Note: PH for Nussknacker
 -----------------------------------
-local ID = zones[xi.zone.QUICKSAND_CAVES]
------------------------------------
 ---@type TMobEntity
 local entity = {}
 
 entity.onMobDeath = function(mob, player, optParams)
     xi.regime.checkRegime(player, mob, 817, 1, xi.regime.type.GROUNDS)
-end
-
-entity.onMobDespawn = function(mob)
-    xi.mob.phOnDespawn(mob, ID.mob.NUSSKNACKER, 5, 3600) -- 1 hour
 end
 
 return entity

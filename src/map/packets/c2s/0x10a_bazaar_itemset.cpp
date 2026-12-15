@@ -20,48 +20,75 @@
 */
 
 #include "0x10a_bazaar_itemset.h"
+#include "data/enums/item_state.h"
+#include "items/item_access.h"
 
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x020_item_attr.h"
 
 auto GP_CLI_COMMAND_BAZAAR_ITEMSET::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
     // TODO: Need PV to support short-circuiting so we can nest null checks and move the PStorage/PItem checks here
-    return PacketValidator()
-        .range("Price", Price, 0, 99999999); // Bazaar max sell price is 99,999,999 gil
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .mustEqual(PChar->isSettingBazaarPrices, true, "isSettingBazaarPrices not true")
+        .range("Price", this->Price, 0, 99999999); // Bazaar max sell price is 99,999,999 gil
 }
 
 void GP_CLI_COMMAND_BAZAAR_ITEMSET::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    const auto* PStorage = PChar->getStorage(LOC_INVENTORY);
+    const auto* PStorage = PChar->getStorage(xi::Container::Inventory);
     if (PStorage == nullptr)
     {
         return;
     }
 
-    CItem* PItem = PStorage->GetItem(ItemIndex);
+    CItem* PItem = PStorage->GetItem(this->ItemIndex);
     if (PItem == nullptr)
     {
         return;
     }
 
-    if (PItem->getReserve() > 0)
+    if (PItem->isType(ITEM_CURRENCY))
     {
-        ShowError("Player %s trying to bazaar a RESERVED item! [Item: %i | Slot ID: %i] ", PChar->getName(), PItem->getID(), ItemIndex);
+        ShowErrorFmt("GP_CLI_COMMAND_BAZAAR_ITEMSET: {} trying to bazaar currency in slot {}", PChar->getName(), this->ItemIndex);
         return;
     }
 
-    if (!(PItem->getFlag() & ITEM_FLAG_EX) && (!PItem->isSubType(ITEM_LOCKED) || PItem->getCharPrice() != 0))
+    if (PItem->isBusy() && PItem->state() != xi::ItemState::Bazaar)
     {
-        db::preparedStmt("UPDATE char_inventory SET bazaar = ? WHERE charid = ? AND location = 0 AND slot = ?", Price, PChar->id, ItemIndex);
+        ShowError("Player %s trying to bazaar a busy/reserved item! [Item: %i | Slot ID: %i] ", PChar->getName(), PItem->getID(), this->ItemIndex);
+        return;
+    }
 
-        PItem->setCharPrice(Price);
-        PItem->setSubType((Price == 0 ? ITEM_UNLOCKED : ITEM_LOCKED));
+    if (!PItem->hasFlag(xi::ItemFlag::Exclusive))
+    {
+        const auto bazaarState = [&]()
+        {
+            if (this->Price == 0)
+            {
+                return xi::ItemState::Free;
+            }
 
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, LOC_INVENTORY, ItemIndex);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+            return xi::ItemState::Bazaar;
+        }();
 
-        DebugBazaarsFmt("Bazaar Interaction [Price Set] - Character: {}, Item: {}, Price: {}", PChar->name, PItem->getName(), Price);
+        // already Bazaar, and mark() only moves between states
+        if (PItem->state() != bazaarState && !xi::items::mark(PItem, bazaarState))
+        {
+            ShowWarningFmt("GP_CLI_COMMAND_BAZAAR_ITEMSET: could not mark item {} for {}", PItem->getID(), PChar->getName());
+            return;
+        }
+
+        db::preparedStmt("UPDATE char_inventory SET bazaar = ? WHERE charid = ? AND location = 0 AND slot = ?", this->Price, PChar->id, this->ItemIndex);
+
+        PItem->setCharPrice(this->Price);
+
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, xi::Container::Inventory, this->ItemIndex);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+
+        DebugBazaarsFmt("Bazaar Interaction [Price Set] - Character: {}, Item: {}, Price: {}", PChar->name, PItem->getName(), this->Price);
     }
 }

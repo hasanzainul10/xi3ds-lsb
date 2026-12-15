@@ -23,20 +23,20 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local numToDrain = math.random(2, 4)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local numToDrain = math.randomInt(2, 6)
     local shuffled = utils.shuffle(attributesDown)
     local drained = 0
 
     for i = 1, numToDrain do
         local effect = xi.mobskills.mobDrainAttribute(mob, target, shuffled[i], 15, 0, 60)
-        if effect > 0 then
+        if effect == xi.msg.basic.ATTR_DRAINED then
             drained = drained + 1
         end
     end
 
     if drained > 0 then
-        skill:setMsg(xi.msg.basic.EFFECT_DRAINED)
+        skill:setMsg(xi.msg.basic.ATTR_DRAINED)
     else
         skill:setMsg(xi.msg.basic.SKILL_MISS)
     end

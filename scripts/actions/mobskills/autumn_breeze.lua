@@ -1,6 +1,6 @@
 -----------------------------------
 -- Autumn Breeze
---
+-- Family: Pixie
 -- Description: Recovers HP.
 -----------------------------------
 ---@type TMobSkill
@@ -10,7 +10,7 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
     --[[
     https://youtu.be/r7ogGoabgH0?t=1m58s
     https://youtu.be/a0Tqdl8_SY4?t=2m29s
@@ -21,11 +21,22 @@ mobskillObject.onMobWeaponSkill = function(target, mob, skill)
     skuld     : 250 ish
     carabosse : 100-250 ish (lowest lv mob of the 3)
     ]]
-    local heal = math.random(100, 400)
 
-    skill:setMsg(xi.msg.basic.SELF_HEAL)
+    -- Note: JPWiki says may also give a regen effect.
+    -- https://wiki.ffo.jp/html/24432.html
 
-    return xi.mobskills.mobHealMove(mob, heal)
+    local params = {}
+
+    params.primaryMessage = xi.msg.basic.USES_SKILL_RECOVERS_HP_AREA_OF_EFFECT
+    params.baseHeal       = math.randomInt(100, 400) -- TODO: Capture heal power. Most mobskills use mob's max HP.
+    params.fTP =
+    {
+        { tp = 1000, modifier = 1.00 },
+        { tp = 2000, modifier = 1.00 },
+        { tp = 3000, modifier = 1.00 },
+    }
+
+    return xi.mobskills.mobHealMove(mob, target, skill, action, params)
 end
 
 return mobskillObject

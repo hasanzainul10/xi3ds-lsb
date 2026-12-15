@@ -22,7 +22,9 @@
 #include "0x037_item_use.h"
 
 #include "ai/ai_container.h"
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x029_battle_message.h"
 #include "universal_container.h"
 
@@ -30,27 +32,27 @@ namespace
 {
 
 const std::set validContainers = {
-    LOC_INVENTORY,
-    LOC_TEMPITEMS,
-    LOC_WARDROBE,
-    LOC_WARDROBE2,
-    LOC_WARDROBE3,
-    LOC_WARDROBE4,
-    LOC_WARDROBE5,
-    LOC_WARDROBE6,
-    LOC_WARDROBE7,
-    LOC_WARDROBE8
+    xi::Container::Inventory,
+    xi::Container::TempItems,
+    xi::Container::Wardrobe,
+    xi::Container::Wardrobe2,
+    xi::Container::Wardrobe3,
+    xi::Container::Wardrobe4,
+    xi::Container::Wardrobe5,
+    xi::Container::Wardrobe6,
+    xi::Container::Wardrobe7,
+    xi::Container::Wardrobe8
 };
 
 }
 
 auto GP_CLI_COMMAND_ITEM_USE::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .isNotMonstrosity(PChar)
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent, BlockedState::Monstrosity })
         .mustEqual(PChar->inMogHouse(), false, "Player is in moghouse")
         .mustEqual(this->ItemNum, 0, "ItemNum not 0")
-        .oneOf("Category", static_cast<CONTAINER_ID>(this->Category), validContainers);
+        .oneOf("Category", static_cast<xi::Container>(this->Category), validContainers);
 }
 
 void GP_CLI_COMMAND_ITEM_USE::process(MapSession* PSession, CCharEntity* PChar) const
@@ -65,11 +67,11 @@ void GP_CLI_COMMAND_ITEM_USE::process(MapSession* PSession, CCharEntity* PChar) 
     // TODO: Test more items
     if (distance(PChar->loc.p, PEntity->loc.p) > 12.0f)
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PEntity, 0, 0, MsgBasic::TOO_FAR_AWAY);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PEntity, 0, 0, xi::MsgBasic::TooFarAway);
         return;
     }
 
-    const auto* PItem = PChar->getStorage(this->Category)->GetItem(this->PropertyItemIndex);
+    const auto* PItem = PChar->getStorage(static_cast<xi::Container>(this->Category))->GetItem(this->PropertyItemIndex);
     if (!PItem)
     {
         return;
@@ -81,7 +83,8 @@ void GP_CLI_COMMAND_ITEM_USE::process(MapSession* PSession, CCharEntity* PChar) 
     {
         for (uint8 slot = 0; slot < 18; ++slot)
         {
-            if (PChar->equipLoc[slot] == this->Category && PChar->equip[slot] == this->PropertyItemIndex)
+            auto eloc = PChar->equipLocation(slot);
+            if (eloc && static_cast<uint8>(eloc->Container) == this->Category && eloc->Slot == this->PropertyItemIndex)
             {
                 return true;
             }
@@ -91,22 +94,20 @@ void GP_CLI_COMMAND_ITEM_USE::process(MapSession* PSession, CCharEntity* PChar) 
     };
 
     const bool isEquipment = PItem->isType(ITEM_WEAPON) || PItem->isType(ITEM_EQUIPMENT);
-    const bool isLocked    = PItem->isSubType(ITEM_LOCKED) && !(isEquipment && isEquipped());
-    if (isLocked ||
-        PItem->getReserve() > 0 ||
-        PItem->getCharPrice() > 0)
+    const bool isLocked    = PItem->isBusy() && !(isEquipment && isEquipped());
+    if (isLocked)
     {
-        ShowWarningFmt("GP_CLI_COMMAND_ITEM_USE: {} trying to use invalid item (locked/reserved/bazaared)", PChar->getName());
+        ShowWarningFmt("GP_CLI_COMMAND_ITEM_USE: {} trying to use a claimed item", PChar->getName());
         return;
     }
 
     // TODO: Using a charged item on a non-eligible target (i.e. Soultrapper): Cannot use the <item> on <target>.
     if (PChar->UContainer->GetType() != UCONTAINER_USEITEM)
     {
-        PChar->PAI->UseItem(this->ActIndex, this->Category, this->PropertyItemIndex);
+        PChar->PAI->UseItem(EntityId(PChar->GetEntity(this->ActIndex)), this->Category, this->PropertyItemIndex);
     }
     else
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::UNABLE_TO_USE_ITEM);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::ItemUnableToUse2);
     }
 }

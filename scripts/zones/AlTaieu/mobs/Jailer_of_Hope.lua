@@ -25,18 +25,19 @@ entity.onMobInitialize = function(mob)
 end
 
 entity.onMobSpawn = function(mob)
-    mob:setMobMod(xi.mobMod.WEAPON_BONUS, 78) -- 175 total weapon damage
+    mob:setMod(xi.mod.STORETP, 150)
+    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MODIFIER, 78) -- 175 total weapon damage
     mob:addMod(xi.mod.EVA, 30)
     mob:addMod(xi.mod.DEFP, 50)
     mob:addMod(xi.mod.ATTP, 50)
 
-    mob:setSpellList(0) -- If it dies with the ability to cast spells, the next spawn would be able to cast from the start.
+    mob:setSpellList(xi.mobSpellList.NONE) -- If it dies with the ability to cast spells, the next spawn would be able to cast from the start.
     mob:setMobMod(xi.mobMod.MAGIC_COOL, 20) -- This gives around 6 - 15 seconds between casts. Doesn't seem to work anywhere except in this function.
 
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.MIGHTY_STRIKES, cooldown = 90, hpp = math.random(85, 95) }, -- 'May use Mighty Strikes multiple times.'
+            { id = xi.mobSkill.MIGHTY_STRIKES_1, cooldown = 90, hpp = math.randomInt(85, 95) }, -- 'May use Mighty Strikes multiple times.'
         },
     })
 
@@ -57,12 +58,16 @@ entity.onMobSpawn = function(mob)
 end
 
 entity.onMobFight = function(mob, target)
+    if xi.combat.behavior.isEntityBusy(mob) then
+        return
+    end
+
     if
         mob:getLocalVar('SpellTime') < GetSystemTime() and
         mob:getLocalVar('SpellTime') ~= 0
     then
         -- Checks for it being 0 because it gets set to 0 to avoid setting the spell list repeatedly
-        mob:setSpellList(0)
+        mob:setSpellList(xi.mobSpellList.NONE)
         mob:setLocalVar('SpellTime', 0)
     end
 
@@ -70,17 +75,16 @@ entity.onMobFight = function(mob, target)
     local repeatMove = mob:getLocalVar('repeatMove')
     if
         repeatMove ~= 0 and
-        not xi.combat.behavior.isEntityBusy(mob) and
-        math.random(100) <= 75 -- High chance to use it again
+        math.randomInt(1, 100) <= 75 -- High chance to use it again
     then
         mob:useMobAbility(repeatMove, nil, 0)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     local skillId = skill:getID()
     if skillId == xi.mobSkill.PLASMA_CHARGE then -- Set spell list for Burst2/Thundaga3 upon using Plasma Charge. Allow for 60 seconds.
-        mob:setSpellList(140)
+        mob:setSpellList(xi.mobSpellList.JAILER_OF_HOPE)
         mob:setLocalVar('SpellTime', GetSystemTime() + 60)
     elseif
         skillId == xi.mobSkill.AERIAL_COLLISION or
@@ -100,10 +104,15 @@ entity.onMobWeaponSkill = function(target, mob, skill)
 end
 
 entity.onAdditionalEffect = function(mob, target, damage)
-    return xi.mob.onAddEffect(mob, target, damage, xi.mob.ae.STUN, { chance = 65, duration = math.random(4, 8) })
-end
+    local pTable =
+    {
+        chance         = 65,
+        effectId       = xi.effect.STUN,
+        magicalElement = xi.element.THUNDER,
+        duration       = math.randomInt(4, 8),
+    }
 
-entity.onMobDeath = function(mob, player, optParams)
+    return xi.combat.action.executeAddEffectEnfeeblement(mob, target, pTable)
 end
 
 return entity

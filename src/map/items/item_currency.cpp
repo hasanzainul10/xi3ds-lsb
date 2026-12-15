@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -29,3 +29,5 @@ CItemCurrency::CItemCurrency(uint16 id)
 }
 
 CItemCurrency::~CItemCurrency() = default;
+
+CItemCurrency::CItemCurrency(const CItemCurrency& other) = default;

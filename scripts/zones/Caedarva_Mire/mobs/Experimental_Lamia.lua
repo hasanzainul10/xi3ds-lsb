@@ -19,7 +19,7 @@ local function spawnMinions(mob, target)
         local minion = GetMobByID(i)
 
         if minion then
-            minion:setSpawn(x + math.random(-2, 2), y, z + math.random(-2, 2))
+            minion:setSpawn(x + math.randomInt(-2, 2), y, z + math.randomInt(-2, 2))
             minion:spawn()
             minion:updateEnmity(target)
         end
@@ -47,13 +47,10 @@ entity.onMobFight = function(mob, target)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     if mob:getLocalVar('spawnedMinions') == 0 then
         spawnMinions(mob, target)
     end
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

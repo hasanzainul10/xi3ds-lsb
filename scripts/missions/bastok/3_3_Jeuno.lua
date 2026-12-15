@@ -102,7 +102,7 @@ mission.sections =
             {
                 [322] = function(player, csid, option, npc)
                     player:setMissionStatus(mission.areaId, 1)
-                    npcUtil.giveKeyItem(player, xi.ki.LETTER_TO_THE_AMBASSADOR)
+                    npcUtil.giveKeyItem(player, xi.keyItem.LETTER_TO_THE_AMBASSADOR)
                 end,
             },
         },
@@ -146,7 +146,7 @@ mission.sections =
 
                 [41] = function(player, csid, option, npc)
                     player:setMissionStatus(mission.areaId, 2)
-                    player:delKeyItem(xi.ki.LETTER_TO_THE_AMBASSADOR)
+                    player:delKeyItem(xi.keyItem.LETTER_TO_THE_AMBASSADOR)
                 end,
             },
         },
@@ -160,16 +160,16 @@ mission.sections =
                     -- the key into a key item, allowing the player to drop the inventory key for space.
                     if
                         player:getMissionStatus(mission.areaId) == 2 and
-                        npcUtil.tradeHasExactly(trade, xi.item.DELKFUTT_KEY)
+                        npcUtil.tradeMatches(trade, { { xi.item.DELKFUTT_KEY, 1 } })
                     then
-                        return mission:progressEvent(1)
+                        return mission:progressCutscene(1)
                     end
                 end,
 
                 onTrigger = function(player, npc)
                     if player:getMissionStatus(mission.areaId) == 2 then
-                        if player:hasKeyItem(xi.ki.DELKFUTT_KEY) then
-                            return mission:progressEvent(1)
+                        if player:hasKeyItem(xi.keyItem.DELKFUTT_KEY) then
+                            return mission:progressCutscene(1)
                         else
                             return mission:messageSpecial(lowerDelkfuttID.text.THE_DOOR_IS_FIRMLY_SHUT_OPEN_KEY):setPriority(1000)
                         end
@@ -182,9 +182,9 @@ mission.sections =
                 [1] = function(player, csid, option, npc)
                     player:setMissionStatus(mission.areaId, 3)
 
-                    if not player:hasKeyItem(xi.ki.DELKFUTT_KEY) then
-                        npcUtil.giveKeyItem(player, xi.ki.DELKFUTT_KEY)
-                        player:confirmTrade()
+                    if not player:hasKeyItem(xi.keyItem.DELKFUTT_KEY) then
+                        npcUtil.giveKeyItem(player, xi.keyItem.DELKFUTT_KEY)
+                        player:tradeComplete()
                     end
                 end,
             },

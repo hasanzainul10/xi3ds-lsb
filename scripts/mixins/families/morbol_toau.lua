@@ -93,13 +93,13 @@ g_mixins.families.morbol_toau = function(morbolToAUMob)
 
         if
             not isWithinArea(attacker) and
-            (actionMsg == xi.msg.basic.HIT_DMG or actionMsg == xi.msg.basic.HIT_CRIT)
+            (actionMsg == xi.msg.basic.HIT_DMG or actionMsg == xi.msg.basic.ATTACK_CRIT)
         then
             local drainVar     = attacker:getLocalVar('[morbolToAU]drainPercent') / 100
             local drainPercent = drainVar > 0 and drainVar or 0.01
             local drainPotency = math.floor(target:getMaxHP() * drainPercent)
 
-            drainPotency = utils.handleStoneskin(target, drainPotency)
+            drainPotency = utils.handleStoneskin(target, drainPotency, xi.attackType.MAGICAL)
 
             action:additionalEffect(targetID, xi.subEffect.HP_DRAIN)
             action:addEffectMessage(targetID, xi.msg.basic.ADD_EFFECT_HP_DRAIN)

@@ -56,7 +56,16 @@ enum ConquestMessage : uint8
 
     // Influence point update from any zone to world.
     M2W_AddInfluencePoints,
+
+    // Impacts beastmen influence.
+    // Called when a player with Signet defeats mobs in a region.
+    M2W_AddMobKills,
+
+    // Impacts beastmen influence.
+    // Called when a player homepoints.
+    M2W_AddPlayerHomepoints,
 };
+
 DECLARE_FORMAT_AS_UNDERLYING(ConquestMessage);
 
 // W2M_BroadcastInfluencePoints
@@ -75,9 +84,16 @@ struct ConquestRegionControlUpdate
 // M2W_AddInfluencePoints
 struct ConquestAddInfluencePoints
 {
-    int32  points;
-    uint32 nation;
-    uint8  region;
+    int32      points;
+    xi::Nation nation;
+    xi::Region region;
+};
+
+// M2W_AddMobKills, M2W_AddPlayerHomepoints
+struct ConquestAddCounter
+{
+    int32      count;
+    xi::Region region;
 };
 
 //
@@ -86,8 +102,17 @@ struct ConquestAddInfluencePoints
 
 enum BesiegedMessage : uint8
 {
+    // Players restored Al Zahbi's Imperial defense value.
+    M2W_AddImperialDefense,
 };
+
 DECLARE_FORMAT_AS_UNDERLYING(BesiegedMessage);
+
+// M2W_AddImperialDefense
+struct BesiegedAddImperialDefense
+{
+    int32 points;
+};
 
 //
 // Campaign
@@ -96,6 +121,7 @@ DECLARE_FORMAT_AS_UNDERLYING(BesiegedMessage);
 enum CampaignMessage : uint8
 {
 };
+
 DECLARE_FORMAT_AS_UNDERLYING(CampaignMessage);
 
 //
@@ -105,4 +131,5 @@ DECLARE_FORMAT_AS_UNDERLYING(CampaignMessage);
 enum ColonizationMessage : uint8
 {
 };
+
 DECLARE_FORMAT_AS_UNDERLYING(ColonizationMessage);

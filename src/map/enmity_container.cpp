@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,18 +19,15 @@
 ===========================================================================
 */
 
-#include "common/logging.h"
 #include "common/settings.h"
 #include "common/utils.h"
 
-#include "ai/ai_container.h"
-#include "alliance.h"
 #include "enmity_container.h"
-#include "entities/battleentity.h"
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
+#include "entities/battle_entity.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
+#include "map_constants.h"
 #include "notoriety_container.h"
-#include "packets/entity_update.h"
 #include "status_effect_container.h"
 #include "utils/battleutils.h"
 #include "utils/zoneutils.h"
@@ -61,6 +58,7 @@ CEnmityContainer::~CEnmityContainer()
 void CEnmityContainer::Clear(uint32 EntityID)
 {
     TracyZoneScoped;
+
     if (EntityID == 0)
     {
         // Iterate over all all entries and remove the relevant entry from their notoriety list
@@ -101,6 +99,15 @@ void CEnmityContainer::LogoutReset(uint32 EntityID)
     }
 }
 
+void CEnmityContainer::ZoneInRebind(CBattleEntity* PEntity)
+{
+    if (const auto& enmity_obj = m_EnmityList.find(PEntity->id); enmity_obj != m_EnmityList.end())
+    {
+        enmity_obj->second.PEnmityOwner = PEntity;
+        PEntity->PNotorietyContainer->add(m_EnmityHolder);
+    }
+}
+
 void CEnmityContainer::SetActive(uint32 EntityID, bool active)
 {
     if (const auto& enmity_obj = m_EnmityList.find(EntityID); enmity_obj != m_EnmityList.end())
@@ -118,11 +125,14 @@ void CEnmityContainer::SetActive(uint32 EntityID, bool active)
 void CEnmityContainer::AddBaseEnmity(CBattleEntity* PChar)
 {
     TracyZoneScoped;
-    if (PChar->getZone() != m_EnmityHolder->getZone())
+
+    if (PChar->getZone() != m_EnmityHolder->getZone() || IgnorePets(PChar))
     {
         return;
     }
-    m_EnmityList.emplace(PChar->id, EnmityObject_t{ PChar, 0, 0, false });
+    // A char that zoned back in is a new object with the same id.
+    const auto enmityObj           = m_EnmityList.try_emplace(PChar->id, EnmityObject_t{ PChar, 0, 0, true }).first;
+    enmityObj->second.PEnmityOwner = PChar;
     PChar->PNotorietyContainer->add(m_EnmityHolder);
 }
 
@@ -132,18 +142,19 @@ void CEnmityContainer::AddBaseEnmity(CBattleEntity* PChar)
  *                                                                       *
  ************************************************************************/
 
-float CEnmityContainer::CalculateEnmityBonus(CBattleEntity* PEntity)
+auto CEnmityContainer::CalculateEnmityBonus(CBattleEntity* PEntity) -> float
 {
     TracyZoneScoped;
-    int enmityBonus = PEntity->getMod(Mod::ENMITY);
+
+    int enmityBonus = PEntity->getMod(xi::Mod::ENMITY);
 
     if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity))
     {
-        enmityBonus += PChar->PMeritPoints->GetMeritValue(MERIT_ENMITY_INCREASE, PChar) - PChar->PMeritPoints->GetMeritValue(MERIT_ENMITY_DECREASE, PChar);
+        enmityBonus += PChar->PMeritPoints->GetMeritValue(xi::Merit::EnmityIncrease, PChar) - PChar->PMeritPoints->GetMeritValue(xi::Merit::EnmityDecrease, PChar);
 
-        if (PChar->StatusEffectContainer->HasStatusEffect(EFFECT_SOULEATER))
+        if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Souleater))
         {
-            enmityBonus -= PChar->PMeritPoints->GetMeritValue(MERIT_MUTED_SOUL, PChar);
+            enmityBonus -= PChar->PMeritPoints->GetMeritValue(xi::Merit::MutedSoul, PChar);
         }
     }
 
@@ -167,6 +178,16 @@ void CEnmityContainer::UpdateEnmity(CBattleEntity* PEntity, int32 CE, int32 VE, 
         return;
     }
 
+    // If the entity ignores pets, fetch the master and add base enmity to them.
+    if (IgnorePets(PEntity))
+    {
+        if (withMaster && PEntity->PMaster != nullptr && CE >= 0 && VE >= 0)
+        {
+            AddBaseEnmity(PEntity->PMaster);
+        }
+        return;
+    }
+
     // you're too far away so i'm ignoring you
     if (!IsWithinEnmityRange(PEntity))
     {
@@ -177,34 +198,27 @@ void CEnmityContainer::UpdateEnmity(CBattleEntity* PEntity, int32 CE, int32 VE, 
     // Apply TH only if this was a direct action
     if (directAction)
     {
-        int16 THlevel = std::min<int16>(8, PEntity->getMod(Mod::TREASURE_HUNTER));
-        int16 GFlevel = PEntity->getMod(Mod::GILFINDER); // Is there a cap? Theoretical GF level cap could be GF 8 for 128/256 + 8*16 = 256/256
+        int16 THlevel = std::min<int16>(8, PEntity->getMod(xi::Mod::TREASURE_HUNTER));
+        int16 GFlevel = PEntity->getMod(xi::Mod::GILFINDER); // Is there a cap? Theoretical GF level cap could be GF 8 for 128/256 + 8*16 = 256/256
 
         // Enforce TH8 as max for THF main and TH4 as non-THF main
-        if (PEntity->GetMJob() != JOB_THF)
+        if (PEntity->GetMJob() != xi::Job::THF)
         {
-            THlevel = std::min<int16>(4, PEntity->getMod(Mod::TREASURE_HUNTER));
+            THlevel = std::min<int16>(4, PEntity->getMod(xi::Mod::TREASURE_HUNTER));
         }
 
-        if (m_EnmityHolder->m_THLvl < THlevel)
-        {
-            m_EnmityHolder->m_THLvl = THlevel;
-        }
+        m_EnmityHolder->m_THLvl = std::max(m_EnmityHolder->m_THLvl, THlevel);
 
-        if (m_EnmityHolder->m_GilfinderLevel < GFlevel)
-        {
-            m_EnmityHolder->m_GilfinderLevel = GFlevel;
-        }
+        m_EnmityHolder->m_GilfinderLevel = std::max(m_EnmityHolder->m_GilfinderLevel, GFlevel);
     }
 
     auto enmity_obj = m_EnmityList.find(PEntity->id);
 
     if (enmity_obj != m_EnmityList.end())
     {
-        if (enmity_obj->second.PEnmityOwner == nullptr)
-        {
-            enmity_obj->second.PEnmityOwner = PEntity;
-        }
+        enmity_obj->second.PEnmityOwner = PEntity;
+        PEntity->PNotorietyContainer->add(m_EnmityHolder);
+
         float bonus = CalculateEnmityBonus(PEntity);
 
         int32 newCE = (int32)(enmity_obj->second.CE + (CE > 0 ? CE * bonus : CE));
@@ -248,7 +262,7 @@ void CEnmityContainer::UpdateEnmity(CBattleEntity* PEntity, int32 CE, int32 VE, 
         if (withMaster && PEntity->PMaster != nullptr)
         {
             // add master to the enmity list (pet and charmed mob)
-            if (PEntity->objtype == TYPE_PET || (PEntity->objtype == TYPE_MOB && PEntity->PMaster != nullptr && PEntity->PMaster->objtype == TYPE_PC))
+            if (PEntity->objtype == TYPE_PET || (PEntity->objtype == TYPE_MOB && PEntity->PMaster != nullptr && dynamic_cast<const CCharEntity*>(PEntity->PMaster) != nullptr))
             {
                 AddBaseEnmity(PEntity->PMaster);
             }
@@ -261,11 +275,10 @@ void CEnmityContainer::UpdateEnmity(CBattleEntity* PEntity, int32 CE, int32 VE, 
     }
 }
 
-bool CEnmityContainer::HasID(uint32 TargetID)
+auto CEnmityContainer::HasID(uint32 TargetID) -> bool
 {
-    auto maybeID = std::find_if(
-        m_EnmityList.begin(),
-        m_EnmityList.end(),
+    auto maybeID = std::ranges::find_if(
+        m_EnmityList,
         [TargetID](auto elem)
         {
             return elem.first == TargetID;
@@ -283,7 +296,8 @@ bool CEnmityContainer::HasID(uint32 TargetID)
 void CEnmityContainer::UpdateEnmityFromCure(CBattleEntity* PEntity, uint8 level, int32 CureAmount, int32 fixedCE, int32 fixedVE)
 {
     TracyZoneScoped;
-    if (!IsWithinEnmityRange(PEntity))
+
+    if (!IsWithinEnmityRange(PEntity) || IgnorePets(PEntity))
     {
         return;
     }
@@ -300,7 +314,7 @@ void CEnmityContainer::UpdateEnmityFromCure(CBattleEntity* PEntity, uint8 level,
     }
     else
     {
-        CureAmount = (CureAmount < 1 ? 1 : CureAmount);
+        CureAmount = std::max(CureAmount, 1);
 
         CE = (int32)(40.0f / battleutils::GetEnmityModCure(level) * CureAmount * bonus * tranquilHeartReduction);
         VE = (int32)(240.0f / battleutils::GetEnmityModCure(level) * CureAmount * bonus * tranquilHeartReduction);
@@ -310,6 +324,9 @@ void CEnmityContainer::UpdateEnmityFromCure(CBattleEntity* PEntity, uint8 level,
 
     if (enmity_obj != m_EnmityList.end())
     {
+        enmity_obj->second.PEnmityOwner = PEntity;
+        PEntity->PNotorietyContainer->add(m_EnmityHolder);
+
         enmity_obj->second.CE     = std::clamp(enmity_obj->second.CE + CE, 0, EnmityCap);
         enmity_obj->second.VE     = std::clamp(enmity_obj->second.VE + VE, 0, EnmityCap);
         enmity_obj->second.active = true;
@@ -330,6 +347,7 @@ void CEnmityContainer::UpdateEnmityFromCure(CBattleEntity* PEntity, uint8 level,
 void CEnmityContainer::LowerEnmityByPercent(CBattleEntity* PEntity, uint8 percent, CBattleEntity* HateReceiver)
 {
     TracyZoneScoped;
+
     auto enmity_obj = m_EnmityList.find(PEntity->id);
 
     if (enmity_obj != m_EnmityList.end())
@@ -337,10 +355,10 @@ void CEnmityContainer::LowerEnmityByPercent(CBattleEntity* PEntity, uint8 percen
         float mod = ((float)(percent) / 100.0f);
 
         auto CEValue = (int32)(enmity_obj->second.CE * mod);
-        enmity_obj->second.CE -= (CEValue < 0 ? 0 : CEValue);
+        enmity_obj->second.CE -= std::max(CEValue, 0);
 
         auto VEValue = (int32)(enmity_obj->second.VE * mod);
-        enmity_obj->second.VE -= (VEValue < 0 ? 0 : VEValue);
+        enmity_obj->second.VE -= std::max(VEValue, 0);
 
         // transfer hate if HateReceiver not nullptr
         if (HateReceiver != nullptr)
@@ -356,13 +374,13 @@ void CEnmityContainer::LowerEnmityByPercent(CBattleEntity* PEntity, uint8 percen
  *                                                                       *
  ************************************************************************/
 
-int32 CEnmityContainer::GetCE(CBattleEntity* PEntity) const
+auto CEnmityContainer::GetCE(CBattleEntity* PEntity) const -> int32
 {
     auto PEnmity = m_EnmityList.find(PEntity->id);
     return PEnmity != m_EnmityList.end() ? PEnmity->second.CE : 0;
 }
 
-int32 CEnmityContainer::GetVE(CBattleEntity* PEntity) const
+auto CEnmityContainer::GetVE(CBattleEntity* PEntity) const -> int32
 {
     auto PEnmity = m_EnmityList.find(PEntity->id);
     return PEnmity != m_EnmityList.end() ? PEnmity->second.VE : 0;
@@ -420,7 +438,7 @@ void CEnmityContainer::UpdateEnmityFromDamage(CBattleEntity* PEntity, int32 Dama
             return;
         }
 
-        Damage          = (Damage < 1 ? 1 : Damage);
+        Damage          = std::max(Damage, 1);
         int16 damageMod = battleutils::GetEnmityModDamage(m_EnmityHolder->GetMLevel());
 
         int32 CE = (int32)(80.0f / damageMod * Damage);
@@ -428,10 +446,7 @@ void CEnmityContainer::UpdateEnmityFromDamage(CBattleEntity* PEntity, int32 Dama
 
         UpdateEnmity(PEntity, CE, VE);
 
-        if (m_EnmityHolder->m_HiPCLvl < PEntity->GetMLevel())
-        {
-            m_EnmityHolder->m_HiPCLvl = PEntity->GetMLevel();
-        }
+        m_EnmityHolder->m_HiPCLvl = std::max(m_EnmityHolder->m_HiPCLvl, PEntity->GetMLevel());
     }
 }
 
@@ -444,9 +459,10 @@ void CEnmityContainer::UpdateEnmityFromDamage(CBattleEntity* PEntity, int32 Dama
 void CEnmityContainer::UpdateEnmityFromAttack(CBattleEntity* PEntity, int32 Damage)
 {
     TracyZoneScoped;
+
     if (auto enmity_obj = m_EnmityList.find(PEntity->id); enmity_obj != m_EnmityList.end())
     {
-        float reduction = (100.0f - std::min<int16>(PEntity->getMod(Mod::ENMITY_LOSS_REDUCTION), 100)) / 100.0f;
+        float reduction = (100.0f - std::min<int16>(PEntity->getMod(xi::Mod::ENMITY_LOSS_REDUCTION), 100)) / 100.0f;
         int32 CE        = (int32)(-1800.0f * Damage / PEntity->GetMaxHP() * reduction);
 
         enmity_obj->second.CE = std::clamp(enmity_obj->second.CE + CE, 0, EnmityCap);
@@ -459,9 +475,8 @@ void CEnmityContainer::UpdateEnmityFromAttack(CBattleEntity* PEntity, int32 Dama
  *                                                                       *
  ************************************************************************/
 
-CBattleEntity* CEnmityContainer::GetHighestEnmity()
+auto CEnmityContainer::GetHighestEnmity() -> CBattleEntity*
 {
-    TracyZoneScoped;
     if (m_EnmityList.empty())
     {
         return nullptr;
@@ -481,9 +496,9 @@ CBattleEntity* CEnmityContainer::GetHighestEnmity()
             {
                 // Deal with ties by preferring current battle target
                 // Check if there is a tie, the current highest entity is valid, the mob has a battle target,
-                if (Enmity == HighestEnmity && highest != m_EnmityList.end() && m_EnmityHolder->GetBattleTargetID() != 0 &&
+                if (Enmity == HighestEnmity && highest != m_EnmityList.end() && m_EnmityHolder->battleTarget().isSet() &&
                     // the current highest entity is the current battle target
-                    highest->second.PEnmityOwner && highest->second.PEnmityOwner->targid == m_EnmityHolder->GetBattleTargetID())
+                    highest->second.PEnmityOwner && m_EnmityHolder->battleTarget() == highest->second.PEnmityOwner)
                 {
                     continue;
                 }
@@ -507,6 +522,11 @@ CBattleEntity* CEnmityContainer::GetHighestEnmity()
         // Is this still true?
         if (!PEntity || PEntity->getZone() != m_EnmityHolder->getZone() || PEntity->PInstance != m_EnmityHolder->PInstance || PEntity->isDead())
         {
+            if (PEntity)
+            {
+                PEntity->PNotorietyContainer->remove(m_EnmityHolder);
+            }
+
             m_EnmityList.erase(highest);
             PEntity = GetHighestEnmity();
         }
@@ -521,26 +541,41 @@ void CEnmityContainer::DecayEnmity()
         EnmityObject_t& PEnmityObject = it.second;
         constexpr int   decay_amount  = (int)(60 / kLogicUpdateRate); // TODO: This should decay relative to the delta tick time?
 
-        PEnmityObject.VE -= PEnmityObject.VE > decay_amount ? decay_amount : PEnmityObject.VE;
+        PEnmityObject.VE -= std::min(PEnmityObject.VE, decay_amount);
     }
 }
 
-bool CEnmityContainer::IsWithinEnmityRange(CBattleEntity* PEntity) const
+auto CEnmityContainer::IsWithinEnmityRange(CBattleEntity* PEntity) const -> bool
 {
     if (PEntity->getZone() != m_EnmityHolder->getZone())
     {
         return false;
     }
-    float maxRange = m_EnmityHolder->m_Type == MOBTYPE_NOTORIOUS ? 28.0f : 25.0f;
+    float maxRange = m_EnmityHolder->m_Type == xi::MobType::Notorious ? 28.0f : 25.0f;
     return isWithinDistance(m_EnmityHolder->loc.p, PEntity->loc.p, maxRange);
 }
 
-EnmityList_t* CEnmityContainer::GetEnmityList()
+auto CEnmityContainer::GetEnmityList() -> EnmityList_t*
 {
     return &m_EnmityList;
 }
 
-bool CEnmityContainer::IsTameable() const
+auto CEnmityContainer::IgnorePets(CBattleEntity* PEntity) const -> bool
+{
+    if (m_EnmityHolder->getMobMod(xi::MobMod::IgnorePets) == 0)
+    {
+        return false;
+    }
+
+    if (PEntity->objtype == TYPE_PET)
+    {
+        return true;
+    }
+
+    return PEntity->objtype == TYPE_MOB && PEntity->PMaster != nullptr && dynamic_cast<const CCharEntity*>(PEntity->PMaster) != nullptr;
+}
+
+auto CEnmityContainer::IsTameable() const -> bool
 {
     return m_tameable;
 }
@@ -548,6 +583,7 @@ bool CEnmityContainer::IsTameable() const
 void CEnmityContainer::UpdateEnmityFromCover(CBattleEntity* PCoverAbilityTarget, CBattleEntity* PCoverAbilityUser)
 {
     TracyZoneScoped;
+
     // Update Enmity if cover ability target and cover ability user are not nullptr
     if (PCoverAbilityTarget != nullptr && PCoverAbilityUser != nullptr)
     {

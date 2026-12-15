@@ -1,4 +1,4 @@
-﻿/*
+/*
  ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,50 +21,51 @@
 
 #pragma once
 
+#include "common/macros.h"
+#include "data/enums/container.h"
 #include "state.h"
 
 class CBattleEntity;
 class CCharEntity;
 class CItemUsable;
+class ItemUseTransaction;
 
 struct action_t;
 
 class CItemState : public CState
 {
 public:
-    CItemState(CCharEntity* PEntity, uint16 targid, uint8 loc, uint8 slotid);
-    void UpdateTarget(CBaseEntity* target) override;
-    void UpdateTarget(uint16 targid) override;
-    auto Update(timer::time_point tick) -> bool override;
+    CItemState(xi::Badge<CState>, CCharEntity* PEntity, const EntityId& target, uint8 loc, uint8 slotid);
+    ~CItemState() override;
+
+    DISALLOW_COPY_AND_MOVE(CItemState);
+
+    auto init() -> StateErrorOr<void> override;
+
     void Cleanup(timer::time_point tick) override;
     auto CanChangeState() -> bool override;
-    auto CanFollowPath() -> bool override
-    {
-        return false;
-    }
-
-    auto CanInterrupt() -> bool override
-    {
-        return m_interruptable;
-    }
-
-    void TryInterrupt(CBattleEntity* PTarget) override;
-
-    CItemUsable* GetItem() const;
-
+    auto CanFollowPath() -> bool override;
+    auto CanInterrupt() -> bool override;
+    void TryInterrupt(CBattleEntity* PAttacker) override;
+    auto GetItem() const -> CItemUsable*;
     void InterruptItem(action_t& action);
     auto FinishItem(action_t& action) -> bool;
 
 protected:
-    bool HasMoved() const;
+    auto Update(timer::time_point tick) -> bool override;
+    auto HasMoved() const -> bool;
+    auto validatedTarget() -> CBaseEntity*;
 
-    CCharEntity*    m_PEntity;
-    CItemUsable*    m_PItem;
-    uint8           m_location;
-    uint8           m_slot;
-    timer::duration m_castTime{};
-    timer::duration m_animationTime{};
-    position_t      m_startPos;
-    bool            m_interrupted{ false };
-    bool            m_interruptable{ true };
+    // Shadows CState::m_PEntity
+    CCharEntity* const m_PEntity;
+
+    CItemUsable*        m_PItem;
+    xi::Container       m_location;
+    uint8               m_slot;
+    timer::duration     m_castTime{};
+    timer::duration     m_animationTime{};
+    position_t          m_startPos;
+    bool                m_interrupted{ false };
+    bool                m_interruptable{ true };
+    ItemUseTransaction* tx_{ nullptr };
 };

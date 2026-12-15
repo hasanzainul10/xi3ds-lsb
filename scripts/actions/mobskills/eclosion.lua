@@ -9,7 +9,7 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
     mob:timer(4000, function(mobArg)
         mobArg:setStatus(xi.status.INVISIBLE)
         local mobID = mobArg:getID()
@@ -21,8 +21,8 @@ mobskillObject.onMobWeaponSkill = function(target, mob, skill)
             return
         end
 
-        wamoura:setSpawn(mobArg:getXPos(), mobArg:getYPos(), mobArg:getZPos())
         SpawnMob(mobID + 1)
+        wamoura:setPos(mobArg:getXPos(), mobArg:getYPos(), mobArg:getZPos(), mobArg:getRotPos())
 
         wamoura:addListener('DESPAWN', 'WAMOURA_DESPAWN', function(wamouraMob)
             GetMobByID(mobID):setRespawnTime(GetMobRespawnTime(mobID))

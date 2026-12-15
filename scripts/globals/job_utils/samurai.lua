@@ -2,7 +2,6 @@
 -- Samurai Job Utilities
 -----------------------------------
 require('scripts/globals/ability')
-require('scripts/globals/jobpoints')
 -----------------------------------
 xi = xi or {}
 xi.job_utils = xi.job_utils or {}
@@ -82,34 +81,25 @@ end
 -----------------------------------
 
 xi.job_utils.samurai.useMeikyoShisui = function(player, target, ability)
-    player:addStatusEffect(xi.effect.MEIKYO_SHISUI, 1, 0, 30)
+    player:addStatusEffect(xi.effect.MEIKYO_SHISUI, { power = 1, duration = 30, origin = player })
     player:addTP(3000)
 
     return 0
 end
 
 xi.job_utils.samurai.useYaegasumi = function(player, target, ability)
-    player:addStatusEffect(xi.effect.YAEGASUMI, 12, 0, 45)
+    player:addStatusEffect(xi.effect.YAEGASUMI, { power = 12, duration = 45, origin = player })
 
     return xi.effect.YAEGASUMI
 end
 
 xi.job_utils.samurai.useWardingCircle = function(player, target, ability)
     local duration = 180 + player:getMod(xi.mod.WARDING_CIRCLE_DURATION)
-    local power    = 15
-
-    if player:getMainJob() ~= xi.job.SAM then
-        power = 5
-    end
+    local power    = player:getMainJob() == xi.job.SAM and 15 or 5
 
     power = power + player:getMod(xi.mod.WARDING_CIRCLE_POTENCY)
 
-    -- Handle simplified message for other party members.
-    if player:getID() ~= target:getID() then
-        ability:setMsg(xi.msg.basic.FORTIFIED_DEMONS)
-    end
-
-    target:addStatusEffect(xi.effect.WARDING_CIRCLE, power, 0, duration)
+    target:addStatusEffect(xi.effect.WARDING_CIRCLE, { power = power, duration = duration, origin = player })
 
     return xi.effect.WARDING_CIRCLE
 end
@@ -122,7 +112,7 @@ xi.job_utils.samurai.useThirdEye = function(player, target, ability)
         -- Returns "no effect" message when Copy Image is active when Third Eye is used.
         ability:setMsg(xi.msg.basic.JA_NO_EFFECT)
     else
-        player:addStatusEffect(xi.effect.THIRD_EYE, 0, 0, 30) -- Power keeps track of procs
+        player:addStatusEffect(xi.effect.THIRD_EYE, { duration = 30, origin = player }) -- Power keeps track of procs
     end
 
     return xi.effect.THIRD_EYE
@@ -138,9 +128,9 @@ xi.job_utils.samurai.useHasso = function(player, target, ability)
     end
 
     if strboost > 0 then
-        target:delStatusEffect(xi.effect.HASSO)
-        target:delStatusEffect(xi.effect.SEIGAN)
-        target:addStatusEffect(xi.effect.HASSO, strboost, 0, 300)
+        target:delStatusEffectSilent(xi.effect.HASSO)
+        target:delStatusEffectSilent(xi.effect.SEIGAN)
+        target:addStatusEffect(xi.effect.HASSO, { power = strboost, duration = 300, origin = player })
     end
 
     return xi.effect.HASSO
@@ -154,16 +144,16 @@ xi.job_utils.samurai.useMeditate = function(player, target, ability)
         amount = 20 + player:getJobPointLevel(xi.jp.MEDITATE_EFFECT) * 5
     end
 
-    player:addStatusEffectEx(xi.effect.MEDITATE, 0, amount, 3, duration)
+    player:addStatusEffect(xi.effect.MEDITATE, { power = amount, duration = duration, origin = player, tick = 3, icon = 0 })
 
     return xi.effect.MEDITATE
 end
 
 xi.job_utils.samurai.useSeigan = function(player, target, ability)
     if target:isWeaponTwoHanded() then
-        target:delStatusEffect(xi.effect.HASSO)
-        target:delStatusEffect(xi.effect.SEIGAN)
-        target:addStatusEffect(xi.effect.SEIGAN, 0, 0, 300)
+        target:delStatusEffectSilent(xi.effect.HASSO)
+        target:delStatusEffectSilent(xi.effect.SEIGAN)
+        target:addStatusEffect(xi.effect.SEIGAN, { duration = 300, origin = player })
     end
 
     return xi.effect.SEIGAN
@@ -171,7 +161,7 @@ end
 
 xi.job_utils.samurai.useSekkanoki = function(player, target, ability)
     target:delStatusEffect(xi.effect.SEKKANOKI)
-    target:addStatusEffect(xi.effect.SEKKANOKI, 1, 0, 60)
+    target:addStatusEffect(xi.effect.SEKKANOKI, { power = 1, duration = 60, origin = player })
 
     return xi.effect.SEKKANOKI
 end
@@ -189,7 +179,7 @@ xi.job_utils.samurai.useKonzenIttai = function(player, target, ability, action)
         not target:hasStatusEffect(xi.effect.SKILLCHAIN, 0)
     then
         infoValue = params.hit
-        target:addStatusEffectEx(xi.effect.CHAINBOUND, 0, 2, 0, 10, 0, 1)
+        target:addStatusEffect(xi.effect.CHAINBOUND, { power = 2, duration = 10, origin = player, icon = 0, subPower = 1 })
     else
         ability:setMsg(xi.msg.basic.JA_NO_EFFECT)
     end
@@ -219,23 +209,23 @@ xi.job_utils.samurai.useKonzenIttai = function(player, target, ability, action)
 end
 
 xi.job_utils.samurai.useBladeBash = function(player, target, ability, action)
-    -- Damage
-    -- TODO: Verify damage formula and DRK interaction
-    local jobLevel = utils.getActiveJobLevel(player, xi.job.DRK)
-    local damage   = math.floor((jobLevel + 11) / 4 + player:getMod(xi.mod.WEAPON_BASH))
-    damage = utils.handleStoneskin(target, damage)
-    target:takeDamage(damage, player, xi.attackType.PHYSICAL, xi.damageType.BLUNT)
-    target:updateEnmityFromDamage(player, damage)
-
     -- Stun
     if
         not xi.data.statusEffect.isTargetImmune(target, xi.effect.STUN, xi.element.THUNDER) and
         not xi.data.statusEffect.isTargetResistant(player, target, xi.effect.STUN) and
         not xi.data.statusEffect.isEffectNullified(target, xi.effect.STUN, 0)
     then
-        local resistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, 0, 0, xi.skillRank.A_PLUS, xi.element.THUNDER, xi.mod.INT, xi.effect.STUN, 0)
-        if xi.data.statusEffect.isResistRateSuccessfull(xi.effect.STUN, resistanceRate, 0) then
-            target:addStatusEffect(xi.effect.STUN, 1, 0, 6 * resistanceRate)
+        local stunMaccParams =
+        {
+            effectId       = xi.effect.STUN,
+            magicalElement = xi.element.THUNDER,
+            skillRank      = xi.skillRank.A_PLUS,
+            actorStat      = xi.mod.INT,
+        }
+
+        local stunResistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, stunMaccParams)
+        if xi.data.statusEffect.isResistRateSuccessfull(xi.effect.STUN, stunResistanceRate, 0) then
+            target:addStatusEffect(xi.effect.STUN, { power = 1, duration = 6 * stunResistanceRate, origin = player })
         end
     end
 
@@ -245,10 +235,18 @@ xi.job_utils.samurai.useBladeBash = function(player, target, ability, action)
         not xi.data.statusEffect.isTargetResistant(player, target, xi.effect.PLAGUE) and
         not xi.data.statusEffect.isEffectNullified(target, xi.effect.PLAGUE, 0)
     then
-        local resistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, 0, 0, xi.skillRank.A_PLUS, xi.element.FIRE, xi.mod.INT, xi.effect.PLAGUE, 0)
-        if xi.data.statusEffect.isResistRateSuccessfull(xi.effect.PLAGUE, resistanceRate, 0) then
-            local duration = (15 + player:getMerit(xi.merit.BLADE_BASH)) * resistanceRate
-            target:addStatusEffect(xi.effect.PLAGUE, 5, 0, duration)
+        local plagueMaccParams =
+        {
+            effectId       = xi.effect.PLAGUE,
+            magicalElement = xi.element.FIRE,
+            skillRank      = xi.skillRank.A_PLUS,
+            actorStat      = xi.mod.INT,
+        }
+
+        local plagueResistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, plagueMaccParams)
+        if xi.data.statusEffect.isResistRateSuccessfull(xi.effect.PLAGUE, plagueResistanceRate, 0) then
+            local duration = (15 + player:getMerit(xi.merit.BLADE_BASH)) * plagueResistanceRate
+            target:addStatusEffect(xi.effect.PLAGUE, { power = 5, duration = duration, origin = player })
         end
     end
 
@@ -269,10 +267,11 @@ xi.job_utils.samurai.useBladeBash = function(player, target, ability, action)
 
     ability:setMsg(xi.msg.basic.JA_DAMAGE)
 
-    return damage
+    -- Blade Bash does not deal damage
+    return 0
 end
 
-xi.job_utils.samurai.useShikikoyo = function(player, target, ability)
+xi.job_utils.samurai.useShikikoyo = function(player, target, ability, action)
     local pTP = (player:getTP() - 1000) * (1 + (player:getMerit(xi.merit.SHIKIKOYO) - 12) / 100)
     pTP       = utils.clamp(pTP, 0, 3000 - target:getTP())
 
@@ -283,7 +282,7 @@ xi.job_utils.samurai.useShikikoyo = function(player, target, ability)
 end
 
 xi.job_utils.samurai.useSengikori = function(player, target, ability)
-    player:addStatusEffect(xi.effect.SENGIKORI, 25, 0, 60)
+    player:addStatusEffect(xi.effect.SENGIKORI, { power = 25, duration = 60, origin = player })
 
     return xi.effect.SENGIKORI
 end
@@ -291,14 +290,14 @@ end
 xi.job_utils.samurai.useHamanoha = function(player, target, ability)
     local jpValue = target:getJobPointLevel(xi.jp.HAMANOHA_DURATION)
 
-    target:addStatusEffect(xi.effect.HAMANOHA, 12, 0, 180 + jpValue)
+    target:addStatusEffect(xi.effect.HAMANOHA, { power = 12, duration = 180 + jpValue, origin = player })
 
     return xi.effect.HAMANOHA
 end
 
 xi.job_utils.samurai.useHagakure = function(player, target, ability)
     player:delStatusEffect(xi.effect.HAGAKURE)
-    player:addStatusEffect(xi.effect.HAGAKURE, 400, 0, 60, 0, 1000)
+    player:addStatusEffect(xi.effect.HAGAKURE, { power = 400, duration = 60, origin = player, subPower = 1000 })
 
     return xi.effect.HAGAKURE
 end

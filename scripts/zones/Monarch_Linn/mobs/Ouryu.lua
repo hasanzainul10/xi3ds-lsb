@@ -26,15 +26,15 @@ end
 
 local function fly(mob)
     mob:setAnimationSub(allFlightPhaseAnimationSub)
-    mob:addStatusEffectEx(xi.effect.ALL_MISS, 0, 1, 0, 0)
-    mob:setMobSkillAttack(731)
+    mob:addStatusEffect(xi.effect.ALL_MISS, { power = 1, duration = 7200, origin = mob, icon = 0 })
+    mob:setMobSkillAttack(xi.mobSkillList.OURYU_FLYING_ATTACK)
     setNextPhaseTriggers(mob, subsequentPhaseDuration)
 end
 
 local function landWithoutTouchdown(mob)
     mob:setAnimationSub(subsequentGroundPhaseAnimationSub)
     mob:delStatusEffect(xi.effect.ALL_MISS)
-    mob:setMobSkillAttack(0)
+    mob:setMobSkillAttack(xi.mobSkillList.NONE)
     setNextPhaseTriggers(mob, subsequentPhaseDuration)
     -- need to still show the touchdown animation (as per capture)
     mob:injectActionPacket(mob:getID(), 11, 974, 0, 0x18, 0, 0, 0)
@@ -45,15 +45,12 @@ end
 entity.onMobSpawn = function(mob)
     mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
     -- resetting so it doesn't respawn in flight mode
-    mob:setMobSkillAttack(0)
+    mob:setMobSkillAttack(xi.mobSkillList.NONE)
     -- subanim 0 is only used when it spawns until first flight
     mob:setAnimationSub(initialGroundPhaseAnimationSub)
-    if mob:hasStatusEffect(xi.effect.ALL_MISS) then
-        mob:delStatusEffect(xi.effect.ALL_MISS)
-    end
 
     -- 54 + 2 + 14 = 70 total damage (the 14 dmg accounts for a 25% boost)
-    mob:setMobMod(xi.mobMod.WEAPON_BONUS, 14)
+    mob:setMobMod(xi.mobMod.BASE_DAMAGE_MODIFIER, 14)
     mob:setMod(xi.mod.UDMGRANGE, -3500)
     mob:setMod(xi.mod.UDMGMAGIC, -3500)
     mob:addImmunity(xi.immunity.SLOW)
@@ -67,7 +64,7 @@ entity.onMobSpawn = function(mob)
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.INVINCIBLE, hpp = math.random(50, 85) },
+            { id = xi.mobSkill.INVINCIBLE_1, hpp = math.randomInt(50, 85) },
         },
     })
 
@@ -121,7 +118,7 @@ entity.onMobFight = function(mob, target)
             elseif mob:getAnimationSub() == allFlightPhaseAnimationSub then
                 -- use touchdown mobskill
                 -- touchdown script changes the animation sub, miss status, and mob skill attack
-                mob:useMobAbility(1302)
+                mob:useMobAbility(xi.mobSkill.TOUCHDOWN)
             -- subanimation 2 is on ground animation, so check if should fly
             elseif  mob:getAnimationSub() == subsequentGroundPhaseAnimationSub then
                 fly(mob)
@@ -140,9 +137,9 @@ entity.onMobFight = function(mob, target)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     -- only reset change vars if actually perform touchdown mobskill
-    if skill:getID() == 1302 then
+    if skill:getID() == xi.mobSkill.TOUCHDOWN then
         setNextPhaseTriggers(mob, subsequentPhaseDuration)
         -- always set this no matter how ouryu lands to avoid any issues
         mob:setLocalVar('mistmeltUsed', 0)

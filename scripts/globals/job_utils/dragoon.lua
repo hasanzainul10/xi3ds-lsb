@@ -2,8 +2,6 @@
 -- Dragoon Job Utilities
 -----------------------------------
 require('scripts/globals/ability')
-require('scripts/globals/combat/magic_hit_rate')
-require('scripts/globals/jobpoints')
 require('scripts/globals/spells/damage_spell')
 require('scripts/globals/weaponskills')
 -----------------------------------
@@ -75,7 +73,7 @@ local function performWSJump(player, target, action, params, abilityID)
     end
 
     -- Jumps add JUMP_TP_BONUS regardless of 0 dmg or miss and is affected by Store TP but not the target's subtle blow
-    local storeTPModifier = (100 + player:getMod(xi.mod.STORETP)) / 100
+    local storeTPModifier = (100 + player:getMod(xi.mod.STORETP) + player:getMerit(xi.merit.STORE_TP_EFFECT)) / 100
     local extraTP         = player:getMod(xi.mod.JUMP_TP_BONUS)
 
     -- Spirit jump specific TP bonus
@@ -94,11 +92,11 @@ local function performWSJump(player, target, action, params, abilityID)
     return damage, totalHits
 end
 
-local function cutEmpathyEffectTable(validEffects, i, maxCount)
+xi.job_utils.dragoon.cutEmpathyEffectTable = function(validEffects, i, maxCount)
     local delindex = 1
 
     while maxCount < i do
-        delindex = math.random(1, i)
+        delindex = math.randomInt(1, i)
 
         while validEffects[delindex + 1] ~= nil do
             validEffects[delindex] = validEffects[delindex + 1]
@@ -204,7 +202,7 @@ xi.job_utils.dragoon.useSpiritSurge = function(player, target, ability)
     target:resetRecast(xi.recast.ABILITY, 159) -- High Jump
     target:resetRecast(xi.recast.ABILITY, 160) -- Super Jump
 
-    target:addStatusEffect(xi.effect.SPIRIT_SURGE, maxHPBoost, 0, duration, 0, strBoost)
+    target:addStatusEffect(xi.effect.SPIRIT_SURGE, { power = maxHPBoost, duration = duration, origin = player, subPower = strBoost })
     target:addHP(petHP) -- Add in wyvern's remaining HP before the wyvern was despawned
 end
 
@@ -214,16 +212,13 @@ end
 
 xi.job_utils.dragoon.useAncientCircle = function(player, target, ability)
     local duration = 180 + player:getMod(xi.mod.ANCIENT_CIRCLE_DURATION)
-    local jpValue  = player:getJobPointLevel(xi.jp.ANCIENT_CIRCLE_EFFECT)
-    local power    = 5
-
-    if player:getMainJob() == xi.job.DRG then
-        power = 15 + jpValue
-    end
+    local power    = player:getMainJob() == xi.job.DRG and 15 or 5
 
     power = power + player:getMod(xi.mod.ANCIENT_CIRCLE_POTENCY)
 
-    target:addStatusEffect(xi.effect.ANCIENT_CIRCLE, power, 0, duration)
+    ability:setMsg(xi.msg.basic.USES_ABILITY_FORTIFIED_DRAGONS)
+
+    target:addStatusEffect(xi.effect.ANCIENT_CIRCLE, { power = power, duration = duration, origin = player })
 
     return xi.effect.ANCIENT_CIRCLE
 end
@@ -244,13 +239,13 @@ xi.job_utils.dragoon.useJump = function(player, target, ability, action)
         player:hasStatusEffect(xi.effect.SPIRIT_SURGE) and
         not target:hasStatusEffect(xi.effect.DEFENSE_DOWN) -- Does this overwrite itself?
     then
-        target:addStatusEffect(xi.effect.DEFENSE_DOWN, 20, 0, 60)
+        target:addStatusEffect(xi.effect.DEFENSE_DOWN, { power = 20, duration = 60, origin = player })
     end
 
     return damage
 end
 
-local function checkForRemovableEffectsOnSpiritLink(player, wyvern)
+xi.job_utils.dragoon.checkForRemovableEffectsOnSpiritLink = function(player, wyvern)
     -- Removes all DoTs, all at once.
     -- Would this be better as an DoT effect flag?
     -- https://www.ffxiah.com/forum/topic/44396/sigurds-descendants-the-art-of-dragon-slaying/108/#3646578
@@ -306,33 +301,26 @@ local function checkForRemovableEffectsOnSpiritLink(player, wyvern)
         end
 
         if #validEffects > 0 then
-            local removeIndex = math.random(1, #validEffects)
+            local removeIndex = math.randomInt(1, #validEffects)
 
             wyvern:delStatusEffect(validEffects[removeIndex])
             table.remove(validEffects, removeIndex)
 
             if #validEffects > 0 then
-                wyvern:delStatusEffect(validEffects[math.random(1, #validEffects)])
+                wyvern:delStatusEffect(validEffects[math.randomInt(1, #validEffects)])
             end
         end
     end
 end
 
-xi.job_utils.dragoon.useSpiritLink = function(player, target, ability, action)
-    local wyvern      = player:getPet()
-    local playerHP    = player:getHP()
-    local petTP       = wyvern:getTP()
-    local regenAmount = player:getMainLvl() / 3 -- level/3 tic regen
-
-    checkForRemovableEffectsOnSpiritLink(player, wyvern)
-
-    -- Empathy copying
+xi.job_utils.dragoon.applyEmpathyBonus = function(player, wyvern)
     local empathyTotal = player:getMerit(xi.merit.EMPATHY)
 
     -- Add wyvern levels to the tune of 200 per empathy merit
     xi.job_utils.dragoon.addWyvernExp(player, 200 * empathyTotal)
 
     if empathyTotal > 0 then
+        ---@type CStatusEffect[]
         local validEffects = {}
         local i            = 0
         local effects      = player:getStatusEffects()
@@ -348,7 +336,7 @@ xi.job_utils.dragoon.useSpiritLink = function(player, target, ability, action)
         if i < empathyTotal then
             empathyTotal = i
         elseif i > empathyTotal then
-            validEffects = cutEmpathyEffectTable(validEffects, i, empathyTotal)
+            validEffects = xi.job_utils.dragoon.cutEmpathyEffectTable(validEffects, i, empathyTotal)
         end
 
         local copyEffect = nil
@@ -358,12 +346,24 @@ xi.job_utils.dragoon.useSpiritLink = function(player, target, ability, action)
                 wyvern:delStatusEffectSilent(copyEffect:getEffectType())
             end
 
-            wyvern:addStatusEffect(copyEffect:getEffectType(), copyEffect:getPower(), copyEffect:getTick(), math.ceil((copyEffect:getTimeRemaining()) / 1000)) -- id, power, tick, duration(convert ms to s)
+            wyvern:copyStatusEffect(copyEffect)
             copyi = copyi + 1
         end
     end
+end
 
-    wyvern:addStatusEffect(xi.effect.REGEN, regenAmount, 3, 90, 0, 0, 0) -- 90 seconds of regen
+xi.job_utils.dragoon.useSpiritLink = function(player, target, ability, action)
+    local wyvern      = player:getPet()
+    local playerHP    = player:getHP()
+    local petTP       = wyvern:getTP()
+    local regenAmount = player:getMainLvl() / 3 -- level/3 tic regen
+
+    xi.job_utils.dragoon.checkForRemovableEffectsOnSpiritLink(player, wyvern)
+
+    -- Empathy: copy status effects and grant wyvern EXP
+    xi.job_utils.dragoon.applyEmpathyBonus(player, wyvern)
+
+    wyvern:addStatusEffect(xi.effect.REGEN, { power = regenAmount, duration = 90, origin = player, tick = 3 }) -- 90 seconds of regen
     player:addTP(petTP / 2) -- add half wyvern tp to you
     wyvern:delTP(petTP / 2) -- remove half tp from wyvern
 
@@ -372,21 +372,19 @@ xi.job_utils.dragoon.useSpiritLink = function(player, target, ability, action)
     local drainamount = 0
 
     if wyvern:getHP() ~= wyvern:getMaxHP() then
-        drainamount = (math.random(25, 35) / 100) * playerHP
+        drainamount = (math.randomInt(25, 35) / 100) * playerHP
         drainamount = drainamount * (1 - (0.01 * player:getJobPointLevel(xi.jp.SPIRIT_LINK_EFFECT)))
     end
 
     -- Handle Stoneskin.
     local stoneskinPower = 0
-
-    if player:hasStatusEffect(xi.effect.STONESKIN) then
-        stoneskinPower = player:getMod(xi.mod.STONESKIN)
+    local stoneskin      = player:getStatusEffect(xi.effect.STONESKIN)
+    if stoneskin then
+        stoneskinPower = stoneskin:getPower()
 
         -- If stoneskin is more powerfull than the amount to be drained.
         if stoneskinPower > drainamount then
-            local effect = player:getStatusEffect(xi.effect.STONESKIN)
-            effect:setPower(effect:getPower() - drainamount) -- Fixes the status effect so when it ends it uses the new power instead of old.
-            player:delMod(xi.mod.STONESKIN, drainamount)     -- Removes the amount from the mod.
+            stoneskin:setPower(stoneskinPower - drainamount) -- Fixes the status effect so when it ends it uses the new power instead of old.
 
         -- If stoneskin is as powerful or less than the amount to be drained.
         else
@@ -399,7 +397,7 @@ xi.job_utils.dragoon.useSpiritLink = function(player, target, ability, action)
 
     local healPet = drainamount * 2
 
-    if player:getEquipID(xi.slot.HEAD) == xi.item.DRACHEN_ARMET_P1 then
+    if xi.equipment.getUsableEquipID(player, xi.slot.HEAD) == xi.item.DRACHEN_ARMET_P1 then
         healPet = healPet + 15
     end
 
@@ -460,7 +458,11 @@ xi.job_utils.dragoon.useSuperJump = function(player, target, ability)
         wyvern:usePetAbility(xi.jobAbility.SUPER_CLIMB, wyvern)
     end
 
-    -- Handle Spirit Surge -50% enmity reduction on super jump to closest party member behind the dragoon
+    -- Handle Spirit Surge enmity reduction on super jump
+    xi.job_utils.dragoon.superJumpSurgeEffect(player, target)
+end
+
+xi.job_utils.dragoon.superJumpSurgeEffect = function(player, target)
     if player:hasStatusEffect(xi.effect.SPIRIT_SURGE) then
         local minDistance = 9999
         local closestPartyMember = nil
@@ -487,7 +489,7 @@ xi.job_utils.dragoon.useSuperJump = function(player, target, ability)
             (player:checkDistance(target) < closestPartyMember:checkDistance(target)) -- Verify dragoon is closer than the party member that we want to reduce the enmity of
         then
             if target:isMob() then
-                target:lowerEnmity(closestPartyMember, 50)
+                target:lowerEnmity(closestPartyMember, 100)
             end
         end
     end
@@ -497,7 +499,7 @@ end
 xi.job_utils.dragoon.useAngon = function(player, target, ability)
     local duration   = 15 + player:getMerit(xi.merit.ANGON) -- This will return 30 sec at one investment because merit power is 15.
 
-    if not target:addStatusEffect(xi.effect.DEFENSE_DOWN, 20, 0, duration) then
+    if not target:addStatusEffect(xi.effect.DEFENSE_DOWN, { power = 20, duration = duration, origin = player }) then
         ability:setMsg(xi.msg.basic.MAGIC_NO_EFFECT)
     end
 
@@ -507,16 +509,16 @@ xi.job_utils.dragoon.useAngon = function(player, target, ability)
     return xi.effect.DEFENSE_DOWN
 end
 
-xi.job_utils.dragoon.useDeepBreathing = function(player, target, ability)
+xi.job_utils.dragoon.useDeepBreathing = function(player, target, ability, action)
     local wyvern = getWyvern(player)
 
     if wyvern then
-        wyvern:addStatusEffect(xi.effect.MAGIC_ATK_BOOST, 0, 0, 180) -- Message when effect is lost is 'Magic Attack boost wears off.'
+        wyvern:addStatusEffect(xi.effect.MAGIC_ATK_BOOST, { duration = 180, origin = player }) -- Message when effect is lost is 'Magic Attack boost wears off.'
     end
 end
 
 xi.job_utils.dragoon.useSpiritBond = function(player, target, ability)
-    player:addStatusEffect(xi.effect.SPIRIT_BOND, 0, 0, 180)
+    player:addStatusEffect(xi.effect.SPIRIT_BOND, { duration = 180, origin = player })
 
     return xi.effect.SPIRIT_BOND
 end
@@ -561,7 +563,7 @@ xi.job_utils.dragoon.useSoulJump = function(player, target, ability, action)
 end
 
 xi.job_utils.dragoon.useDragonBreaker = function(player, target, ability)
-    target:addStatusEffect(xi.effect.DRAGON_BREAKER, 20, 0, 180)
+    target:addStatusEffect(xi.effect.DRAGON_BREAKER, { power = 20, duration = 180, origin = player })
 end
 
 xi.job_utils.dragoon.useFlyHigh = function(player, target, ability)
@@ -572,7 +574,7 @@ xi.job_utils.dragoon.useFlyHigh = function(player, target, ability)
     target:resetRecast(xi.recast.ABILITY, 166) -- Spirit Jump
     target:resetRecast(xi.recast.ABILITY, 167) -- Soul Jump
 
-    player:addStatusEffect(xi.effect.FLY_HIGH, 0, 0, 30)
+    player:addStatusEffect(xi.effect.FLY_HIGH, { duration = 30, origin = player })
 
     return xi.effect.FLY_HIGH
 end
@@ -584,7 +586,7 @@ xi.job_utils.dragoon.useSteadyWing = function(player, target, ability, action)
     if wyvern then
         local power = wyvern:getMaxHP() * 0.3 + wyvern:getMaxHP() - wyvern:getHP()
 
-        if wyvern:addStatusEffect(xi.effect.STONESKIN, power, 0, 300) then
+        if wyvern:addStatusEffect(xi.effect.STONESKIN, { power = power, duration = 300, origin = player }) then
             local effect = wyvern:getStatusEffect(xi.effect.STONESKIN)
 
             if effect then
@@ -596,6 +598,36 @@ xi.job_utils.dragoon.useSteadyWing = function(player, target, ability, action)
         -- Steady Wing is self target but reports effect on Wyvern.
         action:ID(player:getID(), wyvern:getID())
     end
+end
+
+xi.job_utils.dragoon.getDeepBreathingBonus = function(wyvern, master, isHealing)
+    local bonus = 0
+    local hadEffect = wyvern:hasStatusEffect(xi.effect.MAGIC_ATK_BOOST)
+
+    if hadEffect then
+        local deepBreathingMerits = master:getMerit(xi.merit.DEEP_BREATHING)
+        local enhanceDB = master:getMod(xi.mod.ENHANCE_DEEP_BREATHING)
+
+        if isHealing then
+            bonus = 37.5 + (12.5 * deepBreathingMerits)
+
+            -- add in augment power, +5 per merit level (including first)
+            if enhanceDB > 0 then
+                bonus = bonus + deepBreathingMerits * 5
+            end
+        else
+            bonus = 0.75 + (0.25 * deepBreathingMerits)
+
+            -- add in augment power, +0.1 per merit level (including first)
+            if enhanceDB > 0 then
+                bonus = bonus + deepBreathingMerits * 0.1
+            end
+        end
+
+        wyvern:delStatusEffect(xi.effect.MAGIC_ATK_BOOST)
+    end
+
+    return bonus
 end
 
 -- Breath Formula: https://www.bg-wiki.com/ffxi/Wyvern_(Dragoon_Pet)#Healing_Breath
@@ -610,20 +642,7 @@ xi.job_utils.dragoon.useHealingBreath = function(wyvern, target, skill, action)
     }
 
     local master              = wyvern:getMaster()
-    local deepBreathingMerits = master:getMerit(xi.merit.DEEP_BREATHING)
-    local deepMult            = 0
-
-    if wyvern:hasStatusEffect(xi.effect.MAGIC_ATK_BOOST) then
-        deepMult = 37.5 + (12.5 * deepBreathingMerits)
-
-        -- add in augment power, +5 per merit level (including first)
-        if master:getMod(xi.mod.ENHANCE_DEEP_BREATHING) > 0 then
-            deepMult = deepMult + deepBreathingMerits * 5
-        end
-
-        wyvern:delStatusEffect(xi.effect.MAGIC_ATK_BOOST)
-    end
-
+    local deepMult            = xi.job_utils.dragoon.getDeepBreathingBonus(wyvern, master, true)
     local jobPointBonus       = master:getJobPointLevel(xi.jp.WYVERN_BREATH_EFFECT) * 10
     local breathAugmentsBonus = 1 + master:getMod(xi.mod.UNCAPPED_WYVERN_BREATH) / 100
     local gear                = master:getMod(xi.mod.WYVERN_BREATH) -- Master gear that enhances breath
@@ -657,23 +676,10 @@ end
 -- https://www.bg-wiki.com/ffxi/Wyvern_(Dragoon_Pet)#Elemental_Breath
 xi.job_utils.dragoon.useDamageBreath = function(wyvern, target, skill, action, damageType)
     local master                  = wyvern:getMaster()
-    local deepBreathingMerits     = master:getMerit(xi.merit.DEEP_BREATHING)
-    local deepBreathingMultiplier = 0
-
-    if wyvern:hasStatusEffect(xi.effect.MAGIC_ATK_BOOST) then
-        deepBreathingMultiplier = 0.75 + (0.25 * deepBreathingMerits)
-
-        -- add in augment power, +0.1 per merit level (including first)
-        if master:getMod(xi.mod.ENHANCE_DEEP_BREATHING) > 0 then
-            deepBreathingMultiplier = deepBreathingMultiplier + deepBreathingMerits * 0.1
-        end
-
-        wyvern:delStatusEffect(xi.effect.MAGIC_ATK_BOOST)
-    end
-
-    local jobPointBonus       = master:getJobPointLevel(xi.jp.WYVERN_BREATH_EFFECT) * 10
-    local breathAugmentsBonus = master:getMod(xi.mod.UNCAPPED_WYVERN_BREATH) / 100
-    local gearMultiplier      = master:getMod(xi.mod.WYVERN_BREATH) -- Master gear that enhances breath
+    local deepBreathingMultiplier = xi.job_utils.dragoon.getDeepBreathingBonus(wyvern, master, false)
+    local jobPointBonus           = master:getJobPointLevel(xi.jp.WYVERN_BREATH_EFFECT) * 10
+    local breathAugmentsBonus     = master:getMod(xi.mod.UNCAPPED_WYVERN_BREATH) / 100
+    local gearMultiplier          = master:getMod(xi.mod.WYVERN_BREATH) -- Master gear that enhances breath
 
     -- gear cap of 64/256 in multiplier
     gearMultiplier = 1.0 + (math.min(gearMultiplier, 64)) / 256
@@ -686,19 +692,25 @@ xi.job_utils.dragoon.useDamageBreath = function(wyvern, target, skill, action, d
         wyvern:addTP(strafeMeritPower * 5) -- add 50 TP per merit with augmented AF2 legs
     end
 
-    local bonusMacc          = strafeMeritPower + master:getMod(xi.mod.WYVERN_BREATH_MACC)
-    local element            = damageType - xi.damageType.ELEMENTAL
-    local _, skillchainCount = xi.magicburst.formMagicBurst(target, element)
+    local element         = damageType - xi.damageType.ELEMENTAL
+    local skillchainCount = xi.combat.magicBurst.getMagicBurstTier(target, element)
 
     -- Breath accuracy is directly affected by a wyvern's current HP, but no data exists.
-    local resist              = xi.combat.magicHitRate.calculateResistRate(wyvern, target, 0, 0, 0, element, 0, 0, bonusMacc)
+    local maccParams =
+    {
+        magicalElement = damageType - xi.damageType.ELEMENTAL,
+        magicBurstTier = skillchainCount,
+        bonusMacc      = strafeMeritPower + master:getMod(xi.mod.WYVERN_BREATH_MACC),
+    }
+
+    local resist              = xi.combat.magicHitRate.calculateResistRate(wyvern, target, maccParams)
     local sdt                 = xi.combat.damage.magicalElementSDT(target, element)
-    local absorb              = xi.spells.damage.calculateAbsorption(target, element, true)
-    local nullify             = xi.spells.damage.calculateNullification(target, element, true, true)
+    local absorb              = xi.spells.damage.calculateAbsorption(target, element, false, true, false, true)
+    local nullify             = xi.spells.damage.calculateNullification(target, element, false, true, false, true)
     local magicBurst          = 1
 
     if skillchainCount > 0 then
-        magicBurst = xi.spells.damage.calculateIfMagicBurst(target, element, skillchainCount)
+        magicBurst = xi.spells.damage.calculateIfMagicBurst(wyvern, target, element, skillchainCount)
     end
 
     -- It appears that MB breaths don't do more damage based on testing.

@@ -58,7 +58,7 @@ end
 -----------------------------------
 -- Ability Use Functions
 -----------------------------------
-xi.job_utils.paladin.useChivalry = function(player, target, ability)
+xi.job_utils.paladin.useChivalry = function(player, target, ability, action)
     local merits = player:getMerit(xi.merit.CHIVALRY) - 5
     local tp     = target:getTP()
     local base   = 0.05 + (player:getMod(xi.mod.ENHANCES_CHIVALRY) / 100)
@@ -76,7 +76,7 @@ xi.job_utils.paladin.useCover = function(player, target, ability)
     local jpValue      = player:getJobPointLevel(xi.jp.COVER_DURATION)
     local duration     = baseDuration + bonusTime + player:getMerit(xi.merit.COVER_EFFECT_LENGTH) + player:getMod(xi.mod.COVER_DURATION) + jpValue
 
-    player:addStatusEffect(xi.effect.COVER, player:getMod(xi.mod.COVER_TO_MP), 0, duration)
+    player:addStatusEffect(xi.effect.COVER, { power = player:getMod(xi.mod.COVER_TO_MP), duration = duration, origin = player })
     player:setLocalVar('COVER_ABILITY_TARGET', target:getID())
     ability:setMsg(xi.msg.basic.COVER_SUCCESS)
 end
@@ -85,37 +85,30 @@ xi.job_utils.paladin.useDivineEmblem = function(player, target, ability)
     -- Divine Magic bonus damage handled in globals/magic.lua
     local power = 50 + player:getMod(xi.mod.ENHANCES_DIVINE_EMBLEM) -- 50% increase to enmity
 
-    player:addStatusEffect(xi.effect.DIVINE_EMBLEM, power, 0, 60)
+    player:addStatusEffect(xi.effect.DIVINE_EMBLEM, { power = power, duration = 60, origin = player })
 
     return xi.effect.DIVINE_EMBLEM
 end
 
-xi.job_utils.paladin.useFealty = function(player, target, ability)
+xi.job_utils.paladin.useFealty = function(player, target, ability, action)
     local merits    = player:getMerit(xi.merit.FEALTY) - 5
     local enhFealty = (player:getMerit(xi.merit.FEALTY) / 5) * player:getMod(xi.mod.ENHANCES_FEALTY)
     local duration  = 60 + merits + enhFealty
 
-    player:addStatusEffect(xi.effect.FEALTY, 1, 0, duration)
+    player:addStatusEffect(xi.effect.FEALTY, { power = 1, duration = duration, origin = player })
 
     return xi.effect.FEALTY
 end
 
 xi.job_utils.paladin.useHolyCircle = function(player, target, ability)
-    -- TODO:
-    -- Create Bonus vs Ecosystem handling
-    -- https://www.bg-wiki.com/ffxi/Holy_Circle
     -- Main (PLD) job gives a unique 15% damage bonus against undead, 15% damage resistance from undead, and likely +15% Undead Killer.
     -- When subbed, gives 5% of these bonuses.
     local duration = 180 + player:getMod(xi.mod.HOLY_CIRCLE_DURATION)
-    local power    = 15
-
-    if player:getMainJob() ~= xi.job.PLD then
-        power = 5
-    end
+    local power    = player:getMainJob() == xi.job.PLD and 15 or 5
 
     power = power + player:getMod(xi.mod.HOLY_CIRCLE_POTENCY)
 
-    target:addStatusEffect(xi.effect.HOLY_CIRCLE, power, 0, duration)
+    target:addStatusEffect(xi.effect.HOLY_CIRCLE, { power = power, duration = duration, origin = player })
 
     return xi.effect.HOLY_CIRCLE
 end
@@ -136,19 +129,19 @@ xi.job_utils.paladin.useIntervene = function(player, target, ability)
 
     damage = damage * jpValue
 
-    target:addStatusEffect(xi.effect.INTERVENE, 1, 0, 30)
+    target:addStatusEffect(xi.effect.INTERVENE, { power = 1, duration = 30, origin = player })
 
     return damage
 end
 
 xi.job_utils.paladin.useInvincible = function(player, target, ability)
-    player:addStatusEffect(xi.effect.INVINCIBLE, 1, 0, 30)
+    player:addStatusEffect(xi.effect.INVINCIBLE, { power = 1, duration = 30, origin = player })
 
     return xi.effect.INVINCIBLE
 end
 
 xi.job_utils.paladin.useMajesty = function(player, target, ability)
-    player:addStatusEffect(xi.effect.MAJESTY, 25, 0, 180)
+    player:addStatusEffect(xi.effect.MAJESTY, { power = 25, duration = 180, origin = player })
 
     return xi.effect.MAJESTY
 end
@@ -157,7 +150,7 @@ xi.job_utils.paladin.usePalisade = function(player, target, ability)
     local jpValue = player:getJobPointLevel(xi.jp.PALISADE_EFFECT)
     local power   = 30 + jpValue
 
-    player:addStatusEffect(xi.effect.PALISADE, power, 0, 60)
+    player:addStatusEffect(xi.effect.PALISADE, { power = power, duration = 60, origin = player })
 
     return xi.effect.PALISADE
 end
@@ -165,7 +158,7 @@ end
 xi.job_utils.paladin.useRampart = function(player, target, ability)
     local duration = 30 + player:getMod(xi.mod.RAMPART_DURATION)
 
-    target:addStatusEffect(xi.effect.RAMPART, 2500, 0, duration)
+    target:addStatusEffect(xi.effect.RAMPART, { power = 2500, duration = duration, origin = player })
 
     return xi.effect.RAMPART
 end
@@ -180,7 +173,7 @@ xi.job_utils.paladin.useSentinel = function(player, target, ability)
     local duration    = 30 + enhGuardian
 
     -- Sent as positive power because UINTs, man.
-    player:addStatusEffect(xi.effect.SENTINEL, power, 3, duration, 0, guardian + jpValue)
+    player:addStatusEffect(xi.effect.SENTINEL, { power = power, duration = duration, origin = player, tick = 3, subPower = guardian + jpValue })
 
     return xi.effect.SENTINEL
 end
@@ -190,14 +183,15 @@ xi.job_utils.paladin.useSepulcher = function(player, target, ability)
     local jpValue  = player:getJobPointLevel(xi.jp.SEPULCHER_DURATION)
     local duration = 180 + jpValue
 
-    target:addStatusEffect(xi.effect.SEPULCHER, power, 0, duration)
+    target:addStatusEffect(xi.effect.SEPULCHER, { power = power, duration = duration, origin = player })
+
+    return xi.effect.SEPULCHER
 end
 
 xi.job_utils.paladin.useShieldBash = function(player, target, ability)
     local shieldSize = player:getShieldSize()
     local jpValue    = player:getJobPointLevel(xi.jp.SHIELD_BASH_EFFECT)
     local damage     = math.floor(player:getMainLvl() * 0.273)
-    local chance     = 90
 
     if shieldSize == 2 then
         damage = 13 + damage
@@ -210,25 +204,40 @@ xi.job_utils.paladin.useShieldBash = function(player, target, ability)
     -- Main job factors
     if player:getMainJob() ~= xi.job.PLD then
         damage = math.floor(damage / 2.5)
-        chance = 60
     else
         damage = math.floor(damage)
     end
 
     damage = damage + player:getMod(xi.mod.SHIELD_BASH) + (jpValue * 10)
 
-    -- Calculate stun proc chance
-    chance = chance + (player:getMainLvl() - target:getMainLvl()) * 5
+    -- Apply stun effect
+    if
+        not xi.data.statusEffect.isTargetImmune(target, xi.effect.STUN, xi.element.THUNDER) and
+        not xi.data.statusEffect.isTargetResistant(player, target, xi.effect.STUN) and
+        not xi.data.statusEffect.isEffectNullified(target, xi.effect.STUN, 0)
+    then
+        -- Tested vs lvl 100 Chapuli vs a level 15 PLD with 0 shield skill. Chapuli have 373 meva, with floored dINT and an additional 20 to hit 95%
+        -- The most conservative estimate is +428~ macc but there's no "magic numbers" that fit other than +512
+        local maccParams =
+        {
+            effectId       = xi.effect.STUN,
+            magicalElement = xi.element.THUNDER,
+            skillType      = xi.skill.SHIELD, -- Guessed
+            actorStat      = xi.mod.INT,
+            bonusMacc      = 512,
+        }
 
-    if math.random(1, 100) <= chance then
-        target:addStatusEffect(xi.effect.STUN, 1, 0, 6)
+        local resistanceRate = xi.combat.magicHitRate.calculateResistRate(player, target, maccParams)
+        if xi.data.statusEffect.isResistRateSuccessfull(xi.effect.STUN, resistanceRate, 0) then
+            target:addStatusEffect(xi.effect.STUN, { power = 1, duration = math.randomInt(4.2, 6.2) * resistanceRate, origin = player })
+        end
     end
 
     -- Randomize damage
-    local randomizer = 1 + (math.random(1, 5) / 100)
+    local randomizer = 1 + math.randomInt(1, 5) / 100
 
-    damage = damage * randomizer
-    damage = utils.handleStoneskin(target, damage)
+    damage = math.floor(damage * randomizer)
+    damage = utils.handleStoneskin(target, damage, xi.attackType.PHYSICAL)
 
     target:takeDamage(damage, player, xi.attackType.PHYSICAL, xi.damageType.BLUNT)
     target:updateEnmityFromDamage(player, damage)

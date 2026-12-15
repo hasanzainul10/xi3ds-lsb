@@ -2,22 +2,8 @@
 -- Area: Ifrit's Cauldron
 --   NM: Tyrannic Tunnok
 -----------------------------------
-local ID = zones[xi.zone.IFRITS_CAULDRON]
------------------------------------
 ---@type TMobEntity
 local entity = {}
-
-entity.spawnPoints =
-{
-    { x = -119.790, y =  19.797, z = -106.198 }
-}
-
-entity.phList =
-{
-    [ID.mob.TYRANNIC_TUNNOK - 3] = ID.mob.TYRANNIC_TUNNOK,
-    [ID.mob.TYRANNIC_TUNNOK + 1] = ID.mob.TYRANNIC_TUNNOK,
-    [ID.mob.TYRANNIC_TUNNOK + 2] = ID.mob.TYRANNIC_TUNNOK,
-}
 
 entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
@@ -33,7 +19,7 @@ end
 entity.onMobSpawn = function(mob)
     mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
 
-    mob:setMod(xi.mod.STORETP, 60)
+    mob:setMod(xi.mod.STORETP, 90) -- 7 hits to 1k
 end
 
 entity.onAdditionalEffect = function(mob, target, damage)

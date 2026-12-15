@@ -23,13 +23,15 @@
 
 #include "aman.h"
 #include "command_handler.h"
-#include "common/async.h"
-#include "common/database.h"
 #include "common/ipc_structs.h"
+#include "common/lua.h"
 #include "common/settings.h"
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
 #include "ipc_client.h"
 #include "linkshell.h"
+#include "map_session.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x009_message.h"
 #include "packets/s2c/0x017_chat_std.h"
 #include "packets/s2c/0x029_battle_message.h"
@@ -40,7 +42,7 @@
 namespace
 {
 
-const auto auditChat = [](CCharEntity* PChar, const std::string& chatType, const std::string& rawMessage)
+const auto auditChat = [](Scheduler& scheduler, CCharEntity* PChar, const std::string& chatType, const std::string& rawMessage)
 {
     const std::string auditConfigKey = std::format("map.AUDIT_{}", chatType);
     if (settings::get<bool>("map.AUDIT_CHAT") && settings::get<uint8>(auditConfigKey))
@@ -48,41 +50,39 @@ const auto auditChat = [](CCharEntity* PChar, const std::string& chatType, const
         const auto& name   = PChar->getName();
         const auto  zoneId = PChar->getZone();
 
-        // clang-format off
-            Async::getInstance()->submit([name, chatType, zoneId, rawMessage]()
+        scheduler.postToWorkerThread(
+            [name, chatType, zoneId, rawMessage]()
             {
-                const auto query = "INSERT INTO audit_chat (speaker, type, zoneid, message, datetime) VALUES(?, ?, ?, ?, current_timestamp())";
+                constexpr auto query = db::Query("INSERT INTO audit_chat (speaker, type, zoneid, message, datetime) VALUES(?, ?, ?, ?, current_timestamp())");
                 if (!db::preparedStmt(query, name, chatType, zoneId, rawMessage))
                 {
                     ShowErrorFmt("Failed to insert {} audit_chat record for player '{}'", chatType, name);
                 }
             });
-        // clang-format on
     }
 };
 
-const auto auditUnity = [](CCharEntity* PChar, const std::string& rawMessage)
+const auto auditUnity = [](Scheduler& scheduler, CCharEntity* PChar, const std::string& rawMessage)
 {
     if (settings::get<bool>("map.AUDIT_CHAT") && settings::get<uint8>("map.AUDIT_UNITY"))
     {
-        const auto name        = PChar->getName();
-        const auto zoneId      = PChar->getZone();
-        const auto unityLeader = PChar->PUnityChat->getLeader();
+        const auto& name        = PChar->getName();
+        const auto  zoneId      = PChar->getZone();
+        const auto  unityLeader = PChar->PUnityChat->getLeader();
 
-        // clang-format off
-            Async::getInstance()->submit([name, zoneId, unityLeader, rawMessage]()
+        scheduler.postToWorkerThread(
+            [name, zoneId, unityLeader, rawMessage]()
             {
-                const auto query = "INSERT INTO audit_chat (speaker, type, zoneid, unity, message, datetime) VALUES(?, 'UNITY', ?, ?, ?, current_timestamp())";
+                constexpr auto query = db::Query("INSERT INTO audit_chat (speaker, type, zoneid, unity, message, datetime) VALUES(?, 'UNITY', ?, ?, ?, current_timestamp())");
                 if (!db::preparedStmt(query, name, zoneId, unityLeader, rawMessage))
                 {
                     ShowError("Failed to insert UNITY audit_chat record for player '%s'", name.c_str());
                 }
             });
-        // clang-format on
     }
 };
 
-const auto auditLinkshell = [](CCharEntity* PChar, CLinkshell* PLinkshell, const std::string& rawMessage)
+const auto auditLinkshell = [](Scheduler& scheduler, CCharEntity* PChar, CLinkshell* PLinkshell, const std::string& rawMessage)
 {
     if (settings::get<bool>("map.AUDIT_CHAT") && settings::get<uint8>("map.AUDIT_LINKSHELL"))
     {
@@ -91,16 +91,15 @@ const auto auditLinkshell = [](CCharEntity* PChar, CLinkshell* PLinkshell, const
         char        decodedLinkshellName[DecodeStringLength];
         DecodeStringLinkshell(PLinkshell->getName(), decodedLinkshellName);
 
-        // clang-format off
-            Async::getInstance()->submit([name, zoneId, decodedLinkshellName, rawMessage]()
+        scheduler.postToWorkerThread(
+            [name, zoneId, decodedLinkshellName, rawMessage]()
             {
-                const auto query = "INSERT INTO audit_chat (speaker, type, lsName, zoneid, message, datetime) VALUES(?, 'LINKSHELL', ?, ?, ?, current_timestamp())";
+                constexpr auto query = db::Query("INSERT INTO audit_chat (speaker, type, lsName, zoneid, message, datetime) VALUES(?, 'LINKSHELL', ?, ?, ?, current_timestamp())");
                 if (!db::preparedStmt(query, name, decodedLinkshellName, zoneId, rawMessage))
                 {
                     ShowError("Failed to insert LINKSHELL audit_chat record for player '%s'", name);
                 }
             });
-        // clang-format on
     }
 };
 
@@ -108,8 +107,8 @@ const auto auditLinkshell = [](CCharEntity* PChar, CLinkshell* PLinkshell, const
 
 auto GP_CLI_COMMAND_CHAT_STD::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .oneOf<GP_CLI_COMMAND_CHAT_STD_KIND>(Kind);
+    return PacketValidator(PChar)
+        .oneOf<GP_CLI_COMMAND_CHAT_STD_KIND>(this->Kind);
 }
 
 void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) const
@@ -117,15 +116,18 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
     // Extremely important to figure out the message length here.
     // Depending on alignment, the message may not be NULL-terminated.
     // Start with reported size and skip the first 6 bytes (4x header + 1x kind + 1x unknown).
-    const auto messageLength              = std::min<std::size_t>((header.size * 4) - 0x6, sizeof(Str));
-    const auto rawMessage                 = asStringFromUntrustedSource(Str, messageLength);
+    const auto messageLength              = std::min<std::size_t>((header.size * 4) - 0x6, sizeof(this->Str));
+    const auto rawMessage                 = asStringFromUntrustedSource(this->Str, messageLength);
     const auto firstChar                  = rawMessage[0];
-    const auto rawMessageWithoutFirstChar = rawMessage.substr(1);
+    const auto rawMessageWithoutFirstChar = rawMessage.empty() ? std::string() : rawMessage.substr(1);
 
     // Handle possible !commands
     if (firstChar == '!' && !jailutils::InPrison(PChar))
     {
-        if (CCommandHandler::call(lua, PChar, rawMessageWithoutFirstChar) == 0 || PChar->m_GMlevel > 0)
+        // TODO: Don't pass around Scheduler& through PSession
+        auto& scheduler = *PSession->scheduler;
+        if (CCommandHandler::call(scheduler, lua, PChar, rawMessageWithoutFirstChar) == CommandResult::Success ||
+            PChar->m_GMlevel > 0)
         {
             // A command was handled OR a GM may have mistyped.
             return;
@@ -149,25 +151,27 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
     // If you're jailed, you can only use /say
     if (jailutils::InPrison(PChar))
     {
-        if (Kind == static_cast<uint8_t>(GP_CLI_COMMAND_CHAT_STD_KIND::Say))
+        if (this->Kind == static_cast<uint8_t>(GP_CLI_COMMAND_CHAT_STD_KIND::Say))
         {
-            auditChat(PChar, "SAY", rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditChat(*PSession->scheduler, PChar, "SAY", rawMessage);
             PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SAY, rawMessage));
         }
         else
         {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_IN_THIS_AREA);
+            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CannotInThisArea);
         }
 
         return;
     }
 
     // Now handle every other chat type
-    switch (static_cast<GP_CLI_COMMAND_CHAT_STD_KIND>(Kind))
+    switch (static_cast<GP_CLI_COMMAND_CHAT_STD_KIND>(this->Kind))
     {
         case GP_CLI_COMMAND_CHAT_STD_KIND::Say:
         {
-            auditChat(PChar, "SAY", rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditChat(*PSession->scheduler, PChar, "SAY", rawMessage);
             PChar->loc.zone->PushPacket(PChar, CHAR_INRANGE, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SAY, rawMessage));
         }
         break;
@@ -178,7 +182,8 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
         break;
         case GP_CLI_COMMAND_CHAT_STD_KIND::Shout:
         {
-            auditChat(PChar, "SHOUT", rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditChat(*PSession->scheduler, PChar, "SHOUT", rawMessage);
             PChar->loc.zone->PushPacket(PChar, CHAR_INSHOUT, std::make_unique<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SHOUT, rawMessage));
         }
         break;
@@ -195,7 +200,8 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
                     .gmLevel     = PChar->m_GMlevel,
                 });
 
-                auditLinkshell(PChar, PChar->PLinkshell1, rawMessage);
+                // TODO: Don't pass around Scheduler& through PSession
+                auditLinkshell(*PSession->scheduler, PChar, PChar->PLinkshell1, rawMessage);
             }
         }
         break;
@@ -212,7 +218,8 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
                     .gmLevel     = PChar->m_GMlevel,
                 });
 
-                auditLinkshell(PChar, PChar->PLinkshell2, rawMessage);
+                // TODO: Don't pass around Scheduler& through PSession
+                auditLinkshell(*PSession->scheduler, PChar, PChar->PLinkshell2, rawMessage);
             }
         }
         break;
@@ -243,7 +250,8 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
                     });
                 }
 
-                auditChat(PChar, "PARTY", rawMessage);
+                // TODO: Don't pass around Scheduler& through PSession
+                auditChat(*PSession->scheduler, PChar, "PARTY", rawMessage);
             }
         }
         break;
@@ -253,11 +261,11 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
             const auto isYellBanned     = PChar->getCharVar("[YELL]Banned") == 1;
             const auto isInYellCooldown = PChar->getCharVar("[YELL]Cooldown") == 1;
 
-            if (PChar->loc.zone->CanUseMisc(MISC_YELL))
+            if (PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Yell))
             {
                 if (isYellBanned)
                 {
-                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+                    PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
                 }
                 else if (!isInYellCooldown)
                 {
@@ -272,7 +280,8 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
                         .gmLevel    = PChar->m_GMlevel,
                     });
 
-                    auditChat(PChar, "YELL", rawMessage);
+                    // TODO: Don't pass around Scheduler& through PSession
+                    auditChat(*PSession->scheduler, PChar, "YELL", rawMessage);
                 }
                 else
                 {
@@ -304,19 +313,21 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
 
             roeutils::event(ROE_EVENT::ROE_UNITY_CHAT, PChar, RoeDatagram("unityMessage", rawMessage));
 
-            auditUnity(PChar, rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditUnity(*PSession->scheduler, PChar, rawMessage);
         }
         break;
         case GP_CLI_COMMAND_CHAT_STD_KIND::LinkshellPvp:
         {
             // Not implemented
-            auditChat(PChar, "BALLISTA", rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditChat(*PSession->scheduler, PChar, "BALLISTA", rawMessage);
         }
         break;
         case GP_CLI_COMMAND_CHAT_STD_KIND::AssistJ:
         {
             if (!settings::get<bool>("main.ASSIST_CHANNEL_ENABLED") ||
-                !PChar->loc.zone->CanUseMisc(MISC_ASSIST) ||
+                !PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Assist) ||
                 PChar->aman().isMuted() ||
                 !PChar->aman().isAssistChannelEligible())
             {
@@ -335,13 +346,14 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
                 .messageType = MESSAGE_JP_ASSIST,
             });
 
-            auditChat(PChar, "ASSISTJ", rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditChat(*PSession->scheduler, PChar, "ASSISTJ", rawMessage);
         }
         break;
         case GP_CLI_COMMAND_CHAT_STD_KIND::AssistE:
         {
             if (!settings::get<bool>("main.ASSIST_CHANNEL_ENABLED") ||
-                !PChar->loc.zone->CanUseMisc(MISC_ASSIST) ||
+                !PChar->loc.zone->CanUseMisc(xi::ZoneMisc::Assist) ||
                 PChar->aman().isMuted() ||
                 !PChar->aman().isAssistChannelEligible())
             {
@@ -360,7 +372,8 @@ void GP_CLI_COMMAND_CHAT_STD::process(MapSession* PSession, CCharEntity* PChar) 
                 .messageType = MESSAGE_NA_ASSIST,
             });
 
-            auditChat(PChar, "ASSISTE", rawMessage);
+            // TODO: Don't pass around Scheduler& through PSession
+            auditChat(*PSession->scheduler, PChar, "ASSISTE", rawMessage);
         }
         break;
     }

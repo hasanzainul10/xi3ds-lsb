@@ -26,22 +26,22 @@ mission.reward =
 
 local darkOrbKI =
 {
-    xi.ki.FIRST_DARK_MANA_ORB,
-    xi.ki.SECOND_DARK_MANA_ORB,
-    xi.ki.THIRD_DARK_MANA_ORB,
-    xi.ki.FOURTH_DARK_MANA_ORB,
-    xi.ki.FIFTH_DARK_MANA_ORB,
-    xi.ki.SIXTH_DARK_MANA_ORB,
+    xi.keyItem.FIRST_DARK_MANA_ORB,
+    xi.keyItem.SECOND_DARK_MANA_ORB,
+    xi.keyItem.THIRD_DARK_MANA_ORB,
+    xi.keyItem.FOURTH_DARK_MANA_ORB,
+    xi.keyItem.FIFTH_DARK_MANA_ORB,
+    xi.keyItem.SIXTH_DARK_MANA_ORB,
 }
 
 local glowingOrbKI =
 {
-    xi.ki.FIRST_GLOWING_MANA_ORB,
-    xi.ki.SECOND_GLOWING_MANA_ORB,
-    xi.ki.THIRD_GLOWING_MANA_ORB,
-    xi.ki.FOURTH_GLOWING_MANA_ORB,
-    xi.ki.FIFTH_GLOWING_MANA_ORB,
-    xi.ki.SIXTH_GLOWING_MANA_ORB,
+    xi.keyItem.FIRST_GLOWING_MANA_ORB,
+    xi.keyItem.SECOND_GLOWING_MANA_ORB,
+    xi.keyItem.THIRD_GLOWING_MANA_ORB,
+    xi.keyItem.FOURTH_GLOWING_MANA_ORB,
+    xi.keyItem.FIFTH_GLOWING_MANA_ORB,
+    xi.keyItem.SIXTH_GLOWING_MANA_ORB,
 }
 
 local handleAcceptMission = function(player, csid, option, npc)
@@ -58,7 +58,7 @@ local gizmoOnTrigger = function(player, gizmoNum, placeCS, collectCS)
         -- has orb been placed here?
         if not mission:isVarBitsSet(player, 'GizmoUsed', gizmoNum) then
             -- place orb
-            return mission:event(placeCS)
+            return mission:cutscene(placeCS)
         else
             -- orb has been already been placed
             player:messageSpecial(msgBase) -- "A dark Mana Orb is already placed here."
@@ -67,7 +67,7 @@ local gizmoOnTrigger = function(player, gizmoNum, placeCS, collectCS)
     elseif player:getMissionStatus(mission.areaId) == 4 then
         -- collect orb
         if not mission:isVarBitsSet(player, 'GizmoEmpty', gizmoNum) then
-            return mission:event(collectCS)
+            return mission:cutscene(collectCS)
         else
             --orb has already been retrieved
             player:messageSpecial(msgBase + 3) -- "You have already retrieved a glowing Mana Orb from here."
@@ -209,12 +209,12 @@ mission.sections =
             {
                 [137] = function(player, csid, option, npc)
                     npcUtil.giveKeyItem(player, {
-                        xi.ki.FIRST_DARK_MANA_ORB,
-                        xi.ki.SECOND_DARK_MANA_ORB,
-                        xi.ki.THIRD_DARK_MANA_ORB,
-                        xi.ki.FOURTH_DARK_MANA_ORB,
-                        xi.ki.FIFTH_DARK_MANA_ORB,
-                        xi.ki.SIXTH_DARK_MANA_ORB
+                        xi.keyItem.FIRST_DARK_MANA_ORB,
+                        xi.keyItem.SECOND_DARK_MANA_ORB,
+                        xi.keyItem.THIRD_DARK_MANA_ORB,
+                        xi.keyItem.FOURTH_DARK_MANA_ORB,
+                        xi.keyItem.FIFTH_DARK_MANA_ORB,
+                        xi.keyItem.SIXTH_DARK_MANA_ORB
                     })
                     player:setMissionStatus(mission.areaId, 2)
                 end,
@@ -236,12 +236,12 @@ mission.sections =
 
         [xi.zone.EAST_SARUTABARUTA] =
         {
-            ['Pore-Ohre'] = mission:progressEvent(46),
+            ['Pore-Ohre'] = mission:progressCutscene(46),
 
             onEventFinish =
             {
                 [46] = function(player, csid, option, npc)
-                    npcUtil.giveKeyItem(player, xi.ki.SOUTHEASTERN_STAR_CHARM)
+                    npcUtil.giveKeyItem(player, xi.keyItem.SOUTHEASTERN_STAR_CHARM)
                     player:setMissionStatus(mission.areaId, 3)
                 end,
             },
@@ -256,7 +256,7 @@ mission.sections =
 
         [xi.zone.EAST_SARUTABARUTA] =
         {
-            ['Pore-Ohre'] = mission:event(47),
+            ['Pore-Ohre'] = mission:event(47), -- TODO: Is this a skippable event or cutscene?
         },
 
         [xi.zone.OUTER_HORUTOTO_RUINS] =
@@ -341,12 +341,19 @@ mission.sections =
 
         [xi.zone.OUTER_HORUTOTO_RUINS] =
         {
-            ['_5e9'] = mission:event(44),
+            ['_5e9'] =
+            {
+                onTrigger = function(player, npc)
+                    player:messageSpecial(outerHorutotoRuinsID.text.STAR_CHARM_DISAPPEARS, xi.zone.OUTER_HORUTOTO_RUINS, xi.keyItem.SOUTHEASTERN_STAR_CHARM)
+
+                    return mission:cutscene(44)
+                end,
+            },
 
             onEventFinish =
             {
                 [44] = function(player, csid, option, npc)
-                    player:delKeyItem(xi.ki.SOUTHEASTERN_STAR_CHARM)
+                    player:delKeyItem(xi.keyItem.SOUTHEASTERN_STAR_CHARM)
                     player:setMissionStatus(mission.areaId, 4)
                     player:messageSpecial(outerHorutotoRuinsID.text.ALL_G_ORBS_ENERGIZED)
                     mission:setVar(player, 'GizmoUsed', 0)

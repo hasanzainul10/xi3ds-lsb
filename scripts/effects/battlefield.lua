@@ -10,7 +10,7 @@ local effectObject = {}
 
 effectObject.onEffectGain = function(target, effect)
     if target:getPet() then
-        target:getPet():addStatusEffect(effect)
+        target:getPet():copyStatusEffect(effect)
     end
 
     if target:getObjType() == xi.objType.PC then
@@ -27,8 +27,6 @@ effectObject.onEffectLose = function(target, effect)
         pet:delStatusEffect(xi.effect.BATTLEFIELD)
         pet:leaveBattlefield(1)
     end
-
-    target:setLocalVar('[battlefield]area', 0)
 end
 
 return effectObject

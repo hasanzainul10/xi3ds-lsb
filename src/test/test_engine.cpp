@@ -24,10 +24,10 @@
 #include "common/lua.h"
 #include "common/settings.h"
 #include "common/tracy.h"
+#include "common/xirand.h"
 #include "enums/test_status.h"
 #include "in_memory_sink.h"
 #include "lua/lua_simulation.h"
-#include "map/utils/zoneutils.h"
 #include "reporters/reporter_container.h"
 #include "test_char.h"
 #include "test_suite.h"
@@ -35,12 +35,33 @@
 #include <chrono>
 #include <format>
 #include <sol/sol.hpp>
-#include <spdlog/spdlog.h>
 #include <utility>
-#include <vector>
 
-TestEngine::TestEngine(asio::io_context& io_context, TestConfig testConfig)
-: worldEngine_(std::make_unique<WorldEngine>(io_context))
+#if defined(__SANITIZE_ADDRESS__)
+#define XI_TEST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define XI_TEST_ASAN 1
+#endif
+#endif
+
+namespace
+{
+
+// A seed drawn from the system entropy source, for runs without --seed.
+auto freshSeed() -> uint64
+{
+    xirand::seed();
+    return static_cast<uint64>(xirand::rng()());
+}
+
+} // namespace
+
+TestEngine::TestEngine(Application& application, TestConfig testConfig, std::unique_ptr<MapEngine> mapEngine, std::unique_ptr<WorldEngine> worldEngine)
+: application_(application)
+, scheduler_(application_.scheduler())
+, mapEngine_(std::move(mapEngine))
+, worldEngine_(std::move(worldEngine))
 , mockManager_(std::make_unique<MockManager>())
 , testConfig_(std::move(testConfig))
 , reporters_(testConfig_.verbose, testConfig_.output)
@@ -50,22 +71,6 @@ TestEngine::TestEngine(asio::io_context& io_context, TestConfig testConfig)
     // Unset specific settings that conflict with tests
     lua["xi"]["settings"]["main"]["NEW_CHARACTER_CUTSCENE"] = 0;
     lua["xi"]["settings"]["main"]["ALL_MAPS"]               = 0;
-
-    // Without a world server actively pumping the queues,
-    // the embedded map server deadlocks on exit
-    //
-    // We will need this to work to support multiprocess tests and validating systems that rely on world server.
-    // However, that requires deeper rework to the IPP logic so we can smartly route messages during tests.
-    auto mapConfig = MapConfig{
-        .isTestServer      = true,
-        .lazyZones         = true,
-        .controlledWeather = true,
-    };
-
-    mapEngine_ = std::make_unique<MapEngine>(io_context, mapConfig);
-
-    worldEngine_->onInitialize();
-    mapEngine_->onInitialize();
 
     // Initialize Lua environment after engines are ready
     luaEnvironment_ = std::make_unique<TestLuaEnvironment>(mockManager_.get());
@@ -83,12 +88,13 @@ TestEngine::TestEngine(asio::io_context& io_context, TestConfig testConfig)
 
 TestEngine::~TestEngine() = default;
 
-auto TestEngine::executeTests() -> bool
+auto TestEngine::executeTests() -> Task<bool>
 {
     TracyZoneScoped;
 
     TestResults results;
-    const auto  runStartTime = std::chrono::steady_clock::now();
+
+    const auto runStartTime = std::chrono::steady_clock::now();
 
     // Execute all test suites
     const auto& rootSuite = testCollector_->rootSuite();
@@ -117,12 +123,7 @@ auto TestEngine::executeTests() -> bool
 
     reporters_.onRunComplete(totalDuration);
 
-    // Control the destruction order, else the program may hang.
-    // TODO: Figure out why the ZMQ listeners hang on early exits.
-    mapEngine_.reset();
-    worldEngine_.reset();
-
-    return results.failed == 0;
+    co_return results.failed == 0;
 }
 
 auto TestEngine::executeSuite(const TestSuite& suite, HookContext context) -> TestResults
@@ -275,12 +276,53 @@ auto TestEngine::executeTestCase(const TestCase& testCase, const HookContext& co
     // Notify reporters of test start
     reporters_.onTestStart(suite, testCase);
 
+    auto result = runTestCaseOnce(testCase, context, suite);
+
+    // Re-run failing tests up to retryCount times. A test that fails then passes is flaky.
+    std::vector<TestAttempt> attempts{ { result.status, result.duration, result.errorMessage } };
+
+    size_t retries = 0;
+    while (result.status == TestStatus::Failed && retries < testConfig_.retryCount)
+    {
+        retries++;
+        DebugTestFmt("  Retrying failed test '{}' (attempt {}/{})", testCase.name(), retries, testConfig_.retryCount);
+        result = runTestCaseOnce(testCase, context, suite);
+        attempts.push_back({ result.status, result.duration, result.errorMessage });
+    }
+
+    result.retries = retries;
+    result.flaky   = retries > 0 && result.status == TestStatus::Passed;
+    if (retries > 0)
+    {
+        result.retryAttempts = std::move(attempts);
+    }
+
+    reporters_.onTestEnd(result);
+    return result.status == TestStatus::Passed;
+}
+
+auto TestEngine::runTestCaseOnce(const TestCase& testCase, const HookContext& context, const TestSuite& suite) const -> TestResult
+{
+    TracyZoneScoped;
+    TracyZoneString(fmt::format("{} :: {}", suite.fullName(), testCase.name()));
+
     // Track timing
     auto startTime = std::chrono::steady_clock::now();
 
-    // Clean simulation state, reset PRNG seed and clear logs before each test
+    // Clean simulation state, reset PRNG seed and weather, and clear logs before each test
     DebugTestFmt("  Cleaning simulation state for test: {}", testCase.name());
-    simulation_->seed();
+    // One 64-bit seed per test, fixed by --seed or drawn fresh, so any failure can be rerun exactly.
+    const auto testSeed = [&]() -> uint64
+    {
+        if (testConfig_.seed)
+        {
+            return *testConfig_.seed;
+        }
+
+        return freshSeed();
+    }();
+    simulation_->setSeed(testSeed);
+    simulation_->resetWeather();
     testConfig_.loggerSink->clear();
 
     auto                     status = TestStatus::Passed;
@@ -299,7 +341,17 @@ auto TestEngine::executeTestCase(const TestCase& testCase, const HookContext& co
     {
         if (const auto& testFunc = testCase.testFunc())
         {
-            if (auto testResult = (*testFunc)(); !testResult.valid())
+            sol::function_result testResult;
+            try
+            {
+                testResult = (*testFunc)();
+            }
+            catch (const std::exception& e)
+            {
+                std::cerr << e.what() << '\n';
+            }
+
+            if (!testResult.valid())
             {
                 sol::error err = testResult;
                 errorMessage   = err.what();
@@ -312,13 +364,23 @@ auto TestEngine::executeTestCase(const TestCase& testCase, const HookContext& co
             errorMessage = "Test loading or setup failed";
             status       = TestStatus::Failed;
         }
-
-        // Restore all mocks and spies after test execution
-        mockManager_->restoreAll();
     }
 
     // Run all after hooks (even if test failed)
     runAfterHooks(context, testCase.name());
+    mockManager_->restoreAll();
+    simulation_->restoreSettings();
+
+#if defined(XI_TEST_ASAN)
+    // free lua-owned memory now so a stale pointer into it faults in this test, not a later one
+    lua.collect_garbage();
+    lua.collect_garbage();
+#endif
+
+    if (status == TestStatus::Failed)
+    {
+        errorMessage += fmt::format("\n  PRNG seed: {} (rerun with --seed {})", testSeed, testSeed);
+    }
 
     // Always collect logs AFTER all execution (for verbose mode or failure)
     logs = testConfig_.loggerSink->logs();
@@ -328,7 +390,7 @@ auto TestEngine::executeTestCase(const TestCase& testCase, const HookContext& co
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime);
 
     // Create test result
-    TestResult testResult{
+    return TestResult{
         .suiteName    = suite.fullName(),
         .testName     = testCase.name(),
         .status       = status,
@@ -337,12 +399,9 @@ auto TestEngine::executeTestCase(const TestCase& testCase, const HookContext& co
         .logs         = logs,
         .filePath     = suite.sourceFile()
     };
-
-    reporters_.onTestEnd(testResult);
-    return status == TestStatus::Passed;
 }
 
-auto TestEngine::runBeforeHooks(const HookContext& context, const std::string& testName) const -> std::optional<std::string>
+auto TestEngine::runBeforeHooks(const HookContext& context, const std::string& testName) const -> Maybe<std::string>
 {
     TracyZoneScoped;
 

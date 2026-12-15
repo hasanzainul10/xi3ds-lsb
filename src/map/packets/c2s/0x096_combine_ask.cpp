@@ -21,15 +21,19 @@
 
 #include "0x096_combine_ask.h"
 
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
 #include "enums/msg_std.h"
 #include "items.h"
+#include "items/transactions/synth.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x022_item_trade_res.h"
 #include "packets/s2c/0x029_battle_message.h"
-#include "trade_container.h"
 #include "universal_container.h"
 #include "utils/jailutils.h"
 #include "utils/synthutils.h"
+
+#include <array>
 
 namespace
 {
@@ -66,13 +70,10 @@ const std::set validCrystals = {
 
 auto GP_CLI_COMMAND_COMBINE_ASK::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent, BlockedState::AbnormalStatus, BlockedState::Crafting, BlockedState::Fishing, BlockedState::PreventAction, BlockedState::Monstrosity })
         .oneOf("Crystal", static_cast<ITEMID>(this->Crystal), validCrystals)
-        .range("Items", this->Items, 1, 8)
-        .isNotMonstrosity(PChar)
-        .isNotPreventedAction(PChar)
-        .isNormalStatus(PChar)
-        .isNotCrafting(PChar);
+        .range("Items", this->Items, 1, 8);
 }
 
 void GP_CLI_COMMAND_COMBINE_ASK::process(MapSession* PSession, CCharEntity* PChar) const
@@ -80,7 +81,7 @@ void GP_CLI_COMMAND_COMBINE_ASK::process(MapSession* PSession, CCharEntity* PCha
     if (jailutils::InPrison(PChar))
     {
         // Prevent crafting in prison
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
         return;
     }
 
@@ -90,93 +91,63 @@ void GP_CLI_COMMAND_COMBINE_ASK::process(MapSession* PSession, CCharEntity* PCha
     // See SYNTH_SPEED_XXX mods
     if (PChar->m_LastSynthTime + 15s > timer::now())
     {
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::WAIT_LONGER);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::WaitLonger);
         return;
     }
 
-    // NOTE: This section is intended to be temporary to ensure that duping shenanigans aren't possible.
-    // It should be replaced by something more robust or more stateful as soon as is reasonable
-    auto* PTarget = static_cast<CCharEntity*>(PChar->GetEntity(PChar->TradePending.targid, TYPE_PC));
-
-    // Clear pending trades on synthesis start
-    if (PTarget && PChar->TradePending.id == PTarget->id)
-    {
-        PChar->TradePending.clean();
-        PTarget->TradePending.clean();
-    }
-
-    // Clears out trade session and blocks synthesis at any point in trade process after accepting
-    // trade request.
     if (PChar->UContainer->GetType() != UCONTAINER_EMPTY)
     {
-        if (PTarget)
-        {
-            ShowDebug("%s trade request with %s was canceled because %s tried to craft.",
-                      PChar->getName(),
-                      PTarget->getName(),
-                      PChar->getName());
-
-            PTarget->TradePending.clean();
-            PTarget->UContainer->Clean();
-            PTarget->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_RES>(PChar, GP_ITEM_TRADE_RES_KIND::Cancell);
-            PChar->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_RES>(PTarget, GP_ITEM_TRADE_RES_KIND::Cancell);
-        }
-
         PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(MsgStd::CannotBeProcessed);
-        PChar->TradePending.clean();
         PChar->UContainer->Clean();
         return;
     }
-    // End temporary additions
 
-    PChar->CraftContainer->Clean();
-
-    const auto* PItem = PChar->getStorage(LOC_INVENTORY)->GetItem(this->CrystalIdx);
+    const auto* PItem = PChar->getStorage(xi::Container::Inventory)->GetItem(this->CrystalIdx);
     if (!PItem ||
         this->Crystal != PItem->getID() ||
         PItem->getQuantity() == 0)
     {
         // Detect invalid crystal usage
         // Prevent crafting exploit to crash on container size > 8
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
         return;
     }
 
-    if (PItem->isSubType(ITEM_LOCKED) || PItem->getReserve() > 0)
+    if (PItem->isBusy())
     {
-        ShowWarningFmt("GP_CLI_COMMAND_COMBINE_ASK: {} trying to use invalid crystal (locked/reserved)", PChar->getName());
-        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, MsgBasic::CANNOT_USE_IN_AREA);
+        ShowWarningFmt("GP_CLI_COMMAND_COMBINE_ASK: {} trying to use unavailable crystal", PChar->getName());
+        PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, 0, xi::MsgBasic::CantBeUsedInArea);
         return;
     }
 
-    uint16 itemId    = this->Crystal;
-    uint8  invSlotId = this->CrystalIdx;
-    PChar->CraftContainer->setItem(0, itemId, invSlotId, 0);
+    SynthOffer offer{
+        .crystal = { .itemId = this->Crystal, .invSlot = this->CrystalIdx },
+    };
 
-    std::vector<uint8> slotQty(MAX_CONTAINER_SIZE);
+    std::array<uint8, 256> slotQty{};
     for (int32 slotId = 0; slotId < this->Items; ++slotId)
     {
-        itemId    = this->ItemNo[slotId];
-        invSlotId = this->TableNo[slotId];
+        const uint16 itemId    = this->ItemNo[slotId];
+        const uint8  invSlotId = this->TableNo[slotId];
 
         slotQty[invSlotId]++;
 
-        const auto* PSlotItem = PChar->getStorage(LOC_INVENTORY)->GetItem(invSlotId);
+        const auto* PSlotItem = PChar->getStorage(xi::Container::Inventory)->GetItem(invSlotId);
 
         if (!PSlotItem || PSlotItem->getID() != itemId)
         {
             continue;
         }
 
-        if (PSlotItem->isSubType(ITEM_LOCKED) ||
-            slotQty[invSlotId] > (PSlotItem->getQuantity() - PSlotItem->getReserve()))
+        if (PSlotItem->isBusy() ||
+            slotQty[invSlotId] > PSlotItem->getQuantity())
         {
-            ShowWarningFmt("GP_CLI_COMMAND_COMBINE_ASK: {} trying to use invalid ingredient (locked/reserved)", PChar->getName());
+            ShowWarningFmt("GP_CLI_COMMAND_COMBINE_ASK: {} trying to use unavailable ingredient", PChar->getName());
             continue;
         }
 
-        PChar->CraftContainer->setItem(slotId + 1, itemId, invSlotId, 1);
+        offer.ingredients[slotId] = { .itemId = itemId, .invSlot = invSlotId };
     }
 
-    synthutils::startSynth(PChar);
+    synthutils::startSynth(PChar, offer);
 }

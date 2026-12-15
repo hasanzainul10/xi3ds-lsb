@@ -9,8 +9,8 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local duration = xi.mobskills.calculateDuration(mob:getTP(), 45, 90)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local duration = xi.mobskills.calculateDuration(skill:getTP(), 45, 135)
 
     skill:setMsg(xi.mobskills.mobGazeMove(mob, target, xi.effect.SLEEP_I, 1, 0, duration))
 

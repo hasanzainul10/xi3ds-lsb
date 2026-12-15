@@ -238,9 +238,9 @@ local function getSigilTimeStamp(player)
 end
 
 local function getSigilRank(player)
-    for keyItemId = xi.ki.MEDAL_OF_ALTANA, xi.ki.BRONZE_RIBBON_OF_SERVICE, -1 do
+    for keyItemId = xi.keyItem.MEDAL_OF_ALTANA, xi.keyItem.BRONZE_RIBBON_OF_SERVICE, -1 do
         if player:hasKeyItem(keyItemId) then
-            return 1 + keyItemId - xi.ki.BRONZE_RIBBON_OF_SERVICE
+            return 1 + keyItemId - xi.keyItem.BRONZE_RIBBON_OF_SERVICE
         end
     end
 
@@ -269,7 +269,7 @@ end
 xi.campaign.getMedalRank = function(player)
     local rank = 0
 
-    for keyItemId = xi.ki.BRONZE_RIBBON_OF_SERVICE, xi.ki.MEDAL_OF_ALTANA do
+    for keyItemId = xi.keyItem.BRONZE_RIBBON_OF_SERVICE, xi.keyItem.MEDAL_OF_ALTANA do
         if player:hasKeyItem(keyItemId) then
             rank = rank + 1
         else
@@ -326,7 +326,11 @@ xi.campaign.sigilOnEventUpdate = function(player, csid, option, npc)
         -- needing to check types.  The first checks job requirement only, followed by
         -- job requirement _and_ level so that the appropriate message is displayed.
 
-        if GetItemByID(itemInfo[1]):getReqLvl() > 0 then
+        local item         = GetItemByID(itemInfo[1])
+        local itemReqLevel = GetItemLevelRequirementsByID(itemInfo[1])
+
+        -- check nil of item, since GetItemLevelRequirementsByID can't return nil (but we can't fetch from it yet either)
+        if item and itemReqLevel > 0 then
             if not player:canEquipItem(itemInfo[1]) then
                 canEquip = 0
             elseif not player:canEquipItem(itemInfo[1], true) then
@@ -365,7 +369,7 @@ xi.campaign.sigilOnEventFinish = function(player, csid, option, npc)
             -- 3: EXP Loss Reduction
 
             player:delStatusEffectsByFlag(xi.effectFlag.INFLUENCE, true)
-            player:addStatusEffect(xi.effect.SIGIL, selectedEffects, 0, duration, 0, subPower, 0)
+            player:addStatusEffect(xi.effect.SIGIL, { power = selectedEffects, duration = duration, origin = player, subPower = subPower })
             player:messageSpecial(zones[zoneId].text.ALLIED_SIGIL)
 
             if bonusCost > 0 then

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2022-2022 LandSandBoat
@@ -20,6 +20,7 @@
 */
 
 #include "lua_loot.h"
+#include "luautils.h"
 
 // Converts known TH rarity rates to their respective percentages
 // Once the new TH logic has been applied to mobentity.cpp then this can be removed
@@ -97,7 +98,7 @@ void CLuaLootContainer::addGroupFixed(uint16 groupRate, const sol::table& items)
 void CLuaLootContainer::addItemToContainer(uint16 item, uint16 rate, sol::variadic_args va, bool hasFixedRate)
 {
     const auto quantity = va.get_type(0) == sol::type::number ? va.get<uint16>(0) : 1;
-    for (uint16 i = 0; i < quantity; ++i)
+    for (int32 i = 0; i < quantity; ++i)
     {
         m_PLootContainer->drops.Items.emplace_back(DROP_TYPE::DROP_NORMAL, item, rate, hasFixedRate);
     }
@@ -133,7 +134,7 @@ void CLuaLootContainer::Register()
     SOL_REGISTER("addGroupFixed", CLuaLootContainer::addGroupFixed);
 };
 
-std::ostream& operator<<(std::ostream& os, const CLuaLootContainer& loot)
+auto operator<<(std::ostream& os, const CLuaLootContainer& loot) -> std::ostream&
 {
     os << "CLuaLootContainer(\n";
 

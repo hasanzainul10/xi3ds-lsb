@@ -7,6 +7,8 @@ local zoneObject = {}
 zoneObject.onInitialize = function(zone)
     xi.conquest.setRegionalConquestOverseers(zone:getRegionID())
     xi.voidwalker.zoneOnInit(zone)
+
+    xi.expeditionaryForce.initZone(zone)
 end
 
 zoneObject.onZoneIn = function(player, prevZone)
@@ -27,7 +29,7 @@ zoneObject.onZoneIn = function(player, prevZone)
     end
 
     if
-        not player:hasKeyItem(xi.ki.VIAL_OF_SHROUDED_SAND) and
+        not player:hasKeyItem(xi.keyItem.VIAL_OF_SHROUDED_SAND) and
         player:getRank(player:getNation()) >= 6 and
         player:getMainLvl() >= xi.settings.main.DYNA_LEVEL_MIN and
         not utils.mask.getBit(dynamisMask, 0)
@@ -48,6 +50,10 @@ zoneObject.onZoneIn = function(player, prevZone)
     return cs
 end
 
+zoneObject.afterZoneIn = function(player)
+    xi.monstrosity.applyBelligerencyCap(player)
+end
+
 zoneObject.onConquestUpdate = function(zone, updatetype, influence, owner, ranking, isConquestAlliance)
     xi.conquest.onConquestUpdate(zone, updatetype, influence, owner, ranking, isConquestAlliance)
 end
@@ -59,7 +65,10 @@ zoneObject.onEventUpdate = function(player, csid, option, npc)
 end
 
 zoneObject.onEventFinish = function(player, csid, option, npc)
-    if csid == 4 then
+    if
+        csid == 4 or
+        csid == 5
+    then
         player:setCharVar('unbridledPassion', 4)
     elseif csid == 13 then
         player:setCharVar('Dynamis_Status', utils.mask.setBit(player:getCharVar('Dynamis_Status'), 0, true))

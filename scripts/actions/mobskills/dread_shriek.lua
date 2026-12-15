@@ -15,8 +15,8 @@ end
 -- https://docs.google.com/spreadsheets/d/1YBoveP-weMdidrirY-vPDzHyxbEI2ryECINlfCnFkLI/edit?gid=57955395#gid=57955395
 -- TODO: what's the boosted para rate for NMs? needs research
 -- Cyranuce M Cutauleon has a very strong paralyze from this
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local power = math.random(40, 50)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local power = math.randomInt(40, 50)
 
     if mob:isNM() then
         power = 90
@@ -27,7 +27,7 @@ mobskillObject.onMobWeaponSkill = function(target, mob, skill)
         power = 100 -- yes, really
     end
 
-    skill:setMsg(xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.PARALYSIS, power, 0, math.random(30, 60)))
+    skill:setMsg(xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.PARALYSIS, power, 0, math.randomInt(30, 60)))
 
     return xi.effect.PARALYSIS
 end

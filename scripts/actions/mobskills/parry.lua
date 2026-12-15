@@ -9,8 +9,8 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
-    local duration = xi.mobskills.calculateDuration(skill:getTP(), 600, 1020)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
+    local duration = xi.mobskills.calculateDuration(skill:getTP(), 600, 1440)
     skill:setMsg(xi.mobskills.mobBuffMove(mob, xi.effect.DEFENSE_BOOST, 25, 0, duration))
 
     return xi.effect.DEFENSE_BOOST

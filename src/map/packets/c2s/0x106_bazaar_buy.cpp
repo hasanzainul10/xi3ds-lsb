@@ -20,11 +20,15 @@
 */
 
 #include "0x106_bazaar_buy.h"
+#include "data/enums/item_state.h"
+#include "items/item_access.h"
+#include "items/transactions/bazaar_purchase.h"
 
 #include <limits>
 
-#include "common/async.h"
-#include "entities/charentity.h"
+#include "entities/char_entity.h"
+#include "map_session.h"
+#include "packets/c2s/validation.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x020_item_attr.h"
 #include "packets/s2c/0x105_bazaar_list.h"
@@ -34,37 +38,39 @@
 #include "packets/s2c/0x10a_bazaar_sale.h"
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
+#include "zone.h"
 
 auto GP_CLI_COMMAND_BAZAAR_BUY::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
     // TODO: Short-circuit PV so we can bring all the other checks into this function
-    return PacketValidator()
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
         .range("BuyNum", this->BuyNum, 1, 99);
 }
 
 void GP_CLI_COMMAND_BAZAAR_BUY::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    auto* PEntity = PChar->GetEntity(PChar->BazaarID.targid, TYPE_PC);
+    auto* PEntity = PChar->BazaarID.resolve<CCharEntity>();
     if (!PEntity)
     {
         return;
     }
 
     auto* PTarget = static_cast<CCharEntity*>(PEntity);
-    if (PTarget->id != PChar->BazaarID.id)
+    if (PTarget->id != PChar->BazaarID.UniqueNo)
     {
         return;
     }
 
-    CItemContainer* PBazaar         = PTarget->getStorage(LOC_INVENTORY);
-    CItemContainer* PBuyerInventory = PChar->getStorage(LOC_INVENTORY);
+    CItemContainer* PBazaar         = PTarget->getStorage(xi::Container::Inventory);
+    CItemContainer* PBuyerInventory = PChar->getStorage(xi::Container::Inventory);
     if (PBazaar == nullptr || PBuyerInventory == nullptr)
     {
         return;
     }
 
     CItem* PBazaarItem = PBazaar->GetItem(this->BazaarItemIndex);
-    if (PBazaarItem == nullptr || PBazaarItem->getReserve() > 0)
+    if (PBazaarItem == nullptr)
     {
         return;
     }
@@ -90,7 +96,7 @@ void GP_CLI_COMMAND_BAZAAR_BUY::process(MapSession* PSession, CCharEntity* PChar
 
     // Obtain the players gil
     const CItem* PCharGil = PBuyerInventory->GetItem(0);
-    if (PCharGil == nullptr || !PCharGil->isType(ITEM_CURRENCY) || PCharGil->getReserve() > 0)
+    if (PCharGil == nullptr)
     {
         // Player has no gil
         PChar->pushPacket<GP_SERV_COMMAND_BAZAAR_BUY>(PTarget, GP_BAZAAR_BUY_STATE::ERR);
@@ -123,20 +129,28 @@ void GP_CLI_COMMAND_BAZAAR_BUY::process(MapSession* PSession, CCharEntity* PChar
             return;
         }
 
-        CItem* PItem = itemutils::GetItem(PBazaarItem);
-
-        PItem->setCharPrice(0);
-        PItem->setQuantity(this->BuyNum);
-        PItem->setSubType(ITEM_UNLOCKED);
-
-        if (charutils::AddItem(PChar, LOC_INVENTORY, PItem) == ERROR_SLOTID)
+        auto transaction = BazaarPurchaseTransaction::start(PChar, PTarget, this->BazaarItemIndex, this->BuyNum, Price, PriceWithTax);
+        if (!transaction || !transaction->commit())
         {
+            PChar->pushPacket<GP_SERV_COMMAND_BAZAAR_BUY>(PTarget, GP_BAZAAR_BUY_STATE::ERR);
             return;
         }
 
+        const auto deliveredSlot = transaction->deliveredSlot();
+        if (!deliveredSlot)
+        {
+            ShowErrorFmt("GP_CLI_COMMAND_BAZAAR_BUY: {} bought from {} without receiving anything", PChar->getName(), PTarget->getName());
+            PChar->pushPacket<GP_SERV_COMMAND_BAZAAR_BUY>(PTarget, GP_BAZAAR_BUY_STATE::ERR);
+
+            return;
+        }
+
+        CItem* PItem = PBuyerInventory->GetItem(*deliveredSlot);
+
         if (settings::get<bool>("map.AUDIT_PLAYER_BAZAAR"))
         {
-            Async::getInstance()->submit(
+            // TODO: Don't pass around Scheduler& through PSession
+            PSession->scheduler->postToWorkerThread(
                 [itemID        = PItem->getID(),
                  quantity      = this->BuyNum,
                  sellerID      = PTarget->id,
@@ -146,7 +160,7 @@ void GP_CLI_COMMAND_BAZAAR_BUY::process(MapSession* PSession, CCharEntity* PChar
                  price         = PriceWithTax,
                  date          = earth_time::timestamp()]
                 {
-                    const auto query = "INSERT INTO audit_bazaar(itemid, quantity, seller, seller_name, purchaser, purchaser_name, price, date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+                    constexpr auto query = db::Query("INSERT INTO audit_bazaar(itemid, quantity, seller, seller_name, purchaser, purchaser_name, price, date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
                     if (!db::preparedStmt(query, itemID, quantity, sellerID, sellerName, purchaserID, purchaserName, price, date))
                     {
                         ShowErrorFmt("Failed to log bazaar purchase (ItemID: {}, Quantity: {}, Seller: {}, Purchaser: {}, Price: {})", itemID, quantity, sellerName, purchaserName, price);
@@ -154,41 +168,32 @@ void GP_CLI_COMMAND_BAZAAR_BUY::process(MapSession* PSession, CCharEntity* PChar
                 });
         }
 
-        charutils::UpdateItem(PChar, LOC_INVENTORY, 0, -static_cast<int32>(PriceWithTax));
-        charutils::UpdateItem(PTarget, LOC_INVENTORY, 0, Price);
-
         PChar->pushPacket<GP_SERV_COMMAND_BAZAAR_BUY>(PTarget, GP_BAZAAR_BUY_STATE::OK);
 
         PTarget->pushPacket<GP_SERV_COMMAND_BAZAAR_SALE>(PChar, PItem);
 
-        charutils::UpdateItem(PTarget, LOC_INVENTORY, this->BazaarItemIndex, -static_cast<int32>(this->BuyNum));
-
-        PTarget->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PBazaar->GetItem(this->BazaarItemIndex), LOC_INVENTORY, this->BazaarItemIndex);
-        PTarget->pushPacket<GP_SERV_COMMAND_ITEM_SAME>();
+        PTarget->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PBazaar->GetItem(this->BazaarItemIndex), xi::Container::Inventory, this->BazaarItemIndex);
+        PTarget->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PTarget);
 
         DebugBazaarsFmt("Bazaar Interaction [Purchase Successful] - Buyer: {}, Seller: {}, Item: {}, Qty: {}, Cost: {}", PChar->name, PTarget->name, PItem->getName(), this->BuyNum, PriceWithTax);
 
-        bool BazaarIsEmpty = true;
-
-        for (uint8 BazaarSlotID = 1; BazaarSlotID <= PBazaar->GetSize(); ++BazaarSlotID)
-        {
-            PItem = PBazaar->GetItem(BazaarSlotID);
-
-            if ((PItem != nullptr) && (PItem->getCharPrice() != 0))
+        const auto* PListedItem = PBazaar->FindItem(
+            [](CItem* PBazaarItem)
             {
-                BazaarIsEmpty = false;
-                break;
-            }
-        }
+                return PBazaarItem->getCharPrice() != 0;
+            });
+
+        const bool BazaarIsEmpty = PListedItem == nullptr;
+
         for (std::size_t i = 0; i < PTarget->BazaarCustomers.size(); ++i)
         {
-            PEntity = PTarget->GetEntity(PTarget->BazaarCustomers[i].targid, TYPE_PC);
+            PEntity = PTarget->BazaarCustomers[i].resolve<CCharEntity>();
             if (!PEntity)
             {
                 continue;
             }
 
-            if (auto* PCustomer = static_cast<CCharEntity*>(PEntity); PCustomer->id == PTarget->BazaarCustomers[i].id)
+            if (auto* PCustomer = static_cast<CCharEntity*>(PEntity); PCustomer->id == PTarget->BazaarCustomers[i].UniqueNo)
             {
                 if (PCustomer->id != PChar->id)
                 {

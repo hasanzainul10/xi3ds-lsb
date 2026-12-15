@@ -11,7 +11,7 @@ g_mixins.families = g_mixins.families or {}
 local gazeAnimationSubs =
 {
     [xi.mobSkill.GRIM_GLOWER] = 1,
-    [xi.mobSkill.OPPRESSIVE_GLARE] = 5,
+    -- [xi.mobSkill.OPPRESSIVE_GLARE] = 5,
 }
 
 -- Maps animation sub to gaze-aura effects
@@ -44,13 +44,13 @@ local gazeEffects =
 }
 
 g_mixins.families.peiste = function(peisteMob)
-    peisteMob:addListener('WEAPONSKILL_USE', 'PEISTE_MIXIN_WS_USE', function(mob, target, skillID)
-        local gazeAnimSub = gazeAnimationSubs[skillID]
+    peisteMob:addListener('WEAPONSKILL_USE', 'PEISTE_MIXIN_WS_USE', function(mob, target, skill, tp, action, damage)
+        local gazeAnimSub = gazeAnimationSubs[skill:getID()]
         if gazeAnimSub and not mob:getStatusEffect(xi.effect.BLINDNESS) then
             -- could be moved to mobskill luas with skill:setFinalAnimationSub(), but leaving here due to reliance on the mapping table
             -- Sets glowy eyes, which triggers the combat tick aura gaze
             mob:setAnimationSub(gazeAnimSub)
-            mob:timer(math.random(30, 45) * 1000, function(mobArg)
+            mob:timer(math.randomInt(30, 45) * 1000, function(mobArg)
                 mobArg:setAnimationSub(0)
             end)
         end

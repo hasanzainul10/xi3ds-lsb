@@ -21,7 +21,9 @@
 
 #pragma once
 
-#include <optional>
+#include <common/macros.h>
+#include <common/types/maybe.h>
+
 #include <string>
 
 #include <argparse/argparse.hpp>
@@ -34,6 +36,7 @@ enum class ArgumentType : uint8_t
 };
 
 struct ApplicationConfig;
+
 struct ArgumentDefinition
 {
     std::string  name;
@@ -50,8 +53,10 @@ public:
     Arguments(const ApplicationConfig& config, int argc, char** argv);
     ~Arguments() = default;
 
+    DISALLOW_COPY_AND_MOVE(Arguments);
+
     template <typename T = std::string>
-    auto present(const std::string_view arg_name) const -> std::optional<T>
+    auto present(const std::string_view arg_name) const -> Maybe<T>
     {
         try
         {
@@ -59,14 +64,12 @@ public:
         }
         catch (const std::exception&)
         {
-            // Swallow the error
+            return std::nullopt;
         }
-
-        return std::nullopt;
     }
 
     template <typename T = std::string>
-    T get(const std::string_view arg_name) const
+    auto get(const std::string_view arg_name) const -> T
     {
         try
         {
@@ -74,10 +77,8 @@ public:
         }
         catch (const std::exception&)
         {
-            // Swallow the error
+            return {};
         }
-
-        return {};
     }
 
 private:

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -18,12 +18,16 @@
 
 ===========================================================================
 */
-#include "entities/battleentity.h"
+
+#include "item_weapon.h"
+
+#include "entities/battle_entity.h"
+#include "items/exdata.h"
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
 
-#include "item_weapon.h"
+#include <algorithm>
 
 /************************************************************************
  *                                                                       *
@@ -35,23 +39,9 @@ CItemWeapon::CItemWeapon(uint16 id)
 : CItemEquipment(id)
 {
     setType(ITEM_WEAPON);
-
-    m_skillType      = SKILL_NONE;
-    m_subSkillType   = SUBSKILL_XBOW_SHORTBOW;
-    m_iLvlSkill      = 0;
-    m_iLvlParry      = 0;
-    m_iLvlMacc       = 0;
-    m_damage         = 0;
-    m_effect         = 0;
-    m_dmgType        = DAMAGE_TYPE::NONE;
-    m_delay          = 8000;
-    m_baseDelay      = 8000; // this should only be needed for mobs (specifically mnks)
-    m_maxHit         = 0;
-    m_DPS            = 0.0;
-    m_ranged         = false;
-    m_twoHanded      = false;
-    m_wsunlockpoints = 0;
 }
+
+CItemWeapon::CItemWeapon(const CItemWeapon& other) = default;
 
 CItemWeapon::~CItemWeapon() = default;
 
@@ -63,7 +53,7 @@ CItemWeapon::~CItemWeapon() = default;
 
 void CItemWeapon::resetDelay()
 {
-    setDelay(getBaseDelay());
+    setDelay(m_baseDelay);
 }
 
 /************************************************************************
@@ -71,7 +61,7 @@ void CItemWeapon::resetDelay()
  *  Is Ranged Weapon?                                                    *
  *                                                                       *
  ************************************************************************/
-bool CItemWeapon::isRanged() const
+auto CItemWeapon::isRanged() const -> bool
 {
     return m_ranged;
 }
@@ -82,9 +72,9 @@ bool CItemWeapon::isRanged() const
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::isThrowing() const
+auto CItemWeapon::isThrowing() const -> bool
 {
-    return isRanged() && getSkillType() == SKILL_THROWING;
+    return isRanged() && getSkillType() == xi::SkillType::Throwing;
 }
 
 /************************************************************************
@@ -93,7 +83,7 @@ bool CItemWeapon::isThrowing() const
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::isShuriken() const
+auto CItemWeapon::isShuriken() const -> bool
 {
     return isThrowing() && getSubSkillType() == SUBSKILL_SHURIKEN;
 }
@@ -104,7 +94,7 @@ bool CItemWeapon::isShuriken() const
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::isTwoHanded() const
+auto CItemWeapon::isTwoHanded() const -> bool
 {
     return m_twoHanded;
 }
@@ -115,9 +105,9 @@ bool CItemWeapon::isTwoHanded() const
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::isHandToHand() const
+auto CItemWeapon::isHandToHand() const -> bool
 {
-    return getSkillType() == SKILL_HAND_TO_HAND;
+    return getSkillType() == xi::SkillType::HandToHand;
 }
 
 /************************************************************************
@@ -126,9 +116,9 @@ bool CItemWeapon::isHandToHand() const
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::isUnlockable() const
+auto CItemWeapon::isUnlockable() const -> bool
 {
-    if (m_skillType == SKILL_NONE)
+    if (m_skillType == xi::SkillType::None)
     {
         return false;
     }
@@ -142,7 +132,7 @@ bool CItemWeapon::isUnlockable() const
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::isUnlocked()
+auto CItemWeapon::isUnlocked() const -> bool
 {
     return isUnlockable() && getCurrentUnlockPoints() == m_wsunlockpoints;
 }
@@ -154,7 +144,7 @@ bool CItemWeapon::isUnlocked()
  *                                                                       *
  ************************************************************************/
 
-bool CItemWeapon::addWsPoints(uint16 points)
+auto CItemWeapon::addWsPoints(uint16 points) -> bool
 {
     // If we're going to add more total WS points than the cap, set it to the cap
     if (getCurrentUnlockPoints() + points >= m_wsunlockpoints)
@@ -175,22 +165,24 @@ bool CItemWeapon::addWsPoints(uint16 points)
  *                                                                       *
  ************************************************************************/
 
-void CItemWeapon::setSkillType(uint8 skillType)
+void CItemWeapon::setSkillType(xi::SkillType skillType)
 {
     switch (skillType)
     {
-        case SKILL_GREAT_SWORD:
-        case SKILL_GREAT_AXE:
-        case SKILL_SCYTHE:
-        case SKILL_POLEARM:
-        case SKILL_GREAT_KATANA:
-        case SKILL_STAFF:
+        case xi::SkillType::GreatSword:
+        case xi::SkillType::GreatAxe:
+        case xi::SkillType::Scythe:
+        case xi::SkillType::Polearm:
+        case xi::SkillType::GreatKatana:
+        case xi::SkillType::Staff:
             m_twoHanded = true;
             break;
-        case SKILL_ARCHERY:
-        case SKILL_MARKSMANSHIP:
-        case SKILL_THROWING:
+        case xi::SkillType::Archery:
+        case xi::SkillType::Marksmanship:
+        case xi::SkillType::Throwing:
             m_ranged = true;
+            break;
+        default:
             break;
     }
     m_skillType = skillType;
@@ -202,7 +194,7 @@ void CItemWeapon::setSkillType(uint8 skillType)
  *                                                                      *
  ************************************************************************/
 
-uint8 CItemWeapon::getSkillType() const
+auto CItemWeapon::getSkillType() const -> xi::SkillType
 {
     return m_skillType;
 }
@@ -258,7 +250,7 @@ void CItemWeapon::setILvlMacc(uint16 macc)
  *                                                                      *
  ************************************************************************/
 
-uint8 CItemWeapon::getSubSkillType() const
+auto CItemWeapon::getSubSkillType() const -> uint8
 {
     return m_subSkillType;
 }
@@ -269,7 +261,7 @@ uint8 CItemWeapon::getSubSkillType() const
  *                                                                      *
  ************************************************************************/
 
-uint16 CItemWeapon::getILvlSkill() const
+auto CItemWeapon::getILvlSkill() const -> uint16
 {
     return m_iLvlSkill;
 }
@@ -280,7 +272,7 @@ uint16 CItemWeapon::getILvlSkill() const
  *                                                                      *
  ************************************************************************/
 
-uint16 CItemWeapon::getILvlParry() const
+auto CItemWeapon::getILvlParry() const -> uint16
 {
     return m_iLvlParry;
 }
@@ -291,58 +283,31 @@ uint16 CItemWeapon::getILvlParry() const
  *                                                                      *
  ************************************************************************/
 
-uint16 CItemWeapon::getILvlMacc() const
+auto CItemWeapon::getILvlMacc() const -> uint16
 {
     return m_iLvlMacc;
 }
 
-/************************************************************************
- *                                                                      *
- * Set the weapon delay time. Value in milliseconds.                    *
- * All math operations are performed with integers which is why         *
- * the order of operations is important                                 *
- *                                                                      *
- ************************************************************************/
-
+// set delay used for milliseconds calculations (such as auto attack delay)
 void CItemWeapon::setDelay(uint16 delay)
 {
-    m_delay = delay;
+    m_delay = static_cast<uint16>(std::min(delay * 1000.0f / 60.0f, 65535.0f));
 }
 
-/************************************************************************
- *                                                                      *
- * Get the weapon delay time. Value in milliseconds.                    *
- * All math operations are performed with integers which is why         *
- * the order of operations is important                                 *
- *                                                                      *
- ************************************************************************/
-
-uint16 CItemWeapon::getDelay() const
+// get delay used for milliseconds calculations (such as auto attack delay)
+auto CItemWeapon::getDelay() const -> uint16
 {
     return m_delay;
 }
 
-/************************************************************************
- *                                                                      *
- *  Set the un-adjusted delay of the weapon                             *
- *  This is to fix delay adjustments of mobs and is not intended for    *
- *  use outside of zoneutils/mobutils                                   *
- *                                                                      *
- ************************************************************************/
-
+// set real delay used by real people
 void CItemWeapon::setBaseDelay(uint16 delay)
 {
     m_baseDelay = delay;
 }
 
-/************************************************************************
- *                                                                       *
- * get un-adjusted or adjusted base delay of weapon.                     *
- * Player weapons are unadjusted, "fake" mob/trust weapons are adjusted. *
- *                                                                       *
- ************************************************************************/
-
-uint16 CItemWeapon::getBaseDelay() const
+// get real delay used by real people
+auto CItemWeapon::getBaseDelay() const -> uint16
 {
     return m_baseDelay;
 }
@@ -353,7 +318,7 @@ uint16 CItemWeapon::getBaseDelay() const
  *                                                                       *
  ************************************************************************/
 
-uint16 CItemWeapon::getTotalUnlockPointsNeeded() const
+auto CItemWeapon::getTotalUnlockPointsNeeded() const -> uint16
 {
     return m_wsunlockpoints;
 }
@@ -364,9 +329,9 @@ uint16 CItemWeapon::getTotalUnlockPointsNeeded() const
  *                                                                       *
  ************************************************************************/
 
-uint16 CItemWeapon::getCurrentUnlockPoints()
+auto CItemWeapon::getCurrentUnlockPoints() const -> uint16
 {
-    return ref<uint16>(m_extra, 0);
+    return this->exdata<Exdata::WeaponUnlock>().UnlockPoints;
 }
 
 /************************************************************************
@@ -399,7 +364,7 @@ void CItemWeapon::setDamage(uint16 damage)
  *                                                                       *
  ************************************************************************/
 
-uint16 CItemWeapon::getDamage() const
+auto CItemWeapon::getDamage() const -> uint16
 {
     return m_damage;
 }
@@ -410,7 +375,7 @@ uint16 CItemWeapon::getDamage() const
  *                                                                       *
  ************************************************************************/
 
-void CItemWeapon::setDmgType(DAMAGE_TYPE dmgType)
+void CItemWeapon::setDmgType(xi::DamageType dmgType)
 {
     m_dmgType = dmgType;
 }
@@ -421,7 +386,7 @@ void CItemWeapon::setDmgType(DAMAGE_TYPE dmgType)
  *                                                                       *
  ************************************************************************/
 
-DAMAGE_TYPE CItemWeapon::getDmgType()
+auto CItemWeapon::getDmgType() -> xi::DamageType
 {
     return m_dmgType;
 }
@@ -443,7 +408,7 @@ void CItemWeapon::setAdditionalEffect(uint8 effect)
  *                                                                       *
  ************************************************************************/
 
-uint8 CItemWeapon::getAdditionalEffect() const
+auto CItemWeapon::getAdditionalEffect() const -> uint8
 {
     return m_effect;
 }
@@ -465,9 +430,10 @@ void CItemWeapon::setTotalUnlockPointsNeeded(uint16 points)
  *                                                                       *
  ************************************************************************/
 
-void CItemWeapon::setCurrentUnlockPoints(uint16 points)
+void CItemWeapon::setCurrentUnlockPoints(const uint16 points)
 {
-    ref<uint16>(m_extra, 0) = points;
+    this->exdata<Exdata::WeaponUnlock>().UnlockPoints = points;
+    setDirty(true);
 }
 
 /************************************************************************
@@ -487,7 +453,7 @@ void CItemWeapon::setMaxHit(uint8 hit)
  *                                                                       *
  ************************************************************************/
 
-uint8 CItemWeapon::getHitCount() const
+auto CItemWeapon::getHitCount() const -> uint8
 {
     return battleutils::getHitCount(m_maxHit);
 }
@@ -509,7 +475,7 @@ void CItemWeapon::setDPS(double dps)
  *                                                                       *
  ************************************************************************/
 
-double CItemWeapon::getDPS() const
+auto CItemWeapon::getDPS() const -> double
 {
     return m_DPS;
 }

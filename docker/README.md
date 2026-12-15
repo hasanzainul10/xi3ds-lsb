@@ -2,10 +2,10 @@
 
 ## Meshes
 
-`losmeshes` and `navmeshes` are included in a separate image. You can load these into a volume with the following command:
+`navmeshes` are included in a separate image. You can load these into a volume with the following command:
 
 ```sh
-docker run --rm -v losmeshes:/losmeshes -v navmeshes:/navmeshes ghcr.io/landsandboat/ximeshes:latest
+docker run --rm -v navmeshes:/navmeshes -v ximeshes:/ximeshes ghcr.io/landsandboat/ximeshes:latest
 ```
 Once the volumes are created, you can delete the image.
 
@@ -47,7 +47,6 @@ docker run --name some-lsb-server \
 -p 54002:54002 \
 -p 54230:54230 \
 -p 54231:54231 \
--v losmeshes:/server/losmeshes \
 -v navmeshes:/server/navmeshes \
 -it ghcr.io/landsandboat/server:latest
 ```
@@ -112,17 +111,20 @@ x-common: &common
     XI_NETWORK_HTTP_HOST: 0.0.0.0
     XI_NETWORK_ZMQ_IP: world
     XI_NETWORK_SQL_HOST: database
+    XI_NETWORK_TLS_KEY: /server/certs/login.key
+    XI_NETWORK_TLS_CERT: /server/certs/login.cert
     # XI_{file}_{setting}: value
   volumes:
-    - losmeshes:/server/losmeshes
+    - certs:/server/certs
     - navmeshes:/server/navmeshes
+    - ximeshes:/server/ximeshes
     # - ./config.yaml:/server/tools/config.yaml
     # - ./map.lua:/server/settings/map.lua
     # - ./modules:/server/modules
 
 services:
   database:
-    image: mariadb:lts
+    image: mariadb:12.3
     restart: always
     command: ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_general_ci']
     environment:
@@ -171,6 +173,20 @@ services:
       database-update:
         condition: service_completed_successfully
 
+  profile:
+    <<: *common
+    command: ["/server/xi_profile"]
+    restart: unless-stopped
+    ports:
+      - "51220:51220"
+      - "51240:51240"
+    depends_on:
+      database:
+        condition: service_healthy
+        restart: true
+      database-update:
+        condition: service_completed_successfully
+
   world:
     <<: *common
     command: ["/server/xi_world"]
@@ -200,10 +216,11 @@ services:
         condition: service_started
 
 volumes:
+  certs:
   database:
-  losmeshes:
-    external: true
   navmeshes:
+    external: true
+  ximeshes:
     external: true
 ```
 
@@ -216,14 +233,14 @@ docker build -f docker/ubuntu.Dockerfile .
 The Dockerfiles support a few [build args](https://docs.docker.com/build/building/variables/#arg-usage-example), use these if you want to use a different compiler/version/user/etc:
 
 ```
-BASE_TAG=24.04
+BASE_TAG=26.04
 UNAME=xiadmin
 UGROUP=xiadmin
 UID=1000
 GID=1000
 COMPILER=gcc
-GCC_VERSION=14
-LLVM_VERSION=20
+GCC_VERSION=15
+LLVM_VERSION=22
 CMAKE_BUILD_TYPE=Release
 TRACY_ENABLE=OFF
 ENABLE_CLANG_TIDY=OFF

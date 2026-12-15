@@ -69,7 +69,7 @@ end_statement_with_semicolon = replace_with_newline
 max_line_length = 200
 
 [*.{cpp,h}]
-charset = utf-8-bom
+charset = utf-8
 indent_style = space
 indent_size = 4
 end_of_line = lf
@@ -80,6 +80,18 @@ indent_brace_style = allman # This is unfortunately ignored in Visual Studio
 [Makefile]
 indent_style = tab
 
-[*.yml]
+[*.{yml,yaml}]
 indent_style = space
 indent_size = 2
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[*.json]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true

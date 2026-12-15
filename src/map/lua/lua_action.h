@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -25,13 +25,16 @@
 #include "common/cbasetypes.h"
 #include "enums/action/knockback.h"
 #include "enums/action/proc_kind.h"
-#include "luautils.h"
 
+#include <sol/forward.hpp>
+
+class CLuaBaseEntity;
 enum class HitDistortion : uint8_t;
 enum class ActionInfo : uint8_t;
 enum class ActionResolution : uint8_t;
 struct action_t;
 struct action_target_t;
+
 class CLuaAction
 {
     action_t* m_PLuaAction;
@@ -44,7 +47,7 @@ public:
         return m_PLuaAction;
     }
 
-    friend std::ostream& operator<<(std::ostream& out, const CLuaAction& action);
+    friend auto operator<<(std::ostream& out, const CLuaAction& action) -> std::ostream&;
 
     void ID(uint32 actionTargetId, uint32 newactionTargetId) const;
     auto getPrimaryTargetID() const -> uint32;
@@ -53,24 +56,24 @@ public:
     void actionID(uint16 actionid) const;
     auto getParam(uint32 actionTargetId) const -> uint16;
     void param(uint32 actionTargetId, int32 param) const;
-    void messageId(uint32 actionTargetId, MsgBasic messageId) const;
-    auto getMsg(uint32 actionTargetId) const -> std::optional<MsgBasic>;
-    auto getAnimation(uint32 actionTargetId) const -> std::optional<ActionAnimation>;
+    void messageId(uint32 actionTargetId, xi::MsgBasic messageId) const;
+    auto getMsg(uint32 actionTargetId) const -> Maybe<xi::MsgBasic>;
+    auto getAnimation(uint32 actionTargetId) const -> Maybe<ActionAnimation>;
     void setAnimation(uint32 actionTargetId, ActionAnimation animation) const;
-    auto getCategory() const -> ActionCategory;
+    auto getCategory() const -> xi::ActionCategory;
     void setCategory(uint8 category) const;
     void resolution(uint32 actionTargetId, ActionResolution resolution) const;
     void info(uint32 actionTargetId, ActionInfo info) const;
     void hitDistortion(uint32 actionTargetId, HitDistortion distortion) const;
     void knockback(uint32 actionTargetId, Knockback knockback) const;
-    void recordDamage(const CLuaBaseEntity* PLuaTarget, ATTACK_TYPE atkType, int32 damage, std::optional<bool> isCritical = false) const;
+    void recordDamage(const CLuaBaseEntity* PLuaTarget, xi::AttackType atkType, int32 damage, Maybe<bool> isCritical = false) const;
     void modifier(uint32 actionTargetId, uint8 modifier) const;
     void additionalEffect(uint32 actionTargetId, ActionProcAddEffect additionalEffect) const;
     void addEffectParam(uint32 actionTargetId, int32 addEffectParam) const;
-    void addEffectMessage(uint32 actionTargetId, MsgBasic addEffectMessage) const;
+    void addEffectMessage(uint32 actionTargetId, xi::MsgBasic addEffectMessage) const;
     auto addAdditionalTarget(uint32 actionTargetId) const -> bool;
 
-    bool operator==(const CLuaAction& other) const
+    auto operator==(const CLuaAction& other) const -> bool
     {
         return this->m_PLuaAction == other.m_PLuaAction;
     }

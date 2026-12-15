@@ -12,7 +12,7 @@ local quest = Quest:new(xi.questLog.WINDURST, xi.quest.id.windurst.ROCK_RACKETEE
 
 quest.reward =
 {
-    fame  = 40,
+    fame  = 30,
     fameArea = xi.fameArea.WINDURST,
 }
 
@@ -35,7 +35,7 @@ quest.sections =
                 [93] = function(player, csid, option, npc)
                     if option == 1 then
                         quest:begin(player)
-                        npcUtil.giveKeyItem(player, xi.ki.SHARP_GRAY_STONE)
+                        npcUtil.giveKeyItem(player, xi.keyItem.SHARP_GRAY_STONE)
                     end
                 end,
             },
@@ -94,7 +94,7 @@ quest.sections =
                 onTrigger = function(player, npc)
                     local progress = quest:getVar(player, 'Prog')
 
-                    if progress == 3 then
+                    if progress == 2 then
                         if quest:getVar(player, 'Option') < 2 then
                             return quest:progressEvent(100) -- Optional Dialogue that only places once
                         else
@@ -152,7 +152,7 @@ quest.sections =
                 [261] = function(player, csid, option, npc)
                     if option == 0 then
                         quest:setVar(player, 'Prog', 1)
-                        player:delKeyItem(xi.ki.SHARP_GRAY_STONE) -- Silent
+                        player:delKeyItem(xi.keyItem.SHARP_GRAY_STONE) -- Silent
                         npcUtil.giveCurrency(player, 'gil', 10)
                     elseif option == 1 then
                         quest:setVar(player, 'Option', 1)

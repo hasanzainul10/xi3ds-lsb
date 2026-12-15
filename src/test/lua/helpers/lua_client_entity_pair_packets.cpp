@@ -23,15 +23,15 @@
 
 #include "ai/ai_container.h"
 #include "common/logging.h"
-#include "common/lua.h"
-#include "enums/packet_c2s.h"
 #include "enums/packet_s2c.h"
 #include "lua/lua_client_entity_pair.h"
 #include "lua/lua_simulation.h"
 #include "lua/sol_bindings.h"
-#include "map/packet_system.h"
+#include "map/map_engine.h"
+#include "map/map_networking.h"
 #include "map/packets/c2s/0x00a_login.h"
 #include "map/packets/s2c/0x028_battle2.h"
+#include "map/packets/s2c/0x083_guild_buylist.h"
 #include "packets/c2s/0x011_zone_transition.h"
 #include "test_char.h"
 #include "test_common.h"
@@ -47,7 +47,6 @@ auto CLuaClientEntityPairPackets::createPacket(PacketC2S packetType) -> std::uni
 {
     auto packet = std::make_unique<CBasicPacket>();
     packet->setType(static_cast<uint16_t>(packetType));
-    packet->setSize(PacketSize[static_cast<uint16_t>(packetType)]);
     packet->setSequence(sequenceNum_++);
 
     return packet;
@@ -57,7 +56,7 @@ void CLuaClientEntityPairPackets::sendBasicPacket(CBasicPacket& packet) const
 {
     const auto testChar = parent_->testChar();
     DebugTestFmt("C2S 0x{:03X} {}", packet.getType(), magic_enum::enum_name(static_cast<PacketC2S>(packet.getType())));
-    PacketParser[packet.getType()](testChar->session(), testChar->entity(), packet);
+    parent_->engine()->networking().packetSystem().dispatch(packet.getType(), testChar->session(), testChar->entity(), packet);
 }
 
 /************************************************************************
@@ -116,20 +115,24 @@ void CLuaClientEntityPairPackets::sendZonePackets()
     // that also needs its internal pointer updated to the newly loaded entity
     testChar->setBlowfish(BLOWFISH_PENDING_ZONE);
     testChar->setEntity(charutils::LoadChar(testChar->charId()));
+    zoneutils::EnsureZoneLoaded(parent_->engine()->scheduler(), parent_->engine()->config(), testChar->entity()->loc.destination);
     parent_->setEntity(testChar->entity());
 
     // Send LOGIN packet to begin zone-in sequence
-    const auto loginPacket = createPacket(PacketC2S::GP_CLI_COMMAND_LOGIN);
+    const auto loginPacket = createPacket<GP_CLI_COMMAND_LOGIN>();
     auto*      login       = loginPacket->as<GP_CLI_COMMAND_LOGIN>();
     login->UniqueNo        = testChar->charId();
     sendBasicPacket(*loginPacket);
 
     // Send ZONE_TRANSITION packet to complete zone-in sequence
-    const auto transitionPacket = createPacket(PacketC2S::GP_CLI_COMMAND_ZONE_TRANSITION);
+    const auto transitionPacket = createPacket<GP_CLI_COMMAND_ZONE_TRANSITION>();
     auto*      transition       = transitionPacket->as<GP_CLI_COMMAND_ZONE_TRANSITION>();
     transition->unknown00       = 2;
     transition->unknown01       = 0;
     sendBasicPacket(*transitionPacket);
+
+    // The harness skips C2S 0x00C and its burst, so mark the zone as loaded
+    testChar->session()->hasSentGameOk = true;
 
     // Execute AfterZoneIn logic
     parent_->simulation()->skipTime(4);
@@ -145,27 +148,14 @@ void CLuaClientEntityPairPackets::sendZonePackets()
 
 void CLuaClientEntityPairPackets::parseIncoming()
 {
-    const auto testChar        = parent_->testChar();
-    bool       foundZonePacket = false;
-
-    for (auto&& packet : testChar->entity()->getPacketList())
+    for (const auto& packet : parent_->testChar()->entity()->getPacketList())
     {
-        switch (packet->getType())
+        if (packet->getType() == std::to_underlying(PacketS2C::GP_SERV_COMMAND_LOGOUT))
         {
-            case 0x0B: // CServerIPPacket: request from server to change zone
-            {
-                foundZonePacket = true;
-                break;
-            }
-            default:
-                break;
+            DebugTest("Server requesting zone change");
+            sendZonePackets();
+            return;
         }
-    }
-
-    if (foundZonePacket)
-    {
-        DebugTest("Server requesting zone change");
-        sendZonePackets();
     }
 }
 
@@ -231,6 +221,40 @@ auto CLuaClientEntityPairPackets::actionPackets() const -> sol::table
 }
 
 /************************************************************************
+ *  Function: guildList()
+ *  Purpose : Decode a received guild buy/sell list packet into { [itemNo] = { count, max, price } }
+ ************************************************************************/
+
+auto CLuaClientEntityPairPackets::guildList(uint16 packetId) const -> sol::table
+{
+    const auto testChar = parent_->testChar();
+    auto       table    = lua.create_table();
+
+    for (auto&& pkt : testChar->entity()->getPacketList())
+    {
+        if (pkt->getType() != packetId)
+        {
+            continue;
+        }
+
+        const auto& body = pkt->ref<GP_SERV_COMMAND_GUILD_BUYLIST::PacketData>(sizeof(GP_SERV_HEADER));
+        for (uint8 i = 0; i < body.Count; ++i)
+        {
+            const auto& item = body.List[i];
+
+            auto row     = lua.create_table();
+            row["count"] = item.Count;
+            row["max"]   = item.Max;
+            row["price"] = item.Price;
+
+            table[item.ItemNo] = row;
+        }
+    }
+
+    return table;
+}
+
+/************************************************************************
  *  Function: clear()
  *  Purpose : Clear all packets from the player's packet list
  *  Example : packets:clear()
@@ -239,8 +263,7 @@ auto CLuaClientEntityPairPackets::actionPackets() const -> sol::table
 
 void CLuaClientEntityPairPackets::clear() const
 {
-    const auto testChar = parent_->testChar();
-    testChar->entity()->clearPacketList();
+    parent_->testChar()->clearPackets();
 }
 
 void CLuaClientEntityPairPackets::Register()

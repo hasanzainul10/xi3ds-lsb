@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,14 +22,18 @@
 #include "common/logging.h"
 #include "items/item.h"
 
+#include "entities/char_entity.h"
+#include "items/transactions/npc_trade.h"
 #include "lua_item.h"
 #include "lua_trade_container.h"
+#include "luautils.h"
 #include "trade_container.h"
 
 //======================================================//
 
-CLuaTradeContainer::CLuaTradeContainer(CTradeContainer* pTrade)
+CLuaTradeContainer::CLuaTradeContainer(CTradeContainer* pTrade, CCharEntity* owner)
 : m_pMyTradeContainer(pTrade)
+, m_owner(owner)
 {
     if (pTrade == nullptr)
     {
@@ -37,9 +41,33 @@ CLuaTradeContainer::CLuaTradeContainer(CTradeContainer* pTrade)
     }
 }
 
+auto CLuaTradeContainer::tradedItem(const uint8 slotID) const -> CItem*
+{
+    if (!m_owner)
+    {
+        return nullptr;
+    }
+
+    auto* transaction = m_owner->activeTransaction<NpcTradeTransaction>();
+
+    return transaction ? transaction->item(slotID) : nullptr;
+}
+
+auto CLuaTradeContainer::confirmQuantity(const uint8 slotID, const uint32 quantity) const -> bool
+{
+    if (!m_owner)
+    {
+        return false;
+    }
+
+    auto* transaction = m_owner->activeTransaction<NpcTradeTransaction>();
+
+    return transaction && transaction->confirm(slotID, quantity);
+}
+
 //======================================================//
 
-uint32 CLuaTradeContainer::getGil()
+auto CLuaTradeContainer::getGil() -> uint32
 {
     uint16 itemID = m_pMyTradeContainer->getItemID(0);
     return itemID == 0xFFFF ? m_pMyTradeContainer->getQuantity(0) : 0;
@@ -53,12 +81,12 @@ auto CLuaTradeContainer::getItem(const sol::object& SlotIDObj) -> CItem*
         SlotID = SlotIDObj.as<uint8>();
     }
 
-    return m_pMyTradeContainer->getItem(SlotID);
+    return this->tradedItem(SlotID);
 }
 
 //======================================================//
 
-uint16 CLuaTradeContainer::getItemId(const sol::object& SlotIDObj)
+auto CLuaTradeContainer::getItemId(const sol::object& SlotIDObj) -> uint16
 {
     uint8 SlotID = 0;
     if (SlotIDObj.is<uint8>())
@@ -66,19 +94,12 @@ uint16 CLuaTradeContainer::getItemId(const sol::object& SlotIDObj)
         SlotID = SlotIDObj.as<uint8>();
     }
 
-    uint16 id    = 0;
-    CItem* PItem = m_pMyTradeContainer->getItem(SlotID);
-    if (PItem)
-    {
-        id = PItem->getID();
-    }
-
-    return id;
+    return m_pMyTradeContainer->getItemID(SlotID);
 }
 
 //======================================================//
 
-uint16 CLuaTradeContainer::getItemSubId(const sol::object& SlotIDObj)
+auto CLuaTradeContainer::getItemSubId(const sol::object& SlotIDObj) -> uint16
 {
     uint8 SlotID = 0;
     if (SlotIDObj.is<uint8>())
@@ -87,7 +108,7 @@ uint16 CLuaTradeContainer::getItemSubId(const sol::object& SlotIDObj)
     }
 
     uint16 subID = 0;
-    CItem* PItem = m_pMyTradeContainer->getItem(SlotID);
+    CItem* PItem = this->tradedItem(SlotID);
     if (PItem)
     {
         subID = PItem->getSubID();
@@ -98,35 +119,35 @@ uint16 CLuaTradeContainer::getItemSubId(const sol::object& SlotIDObj)
 
 //======================================================//
 
-uint32 CLuaTradeContainer::getItemCount()
+auto CLuaTradeContainer::getItemCount() -> uint32
 {
     return m_pMyTradeContainer->getTotalQuantity();
 }
 
 //======================================================//
 
-uint8 CLuaTradeContainer::getSlotCount()
+auto CLuaTradeContainer::getSlotCount() -> uint8
 {
     return m_pMyTradeContainer->getSlotCount();
 }
 
 //======================================================//
 
-uint32 CLuaTradeContainer::getItemQty(uint16 itemID)
+auto CLuaTradeContainer::getItemQty(uint16 itemID) -> uint32
 {
     return m_pMyTradeContainer->getItemQuantity(itemID);
 }
 
 //======================================================//
 
-uint32 CLuaTradeContainer::getSlotQty(uint8 slotID)
+auto CLuaTradeContainer::getSlotQty(uint8 slotID) -> uint32
 {
     return m_pMyTradeContainer->getQuantity(slotID);
 }
 
 //======================================================//
 
-bool CLuaTradeContainer::hasItemQty(uint16 itemID, uint32 quantity)
+auto CLuaTradeContainer::hasItemQty(uint16 itemID, uint32 quantity) -> bool
 {
     uint32 tradeQuantity = m_pMyTradeContainer->getItemQuantity(itemID);
     return quantity == tradeQuantity;
@@ -134,23 +155,28 @@ bool CLuaTradeContainer::hasItemQty(uint16 itemID, uint32 quantity)
 
 //======================================================//
 
-bool CLuaTradeContainer::confirmItem(uint16 itemID, const sol::object& amountObj)
+auto CLuaTradeContainer::confirmItem(uint16 itemID, const sol::object& amountObj) -> bool
 {
     uint32 amount = amountObj.is<uint32>() ? amountObj.as<uint32>() : 1;
 
-    for (uint8 slotID = 0; slotID < TRADE_CONTAINER_SIZE; ++slotID)
+    for (uint8 slotID = 0; slotID < m_pMyTradeContainer->getSize(); ++slotID)
     {
         if (m_pMyTradeContainer->getItemID(slotID) == itemID)
         {
-            if (m_pMyTradeContainer->getQuantity(slotID) < amount)
+            const uint32 available = m_pMyTradeContainer->getQuantity(slotID);
+
+            if (available < amount)
             {
-                m_pMyTradeContainer->setConfirmedStatus(slotID, m_pMyTradeContainer->getQuantity(slotID));
-                amount -= m_pMyTradeContainer->getQuantity(slotID);
+                if (!this->confirmQuantity(slotID, available))
+                {
+                    return false;
+                }
+
+                amount -= available;
             }
             else
             {
-                m_pMyTradeContainer->setConfirmedStatus(slotID, amount);
-                return true;
+                return this->confirmQuantity(slotID, amount);
             }
         }
     }
@@ -159,10 +185,11 @@ bool CLuaTradeContainer::confirmItem(uint16 itemID, const sol::object& amountObj
 
 //======================================================//
 
-bool CLuaTradeContainer::confirmSlot(uint8 slotID, const sol::object& amountObj)
+auto CLuaTradeContainer::confirmSlot(uint8 slotID, const sol::object& amountObj) -> bool
 {
     uint32 amount = amountObj.is<uint32>() ? amountObj.as<uint32>() : 1;
-    return m_pMyTradeContainer->setConfirmedStatus(slotID, amount);
+
+    return this->confirmQuantity(slotID, amount);
 }
 
 //======================================================//
@@ -191,7 +218,7 @@ void CLuaTradeContainer::Register()
     SOL_REGISTER("clean", CLuaTradeContainer::clean);
 }
 
-std::ostream& operator<<(std::ostream& os, const CLuaTradeContainer& trade)
+auto operator<<(std::ostream& os, const CLuaTradeContainer& trade) -> std::ostream&
 {
     // TODO: Print out contents of container
     return os << "CLuaTradeContainer";

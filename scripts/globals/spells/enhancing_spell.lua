@@ -1,8 +1,6 @@
 -----------------------------------
 -- Enhancing Spell Utilities
 -----------------------------------
-require('scripts/globals/jobpoints')
------------------------------------
 xi = xi or {}
 xi.spells = xi.spells or {}
 xi.spells.enhancing = xi.spells.enhancing or {}
@@ -396,7 +394,7 @@ xi.spells.enhancing.calculateEnhancingDuration = function(caster, target, spell,
         spellEffect == xi.effect.INVISIBLE or
         spellEffect == xi.effect.SNEAK
     then
-        duration = duration + 60 * math.random(0, 2)
+        duration = duration + 60 * math.randomInt(0, 2)
     end
 
     --------------------
@@ -438,6 +436,22 @@ xi.spells.enhancing.calculateEnhancingDuration = function(caster, target, spell,
     -- Sneak
     elseif spellEffect == xi.effect.SNEAK then
         duration = duration + target:getMod(xi.mod.SNEAK_DURATION)
+
+    -- En- spells
+    elseif
+        (spellEffect >= xi.effect.ENFIRE and spellEffect <= xi.effect.ENWATER) or
+        (spellEffect >= xi.effect.ENFIRE_II and spellEffect <= xi.effect.ENWATER_II)
+    then
+        duration = duration + target:getMod(xi.mod.ENSPELL_DURATION)
+
+    -- Bar-element spells cast by mobs wear after 150s: Hilltroll Red Mages re-applied Barwater at a 152s floor over 408 casts (Retail data)
+    -- This means mobs use the old durations for certain spells
+    elseif
+        caster:isMob() and
+        spellEffect >= xi.effect.BARFIRE and
+        spellEffect <= xi.effect.BARWATER
+    then
+        duration = 150
     end
 
     --------------------
@@ -500,7 +514,7 @@ xi.spells.enhancing.useEnhancingSpell = function(caster, target, spell)
     elseif spellEffect == xi.effect.EMBRAVA then
         -- If Tabula Rasa wears before spell goes off, no Embrava for you!
         if not caster:hasStatusEffect(xi.effect.TABULA_RASA) then
-            spell:setMsg(xi.msg.basic.MAGIC_CANNOT_CAST)
+            spell:setMsg(xi.msg.basic.CANNOT_CAST_SPELL)
             return 0
         end
 
@@ -578,7 +592,7 @@ xi.spells.enhancing.useEnhancingSpell = function(caster, target, spell)
     local duration   = xi.spells.enhancing.calculateEnhancingDuration(caster, target, spell, spellId, spellGroup, spellEffect)
 
     ------------------------------
-    -- Handle Status Effects, Embolden buffs can only be applied by player, so do not remove embolden..
+    -- Handle Embolden. Embolden buffs the next spell cast on target, not by caster.
     ------------------------------
     if
         not caster:isPet() and
@@ -593,9 +607,9 @@ xi.spells.enhancing.useEnhancingSpell = function(caster, target, spell)
     ------------------------------------------------------------
     if alwaysOverwrite then
         target:delStatusEffect(spellEffect)
-        target:addStatusEffect(spellEffect, finalPower, tickTime, duration, 0, subPower, tier)
+        target:addStatusEffect(spellEffect, { power = finalPower, duration = duration, origin = caster, tick = tickTime, subPower = subPower, tier = tier })
     else
-        if target:addStatusEffect(spellEffect, finalPower, tickTime, duration, 0, subPower, tier) then
+        if target:addStatusEffect(spellEffect, { power = finalPower, duration = duration, origin = caster, tick = tickTime, subPower = subPower, tier = tier }) then
             spell:setMsg(xi.msg.basic.MAGIC_GAIN_EFFECT)
         else
             spell:setMsg(xi.msg.basic.MAGIC_NO_EFFECT) -- No effect.

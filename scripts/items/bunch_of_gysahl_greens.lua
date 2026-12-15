@@ -11,13 +11,13 @@
 ---@type TItemFood
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, caster)
+itemObject.onItemCheck = function(target, item, caster)
     return xi.itemUtils.foodOnItemCheck(target, xi.foodType.BASIC)
 end
 
 itemObject.onItemUse = function(target, user, item, action)
     local chocoboShirt = target:getMod(xi.mod.APPRECIATE_GYSAHL_GREENS)
-    target:addStatusEffect(xi.effect.FOOD, chocoboShirt, 0, 300, 4545)
+    target:addStatusEffect(xi.effect.FOOD, { power = chocoboShirt, duration = 300, origin = user, subType = 4545 })
 end
 
 itemObject.onEffectGain = function(target, effect)

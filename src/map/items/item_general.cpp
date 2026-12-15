@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -26,5 +26,7 @@ CItemGeneral::CItemGeneral(uint16 id)
 {
     setType(ITEM_GENERAL);
 }
+
+CItemGeneral::CItemGeneral(const CItemGeneral& other) = default;
 
 CItemGeneral::~CItemGeneral() = default;

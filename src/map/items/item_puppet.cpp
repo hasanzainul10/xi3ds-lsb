@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -31,18 +31,23 @@ CItemPuppet::CItemPuppet(uint16 id)
 
 CItemPuppet::~CItemPuppet() = default;
 
-uint8 CItemPuppet::getEquipSlot() const
+CItemPuppet::CItemPuppet(const CItemPuppet& other) = default;
+
+auto CItemPuppet::getEquipSlot() const -> uint8
 {
     return m_equipSlot;
 }
+
 void CItemPuppet::setEquipSlot(uint32 slot)
 {
     m_equipSlot = slot;
 }
-uint32 CItemPuppet::getElementSlots() const
+
+auto CItemPuppet::getElementSlots() const -> uint32
 {
     return m_elementSlots;
 }
+
 void CItemPuppet::setElementSlots(uint32 slots)
 {
     m_elementSlots = slots;

@@ -1,6 +1,7 @@
 -----------------------------------
 -- Drenched! It Began with a Raindrop
 -- A Moogle Kupo d'Etat M2
+-----------------------------------
 -- !addmission 10 1
 -- ORCISH_PLATE_ARMOR : !additem 2757
 -- QUADAV_BACKSCALE   : !additem 2758
@@ -31,9 +32,7 @@ local moogleTriggerEvent =
     ['Moogle'] =
     {
         onTrade = function(player, npc, trade)
-            if
-                npcUtil.tradeHasExactly(trade, { xi.item.ORCISH_PLATE_ARMOR, xi.item.QUADAV_BACKSCALE, xi.item.YAGUDO_CAULK })
-            then
+            if npcUtil.tradeMatches(trade, { { xi.item.ORCISH_PLATE_ARMOR, 1 }, { xi.item.QUADAV_BACKSCALE, 1 }, { xi.item.YAGUDO_CAULK, 1 } }) then
                 return mission:progressEvent(30024)
             end
         end,
@@ -43,7 +42,7 @@ local moogleTriggerEvent =
     {
         [30024] = function(player, csid, option, npc)
             if mission:complete(player) then
-                player:confirmTrade()
+                player:tradeComplete()
             end
         end,
     },

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -27,10 +27,8 @@
 #include "colonization_system.h"
 #include "conquest_system.h"
 
-#include <concurrentqueue.h>
 #include <memory>
 
-#include "common/database.h"
 #include "common/logging.h"
 
 namespace
@@ -38,14 +36,18 @@ namespace
 
 auto getZMQEndpointString() -> std::string
 {
-    return fmt::format("tcp://{}:{}", settings::get<std::string>("network.ZMQ_IP"), settings::get<uint16>("network.ZMQ_PORT"));
+    return fmt::format(
+        "{}://{}:{}",
+        settings::get<std::string>("network.ZMQ_TRANSPORT"),
+        settings::get<std::string>("network.ZMQ_IP"),
+        settings::get<uint16>("network.ZMQ_PORT"));
 }
 
 } // namespace
 
-IPCServer::IPCServer(WorldEngine& worldServer)
+IPCServer::IPCServer(WorldEngine& worldServer, ZMQService& zmqService)
 : worldServer_(worldServer)
-, zmqRouterWrapper_(getZMQEndpointString())
+, channel_(zmqService.registerRouter(getZMQEndpointString()))
 {
     TracyZoneScoped;
 }
@@ -54,7 +56,7 @@ IPCServer::IPCServer(WorldEngine& worldServer)
 // IPP Lookup
 //
 
-auto IPCServer::getIPPForCharId(uint32 charId) -> std::optional<IPP>
+auto IPCServer::getIPPForCharId(uint32 charId) -> Maybe<IPP>
 {
     TracyZoneScoped;
 
@@ -79,7 +81,7 @@ auto IPCServer::getIPPForCharId(uint32 charId) -> std::optional<IPP>
     return std::nullopt;
 }
 
-auto IPCServer::getIPPForCharName(const std::string& charName) -> std::optional<IPP>
+auto IPCServer::getIPPForCharName(const std::string& charName) -> Maybe<IPP>
 {
     TracyZoneScoped;
 
@@ -98,7 +100,7 @@ auto IPCServer::getIPPForCharName(const std::string& charName) -> std::optional<
     return std::nullopt;
 }
 
-auto IPCServer::getIPPForZoneId(uint16 zoneId) -> std::optional<IPP>
+auto IPCServer::getIPPForZoneId(const xi::ZoneId zoneId) -> Maybe<IPP>
 {
     TracyZoneScoped;
 
@@ -120,9 +122,10 @@ auto IPCServer::getIPPsForParty(uint32 partyId) -> std::vector<IPP>
     // TODO: We know when chars move, we could be caching this info
 
     // TODO: Simplify query now that there's alliance versions?
-    const auto query = "SELECT server_addr, server_port, MIN(charid) FROM accounts_sessions JOIN accounts_parties USING (charid) "
-                       "WHERE IF (allianceid <> 0, allianceid = (SELECT MAX(allianceid) FROM accounts_parties WHERE partyid = ?), "
-                       "partyid = ?) GROUP BY server_addr, server_port";
+    constexpr auto query = db::Query(
+        "SELECT server_addr, server_port, MIN(charid) FROM accounts_sessions JOIN accounts_parties USING (charid) "
+        "WHERE (allianceid <> 0 AND allianceid = (SELECT MAX(allianceid) FROM accounts_parties WHERE partyid = ?)) "
+        "OR (allianceid = 0 AND partyid = ?) GROUP BY server_addr, server_port");
 
     const auto rset = db::preparedStmt(query, partyId, partyId);
     if (rset && rset->rowsCount())
@@ -147,9 +150,10 @@ auto IPCServer::getIPPsForAlliance(uint32 allianceId) -> std::vector<IPP>
 
     // TODO: We know when chars move, we could be caching this info
 
-    const auto query = "SELECT server_addr, server_port, MIN(charid) FROM accounts_sessions JOIN accounts_parties USING (charid) "
-                       "WHERE allianceid = ? "
-                       "GROUP BY server_addr, server_port";
+    constexpr auto query = db::Query(
+        "SELECT server_addr, server_port, MIN(charid) FROM accounts_sessions JOIN accounts_parties USING (charid) "
+        "WHERE allianceid = ? "
+        "GROUP BY server_addr, server_port");
 
     const auto rset = db::preparedStmt(query, allianceId);
     if (rset && rset->rowsCount())
@@ -174,8 +178,9 @@ auto IPCServer::getIPPsForLinkshell(uint32 linkshellId) -> std::vector<IPP>
 
     // TODO: We know when chars move, we could be caching this info
 
-    const auto query = "SELECT server_addr, server_port FROM accounts_sessions "
-                       "WHERE linkshellid1 = ? OR linkshellid2 = ? GROUP BY server_addr, server_port";
+    constexpr auto query = db::Query(
+        "SELECT server_addr, server_port FROM accounts_sessions "
+        "WHERE linkshellid1 = ? OR linkshellid2 = ? GROUP BY server_addr, server_port");
 
     const auto rset = db::preparedStmt(query, linkshellId, linkshellId);
     if (rset && rset->rowsCount())
@@ -200,8 +205,9 @@ auto IPCServer::getIPPsForUnity(uint32 unityId) -> std::vector<IPP>
 
     // TODO: We know when chars move, we could be caching this info
 
-    const auto query = "SELECT server_addr, server_port FROM accounts_sessions "
-                       "WHERE unitychat = ? GROUP BY server_addr, server_port";
+    constexpr auto query = db::Query(
+        "SELECT server_addr, server_port FROM accounts_sessions "
+        "WHERE unitychat = ? GROUP BY server_addr, server_port");
 
     const auto rset = db::preparedStmt(query, unityId);
     if (rset && rset->rowsCount())
@@ -220,21 +226,21 @@ auto IPCServer::getIPPsForUnity(uint32 unityId) -> std::vector<IPP>
     return {};
 }
 
-auto IPCServer::getIPPsForYellZones() -> std::vector<IPP>
+auto IPCServer::getIPPsForYellZones() const -> std::vector<IPP>
 {
     TracyZoneScoped;
 
     return zoneSettings_.yellMapEndpoints_;
 }
 
-auto IPCServer::getIPPsForAssistZones() -> std::vector<IPP>
+auto IPCServer::getIPPsForAssistZones() const -> std::vector<IPP>
 {
     TracyZoneScoped;
 
     return zoneSettings_.assistMapEndpoints_;
 }
 
-auto IPCServer::getIPPsForAllZones() -> std::vector<IPP>
+auto IPCServer::getIPPsForAllZones() const -> std::vector<IPP>
 {
     TracyZoneScoped;
 
@@ -272,7 +278,7 @@ void IPCServer::rerouteMessageToCharName(const std::string& charName, const auto
     }
 }
 
-void IPCServer::rerouteMessageToZoneId(uint16 zoneId, const auto& message)
+void IPCServer::rerouteMessageToZoneId(const xi::ZoneId zoneId, const auto& message)
 {
     TracyZoneScoped;
 
@@ -365,9 +371,9 @@ void IPCServer::handleIncomingMessages()
 {
     TracyZoneScoped;
 
-    // TODO: Can we stop more messages appearing on the queue while we're processing?
+    // TODO: Should we stop more messages appearing on the queue while we're processing?
     IPPMessage message;
-    while (zmqRouterWrapper_.incomingQueue_.try_dequeue(message))
+    while (channel_.tryReceive(message))
     {
         const auto firstByte = message.payload[0];
         const auto msgType   = ipc::toString(static_cast<ipc::MessageType>(firstByte));
@@ -403,7 +409,7 @@ void IPCServer::handleMessage_CharZone(const IPP& ipp, const ipc::CharZone& mess
     TracyZoneScoped;
 
     // Update cache
-    if (message.destinationZoneId == 0xFFFF)
+    if (message.destinationZoneId == ZONE_NO_DESTINATION)
     {
         characterCache_.removeCharacter(message.charId);
     }
@@ -517,6 +523,13 @@ void IPCServer::handleMessage_PartyInviteResponse(const IPP& ipp, const ipc::Par
     // worldServer_.partySystem_->handleMessage(message);
 }
 
+void IPCServer::handleMessage_PartyRequest(const IPP& ipp, const ipc::PartyRequest& message)
+{
+    TracyZoneScoped;
+
+    rerouteMessageToCharId(message.recipientId, message);
+}
+
 void IPCServer::handleMessage_PartyReload(const IPP& ipp, const ipc::PartyReload& message)
 {
     TracyZoneScoped;
@@ -618,51 +631,56 @@ void IPCServer::handleMessage_KillSession(const IPP& ipp, const ipc::KillSession
     // Get zone ID from query and try to send to _just_ the previous zone
     if (rset && rset->rowsCount() && rset->next())
     {
-        const auto prevZoneID = rset->get<uint32>("pos_prevzone");
-        const auto nextZoneID = rset->get<uint32>("pos_zone");
+        const auto prevZoneID = rset->get<xi::ZoneId>("pos_prevzone");
+        const auto nextZoneID = rset->get<xi::ZoneId>("pos_zone");
 
-        if (prevZoneID != nextZoneID)
+        if (prevZoneID == nextZoneID)
         {
-            const auto zoneSettings = zoneSettings_.zoneSettingsMap_.at(prevZoneID);
-
-            DebugIPCFmt("Message: -> rerouting to {}", zoneSettings.ipp.toString());
-
-            sendMessage(zoneSettings.ipp, message);
+            return;
         }
+
+        if (const auto it = zoneSettings_.zoneSettingsMap_.find(prevZoneID); it != zoneSettings_.zoneSettingsMap_.end())
+        {
+            DebugIPCFmt("Message: -> rerouting to {}", it->second.ipp.toString());
+
+            sendMessage(it->second.ipp, message);
+            return;
+        }
+
+        ShowWarningFmt("IPCServer::handleMessage_KillSession: no zone settings for zone {}, sending to every map", prevZoneID);
     }
-    else // Otherwise, send to all zones
-    {
-        for (const auto& ipp : zoneSettings_.mapEndpoints_)
-        {
-            DebugIPCFmt("Message: -> rerouting to {}", ipp.toString());
 
-            sendMessage(ipp, message);
-        }
+    // Otherwise, send to all zones
+    for (const auto& ipp : zoneSettings_.mapEndpoints_)
+    {
+        DebugIPCFmt("Message: -> rerouting to {}", ipp.toString());
+
+        sendMessage(ipp, message);
     }
 }
 
-void IPCServer::handleMessage_ConquestEvent(const IPP& ipp, const ipc::ConquestEvent& message)
+void IPCServer::handleMessage_ConquestEvent(const IPP& ipp, const ipc::ConquestEvent& message) const
 {
     TracyZoneScoped;
 
     worldServer_.conquestSystem_->handleMessage(message.type, { ipp, message.payload });
 }
 
-void IPCServer::handleMessage_BesiegedEvent(const IPP& ipp, const ipc::BesiegedEvent& message)
+void IPCServer::handleMessage_BesiegedEvent(const IPP& ipp, const ipc::BesiegedEvent& message) const
 {
     TracyZoneScoped;
 
     worldServer_.besiegedSystem_->handleMessage(message.type, { ipp, message.payload });
 }
 
-void IPCServer::handleMessage_CampaignEvent(const IPP& ipp, const ipc::CampaignEvent& message)
+void IPCServer::handleMessage_CampaignEvent(const IPP& ipp, const ipc::CampaignEvent& message) const
 {
     TracyZoneScoped;
 
     worldServer_.campaignSystem_->handleMessage(message.type, { ipp, message.payload });
 }
 
-void IPCServer::handleMessage_ColonizationEvent(const IPP& ipp, const ipc::ColonizationEvent& message)
+void IPCServer::handleMessage_ColonizationEvent(const IPP& ipp, const ipc::ColonizationEvent& message) const
 {
     TracyZoneScoped;
 
@@ -686,7 +704,7 @@ void IPCServer::handleMessage_EntityInformationRequest(const IPP& ipp, const ipc
     }
     else
     {
-        const auto zoneId = (message.targetId >> 12) & 0x0FFF;
+        const auto zoneId = static_cast<xi::ZoneId>((message.targetId >> 12) & 0x0FFF);
         rerouteMessageToZoneId(zoneId, message);
     }
 }
@@ -710,6 +728,41 @@ void IPCServer::handleMessage_AssistChannelEvent(const IPP& ipp, const ipc::Assi
     TracyZoneScoped;
 
     rerouteMessageToCharId(message.receiverId, message);
+}
+
+void IPCServer::handleMessage_GMCallRequest(const IPP& ipp, const ipc::GMCallRequest& message)
+{
+    TracyZoneScoped;
+
+    ShowInfoFmt("GM Call #{} from {} (charId: {}, accId: {}, zone: {}): {:?}",
+                message.callId,
+                message.charName,
+                message.charId,
+                message.accId,
+                message.zoneId,
+                message.message);
+
+    // TODO: Route this to external clients
+}
+
+void IPCServer::handleMessage_GMCallResponse(const IPP& ipp, const ipc::GMCallResponse& message)
+{
+    TracyZoneScoped;
+
+    // Client can only read up to 1024 characters, drop any extra characters now.
+    auto truncatedMessage    = message;
+    truncatedMessage.message = truncatedMessage.message.substr(0, 1024);
+
+    db::preparedStmt("UPDATE help_desk "
+                     "SET response = ?, responded_at = NOW() "
+                     "WHERE id = ?",
+                     truncatedMessage.message,
+                     truncatedMessage.callId);
+
+    if (const auto maybeCharIPP = getIPPForCharId(truncatedMessage.charId))
+    {
+        sendMessage(*maybeCharIPP, truncatedMessage);
+    }
 }
 
 void IPCServer::handleUnknownMessage(const IPP& ipp, const std::span<uint8_t> message)

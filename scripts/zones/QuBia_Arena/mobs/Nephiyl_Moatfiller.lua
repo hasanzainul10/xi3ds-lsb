@@ -11,12 +11,11 @@ local entity = {}
 entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
-    mob:setMobMod(xi.mobMod.SUPERLINK, 1)
 end
 
 entity.onMobSpawn = function(mob)
     mob:setLocalVar('charmUsed', 0)
-    mob:setLocalVar('twoHourHpPercent', math.random(40, 60))
+    mob:setLocalVar('twoHourHpPercent', math.randomInt(40, 60))
 end
 
 entity.onMobFight = function(mob, target)

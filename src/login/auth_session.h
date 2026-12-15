@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2023 LandSandBoat Dev Teams
@@ -28,7 +28,9 @@
 #include "handler_session.h"
 #include "login_helpers.h"
 
-#include "common/zmq_dealer_wrapper.h"
+#include "common/zmq/channel.h"
+
+#include <zmq.hpp>
 
 enum class login_cmd : uint8_t
 {
@@ -65,7 +67,7 @@ enum class login_result : uint8_t
     LOGIN_ERROR_TRUST_TOKEN_INVALID = 0x13,
 };
 
-constexpr std::array<uint8, 3> SupportedXiloaderVersion = { 2, 0, 0 };
+constexpr std::array<uint8, 3> SupportedXiloaderVersion = { 3, 0, 0 };
 
 // NOTE: This collection of flags is 64-bits wide!
 enum AUTH_COMPONENTS
@@ -92,6 +94,7 @@ enum ACCOUNT_STATUS_CODE : uint8
     NORMAL = 0x01,
     BANNED = 0x02,
 };
+
 DECLARE_FORMAT_AS_UNDERLYING(ACCOUNT_STATUS_CODE);
 
 enum ACCOUNT_PRIVILEGE_CODE : uint8
@@ -100,25 +103,21 @@ enum ACCOUNT_PRIVILEGE_CODE : uint8
     ADMIN = 0x02,
     ROOT  = 0x04,
 };
+
 DECLARE_FORMAT_AS_UNDERLYING(ACCOUNT_PRIVILEGE_CODE);
 
 // Interaction with xiloader, port 54231
 class auth_session : public handler_session
 {
 public:
-    auth_session(asio::ssl::stream<asio::ip::tcp::socket> socket, ZMQDealerWrapper& zmqDealerWrapper)
+    auth_session(asio::ssl::stream<asio::ip::tcp::socket> socket, ipc::Channel<zmq::message_t> dealerChannel)
     : handler_session(std::move(socket))
-    , zmqDealerWrapper_(zmqDealerWrapper)
+    , dealerChannel_(dealerChannel)
     {
         DebugSockets(fmt::format("auth_session from {}", ipAddress));
     }
 
 public:
-    void start();
-
-protected:
-    void do_read();
-
     void read_func() override;
 
     void write_func() override
@@ -132,10 +131,8 @@ protected:
         // Most errors are extremely noisy, any connection that's been dropped (Such as port scanners) will log an error
     }
 
-    void do_write(std::size_t length);
-
 private:
-    ZMQDealerWrapper& zmqDealerWrapper_;
+    ipc::Channel<zmq::message_t> dealerChannel_;
 
-    std::optional<std::pair<uint32, uint32>> validatePassword(std::string username, std::string password);
+    auto validatePassword(std::string username, std::string password) -> Maybe<std::pair<uint32, uint32>>;
 };

@@ -8,7 +8,7 @@ mobskillObject.onMobSkillCheck = function(target, mob, skill)
     return 0
 end
 
-mobskillObject.onMobWeaponSkill = function(target, mob, skill)
+mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
     target:eraseAllStatusEffect()
 
     local maxHeal = target:getMaxHP() - target:getHP()
@@ -16,7 +16,7 @@ mobskillObject.onMobWeaponSkill = function(target, mob, skill)
     target:addHP(maxHeal)
     target:wakeUp()
 
-    skill:setMsg(xi.msg.basic.SELF_HEAL)
+    skill:setMsg(xi.msg.basic.USES_SKILL_RECOVERS_HP_AREA_OF_EFFECT)
 
     return maxHeal
 end

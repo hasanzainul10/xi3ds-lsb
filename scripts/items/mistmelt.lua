@@ -5,13 +5,10 @@
 -----------------------------------
 local itemObject = {}
 
-itemObject.onItemCheck = function(target, item, param, player)
+itemObject.onItemCheck = function(target, item, player)
     local result = 0
 
-    if
-        target:getBattlefieldID() ~= xi.battlefield.id.SAVAGE or
-        target:getName() ~= 'Ouryu'
-    then
+    if target:getName() ~= 'Ouryu' then
         result = xi.msg.basic.ITEM_UNABLE_TO_USE
     elseif target:checkDistance(player) > 10 then
         result = xi.msg.basic.TOO_FAR_AWAY

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,14 +19,18 @@
 ===========================================================================
 */
 
-#ifndef _LUAZONE_H
-#define _LUAZONE_H
+#pragma once
 
 #include "common/cbasetypes.h"
-#include "luautils.h"
+#include "data/enums/terrain_type.h"
 #include "zone.h"
 
+#include <sol/forward.hpp>
+
+#include <string>
+
 class CZone;
+
 class CLuaZone
 {
     CZone* m_pLuaZone;
@@ -34,35 +38,40 @@ class CLuaZone
 public:
     CLuaZone(CZone*);
 
-    CZone* GetZone() const
+    auto GetZone() const -> CZone*
     {
         return m_pLuaZone;
     }
 
-    friend std::ostream& operator<<(std::ostream& out, const CLuaZone& zone);
+    friend auto operator<<(std::ostream& out, const CLuaZone& zone) -> std::ostream&;
 
     auto getLocalVar(const char* key);
+    auto getLocalVars() -> sol::table;
     void setLocalVar(const char* key, uint32 value);
     void resetLocalVars();
 
-    void registerCuboidTriggerArea(uint32 triggerAreaID, float xMin, float yMin, float zMin, float xMax, float yMax, float zMax);
+    void registerCuboidTriggerArea(uint32 triggerAreaID, float xMin, float yMin, float zMin, float xMax, float yMax, float zMax, sol::optional<float> rotation);
     void registerCylindricalTriggerArea(uint32 triggerAreaID, float xPos, float zPos, float radius);
     void registerSphericalTriggerArea(uint32 triggerAreaID, float xPos, float yPos, float zPos, float radius);
+    auto isPointInTriggerArea(uint32 triggerAreaId, const sol::table& position) -> bool;
 
-    auto        levelRestriction() -> sol::object;
-    auto        getPlayers() -> sol::table;
-    auto        getNPCs() -> sol::table;
-    auto        getMobs() -> sol::table;
-    ZONEID      getID();
-    auto        getName() -> const std::string&;
-    REGION_TYPE getRegionID();
-    ZONE_TYPE   getTypeMask();
-    auto        getBattlefieldByInitiator(uint32 charID) -> CBattlefield*;
-    auto        getWeather() const -> Weather;
-    uint32      getUptime();
-    void        reloadNavmesh();
-    bool        isNavigablePoint(const sol::table& position);
-    auto        insertDynamicEntity(sol::table table) -> CBaseEntity*;
+    auto levelRestriction() -> sol::object;
+    auto getPlayers() -> sol::table;
+    auto getNPCs() -> sol::table;
+    auto getMobs() -> sol::table;
+    auto getID() -> xi::ZoneId;
+    auto getName() -> const std::string&;
+    auto getRegionID() -> xi::Region;
+    auto getTypeMask() -> xi::ZoneType;
+    auto getBattlefieldByInitiator(uint32 charID) -> CBattlefield*;
+    auto getWeather() const -> xi::Weather;
+    auto getUptime() -> uint32;
+    void reloadNavmesh();
+    void rebuildNavmesh(const sol::table& table);
+    auto isNavigablePoint(const sol::table& position) -> bool;
+    auto getTerrainType(const sol::table& position) -> xi::TerrainType;
+    auto getFloorId(const sol::table& position) -> uint8;
+    auto insertDynamicEntity(sol::table table) -> CBaseEntity*;
 
     auto getSoloBattleMusic();
     auto getPartyBattleMusic();
@@ -74,14 +83,12 @@ public:
     void setBackgroundMusicDay(uint16 musicId);
     void setBackgroundMusicNight(uint16 musicId);
 
-    sol::table queryEntitiesByName(const std::string& name);
+    auto queryEntitiesByName(const std::string& name) -> sol::table;
 
-    bool operator==(const CLuaZone& other) const
+    auto operator==(const CLuaZone& other) const -> bool
     {
         return this->m_pLuaZone == other.m_pLuaZone;
     }
 
     static void Register();
 };
-
-#endif

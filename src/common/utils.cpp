@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -22,23 +22,20 @@
 #include "common/utils.h"
 
 #include "common/logging.h"
+#include "common/macros.h"
 #include "common/md52.h"
 #include "common/stdext.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <charconv>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <regex>
 #include <string>
 
-#ifdef _MSC_VER
-#include <intrin.h>
-#endif
-
-int32 checksum(unsigned char* buf, uint32 buflen, char checkhash[16])
+auto checksum(unsigned char* buf, uint32 buflen, char checkhash[16]) -> int32
 {
     unsigned char hash[16];
 
@@ -58,7 +55,7 @@ int32 checksum(unsigned char* buf, uint32 buflen, char checkhash[16])
 /// @param output Output string
 /// @param input Binary input buffer
 /// @param count Number of bytes to convert
-bool bin2hex(char* output, unsigned char* input, size_t count)
+auto bin2hex(char* output, unsigned char* input, size_t count) -> bool
 {
     char        toHex[] = "0123456789abcdef";
     std::size_t i       = 0;
@@ -73,7 +70,7 @@ bool bin2hex(char* output, unsigned char* input, size_t count)
     return true;
 }
 
-int32 intpow32(int32 base, int32 exponent)
+auto intpow32(int32 base, int32 exponent) -> int32
 {
     int32 power = 1;
     while (exponent)
@@ -88,46 +85,13 @@ int32 intpow32(int32 base, int32 exponent)
     return power;
 }
 
-void getMSB(uint32* result, uint32 value)
-{
-    *result = 0;
-    if (value == 0)
-    {
-        return;
-    }
-#ifdef __GNUC__
-    *result = 31 - (unsigned)__builtin_clz(value);
-#elif defined _MSC_VER
-    _BitScanReverse((unsigned long*)result, value);
-#else
-    while (value >>= 1)
-    {
-        (*result)++;
-    }
-#endif
-}
-
-/*
-Rotations of entities are saved in uint8s, which can only hold up to a value of 255. In order to properly calculate rotations you'll need these methods to
-convert back and forth.
-*/
-float rotationToRadian(uint8 rotation)
-{
-    return (float)((rotation / 256.0f) * 2 * M_PI);
-}
-
-uint8 radianToRotation(float radian)
-{
-    return (uint8)((radian / (2 * M_PI)) * 256);
-}
-
 /****************************************************************************
  * Functions for entity-to-entity world angles, and facing differences.      *
  * Highly recommended to read our wiki page to understand these.             *
  *****************************************************************************/
 // https://github.com/LandSandBoat/server/wiki/Spatial-Orientation-and-Relative-Positions
 
-uint8 worldAngle(const position_t& A, const position_t& B)
+auto worldAngle(const position_t& A, const position_t& B) -> uint8
 {
     if (isWithinDistance(A, B, 0.1f, true))
     {
@@ -139,7 +103,7 @@ uint8 worldAngle(const position_t& A, const position_t& B)
     return static_cast<uint8>((rawAngle % 256 + 256) % 256);
 }
 
-uint8 relativeAngle(uint8 world, int16 diff)
+auto relativeAngle(uint8 world, int16 diff) -> uint8
 {
     int16 angle = world + diff;
     if (angle < 0)
@@ -149,7 +113,7 @@ uint8 relativeAngle(uint8 world, int16 diff)
     return static_cast<uint8>(angle);
 }
 
-int16 angleDifference(uint8 worldAngleA, uint8 worldAngleB)
+auto angleDifference(uint8 worldAngleA, uint8 worldAngleB) -> int16
 {
     int16 degreeDiff = worldAngleA - worldAngleB;
     if (degreeDiff > 128)
@@ -164,32 +128,32 @@ int16 angleDifference(uint8 worldAngleA, uint8 worldAngleB)
     return degreeDiff;
 }
 
-int16 facingAngle(const position_t& A, const position_t& B)
+auto facingAngle(const position_t& A, const position_t& B) -> int16
 {
     uint8 cardinalAngle = worldAngle(A, B);
     return angleDifference(cardinalAngle, A.rotation);
 }
 
-bool facing(const position_t& A, const position_t& B, uint8 coneAngle)
+auto facing(const position_t& A, const position_t& B, uint8 coneAngle) -> bool
 {
     return infront(B, A, coneAngle); // If the target is in front of you, you're facing it!
 }
 
-bool infront(const position_t& A, const position_t& B, uint8 coneAngle)
+auto infront(const position_t& A, const position_t& B, uint8 coneAngle) -> bool
 {
     uint8 facingDiff = abs(facingAngle(B, A)); // Position swap intentional due to how angles are calculated
     uint8 halfAngle  = static_cast<uint8>(coneAngle / 2);
     return (facingDiff < halfAngle);
 }
 
-bool behind(const position_t& A, const position_t& B, uint8 coneAngle)
+auto behind(const position_t& A, const position_t& B, uint8 coneAngle) -> bool
 {
     uint8 facingDiff = abs(facingAngle(B, A));
     uint8 halfAngle  = static_cast<uint8>(coneAngle / 2);
     return (facingDiff > 128 - halfAngle); // Abs(Facing Angle) values are always less than 128
 }
 
-bool beside(const position_t& A, const position_t& B, uint8 coneAngle)
+auto beside(const position_t& A, const position_t& B, uint8 coneAngle) -> bool
 {
     uint8 facingDiff = abs(facingAngle(B, A));
     uint8 halfAngle  = static_cast<uint8>(coneAngle / 2);
@@ -217,7 +181,7 @@ offset - distance to be placed away from given Position.
 radian - angle relative to given position to be placed at. Zero will be a position infront of the given position.
 Pi will make the position behind the target (180 degrees).
 */
-position_t nearPosition(const position_t& A, float offset, float radian)
+auto nearPosition(const position_t& A, float offset, float radian) -> position_t
 {
     // PI * 0.75 offsets the rotation to the proper place
     float      totalRadians = rotationToRadian(A.rotation) + radian;
@@ -233,13 +197,35 @@ position_t nearPosition(const position_t& A, float offset, float radian)
     return B;
 }
 
+auto sidestepPosition(const position_t& from, const position_t& referencePoint, float offset) -> position_t
+{
+    // Adding 64 (a quarter turn in the 0..255 rotation byte) gives a vector perpendicular to from -> referencePoint.
+    const auto perpendicularAngle = worldAngle(from, referencePoint) + 64;
+    const auto radians            = rotationToRadian(perpendicularAngle);
+
+    return position_t{
+        from.x - std::cosf(radians) * offset,
+        referencePoint.y,
+        from.z + std::sinf(radians) * offset,
+        0,
+        0,
+    };
+}
+
+auto isNear(const position_t& a, const position_t& b) -> bool
+{
+    // Below this, positions are effectively co-located and a path query would be trivial/empty.
+    constexpr float kNearThreshold = 1.0f;
+    return distance(a, b) < kNearThreshold;
+}
+
 /************************************************************************
  *                                                                       *
  *  Methods for working with bit arrays.                                 *
  *                                                                       *
  ************************************************************************/
 
-int32 hasBit(uint16 value, const uint8* BitArray, uint32 size)
+auto hasBit(uint16 value, const uint8* BitArray, uint32 size) -> int32
 {
     if (value >= size * 8)
     {
@@ -249,7 +235,7 @@ int32 hasBit(uint16 value, const uint8* BitArray, uint32 size)
     return (BitArray[value >> 3] & (1 << (value % 8)));
 }
 
-int32 addBit(uint16 value, uint8* BitArray, uint32 size)
+auto addBit(uint16 value, uint8* BitArray, uint32 size) -> int32
 {
     if (!hasBit(value, BitArray, size) && (value < size * 8))
     {
@@ -259,7 +245,7 @@ int32 addBit(uint16 value, uint8* BitArray, uint32 size)
     return 0;
 }
 
-int32 delBit(uint16 value, uint8* BitArray, uint32 size)
+auto delBit(uint16 value, uint8* BitArray, uint32 size) -> int32
 {
     if (hasBit(value, BitArray, size))
     {
@@ -269,76 +255,41 @@ int32 delBit(uint16 value, uint8* BitArray, uint32 size)
     return 0;
 }
 
-uint32 packBitsBE(uint8* target, uint64 value, int32 bitOffset, uint8 lengthInBit)
+auto packBitsBE(uint8* target, uint64 value, int32 bitOffset, uint8 lengthInBit) -> uint32
 {
     return packBitsBE(target, value, 0, bitOffset, lengthInBit);
 }
 
-uint32 packBitsBE(uint8* target, uint64 value, int32 byteOffset, int32 bitOffset, uint8 lengthInBit)
+auto packBitsBE(uint8* target, uint64 value, int32 byteOffset, int32 bitOffset, uint8 lengthInBit) -> uint32
 {
-    byteOffset += (bitOffset >> 3); // correct bitOffsets>=8
+    byteOffset += (bitOffset >> 3);
     bitOffset %= 8;
 
-    uint64 bitmask = 0xFFFFFFFFFFFFFFFFLL; // Generate bitmask
+    uint64 bitmask = 0xFFFFFFFFFFFFFFFFLL;
 
     bitmask >>= (64 - lengthInBit);
     bitmask <<= bitOffset;
 
-    value <<= bitOffset; // shift value
+    value <<= bitOffset;
     value &= bitmask;
 
-    bitmask ^= 0xFFFFFFFFFFFFFFFFLL; // invert bitmask
+    bitmask ^= 0xFFFFFFFFFFFFFFFFLL;
 
-    if ((lengthInBit + bitOffset) <= 8) // write shifted value to target
-    {
-        uint8* dataPointer = &target[byteOffset];
-
-        uint8 bitmaskUC = (uint8)bitmask;
-        uint8 valueUC   = (uint8)value;
-
-        *dataPointer &= bitmaskUC;
-        *dataPointer |= valueUC;
-    }
-    else if ((lengthInBit + bitOffset) <= 16)
-    {
-        uint16* dataPointer = (uint16*)&target[byteOffset];
-
-        uint16 bitmaskUC = (uint16)bitmask;
-        uint16 valueUC   = (uint16)value;
-
-        *dataPointer &= bitmaskUC;
-        *dataPointer |= valueUC;
-    }
-    else if ((lengthInBit + bitOffset) <= 32)
-    {
-        uint32* dataPointer = (uint32*)&target[byteOffset];
-
-        uint32 bitmaskUC = (uint32)bitmask;
-        uint32 valueUC   = (uint32)value;
-
-        *dataPointer &= bitmaskUC;
-        *dataPointer |= valueUC;
-    }
-    else if ((lengthInBit + bitOffset) <= 64)
-    {
-        uint64* dataPointer = (uint64*)&target[byteOffset];
-
-        *dataPointer &= bitmask;
-        *dataPointer |= value;
-    }
-    else
-    {
-        ShowError("Pack Bits Error: packBitsBE(...) not implemented for targetsizes above 64 bits. Targetsize: %d", (lengthInBit + bitOffset));
-    }
+    uint8  actualBytes = (bitOffset + lengthInBit + 7) / 8;
+    uint64 data        = 0;
+    std::memcpy(&data, &target[byteOffset], actualBytes);
+    data &= bitmask;
+    data |= value;
+    std::memcpy(&target[byteOffset], &data, actualBytes);
     return ((byteOffset << 3) + bitOffset + lengthInBit);
 }
 
-uint64 unpackBitsBE(uint8* target, int32 bitOffset, uint8 lengthInBit)
+auto unpackBitsBE(uint8* target, int32 bitOffset, uint8 lengthInBit) -> uint64
 {
     return unpackBitsBE(target, 0, bitOffset, lengthInBit);
 }
 
-uint64 unpackBitsBE(uint8* target, int32 byteOffset, int32 bitOffset, uint8 lengthInBit)
+auto unpackBitsBE(uint8* target, int32 byteOffset, int32 bitOffset, uint8 lengthInBit) -> uint64
 {
     byteOffset += (bitOffset >> 3);
     bitOffset %= 8;
@@ -350,29 +301,30 @@ uint64 unpackBitsBE(uint8* target, int32 byteOffset, int32 bitOffset, uint8 leng
 
     uint64 retVal = 0;
 
-    if ((lengthInBit + bitOffset) <= 8)
-    {
-        uint8* dataPointer = &target[byteOffset];
+    uint8 actualBytes = (bitOffset + lengthInBit + 7) / 8;
 
-        retVal = ((*dataPointer) & (uint8)bitmask) >> bitOffset;
+    if (actualBytes == 1)
+    {
+        uint8 data = target[byteOffset];
+        retVal     = (data & (uint8)bitmask) >> bitOffset;
     }
-    else if ((lengthInBit + bitOffset) <= 16)
+    else if (actualBytes <= 2)
     {
-        uint16* dataPointer = (uint16*)&target[byteOffset];
-
-        retVal = ((*dataPointer) & (uint16)bitmask) >> bitOffset;
+        uint16 data = 0;
+        std::memcpy(&data, &target[byteOffset], actualBytes);
+        retVal = (data & (uint16)bitmask) >> bitOffset;
     }
-    else if ((lengthInBit + bitOffset) <= 32)
+    else if (actualBytes <= 4)
     {
-        uint32* dataPointer = (uint32*)&target[byteOffset];
-
-        retVal = ((*dataPointer) & (uint32)bitmask) >> bitOffset;
+        uint32 data = 0;
+        std::memcpy(&data, &target[byteOffset], actualBytes);
+        retVal = (data & (uint32)bitmask) >> bitOffset;
     }
-    else if ((lengthInBit + bitOffset) <= 64)
+    else if (actualBytes <= 8)
     {
-        uint64* dataPointer = (uint64*)&target[byteOffset];
-
-        retVal = ((*dataPointer) & bitmask) >> bitOffset;
+        uint64 data = 0;
+        std::memcpy(&data, &target[byteOffset], actualBytes);
+        retVal = (data & bitmask) >> bitOffset;
     }
     else
     {
@@ -382,17 +334,17 @@ uint64 unpackBitsBE(uint8* target, int32 byteOffset, int32 bitOffset, uint8 leng
     return retVal;
 }
 
-uint32 packBitsLE(uint8* target, uint64 value, int32 bitOffset, uint8 lengthInBit)
+auto packBitsLE(uint8* target, uint64 value, int32 bitOffset, uint8 lengthInBit) -> uint32
 {
     return packBitsLE(target, value, 0, bitOffset, lengthInBit);
 }
 
-uint32 packBitsLE(uint8* target, uint64 value, int32 byteOffset, int32 bitOffset, uint8 lengthInBit)
+auto packBitsLE(uint8* target, uint64 value, int32 byteOffset, int32 bitOffset, uint8 lengthInBit) -> uint32
 {
-    byteOffset += (bitOffset >> 3); // correct bitOffsets >= 8
+    byteOffset += (bitOffset >> 3);
     bitOffset %= 8;
 
-    uint8 bytesNeeded = 0; // calculate how many bytes are needed
+    uint8 bytesNeeded = 0;
     if ((bitOffset + lengthInBit) <= 8)
     {
         bytesNeeded = 1;
@@ -415,20 +367,21 @@ uint32 packBitsLE(uint8* target, uint64 value, int32 byteOffset, int32 bitOffset
         return 0;
     }
 
-    uint8* modifiedTarget = new uint8[bytesNeeded]; // convert byteOrder to Big Endian
+    uint8  actualBytes    = (bitOffset + lengthInBit + 7) / 8;
+    uint8* modifiedTarget = new uint8[bytesNeeded];
+    std::memset(modifiedTarget, 0, bytesNeeded);
 
-    for (uint8 curByte = 0; curByte < bytesNeeded; ++curByte)
+    for (uint8 curByte = 0; curByte < actualBytes; ++curByte)
     {
-        modifiedTarget[curByte] = target[byteOffset + (bytesNeeded - 1) - curByte];
+        modifiedTarget[bytesNeeded - 1 - curByte] = target[byteOffset + curByte];
     }
 
-    int32 newBitOffset = (bytesNeeded << 3) - (bitOffset + lengthInBit); // calculate new bitOffset
+    int32 newBitOffset = (bytesNeeded << 3) - (bitOffset + lengthInBit);
+    packBitsBE(&modifiedTarget[0], value, 0, newBitOffset, lengthInBit);
 
-    packBitsBE(&modifiedTarget[0], value, 0, newBitOffset, lengthInBit); // write data to modified array
-
-    for (uint8 curByte = 0; curByte < bytesNeeded; ++curByte) // copy back to target
+    for (uint8 curByte = 0; curByte < actualBytes; ++curByte)
     {
-        target[byteOffset + (bytesNeeded - 1) - curByte] = modifiedTarget[curByte];
+        target[byteOffset + curByte] = modifiedTarget[bytesNeeded - 1 - curByte];
     }
 
     {
@@ -438,12 +391,12 @@ uint32 packBitsLE(uint8* target, uint64 value, int32 byteOffset, int32 bitOffset
     return ((byteOffset << 3) + bitOffset + lengthInBit);
 }
 
-uint64 unpackBitsLE(uint8* target, int32 bitOffset, uint8 lengthInBit)
+auto unpackBitsLE(const uint8* target, int32 bitOffset, uint8 lengthInBit) -> uint64
 {
     return unpackBitsLE(target, 0, bitOffset, lengthInBit);
 }
 
-uint64 unpackBitsLE(const uint8* target, int32 byteOffset, int32 bitOffset, uint8 lengthInBit)
+auto unpackBitsLE(const uint8* target, int32 byteOffset, int32 bitOffset, uint8 lengthInBit) -> uint64
 {
     byteOffset += (bitOffset >> 3);
     bitOffset %= 8;
@@ -471,13 +424,16 @@ uint64 unpackBitsLE(const uint8* target, int32 byteOffset, int32 bitOffset, uint
         return 0;
     }
 
+    uint8 actualBytes = (bitOffset + lengthInBit + 7) / 8;
+
     uint64 retVal = 0;
 
     uint8* modifiedTarget = new uint8[bytesNeeded];
+    std::memset(modifiedTarget, 0, bytesNeeded);
 
-    for (uint8 curByte = 0; curByte < bytesNeeded; ++curByte)
+    for (uint8 curByte = 0; curByte < actualBytes; ++curByte)
     {
-        modifiedTarget[curByte] = target[byteOffset + (bytesNeeded - 1) - curByte];
+        modifiedTarget[bytesNeeded - 1 - curByte] = target[byteOffset + curByte];
     }
     if (bytesNeeded == 1)
     {
@@ -499,9 +455,10 @@ uint64 unpackBitsLE(const uint8* target, int32 byteOffset, int32 bitOffset, uint
 void EncodeStringLinkshell(const std::string& signature, char* target)
 {
     uint8 encodedSignature[LinkshellStringLength] = {};
-    uint8 chars                                   = 0;
-    uint8 leftover                                = 0;
-    auto  length                                  = std::min<size_t>(20u, signature.size());
+
+    uint8 chars    = 0;
+    uint8 leftover = 0;
+    auto  length   = std::min<size_t>(20u, signature.size());
 
     for (std::size_t currChar = 0; currChar < length; ++currChar)
     {
@@ -532,12 +489,13 @@ void EncodeStringLinkshell(const std::string& signature, char* target)
 void DecodeStringLinkshell(const std::string& signature, char* target)
 {
     char decodedSignature[21] = {};
-    auto length               = std::min<size_t>(20u, (signature.size() * 8) / 6);
+
+    auto length = std::min<size_t>(20u, (signature.size() * 8) / 6);
 
     for (std::size_t currChar = 0; currChar < length; ++currChar)
     {
         uint8 tempChar = '\0';
-        tempChar       = (uint8)unpackBitsLE((uint8*)signature.c_str(), static_cast<uint32>(currChar * 6), 6);
+        tempChar       = (uint8)unpackBitsLE(reinterpret_cast<const uint8*>(signature.c_str()), static_cast<uint32>(currChar * 6), 6);
         if (tempChar >= 1 && tempChar <= 26)
         {
             tempChar = 'a' - 1 + tempChar;
@@ -570,10 +528,11 @@ void DecodeStringLinkshell(const std::string& signature, char* target)
     strncpy(target, decodedSignature, LinkshellStringLength);
 }
 
-std::string EncodeStringSignature(const std::string& signature, char* target)
+auto EncodeStringSignature(const std::string& signature, char* target) -> std::string
 {
     uint8 encodedSignature[SignatureStringLength] = {};
-    auto  length                                  = std::min<size_t>(15u, signature.size());
+
+    auto length = std::min<size_t>(15u, signature.size());
 
     for (std::size_t currChar = 0; currChar < length; ++currChar)
     {
@@ -599,9 +558,10 @@ std::string EncodeStringSignature(const std::string& signature, char* target)
 void DecodeStringSignature(const std::string& signature, char* target)
 {
     char decodedSignature[PacketNameLength + 1] = {};
+
     for (uint8 currChar = 0; currChar < PacketNameLength; ++currChar)
     {
-        char tempChar = unpackBitsLE((uint8*)signature.c_str(), currChar * 6, 6);
+        char tempChar = unpackBitsLE(reinterpret_cast<const uint8*>(signature.c_str()), currChar * 6, 6);
         if (tempChar >= 1 && tempChar <= 10)
         {
             tempChar = '0' - 1 + tempChar;
@@ -622,29 +582,24 @@ void DecodeStringSignature(const std::string& signature, char* target)
 
 // Take a regular string of 8-bit wide chars and packs it down into an
 // array of 7-bit wide chars.
-void PackSoultrapperName(std::string name, uint8 output[])
+void PackSoultrapperName(std::string name, uint8* output)
 {
-    // Before anything else, sanitize the name string
-    // If contains underscore character
-    if (std::find(name.begin(), name.end(), '_') != name.end())
+    // Truncate to entity name limit before removing underscores.
+    // e.g. Goblin_Bounty_Hunter -> Goblin_Bounty_H -> GoblinBountyH
+    //      Thunder_Elemental    -> Thunder_Element  -> ThunderElement
+    if (name.length() > 15)
     {
-        // Remove underscores
-        name.erase(std::remove(name.begin(), name.end(), '_'), name.end());
+        name.resize(15);
     }
 
-    // Add a space at the end to help with name truncation
-    // TODO: Remove the need for this
-    if (name.length() > 7)
-    {
-        name += ' ';
-    }
+    std::erase(name, '_');
 
     uint8 current = 0;
     uint8 next    = 0;
     uint8 shift   = 1;
     uint8 loops   = 0;
     uint8 total   = (uint8)name.length();
-    uint8 maxSize = 13; // capped at 13 based on examples like GoblinBountyH
+    uint8 maxSize = 15;
 
     // Pack and shift 8-bit to 7-bit
     for (uint8 i = 0; i <= maxSize; ++i)
@@ -669,7 +624,6 @@ void PackSoultrapperName(std::string name, uint8 output[])
             shift = 1;
             loops++;
             i++;
-            total--;
         }
         else
         {
@@ -678,58 +632,52 @@ void PackSoultrapperName(std::string name, uint8 output[])
     }
 }
 
-std::string UnpackSoultrapperName(uint8 input[])
+// Based on client logic for rendering plates names.
+auto UnpackSoultrapperName(const uint8* input) -> std::string
 {
-    uint8       current   = 0;
-    uint8       remainder = 0;
-    uint8       shift     = 1;
-    uint8       maxSize   = 13; // capped at 13 based on examples like GoblinBountyH
-    char        indexChar = 0;
-    std::string output    = "";
+    constexpr uint8 bufSize = 14; // Retail is 18, but they never use the whole thing. Last 4 bytes repurposed as ZoneId/FamilyID in LSB.
+    std::string     output;
+    uint8           bitsLeft = 0;
+    uint8           byte     = 0;
+    uint8           pos      = 0;
 
-    // Unpack and shift 7-bit to 8-bit
-    for (uint8 i = 0; i <= maxSize; ++i)
+    for (;;)
     {
-        current         = input[i];
-        uint8 tempLeft  = current;
-        uint8 tempRight = current;
-
-        for (int j = 0; j < shift; ++j)
+        char c = 0;
+        for (int bit = 6; bit >= 0; --bit)
         {
-            tempLeft = tempLeft >> 1;
-        }
-
-        indexChar = (char)(tempLeft | remainder);
-        if (indexChar >= '0' && indexChar <= 'z')
-        {
-            output += (char)(tempLeft | remainder);
-        }
-
-        remainder = tempRight << (7 - shift);
-        if (remainder & 128)
-        {
-            remainder = remainder ^ 128;
-        }
-
-        if (shift == 7)
-        {
-            if (char(remainder) >= '0' && char(remainder) <= 'z')
+            if (bitsLeft == 0)
             {
-                output += char(remainder);
+                if (pos >= bufSize)
+                {
+                    return output;
+                }
+
+                byte     = input[pos++];
+                bitsLeft = 8;
             }
-            remainder = 0;
-            shift     = 1;
+
+            if (byte & 0x80)
+            {
+                c |= (1 << bit);
+            }
+
+            byte <<= 1;
+            --bitsLeft;
         }
-        else
+
+        if (c < '0' || c > 'z')
         {
-            shift++;
+            break;
         }
+
+        output += c;
     }
 
     return output;
 }
 
-std::string escape(const std::string& s)
+auto escape(const std::string& s) -> std::string
 {
     std::size_t n = s.length();
     std::string escaped;
@@ -745,7 +693,7 @@ std::string escape(const std::string& s)
     return escaped;
 }
 
-std::vector<std::string> split(const std::string& s, const std::string& delimiter)
+auto split(const std::string& s, const std::string& delimiter) -> std::vector<std::string>
 {
     std::size_t pos_start = 0;
     std::size_t pos_end   = 0;
@@ -765,38 +713,40 @@ std::vector<std::string> split(const std::string& s, const std::string& delimite
     return res;
 }
 
-std::string to_lower(const std::string& s)
+auto to_lower(const std::string& s) -> std::string
 {
+    // Branchless ASCII uppercase. Avoids the locale-aware std::tolower (a non-inlined,
+    // table-indirected call per character); all keys/names this is used on are ASCII.
     std::string data = s;
-    std::transform(
-        data.begin(),
-        data.end(),
-        data.begin(),
-        [](unsigned char c)
+    for (char& c : data)
+    {
+        if (c >= 'A' && c <= 'Z')
         {
-            return std::tolower(c);
-        });
+            c += ('a' - 'A');
+        }
+    }
 
     return data;
 }
 
-std::string to_upper(const std::string& s)
+auto to_upper(const std::string& s) -> std::string
 {
+    // Branchless ASCII uppercase. Avoids the locale-aware std::toupper (a non-inlined,
+    // table-indirected call per character); all keys/names this is used on are ASCII.
     std::string data = s;
-    std::transform(
-        data.begin(),
-        data.end(),
-        data.begin(),
-        [](unsigned char c)
+    for (char& c : data)
+    {
+        if (c >= 'a' && c <= 'z')
         {
-            return std::toupper(c);
-        });
+            c -= ('a' - 'A');
+        }
+    }
 
     return data;
 }
 
 // https://stackoverflow.com/questions/313970/how-to-convert-an-instance-of-stdstring-to-lower-case
-std::string trim(const std::string& str, const std::string& whitespace)
+auto trim(const std::string& str, const std::string& whitespace) -> std::string
 {
     const auto strBegin = str.find_first_not_of(whitespace);
     if (strBegin == std::string::npos)
@@ -814,7 +764,7 @@ std::string trim(const std::string& str, const std::string& whitespace)
 void rtrim(std::string& s)
 {
     s.erase(
-        std::find_if(
+        std::ranges::find_if(
             s.rbegin(),
             s.rend(),
             [](unsigned char ch)
@@ -826,17 +776,12 @@ void rtrim(std::string& s)
 }
 
 // Returns true if the given str matches the given pattern using standard regex
-bool matches(const std::string& target, const std::string& pattern)
+auto matches(const std::string& target, const std::string& pattern) -> bool
 {
     return std::regex_match(target, std::regex(pattern));
 }
 
-bool starts_with(const std::string& target, const std::string& pattern)
-{
-    return target.rfind(pattern, 0) != std::string::npos;
-}
-
-std::string replace(const std::string& target, const std::string& search, const std::string& replace)
+auto replace(const std::string& target, const std::string& search, const std::string& replace) -> std::string
 {
     try
     {
@@ -849,7 +794,7 @@ std::string replace(const std::string& target, const std::string& search, const 
     return "";
 }
 
-look_t stringToLook(std::string str)
+auto stringToLook(std::string str) -> look_t
 {
     look_t out{};
 
@@ -881,10 +826,7 @@ look_t stringToLook(std::string str)
 
     for (auto& entry : hex)
     {
-        // Swap endian-ness
-        auto top    = entry << 8;
-        auto bottom = entry >> 8;
-        entry       = top | bottom;
+        entry = std::byteswap(entry);
     }
 
     out.size = hex[0];
@@ -904,42 +846,47 @@ look_t stringToLook(std::string str)
     return out;
 }
 
-bool approximatelyEqual(float a, float b)
+auto approximatelyEqual(float a, float b) -> bool
 {
     constexpr float epsilon = std::numeric_limits<float>::epsilon();
-    return fabs(a - b) <= ((fabs(a) < fabs(b) ? fabs(b) : fabs(a)) * epsilon);
+    return fabs(a - b) <= (std::max(fabs(a), fabs(b)) * epsilon);
 }
 
-bool essentiallyEqual(float a, float b)
+auto essentiallyEqual(float a, float b) -> bool
 {
     constexpr float epsilon = std::numeric_limits<float>::epsilon();
-    return fabs(a - b) <= ((fabs(a) > fabs(b) ? fabs(b) : fabs(a)) * epsilon);
+    return fabs(a - b) <= (std::min(fabs(a), fabs(b)) * epsilon);
 }
 
-bool definitelyGreaterThan(float a, float b)
+auto definitelyGreaterThan(float a, float b) -> bool
 {
     constexpr float epsilon = std::numeric_limits<float>::epsilon();
-    return (a - b) > ((fabs(a) < fabs(b) ? fabs(b) : fabs(a)) * epsilon);
+    return (a - b) > (std::max(fabs(a), fabs(b)) * epsilon);
 }
 
-bool definitelyLessThan(float a, float b)
+auto definitelyLessThan(float a, float b) -> bool
 {
     constexpr float epsilon = std::numeric_limits<float>::epsilon();
-    return (b - a) > ((fabs(a) < fabs(b) ? fabs(b) : fabs(a)) * epsilon);
+    return (b - a) > (std::max(fabs(a), fabs(b)) * epsilon);
 }
 
-void crash()
+XI_NOINLINE void crash()
 {
-#ifndef _DEBUG
-    ShowInfo("crash command is likely optimized out in release mode.");
-#endif
-
-    int* volatile ptr = nullptr;
+    unsigned long long* volatile ptr = nullptr;
     // cppcheck-suppress nullPointer
-    *ptr = 0xDEAD;
+    *ptr = 0xDEADBEEF;
 }
 
-std::unique_ptr<FILE> utils::openFile(const std::string& path, const std::string& mode)
+XI_NOINLINE void hang()
+{
+    // NOLINTNEXTLINE(bugprone-infinite-loop): the hang is deliberate.
+    for (volatile bool spin = true; spin;)
+    {
+        // Spin! Wheeeee!
+    }
+}
+
+auto utils::openFile(const std::string& path, const std::string& mode) -> std::unique_ptr<FILE>
 {
     return std::unique_ptr<FILE>(fopen(path.c_str(), mode.c_str()));
 }
@@ -958,16 +905,15 @@ auto utils::isPrintableASCII(unsigned char ch, ASCIIMode mode) -> bool
 
 auto utils::isStringPrintable(const std::string& str, ASCIIMode mode) -> bool
 {
-    return std::all_of(
-        str.begin(),
-        str.end(),
+    return std::ranges::all_of(
+        str,
         [mode](unsigned char ch)
         {
             return isPrintableASCII(ch, mode);
         });
 }
 
-std::string utils::toASCII(const std::string& target, unsigned char replacement)
+auto utils::toASCII(const std::string& target, unsigned char replacement) -> std::string
 {
     std::string out;
     out.reserve(target.size());

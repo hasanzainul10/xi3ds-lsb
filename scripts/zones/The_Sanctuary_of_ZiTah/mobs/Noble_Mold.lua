@@ -7,11 +7,6 @@
 ---@type TMobEntity
 local entity = {}
 
-entity.spawnPoints =
-{
-    { x = -391.184, y = -0.269, z = -159.086 }
-}
-
 entity.onMobInitialize = function(mob)
     -- TODO any immunities at all? The below were the only ones tried
     -- not immune: bind, dispel, poison, addle, silence, paralyze, slow
@@ -28,7 +23,7 @@ entity.onMobDespawn = function(mob)
     local ph = GetMobByID(mob:getID() - 1)
     if ph then
         DisallowRespawn(ph:getID(), false)
-        ph:setRespawnTime(ph:getRespawnTime())
+        ph:setRespawnTime(GetMobRespawnTime(ph:getID()))
     end
 end
 

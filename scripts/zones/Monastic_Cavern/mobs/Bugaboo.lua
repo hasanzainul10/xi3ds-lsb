@@ -18,7 +18,6 @@ end
 entity.onMobSpawn = function(mob)
     mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
     mob:setMod(xi.mod.STORETP, 75) -- 8 hits to 1k tp
-    mob:setMobMod(xi.mobMod.MAGIC_DELAY, 0)
     mob:setMod(xi.mod.PARALYZE_RES_RANK, 10)
     mob:setMod(xi.mod.BIND_RES_RANK, 10)
     mob:setMod(xi.mod.BLIND_RES_RANK, 10)
@@ -29,10 +28,6 @@ end
 
 entity.onAdditionalEffect = function(mob, target, damage)
     return xi.mob.onAddEffect(mob, target, damage, xi.mob.ae.HP_DRAIN, { chance = 25, power = 347 })
-end
-
-entity.onMobDeath = function(mob, player, optParams)
-    player:setCharVar('circleTime', 8) -- Set flag so that final CS will show when you interact with alter again
 end
 
 return entity

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -23,6 +23,10 @@
 
 #include "cbasetypes.h"
 #include "timer.h"
+#include "types/position.h"
+
+#include "data/enums/nation.h"
+#include "data/enums/zone.h"
 #include "xi.h"
 
 #include <array>
@@ -30,6 +34,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+//
+// Types inferred or reversed from the client
+//
 
 #define FFXI_HEADER_SIZE 0x1C // common packet header size
 
@@ -108,6 +116,7 @@ struct filters2_t
 };
 
 #pragma pack(push, 1)
+
 struct SAVE_CONF
 {
     uint8_t InviteFlg : 1;
@@ -139,6 +148,7 @@ struct SAVE_CONF
     uint16_t   PvpFlg;
     uint8_t    AreaCode;
 };
+
 #pragma pack(pop)
 
 struct languages_t
@@ -157,42 +167,48 @@ struct languages_t
 struct look_t
 {
     uint16 size;
+
     union
     {
         struct
         {
             uint8 face, race;
         };
+
         uint16 modelid;
     };
+
     uint16 head, body, hands, legs, feet, main, sub, ranged;
 
+    // face and race alias modelid, which both constructors set
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     look_t()
+    : size(0)
+    , modelid(0)
+    , head(0)
+    , body(0)
+    , hands(0)
+    , legs(0)
+    , feet(0)
+    , main(0)
+    , sub(0)
+    , ranged(0)
     {
-        size    = 0;
-        modelid = 0;
-        head    = 0;
-        body    = 0;
-        hands   = 0;
-        legs    = 0;
-        feet    = 0;
-        main    = 0;
-        sub     = 0;
-        ranged  = 0;
     }
 
-    look_t(uint16 look[10])
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    look_t(const uint16* look)
+    : size(look[0])
+    , modelid(look[1])
+    , head(look[2])
+    , body(look[3])
+    , hands(look[4])
+    , legs(look[5])
+    , feet(look[6])
+    , main(look[7])
+    , sub(look[8])
+    , ranged(look[9])
     {
-        size    = look[0];
-        modelid = look[1];
-        head    = look[2];
-        body    = look[3];
-        hands   = look[4];
-        legs    = look[5];
-        feet    = look[6];
-        main    = look[7];
-        sub     = look[8];
-        ranged  = look[9];
     }
 };
 
@@ -227,9 +243,11 @@ struct skills_t
             // SkillID 63
             uint16 unknown2;
         };
+
         // index SkillID 0-63
         uint16 skill[64];
     };
+
     // Rank is used for crafts and loads main job or sub job skill rank, prioritizing main job skill rank.
     uint8 rank[64];
 };
@@ -243,33 +261,6 @@ struct keyitems_table_t
 struct keyitems_t
 {
     std::array<keyitems_table_t, 8> tables; // 8 tables of key items as of December 2025
-};
-
-struct position_t
-{
-    float  x      = 0.0f;
-    float  y      = 0.0f; // Entity height, relative to "sea level"
-    float  z      = 0.0f;
-    uint16 moving = 0; // Something like the travel distance, the number of steps required for correct rendering in the client.
-
-    // The angle of rotation of the entity relative to its position. A maximum rotation value of
-    // 255 is used as the rotation is stored in `uint8`. Use `rotationToRadian()` and
-    // `radianToRotation()` util functions to convert back and forth between the 255-encoded
-    // rotation value and the radian value.
-    uint8 rotation = 0;
-
-    position_t()
-    {
-    }
-
-    position_t(float _x, float _y, float _z, uint16 _moving, uint8 _rotation)
-    : x(_x)
-    , y(_y)
-    , z(_z)
-    , moving(_moving)
-    , rotation(_rotation)
-    {
-    }
 };
 
 struct stats_t
@@ -318,9 +309,9 @@ struct eminencelog_t
 
 struct eminencecache_t
 {
-    xi::bitset<4096>  activemap;
+    xi::bitset<4096>  activemap{};
     timer::time_point lastWriteout;
-    bool              notifyTimedRecord;
+    bool              notifyTimedRecord{};
 };
 
 struct nameflags_t
@@ -334,6 +325,7 @@ struct nameflags_t
             uint8 byte3;
             uint8 byte4;
         };
+
         uint32 flags;
     };
 };
@@ -353,8 +345,8 @@ struct bazaar_t
 struct pathpoint_t
 {
     position_t      position;
-    timer::duration wait;
-    bool            setRotation;
+    timer::duration wait{};
+    bool            setRotation{};
 };
 
 // A comment on the packets below, defined as macros.
@@ -422,11 +414,11 @@ struct pathpoint_t
 class char_mini
 {
 public:
-    int8 m_name[16];
+    int8 m_name[16]{};
 
-    uint8  m_mjob;
-    uint16 m_zone;
-    uint8  m_nation;
+    uint8      m_mjob{};
+    xi::ZoneId m_zone{};
+    xi::Nation m_nation{};
 
     look_t m_look;
 };
@@ -440,8 +432,8 @@ struct GP_CLI_LOGIN
     uint16_t sync;
     uint8_t  LoginPacketCheck; // PS2: LoginPacketCheck
     uint8_t  padding00;        // PS2: dam__
-    uint16_t unknown00;        // PS2: MyPort
-    uint32_t unknown01;        // PS2: MyIP
+    uint16_t unknown00;        // PS2: MyPort. PC: connection state
+    uint32_t unknown01;        // PS2: MyIP. PC: last four receive status codes
     uint32_t UniqueNo;         // PS2: UniqueNo
     uint16_t GrapIDTbl[9];     // PS2: GrapIDTbl
     char     sName[15];        // PS2: sName

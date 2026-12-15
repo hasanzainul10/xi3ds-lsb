@@ -21,7 +21,9 @@
 
 #include "0x0be_merits.h"
 
-#include "entities/charentity.h"
+#include "data/enums/msg_basic.h"
+#include "entities/char_entity.h"
+#include "packets/c2s/validation.h"
 #include "packets/char_status.h"
 #include "packets/char_sync.h"
 #include "packets/s2c/0x029_battle_message.h"
@@ -36,22 +38,23 @@
 
 auto GP_CLI_COMMAND_MERITS::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
-    return PacketValidator()
-        .oneOf<GP_CLI_COMMAND_MERITS_KIND>(Kind)
-        .oneOf<GP_CLI_COMMAND_MERITS_PARAM1>(Param1);
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent })
+        .oneOf<GP_CLI_COMMAND_MERITS_KIND>(this->Kind)
+        .oneOf<GP_CLI_COMMAND_MERITS_PARAM1>(this->Param1);
 }
 
 void GP_CLI_COMMAND_MERITS::process(MapSession* PSession, CCharEntity* PChar) const
 {
-    switch (static_cast<GP_CLI_COMMAND_MERITS_KIND>(Kind))
+    switch (static_cast<GP_CLI_COMMAND_MERITS_KIND>(this->Kind))
     {
         case GP_CLI_COMMAND_MERITS_KIND::ChangeMode:
         {
             // Note: While the client restricts the ability to change mode during besieged and when level restricted
             //     : Retail server will still honor an injected request and change the mode.
-            if (db::preparedStmt("UPDATE char_exp SET mode = ? WHERE charid = ? LIMIT 1", Param1, PChar->id))
+            if (db::preparedStmt("UPDATE char_exp SET mode = ? WHERE charid = ? LIMIT 1", this->Param1, PChar->id))
             {
-                PChar->MeritMode = Param1;
+                PChar->MeritMode = this->Param1;
                 PChar->pushPacket<GP_SERV_COMMAND_MISCDATA::MERITS>(PChar);
                 PChar->pushPacket<GP_SERV_COMMAND_MISCDATA::MONSTROSITY1>(PChar);
                 PChar->pushPacket<GP_SERV_COMMAND_MISCDATA::MONSTROSITY2>(PChar);
@@ -63,19 +66,19 @@ void GP_CLI_COMMAND_MERITS::process(MapSession* PSession, CCharEntity* PChar) co
         {
             if (PChar->inMogHouse()) // Note: This has been verified as allowed in a shared mog house.
             {
-                if (const auto merit = static_cast<MERIT_TYPE>(Param2 << 1); PChar->PMeritPoints->IsMeritExist(merit))
+                if (const auto merit = static_cast<xi::Merit>(this->Param2 << 1); PChar->PMeritPoints->IsMeritExist(merit))
                 {
                     const Merit_t* PMerit = PChar->PMeritPoints->GetMerit(merit);
 
-                    switch (static_cast<GP_CLI_COMMAND_MERITS_PARAM1>(Param1))
+                    switch (static_cast<GP_CLI_COMMAND_MERITS_PARAM1>(this->Param1))
                     {
                         case GP_CLI_COMMAND_MERITS_PARAM1::Lower:
                             PChar->PMeritPoints->LowerMerit(merit);
-                            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, Param2, PMerit->count, MsgBasic::MERIT_DECREASE);
+                            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, this->Param2, PMerit->count, xi::MsgBasic::MeritDecrease);
                             break;
                         case GP_CLI_COMMAND_MERITS_PARAM1::Raise:
                             PChar->PMeritPoints->RaiseMerit(merit);
-                            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, Param2, PMerit->count, MsgBasic::MERIT_INCREASE);
+                            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, this->Param2, PMerit->count, xi::MsgBasic::MeritIncrease);
                             break;
                     }
 

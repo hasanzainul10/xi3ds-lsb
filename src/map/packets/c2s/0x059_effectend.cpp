@@ -20,11 +20,13 @@
 */
 
 #include "0x059_effectend.h"
+#include "packets/c2s/validation.h"
 
 auto GP_CLI_COMMAND_EFFECTEND::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
     // Packet explicitly ignored.
-    return PacketValidator();
+    return PacketValidator(PChar)
+        .blockedBy({ BlockedState::InEvent });
 }
 
 void GP_CLI_COMMAND_EFFECTEND::process(MapSession* PSession, CCharEntity* PChar) const

@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -19,8 +19,7 @@
 ===========================================================================
 */
 
-#ifndef _CITEMGENERAL_H
-#define _CITEMGENERAL_H
+#pragma once
 
 #include "common/cbasetypes.h"
 
@@ -30,9 +29,9 @@ class CItemGeneral : public CItem
 {
 public:
     CItemGeneral(uint16);
-    virtual ~CItemGeneral();
-
-private:
+    CItemGeneral(const CItemGeneral& other);
+    auto operator=(const CItemGeneral&) -> CItemGeneral& = delete;
+    CItemGeneral(CItemGeneral&&)                         = delete;
+    auto operator=(CItemGeneral&&) -> CItemGeneral&      = delete;
+    ~CItemGeneral() override;
 };
-
-#endif

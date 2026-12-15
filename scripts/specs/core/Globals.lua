@@ -27,6 +27,18 @@ function GetItemByID(itemId)
 end
 
 ---@nodiscard
+---@param itemId xi.item
+---@return number
+function GetItemFlagsByID(itemId)
+end
+
+---@nodiscard
+---@param itemId xi.item
+---@return number
+function GetItemLevelRequirementsByID(itemId)
+end
+
+---@nodiscard
 ---@param npcid integer
 ---@param instanceObj CInstance?
 ---@return CBaseEntity?
@@ -54,19 +66,19 @@ function WeekUpdateConquest(updateType)
 end
 
 ---@nodiscard
----@param type integer
----@return integer
-function GetRegionOwner(type)
+---@param region xi.region
+---@return xi.nation
+function GetRegionOwner(region)
 end
 
 ---@nodiscard
----@param type integer
+---@param region xi.region
 ---@return integer
-function GetRegionInfluence(type)
+function GetRegionInfluence(region)
 end
 
 ---@nodiscard
----@param nation integer
+---@param nation xi.nation
 ---@return integer
 function GetNationRank(nation)
 end
@@ -74,6 +86,11 @@ end
 ---@nodiscard
 ---@return integer
 function GetConquestBalance()
+end
+
+---@param points integer
+---@return nil
+function AddImperialDefense(points)
 end
 
 ---@nodiscard
@@ -101,7 +118,7 @@ function GetAbility(id)
 end
 
 ---@nodiscard
----@param id integer
+---@param id xi.magic.spell
 ---@return CSpell?
 function GetSpell(id)
 end
@@ -156,6 +173,114 @@ end
 ---@nodiscard
 ---@return integer
 function GetSystemTime()
+end
+
+---@class ChocoboRacerStats
+---@field str integer
+---@field ["end"] integer
+---@field dsc integer
+---@field rcp integer
+
+---@class ChocoboRacer : ChocoboRaceEntry
+---@field name string
+---@field item xi.chocoboRacing.sectionEvent
+---@field orders xi.chocoboRacing.order
+---@field size xi.chocoboRacing.jockeySize
+---@field color xi.chocoboRaising.color
+---@field gender xi.chocoboRaising.gender
+---@field weather xi.chocoboRaising.weather
+---@field temperament xi.chocoboRaising.temperament
+---@field ability1 xi.chocoboRaising.ability
+---@field ability2 xi.chocoboRaising.ability
+---@field stats ChocoboRacerStats
+
+---@class ChocoboRaceResult
+---@field raceNo integer
+---@field weather integer
+---@field places integer[]? 0-based place of each chocobo, once the race has run
+---@field runAt integer? 0 until the race has run
+---@field intro integer[]? Values sent with each half of the field, once the race has run
+---@field chocobos ChocoboRacer[]
+---@field sections ChocoboRaceSection[]? The race sections, once the race has run
+
+---@nodiscard
+---@param raceNo integer
+---@return ChocoboRaceResult?
+function LoadChocoboRaceResult(raceNo)
+end
+
+---@param data ChocoboRaceResult
+---@return nil
+function SaveChocoboRaceResult(data)
+end
+
+---@nodiscard
+---@param raceNo integer
+---@return integer[] quills Quills on each of the 28 quinella pairs
+function GetChocoboRaceQuills(raceNo)
+end
+
+---@param raceNo integer
+---@param pair integer 0-27 in toteboard order
+---@param quills integer
+---@return nil
+function AddChocoboRaceQuills(raceNo, pair, quills)
+end
+
+---@class LinkshellConciergeSlotRow
+---@field slotIndex integer
+---@field linkshellid integer
+---@field ownerCharId integer
+---@field groupKey integer
+---@field flag integer
+---@field lang integer
+---@field membersGoal integer
+---@field activeTier integer
+---@field characteristics integer
+---@field tz integer
+---@field days integer
+---@field times integer
+---@field postedDate integer
+---@field name string
+---@field color integer
+
+---@class LinkshellConciergeSlotData
+---@field linkshellid integer
+---@field ownerCharId integer
+---@field groupKey integer
+---@field flag integer
+---@field lang integer
+---@field membersGoal integer
+---@field activeTier integer
+---@field characteristics integer
+---@field tz integer
+---@field days integer
+---@field times integer
+---@field postedDate integer
+
+---@nodiscard
+---@param zoneId integer
+---@return LinkshellConciergeSlotRow[]
+function LoadLinkshellConciergeSlots(zoneId)
+end
+
+---@param zoneId integer
+---@param slotIndex integer
+---@param data LinkshellConciergeSlotData
+---@return nil
+function SetLinkshellConciergeSlot(zoneId, slotIndex, data)
+end
+
+---@param zoneId integer
+---@param slotIndex integer
+---@return nil
+function DeleteLinkshellConciergeSlot(zoneId, slotIndex)
+end
+
+---@param zoneId integer
+---@param linkshellid integer
+---@return nil
+function DecrementLinkshellConciergeMembersGoal(zoneId, linkshellid)
 end
 
 ---@nodiscard
@@ -301,6 +426,12 @@ function GetElevatorState(id)
 end
 
 ---@nodiscard
+---@param zoneId xi.zone
+---@return integer?
+function GetVoyageDeparture(zoneId)
+end
+
+---@nodiscard
 ---@param name string
 ---@return integer
 function GetServerVariable(name)
@@ -317,6 +448,47 @@ end
 ---@param varName string
 ---@return integer
 function GetVolatileServerVariable(varName)
+end
+
+---@class WorldPass
+---@field code integer
+---@field expiry integer
+
+---@class WorldPassInvite
+---@field joined integer
+---@field inviteeClaims integer
+---@field inviterClaims integer
+
+---@nodiscard
+---@param inviterId integer
+---@return WorldPass?
+function GetActiveWorldPass(inviterId)
+end
+
+---@param inviterId integer
+---@param expiry integer
+---@return integer
+function IssueWorldPass(inviterId, expiry)
+end
+
+---@nodiscard
+---@param inviterId integer
+---@param inviteeId integer
+---@return WorldPassInvite?
+function GetWorldPassInvite(inviterId, inviteeId)
+end
+
+---@param inviteeId integer
+---@param inviteeClaims integer
+---@param inviterClaims integer
+---@return nil
+function SetWorldPassClaims(inviteeId, inviteeClaims, inviterClaims)
+end
+
+---@nodiscard
+---@param inviterId integer
+---@return integer
+function CountWorldPassInvites(inviterId)
 end
 
 ---@param name string
@@ -423,6 +595,13 @@ end
 function RoeParseTimed(timedSchedule)
 end
 
+---@param expToDifficultyTable table
+---@param incrediblyEasyPreyLevel integer
+---@param incrediblyEasyPreyMinExp integer
+---@return nil
+function LoadExpDifficultyCurves(expToDifficultyTable, incrediblyEasyPreyLevel, incrediblyEasyPreyMinExp)
+end
+
 --@return table
 function GetFishingContest()
 end
@@ -444,4 +623,42 @@ end
 
 --@return nil
 function InitializeFishingContestSystem()
+end
+
+-- Generates a normally distributed number (mean, standard deviation). Optional
+-- bounds truncate the distribution to [lower, upper] exactly, with no rejection
+-- sampling; pass nil for lower to set only an upper bound.
+-- Examples:
+-- math.randomNormal(3.5, 1.5)         : No bounds.
+-- math.randomNormal(3.5, 1.5, 2, 7)   : Truncated to [2, 7].
+-- math.randomNormal(3.5, 1.5, 0)      : Lower bound 0, no upper bound.
+-- math.randomNormal(3.5, 1.5, nil, 7) : No lower bound, upper bound 7.
+---@nodiscard
+---@param mean number
+---@param stddev number Standard deviation; values <= 0 collapse the distribution to mean.
+---@param lower number? Optional lower bound.
+---@param upper number? Optional upper bound.
+---@return number
+function math.randomNormal(mean, stddev, lower, upper)
+end
+
+-- Generates a pseudo-random integer in [lower, upper] (both endpoints inclusive).
+-- Identical to math.random(lower, upper), but explicit about its semantics at the
+-- call site. Fractional bounds are rounded to the nearest integer.
+---@nodiscard
+---@param lower number
+---@param upper number
+---@return integer
+function math.randomInt(lower, upper)
+end
+
+-- Generates a pseudo-random double in [lower, upper) (half-open), regardless of
+-- whether the bounds are whole numbers. This is the only way to request a float
+-- range with whole-number bounds: math.random(2.0, 7.0) rolls integers, because
+-- LuaJIT cannot tell 7.0 from 7.
+---@nodiscard
+---@param lower number
+---@param upper number
+---@return number
+function math.randomFloat(lower, upper)
 end

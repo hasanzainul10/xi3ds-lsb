@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2025 LandSandBoat Dev Teams
@@ -22,6 +22,7 @@
 #pragma once
 
 #include "common/application.h"
+#include "common/macros.h"
 
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -33,7 +34,8 @@ public:
     SearchApplication(int argc, char** argv);
     ~SearchApplication() override;
 
+    DISALLOW_COPY_AND_MOVE(SearchApplication);
+
     auto createEngine() -> std::unique_ptr<Engine> override;
     void registerCommands(ConsoleService& console) override;
-    void requestExit() override;
 };

@@ -7,7 +7,6 @@ local entity = {}
 
 local ID = zones[xi.zone.VELUGANNON_PALACE]
 
--- Spawn points from nm_spawn_points.sql
 local spawnPoints =
 {
     blueShort   = { x = -196, y = 0,  z = 389 },
@@ -272,7 +271,13 @@ local pathNodes =
 
 local setZipPath = function(mob, door, currPath)
     if door then
-        if door:getAnimation() == xi.anim.OPEN_DOOR then
+        if mob:getLocalVar('currentDoor') == door:getID() then
+            return
+        end
+
+        mob:setLocalVar('currentDoor', door:getID())
+
+        if door:getAnimation() == xi.animation.OPEN_DOOR then
             if currentDirection == pathingDirection.TO_EAST then
                 mob:pathThrough(pathNodes[currPath + 1], xi.path.flag.COORDS)
                 if currPath + 1 == paths.YELLOW_TO_BASEMENT then
@@ -306,6 +311,7 @@ entity.onMobInitialize = function(mob)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
     mob:addImmunity(xi.immunity.TERROR)
     mob:addImmunity(xi.immunity.PLAGUE)
+    mob:addImmunity(xi.immunity.PETRIFY)
     mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
 end
 
@@ -331,12 +337,12 @@ end
 
 entity.onMobMobskillChoose = function(mob, target, skillId)
     -- Zipacna heavily prefers using Crystal Rain and Crystal Weapon
-    local roll = math.random(1, 100)
+    local roll = math.randomInt(1, 100)
 
     if roll <= 30 then
-        return xi.mobSkill.CRYSTAL_RAIN
+        return xi.mobSkill.CRYSTAL_RAIN_1
     elseif roll <= 60 then
-        local weaponEle = math.random(xi.mobSkill.CRYSTAL_WEAPON_FIRE, xi.mobSkill.CRYSTAL_WEAPON_WATER)
+        local weaponEle = math.randomInt(xi.mobSkill.CRYSTAL_WEAPON_FIRE_1, xi.mobSkill.CRYSTAL_WEAPON_WATER_1)
         return weaponEle
     end
 end
@@ -357,6 +363,10 @@ entity.onMobRoam = function(mob)
         return
     end
 
+    if not mob:isFollowingPath() then
+        mob:setLocalVar('currentDoor', 0)
+    end
+
     if mob:checkDistance(firstBlueDoor:getPos()) <= 7 then
         setZipPath(mob, firstBlueDoor, 1)
     elseif mob:checkDistance(middleBlueDoor:getPos()) <= 7 then
@@ -365,6 +375,8 @@ entity.onMobRoam = function(mob)
         setZipPath(mob, middleYellowDoor, 3)
     elseif mob:checkDistance(firstYellowDoor:getPos()) <= 7 then
         setZipPath(mob, firstYellowDoor, 4)
+    else
+        mob:setLocalVar('currentDoor', 0)
     end
 end
 
@@ -391,8 +403,9 @@ entity.onMobDisengage = function(mob)
 end
 
 entity.onMobDespawn = function(mob)
-    xi.mob.updateNMSpawnPoint(mob)
-    mob:setRespawnTime(math.random(10800, 14400)) -- respawn 3-4 hrs
+    local spawnPoint = utils.randomEntry(spawnPoints)
+    mob:setSpawn(spawnPoint.x, spawnPoint.y, spawnPoint.z)
+    mob:setRespawnTime(math.randomInt(10800, 21600)) -- 3 to 6 hours.
 end
 
 return entity

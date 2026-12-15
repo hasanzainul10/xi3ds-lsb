@@ -89,10 +89,16 @@ local packets =
             player:addItem(xi.item.TERPSICHORE_99)
             player:equipItem(xi.item.TERPSICHORE_99, nil, xi.slot.MAIN)
             player:setTP(3000)
+
+            mob:setMobMod(xi.mobMod.NO_MOVE, 1)
+            xi.test.world:skipTime(10)
+
             player.actions:engage(mob)
             player.actions:move(mob:getXPos() - 15, mob:getYPos(), mob:getZPos())
             player.actions:useWeaponskill(mob, xi.weaponskill.PYRRHIC_KLEOS)
             xi.test.world:skipTime(2)
+
+            mob:setMobMod(xi.mobMod.NO_MOVE, 0)
         end,
 
         expected =
@@ -163,21 +169,26 @@ local packets =
     {
         test = function(player, mob)
             stub('xi.combat.physicalHitRate.getPhysicalHitRate', 1)
+            player:addStatusEffect(xi.effect.DYNAMIS, { duration = 3600, origin = player, tick = 3, icon = 0 })
             player:gotoZone(xi.zone.DYNAMIS_SAN_DORIA)
             player:changeJob(xi.job.DNC)
             player:setLevel(99)
             player:addItem(xi.item.TERPSICHORE_99)
             player:equipItem(xi.item.TERPSICHORE_99, nil, xi.slot.MAIN)
             player:setTP(3000)
-            local mnkMob = player.entities:moveTo('Vanguard_Grappler')
+            local mnkMob = player.entities:get('Vanguard_Grappler')
+            mnkMob:respawn()
+            player.entities:moveTo(mnkMob:getID())
             stub('xi.combat.physical.isGuarded', true)
             mnkMob:setMod(xi.mod.ADDITIVE_GUARD, 100)
 
             player.actions:engage(mnkMob)
+            mnkMob:updateEnmity(player)
             xi.test.world:tickEntity(player)
             xi.test.world:skipTime(1)
             player.actions:useWeaponskill(mnkMob, xi.weaponskill.PYRRHIC_KLEOS)
-            xi.test.world:skipTime(3)
+            xi.test.world:tickEntity(player)
+            mnkMob:disengage()
         end,
 
         expected =
@@ -214,9 +225,9 @@ local packets =
     },
     ['Skillchain'] =
     {
+        unkillable = true,
         test = function(player, mob)
             stub('xi.combat.physicalHitRate.getPhysicalHitRate', 1)
-            mob:setUnkillable(true)
             player:changeJob(xi.job.SAM)
             player:setLevel(99)
             player:addItem(xi.item.MASAMUNE_99)
@@ -355,10 +366,10 @@ local packets =
     },
     ['Guaranteed critical WS'] =
     {
+        unkillable = true,
         test = function(player, mob)
             stub('xi.combat.physicalHitRate.getPhysicalHitRate', 1)
             -- True Strike is guaranteed to crit
-            mob:setUnkillable(true)
             player:changeJob(xi.job.WHM)
             player:setLevel(99)
             player:setSkillLevel(xi.skill.CLUB, 1750)
@@ -436,13 +447,14 @@ local packets =
     },
     ['Eventually critical WS'] =
     {
+        unkillable = true,
         test = function(player, mob)
             stub('xi.combat.physicalHitRate.getPhysicalHitRate', 1)
-            mob:setUnkillable(true)
             player:changeJob(xi.job.MNK)
             player:setLevel(99)
             player:addItem(xi.item.VERETHRAGNA_99)
             player:equipItem(xi.item.VERETHRAGNA_99, nil, xi.slot.MAIN)
+            mob:updateEnmity(player)
             player.actions:engage(mob)
             xi.test.world:skipTime(1)
 
@@ -478,8 +490,8 @@ local packets =
                             value     = ph.IGNORE,
                             message   = xi.msg.basic.DAMAGE,
                             bit       = 0,
-                            has_proc  = false,
-                            has_react = false,
+                            has_proc  = ph.IGNORE,
+                            has_react = ph.IGNORE,
                         },
                     },
                 },

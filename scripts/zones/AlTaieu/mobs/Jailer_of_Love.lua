@@ -33,14 +33,14 @@ local minionGroup =
 
 local spellLists =
 {
-    [xi.element.FIRE]    = 513, -- Fire List
-    [xi.element.ICE]     = 514, -- Ice List
-    [xi.element.WIND]    = 515, -- Wind List
-    [xi.element.EARTH]   = 516, -- Earth List
-    [xi.element.THUNDER] = 517, -- Thunder List
-    [xi.element.WATER]   = 518, -- Water List
-    [xi.element.LIGHT]   = 519, -- Light List
-    [xi.element.DARK]    = 520, -- Dark List
+    [xi.element.FIRE]    = xi.mobSpellList.JAILER_OF_LOVE_FIRE,
+    [xi.element.ICE]     = xi.mobSpellList.JAILER_OF_LOVE_ICE,
+    [xi.element.WIND]    = xi.mobSpellList.JAILER_OF_LOVE_WIND,
+    [xi.element.EARTH]   = xi.mobSpellList.JAILER_OF_LOVE_EARTH,
+    [xi.element.THUNDER] = xi.mobSpellList.JAILER_OF_LOVE_LIGHTNING,
+    [xi.element.WATER]   = xi.mobSpellList.JAILER_OF_LOVE_WATER,
+    [xi.element.LIGHT]   = xi.mobSpellList.JAILER_OF_LOVE_LIGHT,
+    [xi.element.DARK]    = xi.mobSpellList.JAILER_OF_LOVE_DARK,
 }
 
 -- Animations, action IDs and elemental absorb mods are directly mapped to eachother per retail caps
@@ -57,12 +57,15 @@ local astralFlowPets = function()
             -- There is confirmation of aerial collision
             -- Picking annoying abilities for now...
             pet:timer(1500, function(petArg)
-                if petArg:getFamily() == 269 then -- xzomit
-                    petArg:useMobAbility(xi.mobskill.MANTLE_PIERCE)
-                elseif petArg:getFamily() == 144 then -- hpemde
-                    petArg:useMobAbility(xi.mobskill.SINUATE_RUSH)
-                elseif petArg:getFamily() == 194 then -- shark
-                    petArg:useMobAbility(xi.mobskill.AERIAL_COLLISION)
+                if
+                    petArg:getSpecies() == xi.mobSpecies.XZOMIT or -- xzomit
+                    petArg:getSpecies() == xi.mobSpecies.XZOMIT_CHILD    -- xzomit child
+                then
+                    petArg:useMobAbility(xi.mobSkill.MANTLE_PIERCE)
+                elseif petArg:getSpecies() == xi.mobSpecies.HPEMDE then -- hpemde
+                    petArg:useMobAbility(xi.mobSkill.SINUATE_RUSH)
+                elseif petArg:getSpecies() == xi.mobSpecies.PHUABO then -- Phuabo
+                    petArg:useMobAbility(xi.mobSkill.AERIAL_COLLISION)
                 end
             end)
         end
@@ -83,9 +86,9 @@ local spawnPets = function(mob, minionOffset)
             GetMobByID(minionOffset + 0):setSpawn(mobArg:getXPos() + 4, mobArg:getYPos(), mobArg:getZPos())
             GetMobByID(minionOffset + 1):setSpawn(mobArg:getXPos(), mobArg:getYPos(), mobArg:getZPos() + 4)
             GetMobByID(minionOffset + 2):setSpawn(mobArg:getXPos(), mobArg:getYPos(), mobArg:getZPos() - 4)
-            SpawnMob(minionOffset + 0):setMobMod(xi.mobMod.SUPERLINK, mobArg:getTargID())
-            SpawnMob(minionOffset + 1):setMobMod(xi.mobMod.SUPERLINK, mobArg:getTargID())
-            SpawnMob(minionOffset + 2):setMobMod(xi.mobMod.SUPERLINK, mobArg:getTargID())
+            SpawnMob(minionOffset + 0)
+            SpawnMob(minionOffset + 1)
+            SpawnMob(minionOffset + 2)
             GetMobByID(minionOffset + 0):updateEnmity(mobArg:getTarget())
             GetMobByID(minionOffset + 1):updateEnmity(mobArg:getTarget())
             GetMobByID(minionOffset + 2):updateEnmity(mobArg:getTarget())
@@ -117,7 +120,7 @@ local spawnSharks = function(mob)
     elseif #phuaboUp == 0 or #phuaboUp == 3 then
         numToSpawn = 3
     elseif #phuaboUp == 1 then
-        numToSpawn = math.random(3)
+        numToSpawn = math.randomInt(1, 3)
     end
 
     -- spawn sharks
@@ -127,9 +130,8 @@ local spawnSharks = function(mob)
         local phuabo = GetMobByID(phuaboDn[i])
 
         if phuabo then
-            phuabo:setSpawn(target:getXPos() + math.random(-2, 2), target:getYPos(), target:getZPos())
+            phuabo:setSpawn(target:getXPos() + math.randomInt(-2, 2), target:getYPos(), target:getZPos())
             SpawnMob(phuaboDn[i])
-            phuabo:setMobMod(xi.mobMod.SUPERLINK, mob:getTargID())
             phuabo:updateEnmity(target)
         end
     end
@@ -150,6 +152,7 @@ end
 
 entity.onMobInitialize = function(mob)
     mob:setMobMod(xi.mobMod.IDLE_DESPAWN, 180)
+    mob:setMobMod(xi.mobMod.SUPERLINK, mob:getTargID())
 end
 
 local function getAbsorbMod(element)
@@ -186,7 +189,7 @@ entity.onMobSpawn = function(mob)
     mob:addImmunity(xi.immunity.REQUIEM)
     mob:addImmunity(xi.immunity.TERROR)
 
-    local currentAbsorb = math.random(1, 8) -- pick a random element to absorb after engaging
+    local currentAbsorb = math.randomInt(1, 8) -- pick a random element to absorb after engaging
 
     mob:setLocalVar('currentAbsorb', currentAbsorb)
     mob:setSpellList(spellLists[currentAbsorb])
@@ -195,7 +198,7 @@ entity.onMobSpawn = function(mob)
     xi.mix.jobSpecial.config(mob, {
         specials =
         {
-            { id = xi.jsa.ASTRAL_FLOW, hpp = math.random(45, 55) },
+            { id = xi.mobSkill.ASTRAL_FLOW_1, hpp = math.randomInt(45, 55) },
         },
     })
 end
@@ -246,7 +249,7 @@ entity.onMobFight = function(mob, target)
         end
 
         -- add new absorb mod
-        local currentAbsorb = math.random(1, 8)
+        local currentAbsorb = math.randomInt(1, 8)
         mob:setLocalVar('currentAbsorb', currentAbsorb)
 
         -- Inject 2hr animation based on element, this shows in the captures.
@@ -307,7 +310,7 @@ entity.onMobFight = function(mob, target)
     end
 end
 
-entity.onMobWeaponSkill = function(target, mob, skill)
+entity.onMobWeaponSkill = function(mob, target, skill, action)
     local skillId = skill:getID()
 
     if skillId == xi.mobSkill.ASTRAL_FLOW_1 then
@@ -318,7 +321,7 @@ end
 entity.onMobDeath = function(mob, player, optParams)
     cleanupPets(mob)
 
-    if math.random(1, 100) <= 25 then -- 25% chance to spawn Absolute Virtue
+    if math.randomInt(1, 100) <= 25 then -- 25% chance to spawn Absolute Virtue
         local highestEnmityTarget = nil
         local highestEnmity = -1
 

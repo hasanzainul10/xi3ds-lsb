@@ -1,4 +1,4 @@
-﻿/*
+/*
 ===========================================================================
 
   Copyright (c) 2010-2015 Darkstar Dev Teams
@@ -21,44 +21,56 @@
 
 #include "luautils.h"
 
-#include "common/application.h"
-#include "common/filewatcher.h"
-#include "common/ipc.h"
-#include "common/logging.h"
-#include "common/settings.h"
-#include "common/timer.h"
-#include "common/utils.h"
-#include "common/vana_time.h"
-#include "common/version.h"
+#include "common/logging_context.h"
 
-#include "lua_action.h"
-#include "lua_battlefield.h"
-#include "lua_instance.h"
-#include "lua_item.h"
-#include "lua_loot.h"
-#include "lua_mobskill.h"
-#include "lua_petskill.h"
-#include "lua_spell.h"
-#include "lua_statuseffect.h"
-#include "lua_trade_container.h"
-#include "lua_treasure_pool.h"
-#include "lua_trigger_area.h"
-#include "lua_zone.h"
-#include "textmap.h"
+#include <common/application.h>
+#include <common/filewatcher.h>
+#include <common/ipc.h>
+#include <common/logging.h>
+#include <common/settings.h>
+#include <common/timer.h>
+#include <common/types/maybe.h>
+#include <common/utils.h>
+#include <common/vana_time.h>
+#include <common/version.h>
+
+#include <map/lua/lua_ability.h>
+#include <map/lua/lua_action.h>
+#include <map/lua/lua_attack.h>
+#include <map/lua/lua_base_entity.h>
+#include <map/lua/lua_battlefield.h>
+#include <map/lua/lua_cache.h>
+#include <map/lua/lua_instance.h>
+#include <map/lua/lua_item.h>
+#include <map/lua/lua_item_puppet.h>
+#include <map/lua/lua_loot.h>
+#include <map/lua/lua_mobskill.h>
+#include <map/lua/lua_petskill.h>
+#include <map/lua/lua_spell.h>
+#include <map/lua/lua_statuseffect.h>
+#include <map/lua/lua_trade_container.h>
+#include <map/lua/lua_trait.h>
+#include <map/lua/lua_treasure_pool.h>
+#include <map/lua/lua_trigger_area.h>
+#include <map/lua/lua_weaponskill.h>
+#include <map/lua/lua_zone.h>
 
 #include "ai/ai_container.h"
 
-#include "entities/baseentity.h"
-#include "entities/charentity.h"
-#include "entities/mobentity.h"
+#include "entities/base_entity.h"
+#include "entities/char_entity.h"
+#include "entities/mob_entity.h"
 
 #include "items/item_puppet.h"
 
 #include "packets/s2c/0x017_chat_std.h"
 #include "packets/s2c/0x05a_motionmes.h"
-#include "packets/s2c/0x0f9_res.h"
+#include "packets/s2c/0x069_chocobo_racing.h"
+#include "packets/s2c/0x073_chocobo_toteboard.h"
 
+#include "persist_batch.h"
 #include "utils/battleutils.h"
+
 #include "utils/charutils.h"
 #include "utils/instanceutils.h"
 #include "utils/itemutils.h"
@@ -72,35 +84,49 @@
 #include "ability.h"
 #include "action/action.h"
 #include "battlefield.h"
+#include "besieged_system.h"
 #include "conquest_system.h"
 #include "daily_system.h"
+#include "data/datasets/zones/mobs/dataset.h"
+#include "data/datasets/zones/npcs/dataset.h"
+#include "data/enums/mob_mod.h"
+#include "data/enums/msg_basic.h"
+#include "data/loader.h"
 #include "fishingcontest.h"
 #include "instance.h"
 #include "ipc_client.h"
 #include "items/item_furnishing.h"
+#include "items/transactions/npc_trade.h"
+#include "map/navmesh/navmesh.h"
 #include "map_engine.h"
-#include "mob_modifier.h"
 #include "mobskill.h"
 #include "monstrosity.h"
-#include "navmesh.h"
 #include "packets/s2c/0x039_mapschedulor.h"
 #include "petskill.h"
 #include "roe.h"
 #include "spell.h"
 #include "status_effect_container.h"
-#include "timetriggers.h"
 #include "trade_container.h"
-#include "transport.h"
+#include "transports/elevator_handler.h"
+#include "transports/ship_handler.h"
 #include "weapon_skill.h"
 #include "zone.h"
 #include "zone_entities.h"
 
+#include <common/types/hash_map.h>
+
+#include <algorithm>
 #include <array>
 #include <filesystem>
-#include <numeric>
-#include <optional>
+#include <functional>
+#include <limits>
+#include <ranges>
 #include <string>
-#include <unordered_map>
+
+#include <fmt/ranges.h>
+
+namespace
+{
 
 void ReportErrorToPlayer(CBaseEntity* PEntity, const std::string& message = "") noexcept
 {
@@ -132,283 +158,58 @@ void ReportErrorToPlayer(CBaseEntity* PEntity, const std::string& message = "") 
     }
 }
 
+} // namespace
+
 namespace luautils
 {
 
-std::unique_ptr<Filewatcher>           filewatcher;
-std::unordered_map<uint32, sol::table> customMenuContext;
-
-#ifdef XI_LITE
-void PopulateIDLookups(uint16 zoneId, const std::string& zoneName);
-
-extern std::chrono::steady_clock::duration liteIdQueryTime;
-extern std::chrono::steady_clock::duration liteIdFileTime;
-extern int                                 liteIdTables;
-
 namespace
 {
-// The lite server runs a cached script the first time its entry in xi.* is
-// read, not at start. xiLiteDefer() keeps each waiting script by table and
-// key, and the table's __index runs it.
-const char* deferScript = R"(
-do
-    local waiting = setmetatable({}, { __mode = 'k' })
-    function xiLiteDefer(t, k, file)
-        local w = waiting[t]
-        if w == nil then
-            w = {}
-            waiting[t] = w
-            local mt = getmetatable(t) or {}
-            local old = mt.__index
-            mt.__index = function(tt, key)
-                local f = w[key]
-                if f ~= nil then
-                    w[key] = nil
-                    xiLiteLoad(f)
-                    return rawget(tt, key)
-                end
-                if type(old) == 'function' then
-                    return old(tt, key)
-                elseif type(old) == 'table' then
-                    return old[key]
-                end
-            end
-            setmetatable(t, mt)
-        end
-        w[k] = file
-    end
 
-    -- Empties zone id's text table until a number is first read from it,
-    -- so that only the zones in use read their dialogue file.
-    function xiLiteText(id, name)
-        local text = rawget(zones[id] or {}, 'text')
-        if text == nil or getmetatable(text) ~= nil then
-            return
-        end
-        local values = {}
-        for k, v in pairs(text) do
-            values[k] = v
-            text[k] = nil
-        end
-        setmetatable(text, {
-            __index = function(t, key)
-                setmetatable(t, nil)
-                for k, v in pairs(values) do
-                    rawset(t, k, v)
-                end
-                xiLiteMapText(id, name)
-                return rawget(t, key)
-            end,
-        })
-    end
+std::unique_ptr<Filewatcher> filewatcher;
+HashMap<uint32, sol::table>  customMenuContext;
 
-    -- names maps zone IDs to the zone folders that hold an IDs.lua.
-    function xiLiteZones(names)
-        zones = zones or {}
-        setmetatable(zones, {
-            __index = function(t, id)
-                local name = names[id]
-                if name == nil then
-                    return nil
-                end
-                names[id] = nil
-                xiLiteZoneIDs(id, name)
-                return rawget(t, id)
-            end,
-        })
-        for id, name in pairs(names) do
-            package.preload['scripts/zones/' .. name .. '/IDs'] = function()
-                return zones[id]
-            end
-        end
-    end
-end
-)";
+LuaCache luaCache;
 
-// Logs how long the step of the Lua start that just ended took.
-void startStep(const char* step)
+// The xi.entityData root, or nil when nothing has been stored yet. Every step is type checked:
+// a script is free to leave a non-table at either name, and raising out of ~CBaseEntity() would
+// take the process with it.
+auto entityDataRoot() -> sol::table
 {
-    static auto last = std::chrono::steady_clock::now();
-    const auto  now  = std::chrono::steady_clock::now();
-    ShowInfo("luautils: %s took %d ms", step, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count()));
-    last = now;
+    const auto xiTable = lua["xi"].get<sol::optional<sol::table>>();
+    if (!xiTable)
+    {
+        return sol::lua_nil;
+    }
+
+    const auto root = (*xiTable)["entityData"].get<sol::optional<sol::table>>();
+    if (!root)
+    {
+        return sol::lua_nil;
+    }
+
+    return *root;
 }
 
-// True while xiLiteLoad runs a script, so that one is not deferred again.
-bool loadingNow = false;
-
-void loadNow(const std::string& filename)
-{
-    // Called from Lua (a table's __index): no C++ exception may cross it.
-    loadingNow = true;
-    try
-    {
-        CacheLuaObjectFromFile(filename);
-    }
-    catch (const std::exception& e)
-    {
-        ShowError(fmt::format("luautils: loading {} failed: {}", filename, e.what()));
-    }
-    loadingNow = false;
-}
-
-// Moves zone's text numbers to the lines the player's dialogue file has them
-// on (textmap.h).
-void mapTextIds(const uint16 zoneId, const std::string& zoneName)
-{
-    char path[256];
-    if (!textmap::dialoguePaths()(zoneId, path, sizeof(path)))
-    {
-        return;
-    }
-
-    // In the card folder, the servers' working directory.
-    static textmap::Cache cache("textmap.bin");
-
-    const auto      start   = std::chrono::steady_clock::now();
-    const auto      source  = textmap::readFile(fmt::format("scripts/zones/{}/IDs.lua", zoneName));
-    const auto      entries = textmap::readEntries(source);
-    std::error_code error;
-    const auto      size    = static_cast<uint32>(std::filesystem::file_size(path, error));
-    auto            numbers = error ? std::vector<uint32_t>{} : cache.find(zoneId, size, source);
-    const bool      kept    = numbers.size() == entries.size();
-    if (!kept)
-    {
-        numbers = textmap::mapNumbers(textmap::readFile(path), entries);
-        if (!error && numbers.size() == entries.size())
-        {
-            cache.store(zoneId, size, source, numbers);
-        }
-    }
-    sol::table text = lua["zones"][zoneId]["text"];
-    if (numbers.size() != entries.size() || !text.valid())
-    {
-        ShowWarning(fmt::format("luautils: {} text numbers not mapped to {}", zoneName, path));
-        return;
-    }
-
-    int moved = 0;
-    for (std::size_t i = 0; i < entries.size(); ++i)
-    {
-        // Only the numbers of the text table have quotes to go by.
-        if (numbers[i] != entries[i].number && text[entries[i].key].get_or<uint32>(0) == entries[i].number)
-        {
-            text[entries[i].key] = numbers[i];
-            ++moved;
-        }
-    }
-    const auto taken = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-    ShowInfo(fmt::format("luautils: {}: {} text numbers moved, {} ms{}", zoneName, moved, taken.count(), kept ? " (saved)" : ""));
-}
-
-// Called from Lua (a table's __index): no C++ exception may cross it.
-void mapTextNow(const uint16 zoneId, const std::string& zoneName)
-{
-    try
-    {
-        mapTextIds(zoneId, zoneName);
-    }
-    catch (const std::exception& e)
-    {
-        ShowError(fmt::format("luautils: mapping {} text numbers failed: {}", zoneName, e.what()));
-    }
-}
-
-// Registers every zone's IDs.lua to run the first time zones[id] is read.
-void deferZoneIDs()
-{
-    sol::table names = lua.create_table();
-    const auto rset  = db::preparedStmt("SELECT zoneid, name FROM zone_settings");
-    FOR_DB_MULTIPLE_RESULTS(rset)
-    {
-        const auto name = rset->get<std::string>("name");
-        if (name != "286" && std::filesystem::exists(fmt::format("scripts/zones/{}/IDs.lua", name)))
-        {
-            names[rset->get<uint16>("zoneid")] = name;
-        }
-    }
-    lua["xiLiteZones"](names);
-}
-
-// Registers the script at filename to run on first use. parts is its
-// path under xi, as CacheLuaObjectFromFile builds it.
-void deferObject(const std::string& filename, const std::vector<std::string>& parts)
-{
-    auto table = lua["xi"].get_or_create<sol::table>();
-    for (std::size_t i = 0; i + 1 < parts.size(); ++i)
-    {
-        table = table[parts[i]].get_or_create<sol::table>(lua.create_table());
-    }
-
-    if (table.raw_get<sol::object>(parts.back()).valid())
-    {
-        return;
-    }
-
-    lua["xiLiteDefer"](table, parts.back(), filename);
-}
 } // namespace
-#define LITE_STEP(step) startStep(step)
-#else
-#define LITE_STEP(step)
-#endif
 
 namespace detail
 {
 
-// std::unordered_map<std::string, sol::reference> cachedObjects;
-
-// auto findCachedObject(const std::string& objName) -> sol::reference
-// {
-//     if (auto it = cachedObjects.find(objName); it != cachedObjects.end())
-//     {
-//         return it->second;
-//     }
-//     return sol::lua_nil;
-// }
-
-// void cacheObject(const std::string& objName, sol::reference obj)
-// {
-//     cachedObjects[objName] = obj;
-// }
-
-// NOTE: Will crash if any intermediate keys look up nil tables
-auto lookupByKeysFast(const std::vector<std::string>& keys) -> sol::object
-{
-    // This looks ugly, but this consistantly outperforms the other methods
-    switch (keys.size())
-    {
-        case 1:
-            return lua[keys[0]];
-        case 2:
-            return lua[keys[0]][keys[1]];
-        case 3:
-            return lua[keys[0]][keys[1]][keys[2]];
-        case 4:
-            return lua[keys[0]][keys[1]][keys[2]][keys[3]];
-        case 5:
-            return lua[keys[0]][keys[1]][keys[2]][keys[3]][keys[4]];
-        case 6:
-            return lua[keys[0]][keys[1]][keys[2]][keys[3]][keys[4]][keys[5]];
-        case 7:
-            return lua[keys[0]][keys[1]][keys[2]][keys[3]][keys[4]][keys[5]][keys[6]];
-        case 8:
-            return lua[keys[0]][keys[1]][keys[2]][keys[3]][keys[4]][keys[5]][keys[6]][keys[7]];
-        default:
-            throw std::runtime_error(fmt::format("lookupByKeysFast: Too many keys: {}", keys.size()));
-    }
-};
-
 // NOTE: Is safe to call on invalid tables, will ultimately return nil
-auto lookupByKeysSafe(const std::vector<std::string>& keys) -> sol::object
+// NOTE: Intentionally NOT cached - would break Mocking/Spy etc.
+auto findGlobalLuaFunction(const std::string& funcName) -> sol::function
 {
+    const auto keys = split(funcName, ".");
+
     sol::table table = lua["_G"];
-    for (const auto& part : keys)
+    for (size_t i = 0; i < keys.size(); ++i)
     {
-        if (part == keys.back())
+        const auto& part = keys[i];
+
+        if (i == keys.size() - 1)
         {
-            sol::object obj = table[part];
-            return obj;
+            return table[part];
         }
 
         table = table[part].get_or<sol::table>(sol::lua_nil);
@@ -419,53 +220,110 @@ auto lookupByKeysSafe(const std::vector<std::string>& keys) -> sol::object
     }
 
     return sol::lua_nil;
-};
+}
 
-auto findGlobalLuaFunction(const std::string& funcName) -> sol::function
+auto getEntityDataTable(CBaseEntity* PEntity, CreateEntityData create) -> sol::table
 {
-    // TODO: Reinstate this level of caching
+    TracyZoneScoped;
 
-    // if (const auto cachedFunc = findCachedObject(funcName))
-    // {
-    //     return cachedFunc;
-    // }
+    if (PEntity == nullptr || !lua.lua_state())
+    {
+        return sol::lua_nil;
+    }
 
-    return lookupByKeysSafe(split(funcName, "."));
+    if (create)
+    {
+        // The no-argument get_or_create only builds a table when the key is missing.
+        auto xiTable = lua["xi"].get_or_create<sol::table>();
+        auto root    = xiTable["entityData"].get_or_create<sol::table>();
+
+        return root[PEntity->serial()].get_or_create<sol::table>();
+    }
+
+    const auto root = entityDataRoot();
+    if (!root.valid())
+    {
+        return sol::lua_nil;
+    }
+
+    const auto bucket = root[PEntity->serial()].get<sol::optional<sol::table>>();
+    if (!bucket)
+    {
+        return sol::lua_nil;
+    }
+
+    return *bucket;
 }
 
 } // namespace detail
 
-/**
- * @brief Initialization of Lua user classes and global functions.
- */
+//
+// @brief Initialization of Lua user classes and global functions.
+//
 void init(IPP mapIPP, bool isRunningInCI)
 {
     TracyZoneScoped;
 
     ShowInfo("luautils: Lua initializing");
-    LITE_STEP("nothing");
 
-    // Bind math.randon(...) globally
-    // clang-format off
-        lua["math"]["random"] =
-            sol::overload([]() { return xirand::GetRandomNumber(1.0f); },
-                          [](int n) { return xirand::GetRandomNumber<int>(1, n + 1); },
-                          [](float n) { return xirand::GetRandomNumber<float>(0.0f, n); },
-                          [](int n, int m) { return xirand::GetRandomNumber<int>(n, m + 1); },
-                          [](float n, float m) { return xirand::GetRandomNumber<float>(n, m); });
-    // clang-format on
+    //
+    // Lua docs for math.random():
+    // https://www.luadocs.com/docs/functions/math/random
+    //
 
-#ifdef XI_LITE
-    lua.set_function("xiLiteLoad", &loadNow);
-    lua.set_function("xiLiteMapText", &mapTextNow);
-    lua.set_function("xiLiteZoneIDs", [](uint16 zoneId, const std::string& zoneName)
-                     { PopulateIDLookups(zoneId, zoneName); });
-    lua.safe_script(deferScript);
-#endif
+    lua["math"]["random"] =
+        sol::overload(
+            []()
+            {
+                // Lua stock:
+                // When called without arguments: a pseudo-random float in the range ([0, 1) (half-open)).
+                return xirand::GetRandomNumber(1.0);
+            },
+            [](lua_Number upper) -> lua_Number
+            {
+                // Lua stock:
+                // When called with a single argument: a pseudo-random integer in the range ([1, upper], (closed)).
+                return static_cast<lua_Number>(xirand::GetRandomNumber<int64>(1, std::llround(upper) + 1));
+            },
+            [](lua_Number lower, lua_Number upper) -> lua_Number
+            {
+                // Lua stock:
+                // When called with two integers: a pseudo-random integer in the range ([lower, upper] (closed)).
+                // Fractional bounds are rounded to the nearest integer; use math.randomFloat for float ranges.
+                return static_cast<lua_Number>(xirand::GetRandomNumber<int64>(std::llround(lower), std::llround(upper) + 1));
+            });
+
+    // Custom extension: a pseudo-random integer in the range [lower, upper] (closed).
+    // Identical to math.random(lower, upper), but explicit about its semantics at the
+    // call site. Fractional bounds are rounded to the nearest integer.
+    lua["math"]["randomInt"] =
+        [](lua_Number lower, lua_Number upper) -> lua_Number
+    {
+        return static_cast<lua_Number>(xirand::GetRandomNumber<int64>(std::llround(lower), std::llround(upper) + 1));
+    };
+
+    // Custom extension: a pseudo-random double in the range [lower, upper) (half-open),
+    // regardless of whether the bounds are integral-valued. LuaJIT cannot tell 7.0
+    // from 7, so this is the only way to request a float range with whole-number bounds.
+    lua["math"]["randomFloat"] =
+        [](lua_Number lower, lua_Number upper)
+    {
+        return xirand::GetRandomNumber<lua_Number>(lower, upper);
+    };
+
+    lua["math"]["randomNormal"] =
+        [](lua_Number mean, lua_Number stddev, sol::optional<lua_Number> lower, sol::optional<lua_Number> upper)
+    {
+        constexpr double inf = std::numeric_limits<double>::infinity();
+        return xirand::GetNormalNumber(mean, stddev, lower.value_or(-inf), upper.value_or(inf));
+    };
+
     lua.set_function("GarbageCollectStep", &luautils::garbageCollectStep);
     lua.set_function("GarbageCollectFull", &luautils::garbageCollectFull);
     lua.set_function("GetZone", &luautils::GetZone);
     lua.set_function("GetItemByID", &luautils::GetItemByID);
+    lua.set_function("GetItemFlagsByID", &luautils::GetItemFlagsByID);
+    lua.set_function("GetItemLevelRequirementsByID", &luautils::GetItemLevelRequirementsByID);
     lua.set_function("GetNPCByID", &luautils::GetNPCByID);
     lua.set_function("GetMobByID", &luautils::GetMobByID);
     lua.set_function("GetEntityByID", &luautils::GetEntityByID);
@@ -474,6 +332,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("GetRegionInfluence", &luautils::GetRegionInfluence);
     lua.set_function("GetNationRank", &luautils::GetNationRank);
     lua.set_function("GetConquestBalance", &luautils::GetConquestBalance);
+    lua.set_function("AddImperialDefense", &besieged::AddImperialDefense);
     lua.set_function("IsConquestAlliance", &luautils::IsConquestAlliance);
     lua.set_function("SpawnMob", &luautils::SpawnMob);
     lua.set_function("DespawnMob", &luautils::DespawnMob);
@@ -484,6 +343,14 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("SendToJailOffline", &luautils::SendToJailOffline);
     lua.set_function("DrawIn", &luautils::DrawIn);
     lua.set_function("GetSystemTime", &luautils::GetSystemTime);
+    lua.set_function("LoadLinkshellConciergeSlots", &luautils::LoadLinkshellConciergeSlots);
+    lua.set_function("SetLinkshellConciergeSlot", &luautils::SetLinkshellConciergeSlot);
+    lua.set_function("DeleteLinkshellConciergeSlot", &luautils::DeleteLinkshellConciergeSlot);
+    lua.set_function("DecrementLinkshellConciergeMembersGoal", &luautils::DecrementLinkshellConciergeMembersGoal);
+    lua.set_function("LoadChocoboRaceResult", &luautils::LoadChocoboRaceResult);
+    lua.set_function("SaveChocoboRaceResult", &luautils::SaveChocoboRaceResult);
+    lua.set_function("GetChocoboRaceQuills", &luautils::GetChocoboRaceQuills);
+    lua.set_function("AddChocoboRaceQuills", &luautils::AddChocoboRaceQuills);
     lua.set_function("JstMidnight", &luautils::JstMidnight);
     lua.set_function("JstDayOfTheYear", &luautils::JstDayOfTheYear);
     lua.set_function("JstDayOfTheMonth", &luautils::JstDayOfTheMonth);
@@ -513,10 +380,16 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("SetTimeOffset", &luautils::SetTimeOffset);
     lua.set_function("RunElevator", &luautils::StartElevator);
     lua.set_function("GetElevatorState", &luautils::GetElevatorState);
+    lua.set_function("GetVoyageDeparture", &luautils::GetVoyageDeparture);
     lua.set_function("GetServerVariable", &luautils::GetServerVariable);
     lua.set_function("SetServerVariable", &luautils::SetServerVariable);
     lua.set_function("GetVolatileServerVariable", &luautils::GetVolatileServerVariable);
     lua.set_function("SetVolatileServerVariable", &luautils::SetVolatileServerVariable);
+    lua.set_function("GetActiveWorldPass", &luautils::GetActiveWorldPass);
+    lua.set_function("IssueWorldPass", &luautils::IssueWorldPass);
+    lua.set_function("GetWorldPassInvite", &luautils::GetWorldPassInvite);
+    lua.set_function("SetWorldPassClaims", &luautils::SetWorldPassClaims);
+    lua.set_function("CountWorldPassInvites", &luautils::CountWorldPassInvites);
     lua.set_function("GetCharVar", &luautils::GetCharVar);
     lua.set_function("SetCharVar", &luautils::SetCharVar);
     lua.set_function("ClearCharVarFromAll", &luautils::ClearCharVarFromAll);
@@ -541,6 +414,8 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("GetSynergyRecipeByID", &luautils::GetSynergyRecipeByID);
     lua.set_function("GetSynergyRecipeByTrade", &luautils::GetSynergyRecipeByTrade);
     lua.set_function("ReloadSynthRecipes", &synthutils::LoadSynthRecipes);
+    lua.set_function("LoadExpDifficultyCurves", &luautils::LoadExpDifficultyCurves);
+    lua.set_function("ReloadExperienceData", &charutils::LoadExpTable);
 
     // Fishing Contest Functions
     lua.set_function("GetFishingContest", &luautils::GetFishingContest);
@@ -550,527 +425,608 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("InitializeFishingContestSystem", &luautils::InitializeFishingContestSystem);
 
     // This binding specifically exists to forcefully crash the server.
-    // clang-format off
-        lua.set_function("ForceCrash", []() { crash(); });
-    // clang-format on
-
-    // clang-format off
-        lua.set_function("BuildString", []()
+    lua.set_function(
+        "ForceCrash",
+        []()
         {
-            return fmt::format("{}-{}\n{}\n{}",
+            crash();
+        });
+
+    lua.set_function(
+        "BuildString",
+        []()
+        {
+            return fmt::format(
+                "{}-{}\n{}\n{}",
                 version::GetGitBranch(),
                 version::GetGitSha(),
                 version::GetGitCommitSubject(),
                 version::GetGitDate());
         });
 
-        // Register Sol Bindings
-        CLuaAbility::Register();
-        CLuaAction::Register();
-        CLuaAttack::Register();
-        CLuaBaseEntity::Register();
-        CLuaBattlefield::Register();
-        CLuaInstance::Register();
-        CLuaLootContainer::Register();
-        CLuaMobSkill::Register();
-        CLuaPetSkill::Register();
-        CLuaTriggerArea::Register();
-        CLuaSpell::Register();
-        CLuaStatusEffect::Register();
-        CLuaTradeContainer::Register();
-        CLuaTreasurePool::Register();
-        CLuaZone::Register();
-        CLuaItem::Register();
+    // Register Sol Bindings
+    CLuaAbility::Register();
+    CLuaAction::Register();
+    CLuaAttack::Register();
+    CLuaBaseEntity::Register();
+    CLuaBattlefield::Register();
+    CLuaInstance::Register();
+    CLuaLootContainer::Register();
+    CLuaMobSkill::Register();
+    CLuaPetSkill::Register();
+    CLuaWeaponSkill::Register();
+    CLuaTriggerArea::Register();
+    CLuaSpell::Register();
+    CLuaStatusEffect::Register();
+    CLuaTradeContainer::Register();
+    CLuaTrait::Register();
+    CLuaTreasurePool::Register();
+    CLuaZone::Register();
+    CLuaItem::Register();
+    CLuaItemPuppet::Register();
 
-        // Load global enums
-        for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/enum"))
+    // Load global scripts in the defined order. Directories are walked recursively.
+    // Already loaded files are skipped therefore it is safe to load childrens first (i.e. combat/basic/ before combat/)
+    const std::vector<std::string> globalScriptDirs{
+        "./scripts/enum",
+        "./scripts/utils",
+        "./scripts/data",
+        "./scripts/combat/basic",
+        "./scripts/combat",
+    };
+
+    std::set<std::filesystem::path> loadedScripts;
+    for (const auto& dir : globalScriptDirs)
+    {
+        for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>(dir))
         {
-            if (entry.extension() == ".lua")
+            if (entry.extension() != ".lua" || !loadedScripts.insert(entry).second)
             {
-                auto relative_path_string = entry.relative_path().generic_string();
+                continue;
+            }
 
-                ShowTrace("Loading enum script %s", relative_path_string);
+            const auto relative_path_string = entry.relative_path().generic_string();
 
-                auto result = lua.safe_script_file(relative_path_string);
+            ShowTrace("Loading global script %s", relative_path_string);
+            if (const auto result = lua.safe_script_file(relative_path_string); !result.valid())
+            {
+                const sol::error err = result;
+                ShowError(err.what());
+            }
+        }
+    }
+
+    PopulateIDLookupsByFilename();
+
+    // Collect globals parts so we can apply overrides after modules are registered
+    std::vector<std::vector<std::string>> globalsParts;
+    globalsParts.reserve(64);
+
+    // Then the rest...
+    for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts/globals"))
+    {
+        if (entry.extension() == ".lua")
+        {
+            const auto relative_path_string = entry.relative_path().generic_string();
+
+            ShowTrace("Loading global script %s", relative_path_string);
+
+            const auto result = lua.safe_script_file(relative_path_string);
+            if (!result.valid())
+            {
+                const sol::error err = result;
+                ShowError(err.what());
+            }
+
+            std::vector<std::string> parts;
+            for (auto part : entry)
+            {
+                part.replace_extension("");
+                parts.emplace_back(part.string());
+            }
+
+            // Strip leading path components up to and including "scripts"
+            // so parts match the format TryApplyLuaModules expects (same as LoadLuaObjectFromFile)
+            if (const auto it = std::ranges::find(parts, std::string("scripts")); it != parts.end())
+            {
+                parts.erase(parts.begin(), it + 1);
+            }
+            globalsParts.emplace_back(std::move(parts));
+        }
+    }
+
+    // Load Commands
+    for (const auto& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/commands"))
+    {
+        if (entry.extension() == ".lua")
+        {
+            LoadLuaObjectFromFile(entry.relative_path().generic_string());
+        }
+    }
+
+    // Load all lua files (for sanity testing, no need for during regular use)
+    if (isRunningInCI)
+    {
+        ShowInfo("*** CI ONLY: Smoke testing by running all Lua files. ***");
+        for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts"))
+        {
+            // Break apart path so that we can verify and ignore specific subdirectories
+            std::vector<std::string> parts;
+            for (auto part : entry)
+            {
+                part.replace_extension("");
+                parts.emplace_back(part.string());
+            }
+
+            // Spec meta files should not be cached, and are only used
+            // for Lua Language Server parsing
+            // Test files are handled by xi_test exclusively
+            if (!parts.empty() && (parts[2] == "specs" || parts[2] == "tests"))
+            {
+                continue;
+            }
+
+            // If we try to reload IDs.lua files, we'll wipe out the results
+            // of GetFirstID() calls, so lets skip over those.
+            if (entry.extension() == ".lua" && entry.filename() != "IDs.lua")
+            {
+                const auto result = lua.safe_script_file(entry.relative_path().generic_string());
                 if (!result.valid())
                 {
-                    sol::error err = result;
+                    const sol::error err = result;
                     ShowError(err.what());
                 }
             }
         }
+    }
 
-        LITE_STEP("enums");
-        // Load global utilities
-        for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/utils"))
+    moduleutils::LoadLuaModules(mapIPP);
+
+    for (const auto& parts : globalsParts)
+    {
+        moduleutils::TryApplyLuaModules(parts);
+    }
+
+    moduleutils::TryApplyRemainingLuaModules();
+
+    filewatcher = std::make_unique<Filewatcher>(std::vector<std::string>{ "scripts", "modules", "settings" });
+
+    TracyReportLuaMemory(lua.lua_state());
+}
+
+void cleanup()
+{
+    luaCache.clear();
+
+    moduleutils::CleanupLuaModules();
+}
+
+void garbageCollectStep()
+{
+    TracyZoneScoped;
+    TracyReportLuaMemory(lua.lua_state());
+
+    lua.step_gc(10); // LUA_GCSTEP 10 (performs an incremental step of garbage collection. Step size 10kb.)
+
+    // NOTE: This is just requesting that an incremental step starts. There won't be a before/after change from
+    //       this request!
+    ShowInfo("Garbage Collected (Step)");
+    ShowInfo("Current State Top: %d, Total Memory Used: %dkb", lua_gettop(lua.lua_state()), lua.memory_used() / 1024);
+
+    TracyReportLuaMemory(lua.lua_state());
+}
+
+void garbageCollectFull()
+{
+    TracyZoneScoped;
+    TracyReportLuaMemory(lua.lua_state());
+
+    auto before_mem_kb = lua.memory_used() / 1024;
+
+    lua.collect_garbage(); // LUA_GCCOLLECT (performs a full garbage-collection cycle.)
+
+    auto after_mem_kb = lua.memory_used() / 1024;
+
+    ShowInfo("Garbage Collected (Full)");
+    ShowInfo("Current State Top: %d, Total Memory Used: %dkb -> %dkb", lua_gettop(lua.lua_state()), before_mem_kb, after_mem_kb);
+
+    TracyReportLuaMemory(lua.lua_state());
+}
+
+void TryReloadFilewatchList()
+{
+    const auto changedFiles = filewatcher->popChangedLuaFilesList();
+
+    if (changedFiles.empty())
+    {
+        return;
+    }
+
+    // The cache holds Lua functions resolved before the reload; drop them all so the edited
+    // scripts' new functions take effect.
+    luaCache.clear();
+
+    for (const auto& [filename, action] : changedFiles)
+    {
+        const auto pathStr = filename.lexically_normal().generic_string();
+        if (pathStr.starts_with("scripts/tests/"))
         {
-            if (entry.extension() == ".lua")
-            {
-                auto relative_path_string = entry.relative_path().generic_string();
-
-                ShowTrace("Loading utility script %s", relative_path_string);
-
-                auto result = lua.safe_script_file(relative_path_string);
-                if (!result.valid())
-                {
-                    sol::error err = result;
-                    ShowError(err.what());
-                }
-            }
+            continue;
         }
 
-        LITE_STEP("utils");
-        // Load global data
-        for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/data"))
+        if (action == Filewatcher::Action::Add || action == Filewatcher::Action::Modified)
         {
-            if (entry.extension() == ".lua")
-            {
-                auto relative_path_string = entry.relative_path().generic_string();
-
-                ShowTrace("Loading data script %s", relative_path_string);
-
-                auto result = lua.safe_script_file(relative_path_string);
-                if (!result.valid())
-                {
-                    sol::error err = result;
-                    ShowError(err.what());
-                }
-            }
+            ShowInfo("[FileWatcher] %s", pathStr.c_str());
+            LoadLuaObjectFromFile(pathStr, true);
         }
 
-        LITE_STEP("data");
-#ifdef XI_LITE
-        deferZoneIDs();
-#else
-        PopulateIDLookupsByFilename();
-#endif
-        LITE_STEP("zone IDs");
+        // TODO: Handle moved and deleted files
+    }
+}
 
-        // Then the rest...
-        for (auto const& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts/globals"))
+auto GetContainerFilenamesList() -> std::vector<std::string>
+{
+    TracyZoneScoped;
+
+    std::vector<std::string> outVec;
+
+    // Scrape for files of the form:
+    // "scripts/quests/(area|expansion)/(filename).lua"
+    // "scripts/missions/(area|expansion)/(filename).lua"
+    // "scripts/battlefields/(zone)/(filename).lua"
+    auto scrapeSubdir = [&](const std::string& subFolder) -> void
+    {
+        for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>(subFolder))
         {
-            if (entry.extension() == ".lua")
+            auto path = entry.relative_path();
+
+            // TODO(compiler updates):
+            // entry.depth() is not yet available in all of our compilers
+            auto depth = std::distance(path.begin(), path.end());
+
+            bool isHelpersFile = path.filename() == "helpers.lua";
+
+            if (!std::filesystem::is_directory(path) &&
+                path.extension() == ".lua" &&
+                depth == 4 &&
+                !isHelpersFile)
             {
-                auto relative_path_string = entry.relative_path().generic_string();
-
-                ShowTrace("Loading global script %s", relative_path_string);
-
-                auto result = lua.safe_script_file(relative_path_string);
-                if (!result.valid())
-                {
-                    sol::error err = result;
-                    ShowError(err.what());
-                }
+                outVec.emplace_back(path.replace_extension("").make_preferred().string());
             }
         }
+    };
 
-        LITE_STEP("globals");
-#ifdef XI_LITE
-        ShowInfo("luautils: %d zone ID tables so far: queries %d ms, IDs.lua %d ms", liteIdTables,
-                 static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(liteIdQueryTime).count()),
-                 static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(liteIdFileTime).count()));
-#endif
-        // Load Commands
-        for (auto const& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/commands"))
+    scrapeSubdir("scripts/battlefields");
+    scrapeSubdir("scripts/missions");
+    scrapeSubdir("scripts/quests");
+
+    return outVec;
+}
+
+auto getEntityCachedFunction(CBaseEntity* PEntity, const std::string& funcName) -> sol::function
+{
+    TracyZoneScoped;
+    TracyZoneString(PEntity->getName());
+
+    auto& key = luaCache.keyBuffer();
+    key.clear();
+    switch (PEntity->objtype)
+    {
+        case TYPE_NPC:
+            key += "n:";
+            key += PEntity->loc.zone->getName();
+            key += ':';
+            key += PEntity->getName();
+            break;
+        case TYPE_MOB:
+            key += "m:";
+            key += PEntity->loc.zone->getName();
+            key += ':';
+            key += PEntity->getName();
+            break;
+        case TYPE_PET:
+            key += "p:";
+            key += static_cast<CPetEntity*>(PEntity)->GetScriptName();
+            break;
+        case TYPE_TRUST:
+            key += "t:";
+            key += PEntity->getName();
+            break;
+        default:
+            return sol::lua_nil;
+    }
+    key += ':';
+    key += funcName;
+
+    return luaCache.getOrResolveFunction(
+        key,
+        [&]() -> sol::function
         {
-            if (entry.extension() == ".lua")
+            switch (PEntity->objtype)
             {
-                CacheLuaObjectFromFile(entry.relative_path().generic_string());
-            }
-        }
-
-        LITE_STEP("commands");
-        // Load all lua files (for sanity testing, no need for during regular use)
-        if (isRunningInCI)
-        {
-            ShowInfo("*** CI ONLY: Smoke testing by running all Lua files. ***");
-            for (auto const& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts"))
-            {
-                // Break apart path so that we can verify and ignore specific subdirectories
-                std::vector<std::string> parts;
-                for (auto part : entry)
-                {
-                    part.replace_extension("");
-                    parts.emplace_back(part.string());
-                }
-
-                // Spec meta files should not be cached, and are only used
-                // for Lua Language Server parsing
-                // Test files are handled by xi_test exclusively
-                if (!parts.empty() && (parts[2] == "specs" || parts[2] == "tests"))
-                {
-                    continue;
-                }
-
-                // If we try to reload IDs.lua files, we'll wipe out the results
-                // of GetFirstID() calls, so lets skip over those.
-                if (entry.extension() == ".lua" && entry.filename() != "IDs.lua")
-                {
-                    auto result = lua.safe_script_file(entry.relative_path().generic_string());
-                    if (!result.valid())
+                case TYPE_NPC:
+                    if (auto f = lua["xi"]["zones"][PEntity->loc.zone->getName()]["npcs"][PEntity->getName()][funcName]; f.valid())
                     {
-                        sol::error err = result;
-                        ShowError(err.what());
+                        return f.get<sol::function>();
                     }
-                }
+                    break;
+                case TYPE_MOB:
+                    if (auto f = lua["xi"]["zones"][PEntity->loc.zone->getName()]["mobs"][PEntity->getName()][funcName]; f.valid())
+                    {
+                        return f.get<sol::function>();
+                    }
+                    break;
+                case TYPE_PET:
+                    if (auto f = lua["xi"]["pets"][static_cast<CPetEntity*>(PEntity)->GetScriptName()][funcName]; f.valid())
+                    {
+                        return f.get<sol::function>();
+                    }
+                    break;
+                case TYPE_TRUST:
+                    if (auto f = lua["xi"]["actions"]["spells"]["trust"][PEntity->getName()][funcName]; f.valid())
+                    {
+                        return f.get<sol::function>();
+                    }
+                    break;
+                default:
+                    break;
             }
-        }
+            return sol::lua_nil;
+        });
+}
 
-        // Handle settings
-        moduleutils::LoadLuaModules(mapIPP);
-        LITE_STEP("modules");
+void resetEntityData(CBaseEntity* PEntity)
+{
+    TracyZoneScoped;
 
-        filewatcher = std::make_unique<Filewatcher>(std::vector<std::string>{ "scripts", "modules", "settings" });
-
-        TracyReportLuaMemory(lua.lua_state());
+    // Runs from ~CBaseEntity(). Zone teardown frees entities before the state is closed, so the
+    // state check is belt and braces rather than the thing that makes this safe.
+    if (PEntity == nullptr || !lua.lua_state())
+    {
+        return;
     }
 
-    void cleanup()
+    // Not const: sol only exposes the assigning proxy on a mutable table.
+    auto root = entityDataRoot();
+    if (!root.valid())
     {
-        moduleutils::CleanupLuaModules();
+        return;
     }
 
-    void garbageCollectStep()
+    root[PEntity->serial()] = sol::lua_nil;
+}
+
+namespace
+{
+
+auto getSpellCachedFunction(CSpell* PSpell, std::string funcName) -> sol::function
+{
+    TracyZoneScoped;
+    TracyZoneString(funcName);
+    TracyZoneString(PSpell->getName());
+
+    auto name = PSpell->getName();
+
+    std::string switchKey = "";
+    switch (PSpell->getSpellGroup())
     {
-        TracyZoneScoped;
-        TracyReportLuaMemory(lua.lua_state());
-
-        lua.step_gc(10); // LUA_GCSTEP 10 (performs an incremental step of garbage collection. Step size 10kb.)
-
-        // NOTE: This is just requesting that an incremental step starts. There won't be a before/after change from
-        //       this request!
-
-        ShowInfo("Garbage Collected (Step)");
-        ShowInfo("Current State Top: %d, Total Memory Used: %dkb", lua_gettop(lua.lua_state()), lua.memory_used() / 1024);
-
-        TracyReportLuaMemory(lua.lua_state());
-    }
-
-    void garbageCollectFull()
-    {
-        TracyZoneScoped;
-        TracyReportLuaMemory(lua.lua_state());
-
-        auto before_mem_kb = lua.memory_used() / 1024;
-
-        lua.collect_garbage(); // LUA_GCCOLLECT (performs a full garbage-collection cycle.)
-
-        auto after_mem_kb = lua.memory_used() / 1024;
-
-        ShowInfo("Garbage Collected (Full)");
-        ShowInfo("Current State Top: %d, Total Memory Used: %dkb -> %dkb", lua_gettop(lua.lua_state()), before_mem_kb, after_mem_kb);
-
-        TracyReportLuaMemory(lua.lua_state());
-    }
-
-    void TryReloadFilewatchList()
-    {
-        const auto changedFiles = filewatcher->popChangedLuaFilesList();
-
-        if (changedFiles.empty())
+        case xi::SpellGroup::White:
         {
-            return;
+            switchKey = "white";
         }
-
-        // For coherency between looking things up by filename and by Lua global
-        // name we need to nuke the whole lookup cache on any file changes.
-        // detail::cachedObjects.clear();
-
-        for (const auto& [filename, action] : changedFiles)
+        break;
+        case xi::SpellGroup::Black:
         {
-            const auto pathStr = filename.generic_string();
-            if (action == Filewatcher::Action::Add || action == Filewatcher::Action::Modified)
+            switchKey = "black";
+        }
+        break;
+        case xi::SpellGroup::Song:
+        {
+            switchKey = "songs";
+        }
+        break;
+        case xi::SpellGroup::Ninjutsu:
+        {
+            switchKey = "ninjutsu";
+        }
+        break;
+        case xi::SpellGroup::Summoning:
+        {
+            switchKey = "summoning";
+        }
+        break;
+        case xi::SpellGroup::Blue:
+        {
+            switchKey = "blue";
+        }
+        break;
+        case xi::SpellGroup::Geomancy:
+        {
+            switchKey = "geomancy";
+        }
+        break;
+        case xi::SpellGroup::Trust:
+        {
+            switchKey = "trust";
+        }
+        break;
+        default:
+        {
+            ShowError("luautils::getSpellCachedFunction: Spell %s not inside a folder or doesnt have a SpellGroup", name);
+        }
+        break;
+    }
+
+    auto& key = luaCache.keyBuffer();
+    key.clear();
+    key += "s:";
+    key += switchKey;
+    key += ':';
+    key += name;
+    key += ':';
+    key += funcName;
+
+    return luaCache.getOrResolveFunction(
+        key,
+        [&]() -> sol::function
+        {
+            if (auto f = lua["xi"]["actions"]["spells"][switchKey][name][funcName]; f.valid())
             {
-                ShowInfo("[FileWatcher] %s", pathStr.c_str());
-                CacheLuaObjectFromFile(pathStr, true);
+                return f.get<sol::function>();
             }
+            return sol::lua_nil;
+        });
+}
 
-            // TODO: Handle moved and deleted files
-        }
-    }
+auto getEffectCachedFunction(const std::string& effectName, const std::string& funcName) -> sol::function
+{
+    auto& key = luaCache.keyBuffer();
+    key.clear();
+    key += "e:";
+    key += effectName;
+    key += ':';
+    key += funcName;
 
-    std::vector<std::string> GetContainerFilenamesList()
-    {
-        TracyZoneScoped;
-        std::vector<std::string> outVec;
-
-        // Scrape for files of the form:
-        // "scripts/quests/(area|expansion)/(filename).lua"
-        // "scripts/missions/(area|expansion)/(filename).lua"
-        // "scripts/battlefields/(zone)/(filename).lua"
-        auto scrapeSubdir = [&](std::string const& subFolder) -> void
+    return luaCache.getOrResolveFunction(
+        key,
+        [&]() -> sol::function
         {
-            for (auto const& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>(subFolder))
+            sol::table effectTable = GetLuaObjectFromFilename(fmt::format("./scripts/{}.lua", effectName));
+            if (effectTable.valid())
             {
-                auto path = entry.relative_path();
-
-                // TODO(compiler updates):
-                // entry.depth() is not yet available in all of our compilers
-                auto depth = std::distance(path.begin(), path.end());
-
-                bool isHelpersFile = path.filename() == "helpers.lua";
-
-                if (!std::filesystem::is_directory(path) &&
-                    path.extension() == ".lua" &&
-                    depth == 4 &&
-                    !isHelpersFile)
+                if (auto f = effectTable[funcName]; f.valid())
                 {
-                    outVec.emplace_back(path.replace_extension("").make_preferred().string());
+                    return f.get<sol::function>();
                 }
             }
-        };
+            return sol::lua_nil;
+        });
+}
 
-        scrapeSubdir("scripts/battlefields");
-        scrapeSubdir("scripts/missions");
-        scrapeSubdir("scripts/quests");
+} // namespace
 
-        return outVec;
+// Assumes filename in the form "./scripts/folder0/folder1/folder2/mob_name.lua"
+// Loads (compiles + runs) that script and stores the object it returns into the Lua state at:
+// xi.folder0.folder1.folder2.mob_name
+void LoadLuaObjectFromFile(const std::string& filename, bool overwriteCurrentEntry /* = false*/)
+{
+    TracyZoneScoped;
+
+    TracyZoneString(filename);
+
+    // NOTE: We deliberately do NOT clear the function caches here on every (re)load. Entity/script
+    // tables are reassigned on zone re-entry and pet/trust spawn, but the scripts are unchanged, so
+    // a cached function is functionally identical to a freshly-resolved one -- clearing would just
+    // throw away warm cache across every zone load. Genuine script *changes* are handled by the
+    // filewatcher (see ReloadFilewatchList), which clears the cache when a file is edited.
+
+    const auto path = std::filesystem::path(filename);
+    if (path.empty() || path.extension().empty())
+    {
+        return;
     }
 
-    sol::function getEntityCachedFunction(CBaseEntity* PEntity, std::string funcName)
+    std::vector<std::string> parts;
+    parts.reserve(8);
+    for (auto part : path)
     {
-        TracyZoneScoped;
-        TracyZoneString(funcName);
-        TracyZoneString(PEntity->getName());
-
-        if (PEntity->objtype == TYPE_NPC)
-        {
-            std::string zone_name = PEntity->loc.zone->getName();
-            std::string npc_name  = PEntity->getName();
-
-            if (auto cached_func = lua["xi"]["zones"][zone_name]["npcs"][npc_name][funcName]; cached_func.valid())
-            {
-                return cached_func;
-            }
-        }
-        else if (PEntity->objtype == TYPE_MOB)
-        {
-            std::string zone_name = PEntity->loc.zone->getName();
-            std::string mob_name  = PEntity->getName();
-
-            if (auto cached_func = lua["xi"]["zones"][zone_name]["mobs"][mob_name][funcName]; cached_func.valid())
-            {
-                return cached_func;
-            }
-        }
-        else if (PEntity->objtype == TYPE_PET)
-        {
-            std::string mob_name = static_cast<CPetEntity*>(PEntity)->GetScriptName();
-
-            if (auto cached_func = lua["xi"]["pets"][mob_name][funcName]; cached_func.valid())
-            {
-                return cached_func;
-            }
-        }
-        else if (PEntity->objtype == TYPE_TRUST)
-        {
-            std::string mob_name = PEntity->getName();
-
-            if (auto cached_func = lua["xi"]["actions"]["spells"]["trust"][mob_name][funcName]; cached_func.valid())
-            {
-                return cached_func;
-            }
-        }
-
-        // Didn't find it
-        return sol::lua_nil;
+        parts.emplace_back(part.replace_extension("").string());
     }
 
-    sol::function getSpellCachedFunction(CSpell* PSpell, std::string funcName)
+    // Handle Lua module files, then return
+    if (!parts.empty() && parts[0] == "modules")
     {
-        TracyZoneScoped;
-        TracyZoneString(funcName);
-        TracyZoneString(PSpell->getName());
-
-        auto name = PSpell->getName();
-
-        std::string switchKey = "";
-        switch (PSpell->getSpellGroup())
+        const auto result = lua.safe_script_file(filename);
+        if (!result.valid())
         {
-            case SPELLGROUP_WHITE:
-            {
-                switchKey = "white";
-            }
-            break;
-            case SPELLGROUP_BLACK:
-            {
-                switchKey = "black";
-            }
-            break;
-            case SPELLGROUP_SONG:
-            {
-                switchKey = "songs";
-            }
-            break;
-            case SPELLGROUP_NINJUTSU:
-            {
-                switchKey = "ninjutsu";
-            }
-            break;
-            case SPELLGROUP_SUMMONING:
-            {
-                switchKey = "summoning";
-            }
-            break;
-            case SPELLGROUP_BLUE:
-            {
-                switchKey = "blue";
-            }
-            break;
-            case SPELLGROUP_GEOMANCY:
-            {
-                switchKey = "geomancy";
-            }
-            break;
-            case SPELLGROUP_TRUST:
-            {
-                switchKey = "trust";
-            }
-            break;
-            default:
-            {
-                ShowError("luautils::getSpellCachedFunction: Spell %s not inside a folder or doesnt have a SpellGroup", name);
-            }
-            break;
+            const sol::error err = result;
+            ShowError("luautils::LoadLuaObjectFromFile: Load module error: %s: %s", filename, err.what());
+            return;
         }
 
-        if (auto cached_func = lua["xi"]["actions"]["spells"][switchKey][name][funcName]; cached_func.valid())
-        {
-            return cached_func;
-        }
+        // Modules self-register on execution, and the registries were drained
+        // at startup, so drop this re-run's entries.
+        moduleutils::ClearLuaModuleRegistries();
 
-        // Didn't find it
-        return sol::lua_nil;
+        ShowInfo("[FileWatcher] RE-RUNNING MODULE FILE %s", filename);
+        return;
     }
 
-    // Assumes filename in the form "./scripts/folder0/folder1/folder2/mob_name.lua
-    // Object returned form that script will be cached to:
-    // xi.folder0.folder1.folder2.mob_name
-    void CacheLuaObjectFromFile(std::string const& filename, bool overwriteCurrentEntry /* = false*/)
+    // Handle Lua settings files, then return
+    if (!parts.empty() && parts[0] == "settings")
     {
-        TracyZoneScoped;
-        TracyZoneString(filename);
-
-        auto path = std::filesystem::path(filename);
-        if (path.empty() || path.extension() == "")
+        const auto result = lua.safe_script_file(filename);
+        if (!result.valid())
         {
+            const sol::error err = result;
+            ShowError("luautils::LoadLuaObjectFromFile: Load settings error: %s: %s", filename, err.what());
             return;
         }
 
-        // Handle filename -> path conversion
-        std::vector<std::string> parts;
-        for (auto part : path)
+        ShowInfo("[FileWatcher] RELOADING ALL LUA SETTINGS FILES");
+
+        settings::init();
+
+        return;
+    }
+
+    const auto scriptsIt = std::ranges::find(parts, std::string("scripts"));
+    if (scriptsIt == parts.end())
+    {
+        ShowError("luautils::LoadLuaObjectFromFile: Invalid filename: %s", filename);
+        return;
+    }
+
+    // Strip "scripts" and everything before it
+    parts.erase(parts.begin(), scriptsIt + 1);
+
+    // Handle Globals
+    if (!parts.empty() && parts[0] == "globals" && path.extension() == ".lua")
+    {
+        const auto requireName = fmt::format("scripts/globals/{}", fmt::join(parts.cbegin() + 1, parts.cend(), "/"));
+
+        const auto result = lua.safe_script(fmt::format(R"(package.loaded["{}"] = nil; require("{}");)", requireName, requireName));
+        if (!result.valid())
         {
-            part.replace_extension("");
-            parts.emplace_back(part.string());
-        }
-
-        // Handle Lua module files, then return
-        if (!parts.empty() && parts[0] == "modules")
-        {
-            auto result = lua.safe_script_file(filename);
-            if (!result.valid())
-            {
-                sol::error err = result;
-                ShowError("luautils::CacheLuaObjectFromFile: Load module error: %s: %s", filename, err.what());
-                return;
-            }
-
-            // Commands are a special case, since they are not a "true" module
-            sol::table cmdTable = result;
-            if (cmdTable["cmdprops"].valid() && cmdTable["onTrigger"].valid())
-            {
-                lua[sol::create_if_nil]["xi"]["commands"][parts.back()] = cmdTable;
-            }
-
-            ShowInfo("[FileWatcher] RE-RUNNING MODULE FILE %s", filename);
+            const sol::error err = result;
+            ShowError("luautils::LoadLuaObjectFromFile: Load global error: %s: %s", filename, err.what());
             return;
         }
 
-        // Handle Lua settings files, then return
-        if (!parts.empty() && parts[0] == "settings")
+        moduleutils::TryApplyLuaModules(parts, true);
+        ShowInfo("[FileWatcher] GLOBAL %s -> \"%s\"", filename, requireName);
+        return;
+    }
+
+    // Handle IDs then return
+    if (parts.size() == 3 && parts[2] == "IDs")
+    {
+        PopulateIDLookupsByFilename(path.parent_path().stem().generic_string());
+        ShowInfo("[FileWatcher] IDs %s", filename);
+        return;
+    }
+
+    // Handle Quests, Missions and Battlefields then return
+    if (parts.size() == 3 && (parts[0] == "quests" || parts[0] == "missions" || parts[0] == "battlefields"))
+    {
+        const auto requireName = fmt::format("scripts/{}/{}/{}", parts[0], parts[1], parts[2]);
+
+        if (parts[2] == "helpers")
         {
-            auto result = lua.safe_script_file(filename);
-            if (!result.valid())
-            {
-                sol::error err = result;
-                ShowError("luautils::CacheLuaObjectFromFile: Load settings error: %s: %s", filename, err.what());
-                return;
-            }
-
-            ShowInfo("[FileWatcher] RELOADING ALL LUA SETTINGS FILES");
-
-            settings::init();
-
-            return;
-        }
-
-        auto it = std::find(parts.begin(), parts.end(), "scripts");
-        if (it == parts.end())
-        {
-            ShowError("luautils::CacheLuaObjectFromFile: Invalid filename: %s", filename);
-            return;
-        }
-
-        // Now that the list is verified, overwrite it with the same list; without "scripts"
-        parts = std::vector<std::string>(it + 1, parts.end());
-
-        // Handle Globals then return
-        // Globals need to be nil'd before they're reloaded
-        if (parts[0] == "globals" && path.extension() == ".lua")
-        {
-            std::string requireName("scripts/globals");
-
-            for (std::size_t i = 1; i < parts.size(); ++i)
-            {
-                requireName = fmt::format("{}/{}", requireName, parts[i]);
-            }
-
-            auto result = lua.safe_script(fmt::format(R"(package.loaded["{}"] = nil; require("{}");)", requireName, requireName));
-            if (!result.valid())
-            {
-                sol::error err = result;
-                ShowError("luautils::CacheLuaObjectFromFile: Load global error: %s: %s", filename, err.what());
-                return;
-            }
-
-            ShowInfo("[FileWatcher] GLOBAL %s -> \"%s\"", filename, requireName);
-            return;
-        }
-
-        // Handle IDs then return
-        if (parts.size() == 3 && parts[2] == "IDs")
-        {
-            // Strip down to just the zone name
-            auto zoneName = path.parent_path().stem().generic_string();
-
-            PopulateIDLookupsByFilename(zoneName);
-            ShowInfo("[FileWatcher] IDs %s", filename);
-            return;
-        }
-
-        // Handle Quests and Missions then return
-        if (parts.size() == 3 &&
-            (parts[0] == "quests" || parts[0] == "missions" || parts[0] == "battlefields"))
-        {
-            if (parts[2] == "helpers")
-            {
-                std::string requireName = fmt::format("scripts/{}/{}/{}", parts[0], parts[1], parts[2]);
-
-                // clang-format off
-                auto result = lua.safe_script(fmt::format(R"(
+            lua.safe_script(
+                fmt::format(
+                    R"(
                     package.loaded["{0}"] = nil
                     utils.prequire("{0}")
-                )", requireName));
-            // clang-format on
-
+                )",
+                    requireName));
             ShowInfo("[FileWatcher] INTERACTION HELPERS %s", parts[1]);
         }
-        else // Regular interaction files
+        else
         {
-            std::string requireName = fmt::format("scripts/{}/{}/{}", parts[0], parts[1], parts[2]);
-
-            auto result = lua.safe_script(fmt::format(R"(
+            const auto result = lua.safe_script(
+                fmt::format(
+                    R"(
                     if package.loaded["{0}"] then
                         local old = package.loaded["{0}"]
                         package.loaded["{0}"] = nil
@@ -1084,67 +1040,53 @@ void init(IPP mapIPP, bool isRunningInCI)
                         InteractionGlobal.lookup:addContainer(res)
                     end
                 )",
-                                                      requireName));
+                    requireName));
 
             if (!result.valid())
             {
-                sol::error err = result;
-                ShowError("luautils::CacheLuaObjectFromFile: Load interaction error: %s: %s", filename, err.what());
+                const sol::error err = result;
+                ShowError("luautils::LoadLuaObjectFromFile: Load interaction error: %s: %s", filename, err.what());
                 return;
             }
 
             ShowInfo("[FileWatcher] INTERACTION %s -> %s", requireName, parts[2]);
         }
-
         return;
     }
 
-#ifdef XI_LITE
-    if (!overwriteCurrentEntry && !loadingNow)
+    if (!std::filesystem::exists(filename))
     {
-        deferObject(filename, parts);
+        ShowTrace("luautils::LoadLuaObjectFromFile: Tried to load file but it does not exist: %s", filename);
         return;
     }
-#endif
 
-    // A name the file system cannot take (an NPC's, with characters outside
-    // its set) is an error, not a missing file: the throwing form would throw.
-    if (std::error_code ec; !std::filesystem::exists(filename, ec))
+    const auto fileResult = lua.safe_script_file(filename);
+    if (!fileResult.valid())
     {
-        ShowTrace("luautils::CacheLuaObjectFromFile: Tried to load file but it does not exist: %s", filename);
+        const sol::error err = fileResult;
+        ShowError("luautils::LoadLuaObjectFromFile: Load error: %s: %s", filename, err.what());
         return;
     }
 
-    // Try and load script
-    auto file_result = lua.safe_script_file(filename);
-    if (!file_result.valid())
+    if (!fileResult.return_count())
     {
-        sol::error err = file_result;
-        ShowError("luautils::CacheLuaObjectFromFile: Load error: %s: %s", filename, err.what());
+        ShowError("luautils::LoadLuaObjectFromFile: No returned object to cache: %s", filename);
         return;
     }
-
-    if (!file_result.return_count())
-    {
-        ShowError("luautils::CacheLuaObjectFromFile: No returned object to cache: %s", filename);
-        return;
-    }
-
-    // file_result should be good, cache it!
-    // detail::cachedObjects[filename] = file_result;
 
     auto table = lua["xi"].get_or_create<sol::table>();
-    for (auto& part : parts)
+    for (size_t i = 0; i < parts.size(); ++i)
     {
-        if (part == parts.back())
+        const auto& part = parts[i];
+        if (i == parts.size() - 1)
         {
             if (overwriteCurrentEntry)
             {
-                table[sol::override_value][part] = file_result;
+                table[sol::override_value][part] = fileResult;
             }
             else
             {
-                table[sol::update_if_empty][part] = file_result;
+                table[sol::update_if_empty][part] = fileResult;
             }
         }
         else
@@ -1153,10 +1095,10 @@ void init(IPP mapIPP, bool isRunningInCI)
         }
     }
 
-    moduleutils::TryApplyLuaModules();
+    moduleutils::TryApplyLuaModules(parts, overwriteCurrentEntry);
 }
 
-sol::table GetCacheEntryFromFilename(const std::string& filename)
+auto GetLuaObjectFromFilename(const std::string& filename) -> sol::table
 {
     TracyZoneScoped;
     TracyZoneString(filename);
@@ -1166,10 +1108,14 @@ sol::table GetCacheEntryFromFilename(const std::string& filename)
         return sol::lua_nil;
     }
 
-    // if (auto cached = detail::findCachedObject(filename); cached.valid())
-    // {
-    //     return cached;
-    // }
+    // NOTE: We intentionally do NOT cache the resolved table here. This function hands back the
+    // live `xi.<path>` table via get_or_create, and caching that reference is unsafe: the table is
+    // reassigned whenever its script (re)loads (lazy zones, zone re-entry), and get_or_create can
+    // also mint an empty placeholder table if called before the script's table exists. A cached
+    // stale/empty table then persists and silently breaks NPC/mob/mission handlers (e.g. mob-kill
+    // not advancing a mission). This is a player-action path, not a per-tick hot path, so always
+    // re-walking the live tables is cheap and correct. (The per-tick function caches are keyed by
+    // entity+name and re-resolve safely, so they remain cached.)
 
     // Handle filename -> path conversion
     std::filesystem::path    path(filename);
@@ -1180,10 +1126,10 @@ sol::table GetCacheEntryFromFilename(const std::string& filename)
         parts.emplace_back(part.string());
     }
 
-    auto it = std::find(parts.begin(), parts.end(), "scripts");
+    auto it = std::ranges::find(parts, "scripts");
     if (it == parts.end())
     {
-        ShowError("luautils::GetCacheEntryFromFilename: Invalid filename: %s", filename);
+        ShowError("luautils::GetLuaObjectFromFilename: Invalid filename: %s", filename);
         return lua.create_table();
     }
 
@@ -1197,9 +1143,40 @@ sol::table GetCacheEntryFromFilename(const std::string& filename)
         table = table[part].get_or_create<sol::table>();
     }
 
-    // detail::cacheObject(filename, table);
-
+    // Not cached: see note above.
     return table;
+}
+
+auto getCachedFileFunction(const std::string& filename, const std::string& funcName) -> sol::function
+{
+    TracyZoneScoped;
+    TracyZoneString(filename);
+
+    // Cache the resolved function (not the table). Keyed by the unique script path + function name.
+    // On a miss we re-walk the live xi.<path> table (GetLuaObjectFromFilename, which never caches
+    // the table) and pull out the function. Mirrors getEntityCachedFunction.
+    auto& key = luaCache.keyBuffer();
+    key.clear();
+    key += filename;
+    key += ':';
+    key += funcName;
+
+    return luaCache.getOrResolveFunction(
+        key,
+        [&]() -> sol::function
+        {
+            // GetLuaObjectFromFilename returns lua_nil for an empty/invalid filename (e.g. an event
+            // with no script file); indexing that nil table would crash, so guard it.
+            sol::table table = GetLuaObjectFromFilename(filename);
+            if (table.valid())
+            {
+                if (auto f = table[funcName]; f.valid())
+                {
+                    return f.get<sol::function>();
+                }
+            }
+            return sol::lua_nil;
+        });
 }
 
 void OnEntityLoad(CBaseEntity* PEntity)
@@ -1218,28 +1195,28 @@ void OnEntityLoad(CBaseEntity* PEntity)
                 return;
             }
 
-            const auto zoneName = PEntity->loc.zone->getName();
-            const auto name     = PEntity->getName();
-            CacheLuaObjectFromFile(fmt::format("./scripts/zones/{}/npcs/{}.lua", zoneName, name));
+            const auto  zoneName = PEntity->loc.zone->getName();
+            const auto& name     = PEntity->getName();
+            LoadLuaObjectFromFile(fmt::format("./scripts/zones/{}/npcs/{}.lua", zoneName, name));
         }
         break;
         case TYPE_MOB:
         {
-            const auto zoneName = PEntity->loc.zone->getName();
-            const auto name     = PEntity->getName();
-            CacheLuaObjectFromFile(fmt::format("./scripts/zones/{}/mobs/{}.lua", zoneName, name));
+            const auto  zoneName = PEntity->loc.zone->getName();
+            const auto& name     = PEntity->getName();
+            LoadLuaObjectFromFile(fmt::format("./scripts/zones/{}/mobs/{}.lua", zoneName, name));
         }
         break;
         case TYPE_PET:
         {
             const auto name = static_cast<CPetEntity*>(PEntity)->GetScriptName();
-            CacheLuaObjectFromFile(fmt::format("./scripts/globals/pets/{}.lua", name));
+            LoadLuaObjectFromFile(fmt::format("./scripts/globals/pets/{}.lua", name));
         }
         break;
         case TYPE_TRUST:
         {
             const auto& name = PEntity->getName();
-            CacheLuaObjectFromFile(fmt::format("./scripts/actions/spells/trust/{}.lua", name));
+            LoadLuaObjectFromFile(fmt::format("./scripts/actions/spells/trust/{}.lua", name));
         }
         break;
         default:
@@ -1250,14 +1227,86 @@ void OnEntityLoad(CBaseEntity* PEntity)
     }
 }
 
-#ifdef XI_LITE
-// Where the zone ID tables' time goes, for the start's log.
-std::chrono::steady_clock::duration liteIdQueryTime{};
-std::chrono::steady_clock::duration liteIdFileTime{};
-int                                 liteIdTables = 0;
-#endif
+void LoadExpDifficultyCurves(const sol::table& expToDifficultyTable, const uint8 incrediblyEasyPreyLevel, const uint16 incrediblyEasyPreyMinExp)
+{
+    std::vector<std::pair<uint16, EMobDifficulty>> expDifficultyTable;
 
-void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
+    for (auto& [expObj, difficultyObj] : expToDifficultyTable)
+    {
+        uint16         exp        = expObj.as<uint16>();
+        EMobDifficulty difficulty = static_cast<EMobDifficulty>(difficultyObj.as<uint8>());
+
+        expDifficultyTable.emplace_back(exp, difficulty);
+    }
+
+    // Sort highest to lowest
+    std::ranges::sort(expDifficultyTable, std::greater{}, &std::pair<uint16, EMobDifficulty>::first);
+
+    std::pair<uint16, uint8> iep = { incrediblyEasyPreyLevel, incrediblyEasyPreyMinExp };
+
+    charutils::SetExpDifficultyCurve(expDifficultyTable, iep);
+}
+
+auto SetupExperiencePoints() -> Maybe<ExperiencePointsTable>
+{
+    TracyZoneScoped;
+
+    if (!detail::findGlobalLuaFunction("xi.experiencePoints.calculate").valid())
+    {
+        ShowError("xi.experiencePoints.calculate function is not valid; experience points will not be calculated!");
+        return std::nullopt;
+    }
+
+    const sol::table baseTable = lua["xi"]["data"]["experiencePoints"]["baseTable"];
+    if (!baseTable.valid())
+    {
+        ShowError("xi.data.experiencePoints.baseTable is not valid; experience points will not be calculated!");
+        return std::nullopt;
+    }
+
+    ExperiencePointsTable expTable{};
+    for (int32 dLevel = -44; dLevel <= 15; ++dLevel)
+    {
+        const sol::table row = baseTable[dLevel];
+        if (!row.valid() || row.size() != 20)
+        {
+            ShowError("xi.data.experiencePoints.baseTable is missing a valid row for level difference %d.", dLevel);
+            return std::nullopt;
+        }
+
+        for (uint32 y = 0; y < 20; ++y)
+        {
+            expTable[dLevel + 44][y] = row[y + 1].get<uint16>();
+        }
+    }
+
+    return expTable;
+}
+
+auto CalculateExperiencePoints(CCharEntity* PMember, CMobEntity* PMob, const CalcExpInput& input) -> Maybe<CalcExpResult>
+{
+    TracyZoneScoped;
+
+    auto data = lua.create_table_with("baseExp", input.baseExp, "mobDifficulty", input.mobDifficulty, "memberLevel", input.memberLevel, "highestMemberLevel", input.highestMemberLevel, "partySize", input.partySize);
+    data.set("memberTNL", input.memberTNL, "highestMemberTNL", input.highestMemberTNL, "regionId", input.regionId, "chainNumber", input.chainNumber, "chainActive", input.chainActive);
+
+    const auto result = callGlobal<sol::table>("xi.experiencePoints.calculate", PMember, PMob, data);
+    if (!result.valid())
+    {
+        return std::nullopt;
+    }
+
+    CalcExpResult calcResult{};
+    calcResult.exp         = result["exp"].get_or(0);
+    calcResult.wasChained  = result["chainActive"].get_or(false);
+    calcResult.chainWindow = result["chainWindow"].get_or(0);
+    return calcResult;
+}
+
+namespace
+{
+
+void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, const ZoneEntityRecords& preloaded)
 {
     TracyZoneScoped;
 
@@ -1269,62 +1318,91 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
         return;
     }
 
-    // Load all Name/ID pairs from mobs and npcs. Nearly every ID is
-    // 0x01000000 + (zone << 12) + index, a range the primary key finds; the
-    // second SELECT keeps the few IDs above that range. They are two SELECTs,
-    // not one OR, as SQLite scans the whole table for such an OR.
-    std::unordered_map<std::string, std::vector<uint32>> lookup;
+    // Load all Name/ID pairs from mobs and npcs
+    HashMap<std::string, std::vector<uint32>> lookup;
 
-    const uint32 firstId = 0x01000000 | (static_cast<uint32>(zoneId) << 12);
-    const uint32 lastId  = firstId | 0xFFF;
+    std::vector<uint16> effectiveZones;
+    effectiveZones.push_back(static_cast<uint16>(zoneId));
 
-#ifdef XI_LITE
-    const auto queryStart = std::chrono::steady_clock::now();
-#endif
-
-    // Mobs
+    const auto overlayRset = db::preparedStmt("SELECT overlay_id FROM instance_list "
+                                              "WHERE instance_zone = ? AND overlay_id IS NOT NULL AND overlay_id != 0",
+                                              zoneId);
+    FOR_DB_MULTIPLE_RESULTS(overlayRset)
     {
-        const auto rset = db::preparedStmt("SELECT mobname, mobid FROM mob_spawn_points WHERE mobid BETWEEN ? AND ? "
-                                           "UNION ALL "
-                                           "SELECT mobname, mobid FROM mob_spawn_points WHERE mobid > 0x01FFFFFF AND ((mobid >> 12) & 0xFFF) = ? "
-                                           "ORDER BY mobid ASC",
-                                           firstId, lastId, zoneId);
-        if (rset && rset->rowsCount())
-        {
-            while (rset->next())
-            {
-                const auto name = rset->get<std::string>("mobname");
-                const auto id   = rset->get<uint32>("mobid");
-
-                lookup[name].emplace_back(id);
-            }
-        }
+        effectiveZones.push_back(overlayRset->get<uint16>("overlay_id"));
     }
 
-    // NPCs
+    for (auto effectiveZone : effectiveZones)
     {
-        const auto rset = db::preparedStmt("SELECT name, npcid FROM npc_list WHERE npcid BETWEEN ? AND ? "
-                                           "UNION ALL "
-                                           "SELECT name, npcid FROM npc_list WHERE npcid > 0x01FFFFFF AND ((npcid >> 12) & 0xFFF) = ? "
-                                           "ORDER BY npcid ASC",
-                                           firstId, lastId, zoneId);
-        if (rset && rset->rowsCount())
-        {
-            while (rset->next())
-            {
-                const auto name = rset->get<std::string>("name");
-                const auto id   = rset->get<uint32>("npcid");
+        const auto zone = static_cast<xi::ZoneId>(effectiveZone);
 
-                lookup[name].emplace_back(id);
+        // startup and reloads pass no records, so they read the files
+        const auto handedIn = zone == zoneId;
+
+        const auto fallbackMobs = [&]() -> std::optional<xi::data::Mobs>
+        {
+            if (handedIn && preloaded.Mobs)
+            {
+                return std::nullopt;
+            }
+
+            return xi::data::loadZoneFile<xi::data::datasets::zones::mobs::Dataset>(zone);
+        }();
+
+        const auto fallbackNpcs = [&]() -> std::optional<xi::data::Npcs>
+        {
+            if (handedIn && preloaded.Npcs)
+            {
+                return std::nullopt;
+            }
+
+            return xi::data::loadZoneFile<xi::data::datasets::zones::npcs::Dataset>(zone);
+        }();
+
+        const auto* mobs = [&]() -> const xi::data::Mobs*
+        {
+            if (fallbackMobs)
+            {
+                return &*fallbackMobs;
+            }
+
+            return handedIn ? preloaded.Mobs : nullptr;
+        }();
+
+        const auto* npcs = [&]() -> const xi::data::Npcs*
+        {
+            if (fallbackNpcs)
+            {
+                return &*fallbackNpcs;
+            }
+
+            return handedIn ? preloaded.Npcs : nullptr;
+        }();
+
+        if (mobs)
+        {
+            for (const auto& spawn : mobs->Spawns)
+            {
+                lookup[spawn.Script].emplace_back(spawn.Id);
+            }
+        }
+
+        if (npcs)
+        {
+            for (const auto& npc : *npcs)
+            {
+                lookup[npc.Script].emplace_back(npc.Id);
             }
         }
     }
 
     // Update GetFirstID to use this new lookup
-    // clang-format off
-        lua.set_function("GetFirstID", [&](std::string const& name) -> std::optional<uint32>
+
+    lua.set_function(
+        "GetFirstID",
+        [&](const std::string& name) -> Maybe<uint32>
         {
-            if (lookup.find(name) != lookup.end())
+            if (lookup.contains(name))
             {
                 return lookup[name].front();
             }
@@ -1335,18 +1413,20 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
             }
         });
 
-        std::unordered_map<std::string, sol::table> idLuaTables;
+    HashMap<std::string, sol::table> idLuaTables;
 
-        lua.set_function("GetTableOfIDs", [&](std::string const& name) -> sol::table
+    lua.set_function(
+        "GetTableOfIDs",
+        [&](const std::string& name) -> sol::table
         {
             // Is it already built and cached: return it
-            if (idLuaTables.find(name) != idLuaTables.end())
+            if (idLuaTables.contains(name))
             {
                 return idLuaTables[name];
             }
 
             // If we have no entries, bail out and return nil
-            if (lookup.find(name) == lookup.end())
+            if (!lookup.contains(name))
             {
                 ShowError(fmt::format("GetTableOfIDs({}) in zone {}: Returning nil", name, zoneName));
                 return sol::lua_nil;
@@ -1363,11 +1443,11 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
             }
 
             // Look up all that match name
-            for (auto const& [lookupName, lookupVec] : lookup)
+            for (const auto& [lookupName, lookupVec] : lookup)
             {
                 if (name == lookupName)
                 {
-                    for (auto const& entryId : lookupVec)
+                    for (const auto& entryId : lookupVec)
                     {
                         table.add(entryId);
                     }
@@ -1384,121 +1464,105 @@ void PopulateIDLookups(uint16 zoneId, const std::string& zoneName)
 
             return table;
         });
-    // clang-format on
 
     // Pre-require
-#ifdef XI_LITE
-    const auto fileStart = std::chrono::steady_clock::now();
-#endif
     auto result = lua.safe_script_file(fmt::format("scripts/zones/{}/IDs.lua", zoneName.c_str()));
     if (!result.valid())
     {
         sol::error err = result;
         ShowError(err.what());
     }
-#ifdef XI_LITE
-    if (textmap::dialoguePaths())
-    {
-        lua["xiLiteText"](zoneId, zoneName);
-    }
-    const auto fileEnd = std::chrono::steady_clock::now();
-    liteIdQueryTime += fileStart - queryStart;
-    liteIdFileTime += fileEnd - fileStart;
-    ++liteIdTables;
-#endif
 
-    // clang-format off
-        lua.set_function("GetFirstID", [&](std::string const& name) -> void
+    lua.set_function(
+        "GetFirstID",
+        [&](const std::string& name) -> void
         {
             ShowWarning("GetFirstID is designed to be used at load/reload-time only!");
         });
 
-        lua.set_function("GetTableOfIDs", [&](std::string const& name, std::optional<int> optRange) -> void
+    lua.set_function(
+        "GetTableOfIDs",
+        [&](const std::string& name, Maybe<int> optRange) -> void
         {
             ShowWarning("GetTableOfIDs is designed to be used at load/reload-time only!");
         });
-    // clang-format on
 
     // Re-publish to package.loaded. This is the same as loading the contents of a script with require("name").
     lua["package"]["loaded"][fmt::format("scripts/zones/{}/IDs", zoneName)] = lua["zones"][zoneId];
 }
 
-void PopulateIDLookupsByFilename(std::optional<std::string> maybeFilename)
+} // namespace
+
+void PopulateIDLookupsByFilename(Maybe<std::string> maybeFilename)
 {
     TracyZoneScoped;
 
-    // clang-format off
-        const auto handleZone = [&](std::string const& zoneName)
+    const auto handleZone = [&](const std::string& zoneName)
+    {
+        const auto zoneId = [&]() -> xi::ZoneId
         {
-            uint16 zoneId = [&]() -> uint16
+            const auto rset = db::preparedStmt("SELECT zoneid FROM zone_settings WHERE name = ? LIMIT 1", zoneName);
+            if (rset && rset->rowsCount())
             {
-                const auto rset = db::preparedStmt("SELECT zoneid FROM zone_settings WHERE name = ? LIMIT 1", zoneName);
-                if (rset && rset->rowsCount())
+                if (rset->next())
                 {
-                    if (rset->next())
-                    {
-                        return rset->get<uint16>("zoneid");
-                    }
+                    return rset->get<xi::ZoneId>("zoneid");
                 }
+            }
 
-                return 0;
-            }();
+            return xi::ZoneId::Unknown;
+        }();
 
-            PopulateIDLookups(zoneId, zoneName);
-        };
+        PopulateIDLookups(zoneId, zoneName, {});
+    };
 
-        if (!maybeFilename)
+    if (!maybeFilename)
+    {
+        // Pre-load all zone/IDs files so we can pre-populate their GetFirstID lookups
+        for (const auto& zoneDirEntry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/zones"))
         {
-            // Pre-load all zone/IDs files so we can pre-populate their GetFirstID lookups
-            for (const auto& zoneDirEntry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/zones"))
+            for (const auto& fileEntry : sorted_directory_iterator<std::filesystem::directory_iterator>(zoneDirEntry.relative_path().generic_string()))
             {
-                for (const auto& fileEntry : sorted_directory_iterator<std::filesystem::directory_iterator>(zoneDirEntry.relative_path().generic_string()))
+                if (fileEntry.stem() == "IDs")
                 {
-                    if (fileEntry.stem() == "IDs")
-                    {
-                        // Prepare which zone we're in using the file path
-                        const auto relative_path_string = fileEntry.relative_path().generic_string();
-                        const auto zoneName = fileEntry.parent_path().stem().generic_string();
+                    // Prepare which zone we're in using the file path
+                    const auto zoneName = fileEntry.parent_path().stem().generic_string();
 
-                        handleZone(zoneName);
-                    }
+                    handleZone(zoneName);
                 }
             }
         }
-        else
-        {
-            handleZone(maybeFilename.value());
-        }
-    // clang-format on
+    }
+    else
+    {
+        handleZone(maybeFilename.value());
+    }
 }
 
-void PopulateIDLookupsByZone(std::optional<uint16> maybeZoneId)
+void PopulateIDLookupsByZone(Maybe<xi::ZoneId> maybeZoneId, const ZoneEntityRecords& preloaded)
 {
     TracyZoneScoped;
 
-    // clang-format off
-        const auto handleZone = [&](CZone* PZone)
-        {
-            const auto zoneId   = PZone->GetID();
-            const auto zoneName = PZone->getName();
-            PopulateIDLookups(zoneId, zoneName);
-        };
+    const auto handleZone = [&](CZone* PZone, const ZoneEntityRecords& records)
+    {
+        PopulateIDLookups(PZone->GetID(), PZone->getName(), records);
+    };
 
-        if (!maybeZoneId.has_value())
-        {
-            zoneutils::ForEachZone([&](CZone* PZone)
+    if (!maybeZoneId.has_value())
+    {
+        zoneutils::ForEachZone(
+            [&](CZone* PZone)
             {
                 if (PZone->GetIP() != 0)
                 {
-                    handleZone(PZone);
+                    handleZone(PZone, {});
                 }
             });
-        }
-        else
-        {
-            handleZone(zoneutils::GetZone(maybeZoneId.value()));
-        }
-    // clang-format on
+    }
+    else
+    {
+        handleZone(zoneutils::GetZone(maybeZoneId.value()), preloaded);
+    }
 }
 
 // temporary solution for geysers in Dangruf_Wadi
@@ -1512,14 +1576,44 @@ void SendEntityVisualPacket(const uint32 npcId, const char* command)
     }
 }
 
-CItem* GetItemByID(uint32 itemId)
+auto GetItemByID(uint32 itemId) -> const CItem*
 {
     TracyZoneScoped;
 
-    return itemutils::GetItemPointer(itemId);
+    return xi::items::lookup(itemId);
 }
 
-CBaseEntity* GetNPCByID(uint32 npcid, const sol::object& instanceObj)
+// GetItemByID currently fails because we can't properly guarantee the constness of `const CItem*`
+// We fetch the template and then intend to return an item, but that's really just not set up to work properly
+// So instead we return non-reference values from the item templates that cannot be modified
+// Remove me when we come up with a better way to fetch item templates in lua
+auto GetItemFlagsByID(uint32 itemId) -> xi::ItemFlag
+{
+    const auto* item = xi::items::lookup(itemId);
+    if (item)
+    {
+        return item->getFlag();
+    }
+
+    return xi::ItemFlag::None;
+}
+
+// GetItemByID currently fails because we can't properly guarantee the constness of `const CItem*`
+// We fetch the template and then intend to return an item, but that's really just not set up to work properly
+// So instead we return non-reference values from the item templates that cannot be modified
+// Remove me when we come up with a better way to fetch item templates in lua
+auto GetItemLevelRequirementsByID(uint32 itemId) -> uint8
+{
+    const auto* item = xi::items::lookup<CItemEquipment>(itemId);
+    if (item)
+    {
+        return item->getReqLvl();
+    }
+
+    return 0;
+}
+
+auto GetNPCByID(uint32 npcid, const sol::object& instanceObj) -> CBaseEntity*
 {
     TracyZoneScoped;
 
@@ -1568,14 +1662,14 @@ void InitInteractionGlobal()
     }
 }
 
-CZone* GetZone(uint16 zoneId)
+auto GetZone(const xi::ZoneId zoneId) -> CZone*
 {
     TracyZoneScoped;
 
     return zoneutils::GetZone(zoneId);
 }
 
-CBaseEntity* GetMobByID(uint32 mobid, const sol::object& instanceObj)
+auto GetMobByID(uint32 mobid, const sol::object& instanceObj) -> CBaseEntity*
 {
     TracyZoneScoped;
 
@@ -1605,7 +1699,7 @@ CBaseEntity* GetMobByID(uint32 mobid, const sol::object& instanceObj)
     return PMob;
 }
 
-CBaseEntity* GetEntityByID(uint32 entityid, const sol::object& instanceObj, const sol::object& arg3)
+auto GetEntityByID(uint32 entityid, const sol::object& instanceObj, const sol::object& arg3) -> CBaseEntity*
 {
     TracyZoneScoped;
 
@@ -1643,52 +1737,70 @@ CBaseEntity* GetEntityByID(uint32 entityid, const sol::object& instanceObj, cons
 void WeekUpdateConquest(uint8 updateType)
 {
     TracyZoneScoped;
+
     conquest::UpdateConquestGM(static_cast<ConquestUpdate>(updateType));
 }
 
-uint8 GetRegionOwner(uint8 type)
+auto GetRegionOwner(const xi::Region region) -> xi::Nation
 {
     TracyZoneScoped;
-    return conquest::GetRegionOwner(static_cast<REGION_TYPE>(type));
+
+    return conquest::GetRegionOwner(region);
 }
 
-uint8 GetRegionInfluence(uint8 type)
+auto GetRegionInfluence(const xi::Region region) -> uint8
 {
     TracyZoneScoped;
-    return conquest::GetInfluenceGraphics(static_cast<REGION_TYPE>(type));
+
+    return conquest::GetInfluenceGraphics(region);
 }
 
-uint8 GetNationRank(uint8 nation)
+auto GetNationRank(const xi::Nation nation) -> uint8
 {
     TracyZoneScoped;
 
-    uint8 balance = conquest::GetBalance();
+    const uint8 balance  = conquest::GetBalance();
+    const uint8 sandoria = balance & 0x3U;
+    const uint8 bastok   = (balance >> 2) & 0x3U;
+    const uint8 windurst = (balance >> 4) & 0x3U;
+
+    uint8 rank = 0;
     switch (nation)
     {
-        case NATION_SANDORIA:
-            balance &= 0x3U;
-            return balance;
-        case NATION_BASTOK:
-            balance &= 0xCU;
-            balance >>= 2;
-            return balance;
-        case NATION_WINDURST:
-            balance >>= 4;
-            return balance;
+        case xi::Nation::Sandoria:
+            rank = sandoria;
+            break;
+        case xi::Nation::Bastok:
+            rank = bastok;
+            break;
+        case xi::Nation::Windurst:
+            rank = windurst;
+            break;
         default:
             return 0;
     }
+
+    // If two nations are tied for first, they are both read as second.
+    // If all three nations are tied for first, they all register as third.
+    if (rank == 1)
+    {
+        rank = static_cast<uint8>((sandoria == 1) + (bastok == 1) + (windurst == 1));
+    }
+
+    return rank;
 }
 
-uint8 GetConquestBalance()
+auto GetConquestBalance() -> uint8
 {
     TracyZoneScoped;
+
     return conquest::GetBalance();
 }
 
-bool IsConquestAlliance()
+auto IsConquestAlliance() -> bool
 {
     TracyZoneScoped;
+
     return conquest::IsAlliance();
 }
 
@@ -1705,7 +1817,7 @@ void SetRegionalConquestOverseers(uint8 regionID)
     callGlobal<void>("xi.conquest.setRegionalConquestOverseers", regionID);
 }
 
-void SendLuaFuncStringToZone(uint16 requestingZoneId, uint16 executorZoneId, const std::string& str)
+void SendLuaFuncStringToZone(const xi::ZoneId requestingZoneId, const xi::ZoneId executorZoneId, const std::string& str)
 {
     message::send(ipc::LuaFunction{
         .requesterZoneId = requestingZoneId,
@@ -1740,28 +1852,28 @@ void ZNMPopPriceDecay()
     ZNMPopPriceDecay();
 }
 
-uint32 VanadielTime()
+auto VanadielTime() -> uint32
 {
     TracyZoneScoped;
 
     return earth_time::vanadiel_timestamp();
 }
 
-uint8 VanadielTOTD()
+auto VanadielTOTD() -> uint8
 {
     TracyZoneScoped;
 
     return static_cast<uint8>(vanadiel_time::get_totd());
 }
 
-uint32 VanadielYear()
+auto VanadielYear() -> uint32
 {
     TracyZoneScoped;
 
     return vanadiel_time::get_year();
 }
 
-uint32 VanadielMonth()
+auto VanadielMonth() -> uint32
 {
     TracyZoneScoped;
 
@@ -1774,21 +1886,24 @@ uint32 VanadielMonth()
  *                                                                       *
  ************************************************************************/
 
-uint32 VanadielUniqueDay()
+auto VanadielUniqueDay() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::count_days(vanadiel_time::now().time_since_epoch());
 }
 
-uint32 VanadielDayOfTheYear()
+auto VanadielDayOfTheYear() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::get_yearday();
 }
 
-uint32 VanadielDayOfTheMonth()
+auto VanadielDayOfTheMonth() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::get_monthday();
 }
 
@@ -1801,21 +1916,24 @@ uint32 VanadielDayOfTheMonth()
  *                                                                       *
  ************************************************************************/
 
-uint32 VanadielDayOfTheWeek()
+auto VanadielDayOfTheWeek() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::get_weekday();
 }
 
-uint32 VanadielHour()
+auto VanadielHour() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::get_hour();
 }
 
-uint32 VanadielMinute()
+auto VanadielMinute() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::get_minute();
 }
 
@@ -1828,9 +1946,10 @@ uint32 VanadielMinute()
  *                                                                       *
  ************************************************************************/
 
-uint8 VanadielDayElement()
+auto VanadielDayElement() -> uint8
 {
     TracyZoneScoped;
+
     return static_cast<uint8>(battleutils::GetDayElement());
 }
 
@@ -1839,10 +1958,298 @@ uint8 VanadielDayElement()
  * Returns current UTC timestamp                                         *
  *                                                                       *
  ************************************************************************/
-uint32 GetSystemTime()
+auto GetSystemTime() -> uint32
+{
+    return earth_time::timestamp();
+}
+
+auto LoadLinkshellConciergeSlots(uint16 zoneId) -> sol::table
 {
     TracyZoneScoped;
-    return earth_time::timestamp();
+
+    sol::table result = lua.create_table();
+    const auto rset   = db::preparedStmt("SELECT lc.slot_index, lc.linkshellid, lc.owner_char_id, lc.group_key, lc.flag, "
+                                         "lc.lang, lc.members_goal, lc.active_tier, lc.characteristics, "
+                                         "lc.tz, lc.days, lc.times, lc.posted_date, ls.name, ls.color "
+                                         "FROM linkshell_concierge lc "
+                                         "JOIN linkshells ls ON ls.linkshellid = lc.linkshellid "
+                                         "WHERE lc.zone_id = ? AND ls.broken = 0",
+                                         zoneId);
+    if (!rset)
+    {
+        return result;
+    }
+
+    while (rset->next())
+    {
+        sol::table row         = lua.create_table();
+        row["slotIndex"]       = rset->get<uint8>("slot_index");
+        row["linkshellid"]     = rset->get<uint32>("linkshellid");
+        row["ownerCharId"]     = rset->get<uint32>("owner_char_id");
+        row["groupKey"]        = rset->get<uint16>("group_key");
+        row["flag"]            = rset->get<uint8>("flag");
+        row["lang"]            = rset->get<uint8>("lang");
+        row["membersGoal"]     = rset->get<uint8>("members_goal");
+        row["activeTier"]      = rset->get<uint8>("active_tier");
+        row["characteristics"] = rset->get<uint16>("characteristics");
+        row["tz"]              = rset->get<uint8>("tz");
+        row["days"]            = rset->get<uint8>("days");
+        row["times"]           = rset->get<uint32>("times");
+        row["postedDate"]      = rset->get<uint32>("posted_date");
+        row["name"]            = rset->get<std::string>("name");
+        row["color"]           = rset->get<uint16>("color");
+        result.add(row);
+    }
+
+    return result;
+}
+
+void SetLinkshellConciergeSlot(uint16 zoneId, uint8 slotIndex, const sol::table& data)
+{
+    TracyZoneScoped;
+
+    db::preparedStmt("REPLACE INTO linkshell_concierge SET "
+                     "zone_id = ?, slot_index = ?, linkshellid = ?, owner_char_id = ?, group_key = ?, "
+                     "flag = ?, lang = ?, members_goal = ?, active_tier = ?, "
+                     "characteristics = ?, tz = ?, days = ?, times = ?, posted_date = ?",
+                     zoneId,
+                     slotIndex,
+                     data.get_or<uint32>("linkshellid", 0),
+                     data.get_or<uint32>("ownerCharId", 0),
+                     data.get_or<uint16>("groupKey", 0),
+                     data.get_or<uint8>("flag", 0),
+                     data.get_or<uint8>("lang", 0),
+                     data.get_or<uint8>("membersGoal", 0),
+                     data.get_or<uint8>("activeTier", 0),
+                     data.get_or<uint16>("characteristics", 0),
+                     data.get_or<uint8>("tz", 0),
+                     data.get_or<uint8>("days", 0),
+                     data.get_or<uint32>("times", 0),
+                     data.get_or<uint32>("postedDate", 0));
+}
+
+auto LoadChocoboRaceResult(const uint32 raceNo) -> sol::object
+{
+    TracyZoneScoped;
+
+    const auto rset = db::preparedStmt(
+        "SELECT weather, places, run_at, intro_first, intro_second, chocobos, names, sections "
+        "FROM chocobo_race_results WHERE race_no = ? LIMIT 1",
+        raceNo);
+    FOR_DB_SINGLE_RESULT(rset)
+    {
+        GP_SERV_COMMAND_CHOCOBO_RACING::Chocobos                                     chocobos{};
+        std::array<std::array<char, 16>, GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers> names{};
+        GP_SERV_COMMAND_CHOCOBO_RACING::Sections                                     sections{};
+        db::extractFromBlob(rset, "chocobos", chocobos);
+        db::extractFromBlob(rset, "names", names);
+        db::extractFromBlob(rset, "sections", sections);
+
+        const auto packed = rset->get<uint32>("places");
+        sol::table places = lua.create_table();
+        for (std::size_t racer = 0; racer < GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers; ++racer)
+        {
+            places[racer + 1] = (packed >> (racer * 4)) & 0x0F;
+        }
+
+        sol::table chocoboTable = lua.create_table();
+        for (std::size_t racer = 0; racer < GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers; ++racer)
+        {
+            sol::table chocobo      = chocobos[racer].toLua();
+            chocobo["name"]         = std::string(names[racer].data(), strnlen(names[racer].data(), names[racer].size()));
+            chocoboTable[racer + 1] = chocobo;
+        }
+
+        sol::table sectionTable = lua.create_table();
+        for (std::size_t section = 0; section < GP_SERV_COMMAND_CHOCOBO_RACING::kMaxSections; ++section)
+        {
+            sectionTable[section + 1] = sections[section].toLua();
+        }
+
+        sol::table result  = lua.create_table();
+        result["raceNo"]   = raceNo;
+        result["weather"]  = rset->get<uint8>("weather");
+        result["places"]   = places;
+        result["runAt"]    = rset->get<uint32>("run_at");
+        result["intro"]    = lua.create_table_with(1, rset->get<uint8>("intro_first"), 2, rset->get<uint8>("intro_second"));
+        result["chocobos"] = chocoboTable;
+        result["sections"] = sectionTable;
+
+        return result;
+    }
+
+    return sol::lua_nil;
+}
+
+void SaveChocoboRaceResult(const sol::table& data)
+{
+    TracyZoneScoped;
+
+    const auto chocoboTable = data.get<sol::optional<sol::table>>("chocobos");
+
+    const auto places = [&]() -> uint32
+    {
+        uint32 packed = 0;
+        if (const auto placeTable = data.get<sol::optional<sol::table>>("places"))
+        {
+            for (std::size_t racer = 0; racer < GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers; ++racer)
+            {
+                packed |= (placeTable->get_or<uint32>(racer + 1, 0) & 0x0F) << (racer * 4);
+            }
+        }
+
+        return packed;
+    }();
+
+    auto chocobos = [&]() -> GP_SERV_COMMAND_CHOCOBO_RACING::Chocobos
+    {
+        GP_SERV_COMMAND_CHOCOBO_RACING::Chocobos entries{};
+        if (!chocoboTable)
+        {
+            return entries;
+        }
+
+        for (std::size_t racer = 0; racer < GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers; ++racer)
+        {
+            if (const auto chocobo = chocoboTable->get<sol::optional<sol::table>>(racer + 1))
+            {
+                entries[racer] = GP_SERV_COMMAND_CHOCOBO_RACING::ChocoboParam::fromLua(*chocobo);
+            }
+        }
+
+        return entries;
+    }();
+
+    auto names = [&]() -> std::array<std::array<char, 16>, GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers>
+    {
+        std::array<std::array<char, 16>, GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers> entries{};
+        if (!chocoboTable)
+        {
+            return entries;
+        }
+
+        for (std::size_t racer = 0; racer < GP_SERV_COMMAND_CHOCOBO_RACING::kNumRacers; ++racer)
+        {
+            if (const auto chocobo = chocoboTable->get<sol::optional<sol::table>>(racer + 1))
+            {
+                const std::string name = chocobo->get_or<std::string>("name", "");
+                std::memcpy(entries[racer].data(), name.data(), std::min(name.size(), entries[racer].size() - 1));
+            }
+        }
+
+        return entries;
+    }();
+
+    auto sections = [&]() -> GP_SERV_COMMAND_CHOCOBO_RACING::Sections
+    {
+        GP_SERV_COMMAND_CHOCOBO_RACING::Sections entries{};
+        if (const auto sectionTable = data.get<sol::optional<sol::table>>("sections"))
+        {
+            for (std::size_t section = 0; section < GP_SERV_COMMAND_CHOCOBO_RACING::kMaxSections; ++section)
+            {
+                if (const auto entry = sectionTable->get<sol::optional<sol::table>>(section + 1))
+                {
+                    entries[section] = GP_SERV_COMMAND_CHOCOBO_RACING::SectionParam::fromLua(*entry);
+                }
+            }
+        }
+
+        return entries;
+    }();
+
+    const auto [introFirst, introSecond] = [&]() -> std::pair<uint8, uint8>
+    {
+        if (const auto intro = data.get<sol::optional<sol::table>>("intro"))
+        {
+            return { intro->get_or<uint8>(1, 0), intro->get_or<uint8>(2, 0) };
+        }
+
+        return { 0, 0 };
+    }();
+
+    db::preparedStmt(
+        "INSERT INTO chocobo_race_results SET race_no = ?, weather = ?, places = ?, run_at = ?, "
+        "intro_first = ?, intro_second = ?, chocobos = ?, names = ?, sections = ? "
+        "ON DUPLICATE KEY UPDATE weather = VALUES(weather), places = VALUES(places), run_at = VALUES(run_at), "
+        "intro_first = VALUES(intro_first), intro_second = VALUES(intro_second), chocobos = VALUES(chocobos), "
+        "names = VALUES(names), sections = VALUES(sections)",
+        data.get_or<uint32>("raceNo", 0),
+        data.get_or<uint8>("weather", 0),
+        places,
+        data.get_or<uint32>("runAt", 0),
+        introFirst,
+        introSecond,
+        chocobos,
+        names,
+        sections);
+}
+
+auto GetChocoboRaceQuills(const uint32 raceNo) -> sol::table
+{
+    TracyZoneScoped;
+
+    sol::table quills = lua.create_table();
+    for (std::size_t pair = 0; pair < GP_SERV_COMMAND_CHOCOBO_TOTEBOARD::kNumOdds; ++pair)
+    {
+        quills[pair + 1] = 0;
+    }
+
+    const auto rset = db::preparedStmt("SELECT pair, quills FROM chocobo_race_quills WHERE race_no = ?", raceNo);
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        const auto pair = rset->get<uint8>("pair");
+        if (pair < GP_SERV_COMMAND_CHOCOBO_TOTEBOARD::kNumOdds)
+        {
+            quills[pair + 1] = rset->get<uint32>("quills");
+        }
+    }
+
+    return quills;
+}
+
+void AddChocoboRaceQuills(const uint32 raceNo, const uint8 pair, const uint32 quills)
+{
+    TracyZoneScoped;
+
+    if (pair >= GP_SERV_COMMAND_CHOCOBO_TOTEBOARD::kNumOdds)
+    {
+        ShowWarningFmt("AddChocoboRaceQuills: pair {} is not on the toteboard", pair);
+        return;
+    }
+
+    db::preparedStmt(
+        "INSERT INTO chocobo_race_quills (race_no, pair, quills) VALUES (?, ?, ?) "
+        "ON DUPLICATE KEY UPDATE quills = quills + VALUES(quills)",
+        raceNo,
+        pair,
+        quills);
+}
+
+void DeleteLinkshellConciergeSlot(uint16 zoneId, uint8 slotIndex)
+{
+    TracyZoneScoped;
+
+    db::preparedStmt("DELETE FROM linkshell_concierge WHERE zone_id = ? AND slot_index = ?", zoneId, slotIndex);
+}
+
+void DecrementLinkshellConciergeMembersGoal(uint16 zoneId, uint32 linkshellid)
+{
+    TracyZoneScoped;
+
+    db::preparedStmt("UPDATE linkshell_concierge "
+                     "SET members_goal = members_goal - 1 "
+                     "WHERE zone_id = ? "
+                     "AND linkshellid = ? "
+                     "AND members_goal > 0",
+                     zoneId,
+                     linkshellid);
+
+    db::preparedStmt("DELETE FROM linkshell_concierge "
+                     "WHERE zone_id = ? "
+                     "AND linkshellid  = ? "
+                     "AND members_goal = 0",
+                     zoneId,
+                     linkshellid);
 }
 
 /************************************************************************
@@ -1851,22 +2258,25 @@ uint32 GetSystemTime()
  *                                                                       *
  ************************************************************************/
 
-uint32 JstMidnight()
+auto JstMidnight() -> uint32
 {
     TracyZoneScoped;
+
     auto jstMidnight = earth_time::jst::get_next_midnight();
     return earth_time::timestamp(jstMidnight);
 }
 
-uint32 JstDayOfTheYear()
+auto JstDayOfTheYear() -> uint32
 {
     TracyZoneScoped;
+
     return earth_time::jst::get_yearday();
 }
 
-uint32 JstDayOfTheMonth()
+auto JstDayOfTheMonth() -> uint32
 {
     TracyZoneScoped;
+
     return earth_time::jst::get_monthday();
 }
 
@@ -1876,27 +2286,31 @@ uint32 JstDayOfTheMonth()
  *                                                                       *
  ************************************************************************/
 
-uint32 JstDayOfTheWeek()
+auto JstDayOfTheWeek() -> uint32
 {
     TracyZoneScoped;
+
     return earth_time::jst::get_weekday();
 }
 
-int32 JstYear()
+auto JstYear() -> int32
 {
     TracyZoneScoped;
+
     return earth_time::jst::get_year();
 }
 
-uint32 JstMonth()
+auto JstMonth() -> uint32
 {
     TracyZoneScoped;
+
     return earth_time::jst::get_month();
 }
 
-uint32 JstHour()
+auto JstHour() -> uint32
 {
     TracyZoneScoped;
+
     return earth_time::jst::get_hour();
 }
 
@@ -1906,9 +2320,10 @@ uint32 JstHour()
  * See: VTIME_x definitions, or xi.vanaTime for the values to pass       *
  *                                                                       *
  ************************************************************************/
-uint32 NextGameTime(uint32 intervalSeconds)
+auto NextGameTime(uint32 intervalSeconds) -> uint32
 {
     TracyZoneScoped;
+
     uint32 vanaTimestamp = earth_time::vanadiel_timestamp();
     uint32 secondsMod    = vanaTimestamp % intervalSeconds;
     auto   nextInterval  = std::chrono::seconds(vanaTimestamp - secondsMod + intervalSeconds);
@@ -1918,41 +2333,47 @@ uint32 NextGameTime(uint32 intervalSeconds)
 
 // NOTE: NextJstDay is also defined, and maps to JstMidnight
 
-uint32 NextJstWeek()
+auto NextJstWeek() -> uint32
 {
     TracyZoneScoped;
+
     return earth_time::timestamp(earth_time::get_next_game_week());
 }
 
 // NOTE: NextConquestTally exists for clarity, and is bound to the above function
 
-uint32 VanadielMoonPhase()
+auto VanadielMoonPhase() -> uint32
 {
     TracyZoneScoped;
+
     return vanadiel_time::moon::get_phase();
 }
 
-uint8 VanadielMoonDirection()
+auto VanadielMoonDirection() -> uint8
 {
     TracyZoneScoped;
+
     return vanadiel_time::moon::get_direction();
 }
 
-uint8 VanadielRSERace()
+auto VanadielRSERace() -> uint8
 {
     TracyZoneScoped;
+
     return vanadiel_time::rse::get_race();
 }
 
-uint8 VanadielRSELocation()
+auto VanadielRSELocation() -> uint8
 {
     TracyZoneScoped;
+
     return vanadiel_time::rse::get_location();
 }
 
 void SetTimeOffset(const int32 offset)
 {
     TracyZoneScoped;
+
     earth_time::reset_offset();
     earth_time::add_offset(std::chrono::seconds(offset));
 }
@@ -1962,7 +2383,7 @@ void SetTimeOffset(const int32 offset)
  *  Spawn a mob using mob ID                                             *
  *                                                                       *
  ************************************************************************/
-CBaseEntity* SpawnMob(uint32 mobid, const sol::object& arg2, const sol::object& arg3)
+auto SpawnMob(uint32 mobid, const sol::object& arg2, const sol::object& arg3) -> CBaseEntity*
 {
     TracyZoneScoped;
 
@@ -2027,11 +2448,11 @@ void DespawnMob(uint32 mobid, const sol::object& arg2)
     if (arg2.is<CLuaInstance>())
     {
         auto PInstance = arg2.as<CLuaInstance>().GetInstance();
-        PMob           = (CMobEntity*)PInstance->GetEntity(mobid & 0xFFF, TYPE_MOB);
+        PMob           = static_cast<CMobEntity*>(PInstance->GetEntity(mobid & 0xFFF, TYPE_MOB));
     }
     else
     {
-        PMob = (CMobEntity*)zoneutils::GetEntity(mobid, TYPE_MOB);
+        PMob = static_cast<CMobEntity*>(zoneutils::GetEntity(mobid, TYPE_MOB));
     }
 
     if (PMob != nullptr)
@@ -2053,7 +2474,7 @@ void DespawnMob(uint32 mobid, const sol::object& arg2)
  *                                                                       *
  ************************************************************************/
 
-CBaseEntity* GetPlayerByName(const std::string& name)
+auto GetPlayerByName(const std::string& name) -> CBaseEntity*
 {
     TracyZoneScoped;
 
@@ -2066,7 +2487,7 @@ CBaseEntity* GetPlayerByName(const std::string& name)
  *                                                                       *
  ************************************************************************/
 
-CBaseEntity* GetPlayerByID(uint32 pid)
+auto GetPlayerByID(uint32 pid) -> CBaseEntity*
 {
     TracyZoneScoped;
 
@@ -2079,7 +2500,7 @@ CBaseEntity* GetPlayerByID(uint32 pid)
  *                                                                       *
  ************************************************************************/
 
-bool PlayerHasValidSession(uint32 playerId)
+auto PlayerHasValidSession(uint32 playerId) -> bool
 {
     TracyZoneScoped;
 
@@ -2101,19 +2522,21 @@ bool PlayerHasValidSession(uint32 playerId)
 void SendToJailOffline(uint32 playerId, int8 cellId, float posX, float posY, float posZ, uint8 rot)
 {
     TracyZoneScoped;
+
     charutils::PersistCharVar(playerId, "inJail", cellId);
     db::preparedStmt("UPDATE chars SET pos_x = ?, pos_y = ?, pos_z = ?, pos_rot = ?, pos_zone = ?, moghouse = 0 WHERE charid = ?",
                      posX,
                      posY,
                      posZ,
                      rot,
-                     ZONEID::ZONE_MORDION_GAOL,
+                     xi::ZoneId::MordionGaol,
                      playerId);
 }
 
 void DrawIn(CLuaBaseEntity* PLuaBaseEntity, const sol::table& table, float offset, float degrees)
 {
     TracyZoneScoped;
+
     if (auto* PBattleEntity = dynamic_cast<CBattleEntity*>(PLuaBaseEntity->GetBaseEntity()))
     {
         position_t pos;
@@ -2131,10 +2554,11 @@ void DrawIn(CLuaBaseEntity* PLuaBaseEntity, const sol::table& table, float offse
  *                                                                       *
  ************************************************************************/
 
-int32 GetTextIDVariable(uint16 ZoneID, const char* variable)
+auto GetTextIDVariable(const xi::ZoneId ZoneID, const char* variable) -> int32
 {
     TracyZoneScoped;
-    return lua["zones"][ZoneID]["text"][variable].get_or(0);
+
+    return lua["zones"][static_cast<uint16>(ZoneID)]["text"][variable].get_or(0);
 }
 
 /************************************************************************
@@ -2145,7 +2569,7 @@ int32 GetTextIDVariable(uint16 ZoneID, const char* variable)
  *                                                                       *
  ************************************************************************/
 
-bool IsContentEnabled(const std::string& contentTag)
+auto IsContentEnabled(const std::string& contentTag) -> bool
 {
     TracyZoneScoped;
 
@@ -2167,7 +2591,18 @@ bool IsContentEnabled(const std::string& contentTag)
     return true;
 }
 
-void OnZoneInitialize(uint16 ZoneID)
+// Use the uppercased enum slug as ENABLE_ suffix
+auto IsContentEnabled(const xi::Content content) -> bool
+{
+    if (content == xi::Content::None)
+    {
+        return true;
+    }
+
+    return IsContentEnabled(to_upper(std::string{ xi::data::EnumTraits<xi::Content>::toName(content) }));
+}
+
+void OnZoneInitialize(const xi::ZoneId ZoneID)
 {
     TracyZoneScoped;
 
@@ -2184,7 +2619,7 @@ void OnZoneInitialize(uint16 ZoneID)
 
     ShowTraceFmt("luautils::OnZoneInitialize: {}", name);
 
-    CacheLuaObjectFromFile(filename);
+    LoadLuaObjectFromFile(filename);
 
     auto onInitialize = lua["xi"]["zones"][name]["Zone"]["onInitialize"];
     if (!onInitialize.valid())
@@ -2209,7 +2644,7 @@ void OnZoneTick(CZone* PZone)
 
     ShowTraceFmt("luautils::OnZoneTick: {}", name);
 
-    auto onZoneTick = GetCacheEntryFromFilename(filename)["onZoneTick"];
+    auto onZoneTick = getCachedFileFunction(filename, "onZoneTick");
     if (!onZoneTick.valid())
     {
         return;
@@ -2229,22 +2664,30 @@ void OnGameIn(CCharEntity* PChar, bool zoning)
 
     ShowTraceFmt("luautils::OnGameIn: {}", PChar->getName());
 
-    callGlobal<void>("xi.player.onGameIn", PChar, PChar->GetPlayTime(false) == 0s, zoning);
+    // game time of 0 is not reliable to determine if the char needs the starter fame/gear
+    // You can DC in the intro CS when logging in and your playtime is non-zero
+    // However, in charCreate, it adds NEW_ADVENTURER title. so lets check that to determine if charCreate needs to be called
+    // `xi.player.onGameIn` calls `xi.player.charCreate` when the 2nd param is true
+    bool needsFirstLogin = !charutils::hasTitle(PChar, xi::Title::NewAdventurer);
+
+    callGlobal<void>("xi.player.onGameIn", PChar, needsFirstLogin, zoning);
 }
 
 void OnZoneIn(CCharEntity* PChar)
 {
     TracyZoneScoped;
 
-    CZone* destinationZone = zoneutils::GetZone(PChar->loc.destination);
+    CZone* destinationZone = zoneutils::GetZone(PChar->getZone());
     if (!destinationZone)
     {
         if (!PChar->inMogHouse())
         {
-            ShowWarning("Attempt to Zone In player to invalid/disabled zone %d.", PChar->loc.destination);
+            ShowWarning("Attempt to Zone In player to invalid/disabled zone %d.", PChar->getZone());
         }
         return;
     }
+
+    PChar->m_isPCHidden = false;
 
     CZone*      prevZone    = zoneutils::GetZone(PChar->loc.prevzone);
     std::string prevZoneStr = "Unknown";
@@ -2259,7 +2702,7 @@ void OnZoneIn(CCharEntity* PChar)
     ShowTraceFmt("luautils::OnZoneIn: {}: {} -> {}", PChar->getName(), prevZoneStr, name);
 
     auto onZoneInFramework = lua["InteractionGlobal"]["onZoneIn"];
-    auto onZoneIn          = GetCacheEntryFromFilename(filename)["onZoneIn"];
+    auto onZoneIn          = getCachedFileFunction(filename, "onZoneIn");
 
     auto result = onZoneInFramework(PChar, PChar->loc.prevzone, onZoneIn);
     if (!result.valid())
@@ -2282,6 +2725,14 @@ void OnZoneIn(CCharEntity* PChar)
     {
         PChar->currentEvent->eventId = result.get<int32>();
     }
+
+    // On zone-in events
+    if (PChar->currentEvent->eventId >= 0)
+    {
+        PChar->currentEvent->type = CUTSCENE;
+        PChar->m_isPCHidden       = true;
+        PChar->setLocked(true);
+    }
 }
 
 void AfterZoneIn(CBaseEntity* PChar)
@@ -2294,7 +2745,7 @@ void AfterZoneIn(CBaseEntity* PChar)
     ShowTraceFmt("luautils::AfterZoneIn: {} ({})", PChar->getName(), name);
 
     auto afterZoneInFramework = lua["InteractionGlobal"]["afterZoneIn"];
-    auto afterZoneIn          = GetCacheEntryFromFilename(filename)["afterZoneIn"];
+    auto afterZoneIn          = getCachedFileFunction(filename, "afterZoneIn");
 
     auto result = afterZoneInFramework(PChar, afterZoneIn);
     if (!result.valid())
@@ -2315,7 +2766,7 @@ void OnZoneOut(CCharEntity* PChar)
     ShowTraceFmt("luautils::OnZoneOut: {} ({})", PChar->getName(), name);
 
     auto onZoneOutFramework = lua["InteractionGlobal"]["onZoneOut"];
-    auto onZoneOut          = GetCacheEntryFromFilename(filename)["onZoneOut"];
+    auto onZoneOut          = getCachedFileFunction(filename, "onZoneOut");
 
     auto result = onZoneOutFramework(PChar, onZoneOut);
     if (!result.valid())
@@ -2417,12 +2868,14 @@ void OnTriggerAreaLeave(CCharEntity* PChar, const std::unique_ptr<ITriggerArea>&
     }
 }
 
-int32 OnTrigger(CCharEntity* PChar, CBaseEntity* PNpc)
+auto OnTrigger(CCharEntity* PChar, CBaseEntity* PNpc) -> int32
 {
     TracyZoneScoped;
 
+    LogWith({ "npc", { { "name", PNpc->getName() }, { "id", PNpc->id } } });
+
     // Clicking objects does nothing if the player is mid synthesis
-    if (PChar->animation == ANIMATION_SYNTH)
+    if (PChar->animation == xi::Animation::Synth)
     {
         return 0;
     }
@@ -2451,7 +2904,7 @@ int32 OnTrigger(CCharEntity* PChar, CBaseEntity* PNpc)
     PChar->eventPreparation->scriptFile   = filename;
 
     auto onTriggerFramework = lua["InteractionGlobal"]["onTrigger"];
-    auto onTrigger          = GetCacheEntryFromFilename(filename)["onTrigger"];
+    auto onTrigger          = getCachedFileFunction(filename, "onTrigger");
 
     auto result = onTriggerFramework(PChar, PNpc, onTrigger);
     if (!result.valid())
@@ -2465,9 +2918,11 @@ int32 OnTrigger(CCharEntity* PChar, CBaseEntity* PNpc)
     return result.get_type() == sol::type::number ? result.get<int32>() : 0;
 }
 
-int32 OnEventUpdate(CCharEntity* PChar, uint16 eventID, uint32 result)
+auto OnEventUpdate(CCharEntity* PChar, uint16 eventID, uint32 result) -> int32
 {
     TracyZoneScoped;
+
+    LogWith({ "event", { { "id", eventID }, { "type", "update" } } });
 
     ShowTraceFmt("luautils::OnEventUpdate: {} ({}), id: {}, result: {}",
                  PChar->getName(),
@@ -2496,7 +2951,7 @@ int32 OnEventUpdate(CCharEntity* PChar, uint16 eventID, uint32 result)
     return func_result.get_type() == sol::type::number ? func_result.get<int32>() : 1;
 }
 
-int32 OnEventUpdate(CCharEntity* PChar, const std::string& updateString)
+auto OnEventUpdate(CCharEntity* PChar, const std::string& updateString) -> int32
 {
     TracyZoneScoped;
 
@@ -2526,9 +2981,11 @@ int32 OnEventUpdate(CCharEntity* PChar, const std::string& updateString)
     return 0;
 }
 
-int32 OnEventFinish(CCharEntity* PChar, uint16 eventID, uint32 result)
+auto OnEventFinish(CCharEntity* PChar, uint16 eventID, uint32 result) -> int32
 {
     TracyZoneScoped;
+
+    LogWith({ "event", { { "id", eventID }, { "type", "finish" } } });
 
     ShowTraceFmt("luautils::OnEventFinish: {} ({}), id: {}, result: {}",
                  PChar->getName(),
@@ -2555,6 +3012,15 @@ int32 OnEventFinish(CCharEntity* PChar, uint16 eventID, uint32 result)
     // Restore eventPreparation before potentially bailing out of function due to errors
     PChar->eventPreparation = previousPrep;
 
+    // a script that confirmed goods but never consumed them would keep the claim past the event
+    if (auto* offer = PChar->activeTransaction<NpcTradeTransaction>())
+    {
+        ShowWarningFmt("luautils::OnEventFinish: {} left a trade open at the end of event {} in {}", PChar->getName(), eventID, PChar->loc.zone->getName());
+
+        PChar->removeTransaction(offer);
+        PChar->TradeContainer->Clean();
+    }
+
     if (!func_result.valid())
     {
         sol::error err = func_result;
@@ -2576,13 +3042,21 @@ void OnTrade(CCharEntity* PChar, CBaseEntity* PNpc)
 
     ShowTrace("luautils::OnTrade: {} ({}) -> {}", PChar->getName(), zone, name);
 
+    // An event the trade starts copies these. One it doesn't must not inherit them.
+    const auto previousPrep = *PChar->eventPreparation;
+    const auto restorePrep  = xi::finally(
+        [PChar, previousPrep]()
+        {
+            *PChar->eventPreparation = previousPrep;
+        });
+
     PChar->eventPreparation->targetEntity = PNpc;
     PChar->eventPreparation->scriptFile   = filename;
 
     auto onTradeFramework = lua["InteractionGlobal"]["onTrade"];
-    auto onTrade          = GetCacheEntryFromFilename(filename)["onTrade"];
+    auto onTrade          = getCachedFileFunction(filename, "onTrade");
 
-    auto result = onTradeFramework(PChar, PNpc, PChar->TradeContainer, onTrade);
+    auto result = onTradeFramework(PChar, PNpc, CLuaTradeContainer(PChar->TradeContainer, PChar), onTrade);
     if (!result.valid())
     {
         sol::error err = result;
@@ -2627,6 +3101,10 @@ void OnAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender, acti
         auto name          = PAttacker->getName();
         onAdditionalEffect = lua[sol::create_if_nil]["xi"]["zones"][zone]["mobs"][name]["onAdditionalEffect"];
     }
+    else if (PAttacker->objtype == TYPE_PET && static_cast<CPetEntity*>(PAttacker)->getPetType() == PET_TYPE::AUTOMATON)
+    {
+        onAdditionalEffect = lua[sol::create_if_nil]["xi"]["pets"]["automaton"]["onAdditionalEffectAttack"];
+    }
 
     if (!onAdditionalEffect.valid())
     {
@@ -2642,7 +3120,7 @@ void OnAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender, acti
     }
 
     Action->additionalEffect = result.get_type(0) == sol::type::number ? result.get<ActionProcAddEffect>(0) : ActionProcAddEffect::None;
-    Action->addEffectMessage = result.get_type(1) == sol::type::number ? result.get<MsgBasic>(1) : MsgBasic::NONE;
+    Action->addEffectMessage = result.get_type(1) == sol::type::number ? result.get<xi::MsgBasic>(1) : xi::MsgBasic::None;
     Action->addEffectParam   = result.get_type(2) == sol::type::number ? result.get<int32>(2) : 0;
 }
 
@@ -2669,17 +3147,17 @@ void OnSpikesDamage(CBattleEntity* PDefender, CBattleEntity* PAttacker, action_r
     }
 
     Action->spikesEffect  = result.get_type(0) == sol::type::number ? result.get<ActionReactKind>(0) : ActionReactKind::None;
-    Action->spikesMessage = result.get_type(1) == sol::type::number ? result.get<MsgBasic>(1) : MsgBasic::NONE;
+    Action->spikesMessage = result.get_type(1) == sol::type::number ? result.get<xi::MsgBasic>(1) : xi::MsgBasic::None;
     Action->spikesParam   = result.get_type(2) == sol::type::number ? result.get<int32>(2) : 0;
 }
 
 // Used by items
-int32 additionalEffectAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender, CItemWeapon* PItem, action_result_t* Action, int32 baseAttackDamage)
+auto additionalEffectAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender, CItemWeapon* PItem, action_result_t* Action, int32 baseAttackDamage) -> int32
 {
     TracyZoneScoped;
 
     sol::function additionalEffectAttack;
-    if (PAttacker->objtype == TYPE_PC)
+    if (dynamic_cast<const CCharEntity*>(PAttacker) != nullptr)
     {
         additionalEffectAttack = lua[sol::create_if_nil]["xi"]["additionalEffect"]["attack"];
     }
@@ -2698,20 +3176,20 @@ int32 additionalEffectAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender,
     }
 
     Action->additionalEffect = result.get_type(0) == sol::type::number ? result.get<ActionProcAddEffect>(0) : ActionProcAddEffect::None;
-    Action->addEffectMessage = result.get_type(1) == sol::type::number ? result.get<MsgBasic>(1) : MsgBasic::NONE;
+    Action->addEffectMessage = result.get_type(1) == sol::type::number ? result.get<xi::MsgBasic>(1) : xi::MsgBasic::None;
     Action->addEffectParam   = result.get_type(2) == sol::type::number ? result.get<int32>(2) : 0;
 
     return 0;
 }
 
 // Scripted additional effects
-int32 OnItemAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender, CItemWeapon* PItem, action_result_t* Action, int32 baseAttackDamage)
+auto OnItemAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender, CItemWeapon* PItem, action_result_t* Action, int32 baseAttackDamage) -> int32
 {
     TracyZoneScoped;
 
     std::string filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    sol::function onItemAdditionalEffect = GetCacheEntryFromFilename(filename)["onItemAdditionalEffect"].get<sol::function>();
+    sol::function onItemAdditionalEffect = getCachedFileFunction(filename, "onItemAdditionalEffect");
     if (!onItemAdditionalEffect.valid())
     {
         return -1;
@@ -2727,7 +3205,7 @@ int32 OnItemAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender,
     }
 
     Action->additionalEffect = result.get_type(0) == sol::type::number ? result.get<ActionProcAddEffect>(0) : ActionProcAddEffect::None;
-    Action->addEffectMessage = result.get_type(1) == sol::type::number ? result.get<MsgBasic>(1) : MsgBasic::NONE;
+    Action->addEffectMessage = result.get_type(1) == sol::type::number ? result.get<xi::MsgBasic>(1) : xi::MsgBasic::None;
     Action->addEffectParam   = result.get_type(2) == sol::type::number ? result.get<int32>(2) : 0;
 
     return 0;
@@ -2754,7 +3232,7 @@ void additionalEffectSpikes(CBattleEntity* PDefender, CBattleEntity* PAttacker, 
     }
 
     Action->spikesEffect  = result.get_type(0) == sol::type::number ? result.get<ActionReactKind>(0) : ActionReactKind::None;
-    Action->spikesMessage = result.get_type(1) == sol::type::number ? result.get<MsgBasic>(1) : MsgBasic::NONE;
+    Action->spikesMessage = result.get_type(1) == sol::type::number ? result.get<xi::MsgBasic>(1) : xi::MsgBasic::None;
     Action->spikesParam   = result.get_type(2) == sol::type::number ? result.get<int32>(2) : 0;
 }
 
@@ -2762,9 +3240,7 @@ void OnEffectGain(CBattleEntity* PEntity, CStatusEffect* PStatusEffect)
 {
     TracyZoneScoped;
 
-    std::string filename = fmt::format("./scripts/{}.lua", PStatusEffect->GetName());
-
-    sol::function onEffectGain = GetCacheEntryFromFilename(filename)["onEffectGain"].get<sol::function>();
+    sol::function onEffectGain = getEffectCachedFunction(PStatusEffect->GetName(), "onEffectGain");
     if (!onEffectGain.valid())
     {
         return;
@@ -2783,9 +3259,7 @@ void OnEffectTick(CBattleEntity* PEntity, CStatusEffect* PStatusEffect)
 {
     TracyZoneScoped;
 
-    std::string filename = fmt::format("./scripts/{}.lua", PStatusEffect->GetName());
-
-    sol::function onEffectTick = GetCacheEntryFromFilename(filename)["onEffectTick"].get<sol::function>();
+    sol::function onEffectTick = getEffectCachedFunction(PStatusEffect->GetName(), "onEffectTick");
     if (!onEffectTick.valid())
     {
         return;
@@ -2804,9 +3278,7 @@ void OnEffectLose(CBattleEntity* PEntity, CStatusEffect* PStatusEffect)
 {
     TracyZoneScoped;
 
-    std::string filename = fmt::format("./scripts/{}.lua", PStatusEffect->GetName());
-
-    sol::function onEffectLose = GetCacheEntryFromFilename(filename)["onEffectLose"].get<sol::function>();
+    sol::function onEffectLose = getEffectCachedFunction(PStatusEffect->GetName(), "onEffectLose");
     if (!onEffectLose.valid())
     {
         return;
@@ -2821,7 +3293,7 @@ void OnEffectLose(CBattleEntity* PEntity, CStatusEffect* PStatusEffect)
     }
 }
 
-void OnAttachmentEquip(CBattleEntity* PEntity, CItemPuppet* attachment)
+void OnAttachmentEquip(CBattleEntity* PEntity, const CItemPuppet* attachment)
 {
     TracyZoneScoped;
 
@@ -2833,7 +3305,7 @@ void OnAttachmentEquip(CBattleEntity* PEntity, CItemPuppet* attachment)
         return;
     }
 
-    auto result = onEquip(PEntity, attachment);
+    auto result = onEquip(PEntity, CLuaItemPuppet(attachment));
     if (!result.valid())
     {
         sol::error err = result;
@@ -2841,7 +3313,7 @@ void OnAttachmentEquip(CBattleEntity* PEntity, CItemPuppet* attachment)
     }
 }
 
-void OnAttachmentUnequip(CBattleEntity* PEntity, CItemPuppet* attachment)
+void OnAttachmentUnequip(CBattleEntity* PEntity, const CItemPuppet* attachment)
 {
     TracyZoneScoped;
 
@@ -2853,7 +3325,7 @@ void OnAttachmentUnequip(CBattleEntity* PEntity, CItemPuppet* attachment)
         return;
     }
 
-    auto result = onUnequip(PEntity, attachment);
+    auto result = onUnequip(PEntity, CLuaItemPuppet(attachment));
     if (!result.valid())
     {
         sol::error err = result;
@@ -2861,7 +3333,7 @@ void OnAttachmentUnequip(CBattleEntity* PEntity, CItemPuppet* attachment)
     }
 }
 
-void OnManeuverGain(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneuvers)
+void OnManeuverGain(CBattleEntity* PEntity, const CItemPuppet* attachment, uint8 maneuvers)
 {
     TracyZoneScoped;
 
@@ -2873,7 +3345,7 @@ void OnManeuverGain(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneu
         return;
     }
 
-    auto result = onManeuverGain(PEntity, attachment, maneuvers);
+    auto result = onManeuverGain(PEntity, CLuaItemPuppet(attachment), maneuvers);
     if (!result.valid())
     {
         sol::error err = result;
@@ -2881,7 +3353,7 @@ void OnManeuverGain(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneu
     }
 }
 
-void OnManeuverLose(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneuvers)
+void OnManeuverLose(CBattleEntity* PEntity, const CItemPuppet* attachment, uint8 maneuvers)
 {
     TracyZoneScoped;
 
@@ -2893,7 +3365,7 @@ void OnManeuverLose(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneu
         return;
     }
 
-    auto result = onManeuverLose(PEntity, attachment, maneuvers);
+    auto result = onManeuverLose(PEntity, CLuaItemPuppet(attachment), maneuvers);
     if (!result.valid())
     {
         sol::error err = result;
@@ -2901,7 +3373,7 @@ void OnManeuverLose(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneu
     }
 }
 
-void OnUpdateAttachment(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 maneuvers)
+void OnUpdateAttachment(CBattleEntity* PEntity, const CItemPuppet* attachment, uint8 maneuvers)
 {
     TracyZoneScoped;
 
@@ -2913,7 +3385,7 @@ void OnUpdateAttachment(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 m
         return;
     }
 
-    auto result = onUpdate(PEntity, attachment, maneuvers);
+    auto result = onUpdate(PEntity, CLuaItemPuppet(attachment), maneuvers);
     if (!result.valid())
     {
         sol::error err = result;
@@ -2923,19 +3395,19 @@ void OnUpdateAttachment(CBattleEntity* PEntity, CItemPuppet* attachment, uint8 m
 
 // We check the possibility of using the item.
 // If all is well, then return value - 0, in case of failure - error message number
-auto OnItemCheck(CBaseEntity* PTarget, CItem* PItem, ITEMCHECK param, CBaseEntity* PCaster) -> std::tuple<int32, int32, int32>
+auto OnItemCheck(CBaseEntity* PTarget, CItem* PItem, CBaseEntity* PCaster) -> std::tuple<int32, int32, int32>
 {
     TracyZoneScoped;
 
     auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    sol::function onItemCheck = GetCacheEntryFromFilename(filename)["onItemCheck"].get<sol::function>();
+    sol::function onItemCheck = getCachedFileFunction(filename, "onItemCheck");
     if (!onItemCheck.valid())
     {
         return { 56, 0, 0 };
     }
 
-    auto result = onItemCheck(PTarget, PItem, static_cast<uint32>(param), PCaster);
+    auto result = onItemCheck(PTarget, PItem, PCaster);
     if (!result.valid())
     {
         sol::error err = result;
@@ -2954,13 +3426,13 @@ auto OnItemCheck(CBaseEntity* PTarget, CItem* PItem, ITEMCHECK param, CBaseEntit
 // We use the subject. The return value is the message number or 0.
 // It is also necessary to somehow pass the message parameter (for example,
 // number of recovered MP)
-int32 OnItemUse(CBaseEntity* PUser, CBaseEntity* PTarget, CItem* PItem, action_t& action)
+auto OnItemUse(CBaseEntity* PUser, CBaseEntity* PTarget, CItem* PItem, action_t& action) -> int32
 {
     TracyZoneScoped;
 
     auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    sol::function onItemUse = GetCacheEntryFromFilename(filename)["onItemUse"].get<sol::function>();
+    sol::function onItemUse = getCachedFileFunction(filename, "onItemUse");
     if (!onItemUse.valid())
     {
         return 0;
@@ -2985,19 +3457,19 @@ int32 OnItemUse(CBaseEntity* PUser, CBaseEntity* PTarget, CItem* PItem, action_t
 }
 
 // Trigger Code on an item when it has been dropped
-void OnItemDrop(CBaseEntity* PUser, CItem* PItem)
+void OnItemDrop(CBaseEntity* PUser, CItem* PItem, IsRecycleBin recycleBin)
 {
     TracyZoneScoped;
 
     auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    sol::function onItemDrop = GetCacheEntryFromFilename(filename)["onItemDrop"].get<sol::function>();
+    sol::function onItemDrop = getCachedFileFunction(filename, "onItemDrop");
     if (!onItemDrop.valid())
     {
         return;
     }
 
-    auto result = onItemDrop(PUser, PItem);
+    auto result = onItemDrop(PUser, PItem, static_cast<bool>(recycleBin));
     if (!result.valid())
     {
         sol::error err = result;
@@ -3012,7 +3484,7 @@ void OnItemEquip(CBaseEntity* PUser, CItem* PItem)
 
     auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    sol::function onItemEquip = GetCacheEntryFromFilename(filename)["onItemEquip"].get<sol::function>();
+    sol::function onItemEquip = getCachedFileFunction(filename, "onItemEquip");
     if (!onItemEquip.valid())
     {
         return;
@@ -3033,7 +3505,7 @@ void OnItemUnequip(CBaseEntity* PUser, CItem* PItem)
 
     auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    sol::function onItemUnequip = GetCacheEntryFromFilename(filename)["onItemUnequip"].get<sol::function>();
+    sol::function onItemUnequip = getCachedFileFunction(filename, "onItemUnequip");
     if (!onItemUnequip.valid())
     {
         return;
@@ -3068,7 +3540,7 @@ void CheckForGearSet(CBaseEntity* PTarget)
     }
 }
 
-int32 OnSpellCast(CBattleEntity* PCaster, CBattleEntity* PTarget, CSpell* PSpell)
+auto OnSpellCast(CBattleEntity* PCaster, CBattleEntity* PTarget, CSpell* PSpell, action_t* action) -> int32
 {
     TracyZoneScoped;
 
@@ -3084,7 +3556,7 @@ int32 OnSpellCast(CBattleEntity* PCaster, CBattleEntity* PTarget, CSpell* PSpell
         return 0;
     }
 
-    auto result = onSpellCast(PCaster, PTarget, PSpell);
+    auto result = onSpellCast(PCaster, PTarget, PSpell, action);
     if (!result.valid())
     {
         sol::error err = result;
@@ -3101,7 +3573,7 @@ void OnSpellPrecast(CBattleEntity* PCaster, CSpell* PSpell)
 {
     TracyZoneScoped;
 
-    if (PCaster->objtype != TYPE_MOB)
+    if (dynamic_cast<const CCharEntity*>(PCaster) != nullptr)
     {
         return;
     }
@@ -3117,6 +3589,30 @@ void OnSpellPrecast(CBattleEntity* PCaster, CSpell* PSpell)
     {
         sol::error err = result;
         ShowError("luautils::onSpellPrecast: %s", err.what());
+        ReportErrorToPlayer(PCaster, err.what());
+    }
+}
+
+void OnSpellCastStart(CBattleEntity* PCaster, CBattleEntity* PTarget, CSpell* PSpell)
+{
+    TracyZoneScoped;
+
+    if (dynamic_cast<const CCharEntity*>(PCaster) != nullptr)
+    {
+        return;
+    }
+
+    sol::function onSpellCastStart = getEntityCachedFunction(PCaster, "onSpellCastStart");
+    if (!onSpellCastStart.valid())
+    {
+        return;
+    }
+
+    auto result = onSpellCastStart(PCaster, PTarget, PSpell);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::onSpellCastStart: %s", err.what());
         ReportErrorToPlayer(PCaster, err.what());
     }
 }
@@ -3145,7 +3641,7 @@ void OnSpellInterrupted(CBattleEntity* PCaster, CSpell* PSpell)
     }
 }
 
-std::tuple<std::optional<SpellID>, std::optional<CBattleEntity*>> OnMobSpellChoose(CBattleEntity* PCaster, CBattleEntity* PTarget, std::optional<SpellID> startingSpellId)
+auto OnMobSpellChoose(CBattleEntity* PCaster, CBattleEntity* PTarget, Maybe<xi::Spell> startingSpellId) -> std::tuple<Maybe<xi::Spell>, Maybe<CBattleEntity*>>
 {
     TracyZoneScoped;
 
@@ -3189,13 +3685,16 @@ std::tuple<std::optional<SpellID>, std::optional<CBattleEntity*>> OnMobSpellChoo
         }
     }
 
-    uint32 newSpellId = result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
+    std::tuple<Maybe<xi::Spell>, Maybe<CBattleEntity*>> retVal = {};
 
-    std::tuple<std::optional<SpellID>, std::optional<CBattleEntity*>> retVal = {};
-
-    if (newSpellId > 0)
+    if (result.get_type(0) == sol::type::number)
     {
-        std::get<0>(retVal) = static_cast<SpellID>(newSpellId);
+        const auto newSpellId = result.get<int32>(0);
+
+        if (newSpellId >= 0)
+        {
+            std::get<0>(retVal) = static_cast<xi::Spell>(newSpellId);
+        }
     }
 
     if (newTarget)
@@ -3252,7 +3751,7 @@ void OnWeaponskillHit(CBattleEntity* PMob, CBaseEntity* PAttacker, uint16 PWeapo
     }
 }
 
-bool OnTrustSpellCastCheckBattlefieldTrusts(CBattleEntity* PCaster) // Check if trust count would go over the limit when cast finishes (for simultaneous multi-party casts
+auto OnTrustSpellCastCheckBattlefieldTrusts(CBattleEntity* PCaster) -> bool // Check if trust count would go over the limit when cast finishes (for simultaneous multi-party casts
 {
     TracyZoneScoped;
 
@@ -3394,7 +3893,7 @@ void OnPath(CBaseEntity* PEntity)
 {
     TracyZoneScoped;
 
-    if (PEntity == nullptr || PEntity->objtype == TYPE_PC)
+    if (PEntity == nullptr || dynamic_cast<const CCharEntity*>(PEntity) != nullptr)
     {
         return;
     }
@@ -3417,7 +3916,7 @@ void OnPathPoint(CBaseEntity* PEntity)
 {
     TracyZoneScoped;
 
-    if (PEntity == nullptr || PEntity->objtype == TYPE_PC)
+    if (PEntity == nullptr || dynamic_cast<const CCharEntity*>(PEntity) != nullptr)
     {
         return;
     }
@@ -3440,7 +3939,7 @@ void OnPathComplete(CBaseEntity* PEntity)
 {
     TracyZoneScoped;
 
-    if (PEntity == nullptr || PEntity->objtype == TYPE_PC)
+    if (PEntity == nullptr || dynamic_cast<const CCharEntity*>(PEntity) != nullptr)
     {
         return;
     }
@@ -3459,7 +3958,25 @@ void OnPathComplete(CBaseEntity* PEntity)
     }
 }
 
-int32 OnBattlefieldHandlerInitialize(CZone* PZone)
+void OnShopBuy(CCharEntity* PChar, CBaseEntity* PNpc, uint16 itemId, uint32 quantity, uint32 gil)
+{
+    TracyZoneScoped;
+
+    sol::function onShopBuy = getEntityCachedFunction(PNpc, "onShopBuy");
+    if (!onShopBuy.valid())
+    {
+        return;
+    }
+
+    auto result = onShopBuy(PChar, PNpc, itemId, quantity, gil);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::OnShopBuy: %s", err.what());
+    }
+}
+
+auto OnBattlefieldHandlerInitialize(CZone* PZone) -> int32
 {
     TracyZoneScoped;
 
@@ -3541,22 +4058,6 @@ void OnMobEngage(CBaseEntity* PMob, CBaseEntity* PTarget)
         return;
     }
 
-    std::string filename;
-    if (PMob->objtype == TYPE_PET)
-    {
-        filename = fmt::format("./scripts/globals/pets/{}.lua", static_cast<CPetEntity*>(PMob)->GetScriptName());
-    }
-    else
-    {
-        filename = fmt::format("./scripts/zones/{}/mobs/{}.lua", PMob->loc.zone->getName(), PMob->getName());
-    }
-
-    if (PTarget->objtype == TYPE_PC)
-    {
-        ((CCharEntity*)PTarget)->eventPreparation->targetEntity = PMob;
-        ((CCharEntity*)PTarget)->eventPreparation->scriptFile   = filename;
-    }
-
     sol::function onMobEngage = getEntityCachedFunction(PMob, "onMobEngage");
     if (!onMobEngage.valid())
     {
@@ -3586,7 +4087,7 @@ void OnMobDisengage(CBaseEntity* PMob)
         return;
     }
 
-    auto weather = PMob->loc.zone->GetWeather();
+    auto weather = PMob->loc.zone->weather().current();
 
     auto result = onMobDisengage(PMob, weather);
     if (!result.valid())
@@ -3599,6 +4100,7 @@ void OnMobDisengage(CBaseEntity* PMob)
 void OnMobFollow(CBaseEntity* PMob, CBaseEntity* PTarget)
 {
     TracyZoneScoped;
+
     if (PTarget == nullptr || PMob == nullptr)
     {
         return;
@@ -3621,6 +4123,7 @@ void OnMobFollow(CBaseEntity* PMob, CBaseEntity* PTarget)
 void OnMobUnfollow(CBaseEntity* PMob, CBaseEntity* PTarget)
 {
     TracyZoneScoped;
+
     if (PTarget == nullptr || PMob == nullptr)
     {
         return;
@@ -3695,9 +4198,6 @@ void OnMobDeath(CBaseEntity* PMob, CBaseEntity* PKiller)
         return;
     }
 
-    std::string zone_name = PMob->loc.zone->getName();
-    std::string mob_name  = PMob->getName();
-
     CCharEntity* PChar = dynamic_cast<CCharEntity*>(PKiller);
 
     auto optParams = lua.create_table();
@@ -3714,13 +4214,13 @@ void OnMobDeath(CBaseEntity* PMob, CBaseEntity* PKiller)
             return;
         }
 
-        // clang-format off
-            PChar->ForAlliance([PMob, PChar, &onMobDeathEx](CBattleEntity* PMember)
+        PChar->ForAlliance(
+            [PMob, PChar, &onMobDeathEx](CBattleEntity* PMember)
             {
                 if (PMember->getZone() == PChar->getZone())
                 {
                     bool isKiller          = PMember == PChar;
-                    bool   isWeaponSkillKill = (PMob->GetLocalVar("weaponskillHit") & 0xFFFFFF) > 0;
+                    bool isWeaponSkillKill = (PMob->GetLocalVar("weaponskillHit") & 0xFFFFFF) > 0;
 
                     auto result = onMobDeathEx(PMob, PMember, isKiller, isWeaponSkillKill);
                     if (!result.valid())
@@ -3730,17 +4230,16 @@ void OnMobDeath(CBaseEntity* PMob, CBaseEntity* PKiller)
                     }
                 }
             });
-        // clang-format on
 
         auto filename = fmt::format("./scripts/zones/{}/mobs/{}.lua", PMob->loc.zone->getName(), PMob->getName());
 
         auto          onMobDeathFramework = lua["InteractionGlobal"]["onMobDeath"];
         sol::function onMobDeath          = getEntityCachedFunction(PMob, "onMobDeath");
 
-        // clang-format off
-            PChar->ForAlliance([PMob, PChar, &onMobDeathFramework, &onMobDeath, &filename, &optParams](CBattleEntity* PPartyMember)
+        PChar->ForAlliance(
+            [PMob, PChar, &onMobDeathFramework, &onMobDeath, &filename, &optParams](CBattleEntity* PPartyMember)
             {
-                CCharEntity* PMember = (CCharEntity*)PPartyMember;
+                CCharEntity* PMember = static_cast<CCharEntity*>(PPartyMember);
                 if (PMember && PMember->getZone() == PChar->getZone())
                 {
                     uint32 weaponskillVar    = PMob->GetLocalVar("weaponskillHit");
@@ -3753,8 +4252,21 @@ void OnMobDeath(CBaseEntity* PMob, CBaseEntity* PKiller)
                     optParams["weaponskillUsed"]   = weaponskillUsed;
                     optParams["weaponskillDamage"] = weaponskillDamage;
 
+                    // An event the kill starts copies these. One it doesn't must not inherit them.
+                    const auto previousPrep = *PChar->eventPreparation;
+                    const auto restorePrep  = xi::finally(
+                        [PChar, previousPrep]()
+                        {
+                            *PChar->eventPreparation = previousPrep;
+                        });
+
                     PChar->eventPreparation->targetEntity = PMob;
                     PChar->eventPreparation->scriptFile   = filename;
+
+                    if (const auto title = static_cast<CMobEntity*>(PMob)->m_Title; title != xi::Title::None)
+                    {
+                        charutils::setTitle(PMember, title);
+                    }
 
                     // onMobDeath(mob, player, optParams)
                     auto result = onMobDeathFramework(PMob, PMember, optParams, onMobDeath);
@@ -3769,7 +4281,6 @@ void OnMobDeath(CBaseEntity* PMob, CBaseEntity* PKiller)
                     PChar->PAI->EventHandler.triggerListener("DEFEATED_MOB", PMob, PMember, optParams);
                 }
             });
-        // clang-format on
     }
     else
     {
@@ -3788,7 +4299,7 @@ void OnMobDeath(CBaseEntity* PMob, CBaseEntity* PKiller)
     }
 }
 
-int32 OnMobSpawnCheck(CBaseEntity* PMob)
+auto OnMobSpawnCheck(CBaseEntity* PMob) -> int32
 {
     TracyZoneScoped;
 
@@ -3984,7 +4495,7 @@ void OnGameHour(CZone* PZone)
     }
 }
 
-void OnZoneWeatherChange(const uint16 zoneId, Weather weather)
+void OnZoneWeatherChange(const xi::ZoneId zoneId, xi::Weather weather)
 {
     TracyZoneScoped;
 
@@ -4011,7 +4522,7 @@ void OnZoneWeatherChange(const uint16 zoneId, Weather weather)
     }
 }
 
-void OnTOTDChange(uint16 ZoneID, uint8 TOTD)
+void OnTOTDChange(const xi::ZoneId ZoneID, const uint8 TOTD)
 {
     TracyZoneScoped;
 
@@ -4038,7 +4549,7 @@ void OnTOTDChange(uint16 ZoneID, uint8 TOTD)
     }
 }
 
-std::tuple<int32, uint8, uint8> OnUseWeaponSkill(CBattleEntity* PChar, CBaseEntity* PMob, CWeaponSkill* wskill, uint16 tp, bool primary, action_t& action, CBattleEntity* taChar)
+auto OnUseWeaponSkill(CBattleEntity* PChar, CBaseEntity* PMob, CWeaponSkill* wskill, uint16 tp, bool primary, action_t& action, CBattleEntity* taChar) -> std::tuple<int32, uint8, uint8>
 {
     TracyZoneScoped;
 
@@ -4065,45 +4576,44 @@ std::tuple<int32, uint8, uint8> OnUseWeaponSkill(CBattleEntity* PChar, CBaseEnti
 
     if (criticalHit)
     {
-        luautils::OnCriticalHit((CBattleEntity*)PMob, PChar);
+        luautils::OnCriticalHit(static_cast<CBattleEntity*>(PMob), PChar);
     }
 
     return std::make_tuple(dmg, tpHitsLanded, extraHitsLanded);
 }
 
-uint16 OnMobMobskillChoose(CBattleEntity* PMob, CBattleEntity* PTarget, uint16 chosenSkillId)
+auto OnMobMobskillChoose(CBattleEntity* PMob, CBattleEntity* PTarget, const xi::MobSkill chosenSkill) -> xi::MobSkill
 {
     TracyZoneScoped;
 
     if (PMob == nullptr || PTarget == nullptr)
     {
-        return 0;
+        return xi::MobSkill::None;
     }
 
     sol::function onMobMobskillChoose = getEntityCachedFunction(PMob, "onMobMobskillChoose");
     if (!onMobMobskillChoose.valid())
     {
-        return 0;
+        return xi::MobSkill::None;
     }
 
-    auto result = onMobMobskillChoose(PMob, PTarget, chosenSkillId);
+    auto result = onMobMobskillChoose(PMob, PTarget, chosenSkill);
     if (!result.valid())
     {
         sol::error err = result;
         ShowError("luautils::onMobMobskillChoose: %s", err.what());
-        return 0;
+        return xi::MobSkill::None;
     }
 
-    uint16 retVal = result.get_type(0) == sol::type::number ? result.template get<uint16>(0) : 0;
-    if (retVal > 0)
+    if (result.get_type(0) != sol::type::number)
     {
-        return retVal;
+        return xi::MobSkill::None;
     }
 
-    return 0;
+    return static_cast<xi::MobSkill>(result.template get<uint16>(0));
 }
 
-int32 OnMobWeaponSkill(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill, action_t* action)
+auto OnMobWeaponSkill(CBaseEntity* PMob, CBaseEntity* PTarget, CMobSkill* PMobSkill, action_t* action) -> int32
 {
     TracyZoneScoped;
 
@@ -4115,7 +4625,7 @@ int32 OnMobWeaponSkill(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobS
         auto onMobWeaponSkill = lua["xi"]["zones"][zone]["mobs"][name]["onMobWeaponSkill"];
         if (onMobWeaponSkill.valid())
         {
-            auto result = onMobWeaponSkill(PTarget, PMob, PMobSkill, action);
+            auto result = onMobWeaponSkill(PMob, PTarget, PMobSkill, action);
             if (!result.valid())
             {
                 sol::error err = result;
@@ -4134,7 +4644,7 @@ int32 OnMobWeaponSkill(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobS
         return 0;
     }
 
-    auto result = onMobWeaponSkill(PTarget, PMob, PMobSkill, action);
+    auto result = onMobWeaponSkill(PMob, PTarget, PMobSkill, action);
     if (!result.valid())
     {
         sol::error err = result;
@@ -4145,7 +4655,7 @@ int32 OnMobWeaponSkill(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobS
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
 }
 
-int32 OnMobSkillCheck(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill)
+auto OnMobSkillCheck(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill) -> int32
 {
     TracyZoneScoped;
 
@@ -4168,7 +4678,7 @@ int32 OnMobSkillCheck(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSk
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : -5;
 }
 
-CBattleEntity* OnMobSkillTarget(CBattleEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill)
+auto OnMobSkillTarget(CBattleEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill) -> CBattleEntity*
 {
     TracyZoneScoped;
 
@@ -4199,7 +4709,7 @@ CBattleEntity* OnMobSkillTarget(CBattleEntity* PTarget, CBaseEntity* PMob, CMobS
     return PTarget;
 }
 
-std::optional<timer::duration> OnMobSkillReadyTime(CBattleEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill)
+auto OnMobSkillReadyTime(CBattleEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill) -> Maybe<timer::duration>
 {
     TracyZoneScoped;
 
@@ -4248,13 +4758,13 @@ void OnMobSkillFinalize(CBaseEntity* PMob, CMobSkill* PMobSkill)
     }
 }
 
-int32 OnAutomatonAbilityCheck(CBaseEntity* PTarget, CAutomatonEntity* PAutomaton, CMobSkill* PMobSkill)
+auto OnAutomatonAbilityCheck(CBaseEntity* PTarget, CAutomatonEntity* PAutomaton, CMobSkill* PMobSkill) -> int32
 {
     TracyZoneScoped;
 
     auto filename = fmt::format("./scripts/actions/abilities/pets/automaton/{}.lua", PMobSkill->getName());
 
-    sol::function onAutomatonAbilityCheck = GetCacheEntryFromFilename(filename)["onAutomatonAbilityCheck"];
+    sol::function onAutomatonAbilityCheck = getCachedFileFunction(filename, "onAutomatonAbilityCheck");
     if (!onAutomatonAbilityCheck.valid())
     {
         return 1;
@@ -4271,11 +4781,11 @@ int32 OnAutomatonAbilityCheck(CBaseEntity* PTarget, CAutomatonEntity* PAutomaton
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : -5;
 }
 
-int32 OnAutomatonAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill, CBaseEntity* PMobMaster, action_t* action)
+auto OnAutomatonAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill, CBaseEntity* PMobMaster, action_t* action) -> int32
 {
     auto filename = fmt::format("./scripts/actions/abilities/pets/automaton/{}.lua", PMobSkill->getName());
 
-    sol::function onAutomatonAbility = GetCacheEntryFromFilename(filename)["onAutomatonAbility"];
+    sol::function onAutomatonAbility = getCachedFileFunction(filename, "onAutomatonAbility");
     if (!onAutomatonAbility.valid())
     {
         return 0;
@@ -4292,115 +4802,63 @@ int32 OnAutomatonAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMo
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
 }
 
-auto GetMonstrosityLuaTable(CCharEntity* PChar) -> sol::table
+auto GetMonstrosityLuaTable(const monstrosity::MonstrosityData_t& data) -> sol::table
 {
     TracyZoneScoped;
 
     // TODO: lua_monstrosity.cpp?
     auto table = lua.create_table();
 
-    table["monstrosityId"] = PChar->m_PMonstrosity->MonstrosityId;
-    table["species"]       = PChar->m_PMonstrosity->Species;
-    table["flags"]         = PChar->m_PMonstrosity->Flags;
-    table["entry_x"]       = PChar->m_PMonstrosity->EntryPos.x;
-    table["entry_y"]       = PChar->m_PMonstrosity->EntryPos.y;
-    table["entry_z"]       = PChar->m_PMonstrosity->EntryPos.z;
-    table["entry_rot"]     = PChar->m_PMonstrosity->EntryPos.rotation;
-    table["entry_zone_id"] = PChar->m_PMonstrosity->EntryZoneId;
-    table["entry_mjob"]    = PChar->m_PMonstrosity->EntryMainJob;
-    table["entry_sjob"]    = PChar->m_PMonstrosity->EntrySubJob;
+    table["monstrosityId"] = data.MonstrosityId;
+    table["species"]       = data.Species;
+    table["flags"]         = data.Flags;
+    table["entry_x"]       = data.EntryPos.x;
+    table["entry_y"]       = data.EntryPos.y;
+    table["entry_z"]       = data.EntryPos.z;
+    table["entry_rot"]     = data.EntryPos.rotation;
+    table["entry_zone_id"] = data.EntryZoneId;
+    table["entry_mjob"]    = data.EntryMainJob;
+    table["entry_sjob"]    = data.EntrySubJob;
 
+    // Keys stay 0-based to match the C++ arrays.
+    const auto toTable = [](const auto& values) -> sol::table
     {
-        std::size_t idx = 0;
-        table["levels"] = lua.create_table();
-        for (auto entry : PChar->m_PMonstrosity->levels)
+        auto out = lua.create_table();
+        for (std::size_t idx = 0; idx < values.size(); ++idx)
         {
-            table["levels"][idx++] = entry;
+            out[idx] = values[idx];
         }
-    }
 
-    {
-        std::size_t idx    = 0;
-        table["instincts"] = lua.create_table();
-        for (auto entry : PChar->m_PMonstrosity->instincts)
-        {
-            table["instincts"][idx++] = entry;
-        }
-    }
+        return out;
+    };
 
-    {
-        std::size_t idx   = 0;
-        table["variants"] = lua.create_table();
-        for (auto entry : PChar->m_PMonstrosity->variants)
-        {
-            table["variants"][idx++] = entry;
-        }
-    }
+    table["levels"]    = toTable(data.levels);
+    table["instincts"] = toTable(data.instincts);
+    table["variants"]  = toTable(data.variants);
 
     return table;
 }
 
-void SetMonstrosityLuaTable(CCharEntity* PChar, sol::table table)
+void SetMonstrosityLuaTable(monstrosity::MonstrosityData_t& data, sol::table table)
 {
     TracyZoneScoped;
 
-    if (table["monstrosityId"].valid())
-    {
-        PChar->m_PMonstrosity->MonstrosityId = table.get<uint8>("monstrosityId");
-    }
-
-    if (table["species"].valid())
-    {
-        PChar->m_PMonstrosity->Species = table.get<uint16>("species");
-    }
-
-    if (table["flags"].valid())
-    {
-        PChar->m_PMonstrosity->Flags = table.get<uint16>("flags");
-    }
-
-    if (table["entry_x"].valid())
-    {
-        PChar->m_PMonstrosity->EntryPos.x = table.get<float>("entry_x");
-    }
-
-    if (table["entry_y"].valid())
-    {
-        PChar->m_PMonstrosity->EntryPos.y = table.get<float>("entry_y");
-    }
-
-    if (table["entry_z"].valid())
-    {
-        PChar->m_PMonstrosity->EntryPos.z = table.get<float>("entry_z");
-    }
-
-    if (table["entry_rot"].valid())
-    {
-        PChar->m_PMonstrosity->EntryPos.rotation = table.get<uint8>("entry_rot");
-    }
-
-    if (table["entry_zone_id"].valid())
-    {
-        PChar->m_PMonstrosity->EntryZoneId = table.get<uint16>("entry_zone_id");
-    }
-
-    if (table["entry_mjob"].valid())
-    {
-        PChar->m_PMonstrosity->EntryMainJob = table.get<uint8>("entry_mjob");
-    }
-
-    if (table["entry_sjob"].valid())
-    {
-        PChar->m_PMonstrosity->EntrySubJob = table.get<uint8>("entry_sjob");
-    }
+    data.MonstrosityId     = table.get_or<uint8>("monstrosityId", data.MonstrosityId);
+    data.Species           = table.get_or<uint16>("species", data.Species);
+    data.Flags             = table.get_or<uint16>("flags", data.Flags);
+    data.EntryPos.x        = table.get_or<float>("entry_x", data.EntryPos.x);
+    data.EntryPos.y        = table.get_or<float>("entry_y", data.EntryPos.y);
+    data.EntryPos.z        = table.get_or<float>("entry_z", data.EntryPos.z);
+    data.EntryPos.rotation = table.get_or<uint8>("entry_rot", data.EntryPos.rotation);
+    data.EntryZoneId       = table.get_or<uint16>("entry_zone_id", data.EntryZoneId);
+    data.EntryMainJob      = table.get_or<uint8>("entry_mjob", data.EntryMainJob);
+    data.EntrySubJob       = table.get_or<uint8>("entry_sjob", data.EntrySubJob);
 
     if (table["levels"].valid())
     {
         for (const auto& [keyObj, valObj] : table.get<sol::table>("levels"))
         {
-            uint8 key = keyObj.as<uint8>();
-            uint8 val = valObj.as<uint8>();
-            PChar->m_PMonstrosity->levels[key] |= val;
+            data.levels.at(keyObj.as<uint8>()) = valObj.as<uint8>();
         }
     }
 
@@ -4408,9 +4866,7 @@ void SetMonstrosityLuaTable(CCharEntity* PChar, sol::table table)
     {
         for (const auto& [keyObj, valObj] : table.get<sol::table>("instincts"))
         {
-            uint8 key = keyObj.as<uint8>();
-            uint8 val = valObj.as<uint8>();
-            PChar->m_PMonstrosity->instincts[key] |= val;
+            data.instincts.at(keyObj.as<uint8>()) |= valObj.as<uint8>();
         }
     }
 
@@ -4418,30 +4874,8 @@ void SetMonstrosityLuaTable(CCharEntity* PChar, sol::table table)
     {
         for (const auto& [keyObj, valObj] : table.get<sol::table>("variants"))
         {
-            uint8 key = keyObj.as<uint8>();
-            uint8 val = valObj.as<uint8>();
-            PChar->m_PMonstrosity->variants[key] |= val;
+            data.variants.at(keyObj.as<uint8>()) |= valObj.as<uint8>();
         }
-    }
-}
-
-void OnMonstrosityUpdate(CCharEntity* PChar)
-{
-    TracyZoneScoped;
-
-    sol::function onMonstrosityUpdate = lua["xi"]["monstrosity"]["onMonstrosityUpdate"];
-    if (!onMonstrosityUpdate.valid())
-    {
-        ShowError("luautils::OnMonstrosityUpdate");
-        return;
-    }
-
-    auto result = onMonstrosityUpdate(PChar, GetMonstrosityLuaTable(PChar));
-    if (!result.valid())
-    {
-        sol::error err = result;
-        ShowError("luautils::OnMonstrosityUpdate: %s", err.what());
-        return;
     }
 }
 
@@ -4452,7 +4886,7 @@ void OnMonstrosityReturnToEntrance(CCharEntity* PChar)
     sol::function onMonstrosityReturnToEntrance = lua["xi"]["monstrosity"]["onMonstrosityReturnToEntrance"];
     if (!onMonstrosityReturnToEntrance.valid())
     {
-        ShowError("luautils::retuonMonstrosityReturnToEntrancernToEntrance");
+        ShowError("luautils::onMonstrosityReturnToEntrance: function not found");
         return;
     }
 
@@ -4465,7 +4899,49 @@ void OnMonstrosityReturnToEntrance(CCharEntity* PChar)
     }
 }
 
-int32 OnMagicCastingCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CSpell* PSpell)
+auto OnWorldPassRequest(CCharEntity* PChar, const uint16 para) -> WorldPassReply
+{
+    TracyZoneScoped;
+
+    // the client shows "unable to connect" for these and never hangs waiting
+    WorldPassReply reply;
+    if (para & 1)
+    {
+        reply.type = 5; // unavailable
+    }
+
+    sol::function onRequest = lua["xi"]["worldPass"]["onRequest"];
+    if (!onRequest.valid())
+    {
+        ShowError("luautils::OnWorldPassRequest: function not found");
+        return reply;
+    }
+
+    auto result = onRequest(PChar, para, PChar->currentEvent->eventId);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::OnWorldPassRequest: %s", err.what());
+        return reply;
+    }
+
+    if (result.get_type() != sol::type::table)
+    {
+        return reply;
+    }
+
+    const sol::table table = result;
+
+    reply.type      = table.get_or<uint8>("type", reply.type);
+    reply.leftNum   = table.get_or<int32>("leftNum", reply.leftNum);
+    reply.leftHours = table.get_or<int32>("leftHours", reply.leftHours);
+    reply.price     = table.get_or<int32>("price", reply.price);
+    reply.code      = table.get_or<std::string>("code", reply.code);
+
+    return reply;
+}
+
+auto OnMagicCastingCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CSpell* PSpell) -> int32
 {
     TracyZoneScoped;
 
@@ -4487,7 +4963,7 @@ int32 OnMagicCastingCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CSpell* PSpe
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : -5;
 }
 
-int32 OnAbilityCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CAbility* PAbility, CBaseEntity** PMsgTarget)
+auto OnAbilityCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CAbility* PAbility, CBaseEntity** PMsgTarget) -> int32
 {
     TracyZoneScoped;
 
@@ -4507,7 +4983,7 @@ int32 OnAbilityCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CAbility* PAbilit
         filename = fmt::format("./scripts/actions/abilities/{}.lua", PAbility->getName());
     }
 
-    sol::function onAbilityCheck = GetCacheEntryFromFilename(filename)["onAbilityCheck"];
+    sol::function onAbilityCheck = getCachedFileFunction(filename, "onAbilityCheck");
     if (!onAbilityCheck.valid())
     {
         // TODO: We rely on this to fail silently in certain cases, but this is bad :(
@@ -4533,13 +5009,13 @@ int32 OnAbilityCheck(CBaseEntity* PChar, CBaseEntity* PTarget, CAbility* PAbilit
     return result0 ? result0 : 0; // Default to no Message
 }
 
-int32 OnPetAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill, CBaseEntity* PMobMaster, action_t* action)
+auto OnPetAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill, CBaseEntity* PMobMaster, action_t* action) -> int32
 {
     TracyZoneScoped;
 
     std::string filename = fmt::format("./scripts/actions/abilities/pets/{}.lua", PMobSkill->getName());
 
-    sol::function onPetAbility = GetCacheEntryFromFilename(filename)["onPetAbility"];
+    sol::function onPetAbility = getCachedFileFunction(filename, "onPetAbility");
     if (!onPetAbility.valid())
     {
         return 0;
@@ -4557,13 +5033,12 @@ int32 OnPetAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill
     // TODO: This probably shouldn't be in here
     if (PMob->objtype == TYPE_PET && settings::get<bool>("map.SKILLUP_BLOODPACT"))
     {
-        CPetEntity* PPet = (CPetEntity*)PMob;
-        if (PPet->getPetType() == PET_TYPE::AVATAR && PPet->PMaster->objtype == TYPE_PC)
+        CPetEntity* PPet = static_cast<CPetEntity*>(PMob);
+        if (auto* PMaster = dynamic_cast<CCharEntity*>(PPet->PMaster); PPet->getPetType() == PET_TYPE::AVATAR && PMaster)
         {
-            CCharEntity* PMaster = (CCharEntity*)PPet->PMaster;
-            if (PMaster->GetMJob() == JOB_SMN)
+            if (PMaster->GetMJob() == xi::Job::SMN)
             {
-                charutils::TrySkillUP(PMaster, SKILL_SUMMONING_MAGIC, PMaster->GetMLevel());
+                charutils::TrySkillUP(PMaster, xi::SkillType::SummoningMagic, PMaster->GetMLevel());
             }
         }
     }
@@ -4571,13 +5046,13 @@ int32 OnPetAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
 }
 
-int32 OnPetAbility(CBaseEntity* PTarget, CPetEntity* PPet, CPetSkill* PPetSkill, CBaseEntity* PMobMaster, action_t* action)
+auto OnPetAbility(CBaseEntity* PTarget, CPetEntity* PPet, CPetSkill* PPetSkill, CBaseEntity* PMobMaster, action_t* action) -> int32
 {
     TracyZoneScoped;
 
     std::string filename = fmt::format("./scripts/actions/abilities/pets/{}.lua", PPetSkill->getName());
 
-    sol::function onPetAbility = GetCacheEntryFromFilename(filename)["onPetAbility"];
+    sol::function onPetAbility = getCachedFileFunction(filename, "onPetAbility");
     if (!onPetAbility.valid())
     {
         return 0;
@@ -4591,19 +5066,18 @@ int32 OnPetAbility(CBaseEntity* PTarget, CPetEntity* PPet, CPetSkill* PPetSkill,
         return 0;
     }
 
-    if (PPet->getPetType() == PET_TYPE::AVATAR && PPet->PMaster->objtype == TYPE_PC)
+    if (auto* PMaster = dynamic_cast<CCharEntity*>(PPet->PMaster); PPet->getPetType() == PET_TYPE::AVATAR && PMaster)
     {
-        CCharEntity* PMaster = (CCharEntity*)PPet->PMaster;
-        if (PMaster->GetMJob() == JOB_SMN)
+        if (PMaster->GetMJob() == xi::Job::SMN)
         {
-            charutils::TrySkillUP(PMaster, SKILL_SUMMONING_MAGIC, PMaster->GetMLevel());
+            charutils::TrySkillUP(PMaster, xi::SkillType::SummoningMagic, PMaster->GetMLevel());
         }
     }
 
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
 }
 
-int32 OnUseAbility(CBattleEntity* PUser, CBattleEntity* PTarget, CAbility* PAbility, action_t* action)
+auto OnUseAbility(CBattleEntity* PUser, CBattleEntity* PTarget, CAbility* PAbility, action_t* action) -> int32
 {
     TracyZoneScoped;
 
@@ -4617,7 +5091,7 @@ int32 OnUseAbility(CBattleEntity* PUser, CBattleEntity* PTarget, CAbility* PAbil
         filename = fmt::format("./scripts/actions/abilities/{}.lua", PAbility->getName());
     }
 
-    sol::function onUseAbility = GetCacheEntryFromFilename(filename)["onUseAbility"];
+    sol::function onUseAbility = getCachedFileFunction(filename, "onUseAbility");
     if (!onUseAbility.valid())
     {
         ShowWarning("luautils::onUseAbility - Ability %s not found.", PAbility->getName());
@@ -4635,7 +5109,7 @@ int32 OnUseAbility(CBattleEntity* PUser, CBattleEntity* PTarget, CAbility* PAbil
     return result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
 }
 
-int32 OnSteal(CBattleEntity* PChar, CBattleEntity* PMob, CAbility* PAbility, action_t* action)
+auto OnSteal(CBattleEntity* PChar, CBattleEntity* PMob, CAbility* PAbility, action_t* action) -> int32
 {
     TracyZoneScoped;
 
@@ -4651,7 +5125,7 @@ int32 OnSteal(CBattleEntity* PChar, CBattleEntity* PMob, CAbility* PAbility, act
     ShowTraceFmt("luautils::OnSteal: {} ({}) -> {}", PChar->getName(), zone, name);
 
     auto onStealFramework = lua["InteractionGlobal"]["onSteal"];
-    auto onSteal          = GetCacheEntryFromFilename(filename)["onSteal"];
+    auto onSteal          = getCachedFileFunction(filename, "onSteal");
 
     auto result = onStealFramework(PChar, PMob, PAbility, action, onSteal);
     if (!result.valid())
@@ -4670,7 +5144,53 @@ int32 OnSteal(CBattleEntity* PChar, CBattleEntity* PMob, CAbility* PAbility, act
     return 0;
 }
 
-bool OnCanUseSpell(CBattleEntity* PChar, CSpell* PSpell) // triggers when CanUseSpell is invoked on spell.cpp for PCs only
+auto OnFishingCheck(CCharEntity* PChar, const uint8 areaId) -> std::vector<uint32>
+{
+    TracyZoneScoped;
+
+    std::vector<uint32> catchIds;
+
+    if (PChar == nullptr)
+    {
+        return catchIds;
+    }
+
+    auto onFishingCheckFramework = lua["InteractionGlobal"]["onFishingCheck"];
+
+    auto result = onFishingCheckFramework(PChar, areaId);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::onFishingCheck: %s", err.what());
+        return catchIds;
+    }
+
+    if (result.get_type(0) != sol::type::table)
+    {
+        return catchIds;
+    }
+
+    // Each handler returns a list of catch ids, which may be empty
+    for (const auto& [key, answer] : result.get<sol::table>(0))
+    {
+        if (answer.get_type() != sol::type::table)
+        {
+            continue;
+        }
+
+        for (const auto& [index, catchId] : answer.as<sol::table>())
+        {
+            if (catchId.get_type() == sol::type::number)
+            {
+                catchIds.emplace_back(catchId.as<uint32>());
+            }
+        }
+    }
+
+    return catchIds;
+}
+
+auto OnCanUseSpell(CBattleEntity* PChar, CSpell* PSpell) -> bool // triggers when CanUseSpell is invoked on spell.cpp for PCs only
 {
     TracyZoneScoped;
 
@@ -4695,18 +5215,19 @@ bool OnCanUseSpell(CBattleEntity* PChar, CSpell* PSpell) // triggers when CanUse
 void Terminate()
 {
     TracyZoneScoped;
-    // clang-format off
-        zoneutils::ForEachZone([](CZone* PZone)
+
+    zoneutils::ForEachZone(
+        [](CZone* PZone)
         {
-            PZone->ForEachChar([](CCharEntity* PChar)
-            {
-                PChar->PersistData();
-                charutils::SaveCharPosition(PChar);
-                charutils::SaveCharStats(PChar);
-                charutils::SaveCharExp(PChar, PChar->GetMJob());
-            });
+            PZone->ForEachChar(
+                [](CCharEntity* PChar)
+                {
+                    persist::flush(PChar, IsLogout::Yes);
+                    charutils::SaveCharStats(PChar);
+                    charutils::SaveCharExp(PChar, PChar->GetMJob());
+                });
         });
-    // clang-format on
+
     std::exit(1);
 }
 
@@ -4716,14 +5237,14 @@ auto GetCachedInstanceScript(uint16 instanceId) -> sol::table
 
     auto instanceData = instanceutils::GetInstanceData(instanceId);
 
-    auto cachedInstanceScript = GetCacheEntryFromFilename(instanceData.filename);
-    if (!cachedInstanceScript.valid())
+    auto instanceScript = GetLuaObjectFromFilename(instanceData.filename);
+    if (!instanceScript.valid())
     {
-        ShowError("luautils::GetCachedInstanceScript: Could not retrieve cache entry for %d", instanceId);
+        ShowError("luautils::GetCachedInstanceScript: Could not retrieve Lua object for instance %d", instanceId);
         return sol::lua_nil;
     }
 
-    return cachedInstanceScript;
+    return instanceScript;
 }
 
 void OnInstanceZoneIn(CCharEntity* PChar, CInstance* PInstance)
@@ -4758,10 +5279,8 @@ void AfterInstanceRegister(CBaseEntity* PChar)
 
     TracyZoneScoped;
 
-    auto zone     = PChar->loc.zone->getName();
-    auto instance = PChar->PInstance->GetName();
-
-    auto afterInstanceRegister = lua["xi"]["zones"][zone]["instances"][instance]["afterInstanceRegister"];
+    auto instanceData          = instanceutils::GetInstanceData(PChar->PInstance->GetID());
+    auto afterInstanceRegister = getCachedFileFunction(instanceData.filename, "afterInstanceRegister");
     if (!afterInstanceRegister.valid())
     {
         return;
@@ -4775,7 +5294,7 @@ void AfterInstanceRegister(CBaseEntity* PChar)
     }
 }
 
-int32 OnInstanceLoadFailed(CZone* PZone)
+auto OnInstanceLoadFailed(CZone* PZone) -> xi::ZoneId
 {
     TracyZoneScoped;
 
@@ -4784,7 +5303,7 @@ int32 OnInstanceLoadFailed(CZone* PZone)
     auto onInstanceLoadFailed = lua["xi"]["zones"][name]["Zone"]["onInstanceLoadFailed"];
     if (!onInstanceLoadFailed.valid())
     {
-        return -1;
+        return ZONE_NO_DESTINATION;
     }
 
     auto result = onInstanceLoadFailed();
@@ -4792,25 +5311,25 @@ int32 OnInstanceLoadFailed(CZone* PZone)
     {
         sol::error err = result;
         ShowError("luautils::onInstanceLoadFailed %s", err.what());
-        return 0;
+        return xi::ZoneId::Unknown;
     }
 
-    return result.get_type(0) == sol::type::number ? result.get<int32>(0) : 0;
+    return result.get_type(0) == sol::type::number ? result.get<xi::ZoneId>(0) : xi::ZoneId::Unknown;
 }
 
-void OnInstanceTimeUpdate(CZone* PZone, CInstance* PInstance, uint32 time)
+void OnInstanceTimeUpdate(CZone* PZone, CInstance* PInstance, uint32 seconds)
 {
     TracyZoneScoped;
 
     auto instanceData = instanceutils::GetInstanceData(PInstance->GetID());
 
-    auto onInstanceTimeUpdate = GetCacheEntryFromFilename(instanceData.filename)["onInstanceTimeUpdate"];
+    auto onInstanceTimeUpdate = getCachedFileFunction(instanceData.filename, "onInstanceTimeUpdate");
     if (!onInstanceTimeUpdate.valid())
     {
         return;
     }
 
-    auto result = onInstanceTimeUpdate(PInstance, time);
+    auto result = onInstanceTimeUpdate(PInstance, seconds);
     if (!result.valid())
     {
         sol::error err = result;
@@ -4824,7 +5343,7 @@ void OnInstanceFailure(CInstance* PInstance)
 
     auto instanceData = instanceutils::GetInstanceData(PInstance->GetID());
 
-    auto onInstanceFailure = GetCacheEntryFromFilename(instanceData.filename)["onInstanceFailure"];
+    auto onInstanceFailure = getCachedFileFunction(instanceData.filename, "onInstanceFailure");
     if (!onInstanceFailure.valid())
     {
         return;
@@ -4850,7 +5369,7 @@ void OnInstanceCreatedCallback(CCharEntity* PChar, CInstance* PInstance)
 
     auto instanceData = instanceutils::GetInstanceData(PInstance->GetID());
 
-    auto onInstanceCreatedCallback = GetCacheEntryFromFilename(instanceData.filename)["onInstanceCreatedCallback"];
+    auto onInstanceCreatedCallback = getCachedFileFunction(instanceData.filename, "onInstanceCreatedCallback");
     if (!onInstanceCreatedCallback.valid())
     {
         ShowError("luautils::OnInstanceCreatedCallback: undefined procedure onInstanceCreatedCallback");
@@ -4869,10 +5388,8 @@ void OnInstanceCreated(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto zone = PInstance->GetZone()->getName();
-    auto name = PInstance->GetName();
-
-    auto onInstanceCreated = lua["xi"]["zones"][zone]["instances"][name]["onInstanceCreated"];
+    auto instanceData      = instanceutils::GetInstanceData(PInstance->GetID());
+    auto onInstanceCreated = getCachedFileFunction(instanceData.filename, "onInstanceCreated");
     if (!onInstanceCreated.valid())
     {
         return;
@@ -4890,10 +5407,8 @@ void OnInstanceProgressUpdate(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto zone = PInstance->GetZone()->getName();
-    auto name = PInstance->GetName();
-
-    auto onInstanceProgressUpdate = lua["xi"]["zones"][zone]["instances"][name]["onInstanceProgressUpdate"];
+    auto instanceData             = instanceutils::GetInstanceData(PInstance->GetID());
+    auto onInstanceProgressUpdate = getCachedFileFunction(instanceData.filename, "onInstanceProgressUpdate");
     if (!onInstanceProgressUpdate.valid())
     {
         return;
@@ -4912,10 +5427,8 @@ void OnInstanceStageChange(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto zone = PInstance->GetZone()->getName();
-    auto name = PInstance->GetName();
-
-    auto onInstanceStageChange = lua["xi"]["zones"][zone]["instances"][name]["onInstanceStageChange"];
+    auto instanceData          = instanceutils::GetInstanceData(PInstance->GetID());
+    auto onInstanceStageChange = getCachedFileFunction(instanceData.filename, "onInstanceStageChange");
     if (!onInstanceStageChange.valid())
     {
         return;
@@ -4933,10 +5446,8 @@ void OnInstanceComplete(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto zone = PInstance->GetZone()->getName();
-    auto name = PInstance->GetName();
-
-    auto onInstanceComplete = lua["xi"]["zones"][zone]["instances"][name]["onInstanceComplete"];
+    auto instanceData       = instanceutils::GetInstanceData(PInstance->GetID());
+    auto onInstanceComplete = getCachedFileFunction(instanceData.filename, "onInstanceComplete");
     if (!onInstanceComplete.valid())
     {
         return;
@@ -4950,27 +5461,34 @@ void OnInstanceComplete(CInstance* PInstance)
     }
 }
 
-void StartElevator(uint32 ElevatorID)
+void StartElevator(const xi::Elevator elevatorID)
 {
     TracyZoneScoped;
-    CTransportHandler::getInstance()->startElevator(ElevatorID);
+
+    ElevatorHandler::getInstance()->startElevator(elevatorID);
 }
 
-// Returns -1 if elevator is not found. Otherwise, returns the uint8 state.
-int16 GetElevatorState(uint8 id) // Returns -1 if elevator is not found. Otherwise, returns the uint8 state.
+// Reaches Lua as xi.elevatorState, or -1 when there is no such elevator.
+auto GetElevatorState(const xi::Elevator elevatorID) -> int16
 {
     TracyZoneScoped;
-    Elevator_t* elevator = CTransportHandler::getInstance()->getElevator(id);
 
-    if (elevator)
+    if (const auto state = ElevatorHandler::getInstance()->elevatorState(elevatorID))
     {
-        return elevator->state;
+        return static_cast<int16>(*state);
     }
 
     return -1;
 }
 
-int32 GetServerVariable(const std::string& name)
+auto GetVoyageDeparture(const xi::ZoneId zoneId) -> Maybe<uint32>
+{
+    TracyZoneScoped;
+
+    return ShipHandler::getInstance()->departureAt(zoneutils::GetZone(zoneId), earth_time::vanadiel_timestamp());
+}
+
+auto GetServerVariable(const std::string& name) -> int32
 {
     return serverutils::GetServerVar(name);
 }
@@ -4988,7 +5506,7 @@ void SetServerVariable(const std::string& name, int32 value, const sol::object& 
     serverutils::SetServerVar(name, value, varTimestamp);
 }
 
-int32 GetVolatileServerVariable(const std::string& varName)
+auto GetVolatileServerVariable(const std::string& varName) -> int32
 {
     return serverutils::GetVolatileServerVar(varName);
 }
@@ -5006,7 +5524,66 @@ void SetVolatileServerVariable(const std::string& varName, int32 value, const so
     serverutils::SetVolatileServerVar(varName, value, varTimestamp);
 }
 
-int32 GetCharVar(uint32 charId, const std::string& varName)
+auto GetActiveWorldPass(const uint32 inviterId) -> sol::object
+{
+    const auto rset = db::preparedStmt("SELECT code, expiry FROM char_world_passes WHERE inviter = ? AND expiry > UNIX_TIMESTAMP() ORDER BY expiry DESC LIMIT 1", inviterId);
+    FOR_DB_SINGLE_RESULT(rset)
+    {
+        auto table      = lua.create_table();
+        table["code"]   = rset->get<uint32>("code");
+        table["expiry"] = rset->get<uint32>("expiry");
+
+        return table;
+    }
+
+    return sol::lua_nil;
+}
+
+auto IssueWorldPass(const uint32 inviterId, const uint32 expiry) -> uint32
+{
+    const auto code = xirand::GetRandomNumber<uint32>(1, std::numeric_limits<uint32>::max());
+    const auto rset = db::preparedStmt("INSERT IGNORE INTO char_world_passes (code, inviter, expiry) VALUES (?, ?, ?)", code, inviterId, expiry);
+    if (!rset || !rset->rowsAffected())
+    {
+        return 0;
+    }
+
+    return code;
+}
+
+auto GetWorldPassInvite(const uint32 inviterId, const uint32 inviteeId) -> sol::object
+{
+    const auto rset = db::preparedStmt("SELECT joined, invitee_claims, inviter_claims FROM char_world_passes WHERE inviter = ? AND invitee = ?", inviterId, inviteeId);
+    FOR_DB_SINGLE_RESULT(rset)
+    {
+        auto table             = lua.create_table();
+        table["joined"]        = rset->get<uint32>("joined");
+        table["inviteeClaims"] = rset->get<uint8>("invitee_claims");
+        table["inviterClaims"] = rset->get<uint8>("inviter_claims");
+
+        return table;
+    }
+
+    return sol::lua_nil;
+}
+
+void SetWorldPassClaims(const uint32 inviteeId, const uint8 inviteeClaims, const uint8 inviterClaims)
+{
+    db::preparedStmt("UPDATE char_world_passes SET invitee_claims = ?, inviter_claims = ? WHERE invitee = ?", inviteeClaims, inviterClaims, inviteeId);
+}
+
+auto CountWorldPassInvites(const uint32 inviterId) -> uint32
+{
+    const auto rset = db::preparedStmt("SELECT COUNT(*) AS invites FROM char_world_passes WHERE inviter = ? AND inviter_claims <> 0", inviterId);
+    FOR_DB_SINGLE_RESULT(rset)
+    {
+        return rset->get<uint32>("invites");
+    }
+
+    return 0;
+}
+
+auto GetCharVar(uint32 charId, const std::string& varName) -> int32
 {
     return charutils::FetchCharVar(charId, varName).first;
 }
@@ -5030,7 +5607,7 @@ void ClearCharVarFromAll(const std::string& varName)
     charutils::ClearCharVarFromAll(varName);
 }
 
-void OnTransportEvent(CCharEntity* PChar, uint16 prevZoneId, uint16 transportId)
+void OnTransportEvent(CCharEntity* PChar, xi::ZoneId prevZoneId, std::string_view transport)
 {
     TracyZoneScoped;
 
@@ -5042,11 +5619,31 @@ void OnTransportEvent(CCharEntity* PChar, uint16 prevZoneId, uint16 transportId)
         return;
     }
 
-    auto result = onTransportEvent(PChar, prevZoneId, transportId);
+    auto result = onTransportEvent(PChar, prevZoneId, transport);
     if (!result.valid())
     {
         sol::error err = result;
         ShowError("luautils::onTransportEvent: %s", err.what());
+    }
+}
+
+void OnTransportVoyageEnd(CZone* PZone)
+{
+    TracyZoneScoped;
+
+    auto name = PZone->getName();
+
+    auto onTransportVoyageEnd = lua["xi"]["zones"][name]["Zone"]["onTransportVoyageEnd"];
+    if (!onTransportVoyageEnd.valid())
+    {
+        return;
+    }
+
+    auto result = onTransportVoyageEnd(PZone);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::onTransportVoyageEnd: %s", err.what());
     }
 }
 
@@ -5151,7 +5748,7 @@ void OnBattlefieldKick(CCharEntity* PChar)
 {
     TracyZoneScoped;
 
-    CStatusEffect* status = PChar->StatusEffectContainer->GetStatusEffect(EFFECT_BATTLEFIELD);
+    CStatusEffect* status = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Battlefield);
 
     if (status != nullptr)
     {
@@ -5192,7 +5789,7 @@ void DisallowRespawn(uint32 mobid, bool allowRespawn)
 {
     TracyZoneScoped;
 
-    CMobEntity* PMob = (CMobEntity*)zoneutils::GetEntity(mobid, TYPE_MOB);
+    CMobEntity* PMob = static_cast<CMobEntity*>(zoneutils::GetEntity(mobid, TYPE_MOB));
     if (PMob != nullptr)
     {
         PMob->m_AllowRespawn = !allowRespawn;
@@ -5209,11 +5806,11 @@ void DisallowRespawn(uint32 mobid, bool allowRespawn)
  *                                                                       *
  ************************************************************************/
 
-uint32 GetMobRespawnTime(uint32 mobid)
+auto GetMobRespawnTime(uint32 mobid) -> uint32
 {
     TracyZoneScoped;
 
-    CMobEntity* PMob = (CMobEntity*)zoneutils::GetEntity(mobid, TYPE_MOB);
+    CMobEntity* PMob = static_cast<CMobEntity*>(zoneutils::GetEntity(mobid, TYPE_MOB));
 
     if (PMob != nullptr)
     {
@@ -5229,24 +5826,25 @@ uint32 GetMobRespawnTime(uint32 mobid)
  *   where the specified param is between 1 and 60 mins                 *
  ************************************************************************/
 
-sol::table GetRecentFishers(uint16 minutes)
+auto GetRecentFishers(uint16 minutes) -> sol::table
 {
     // limit the lookback time to prevent huge queries
     uint16 lookbackTime = std::clamp<uint32>(minutes, 1, 60);
 
-    sol::table  fishers = lua.create_table();
-    const char* Query   = "SELECT cv.charid, c.charname, stats.mlvl, z.name, COALESCE(cs.value, 0) / 10 as skill "
-                          "FROM char_vars cv "
-                          "LEFT JOIN chars c ON c.charid  = cv.charid "
-                          "LEFT JOIN char_skills cs ON cs.charid = cv.charid AND cs.skillid = 48 "
-                          "INNER JOIN char_stats stats ON stats.charid = c.charid "
-                          "INNER JOIN zone_settings z ON z.zoneid = c.pos_zone "
-                          "WHERE "
-                          "varname = '[Fish]LastCastTime' AND "
-                          "FROM_UNIXTIME(cv.value) > NOW() - INTERVAL ? MINUTE "
-                          "ORDER BY z.name, z.name, stats.mlvl, skill";
+    sol::table     fishers = lua.create_table();
+    constexpr auto query   = db::Query(
+        "SELECT cv.charid, c.charname, stats.mlvl, z.name, COALESCE(cs.value, 0) / 10 as skill "
+        "FROM char_vars cv "
+        "LEFT JOIN chars c ON c.charid  = cv.charid "
+        "LEFT JOIN char_skills cs ON cs.charid = cv.charid AND cs.skillid = 48 "
+        "INNER JOIN char_stats stats ON stats.charid = c.charid "
+        "INNER JOIN zone_settings z ON z.zoneid = c.pos_zone "
+        "WHERE "
+        "varname = '[Fish]LastCastTime' AND "
+        "FROM_UNIXTIME(cv.value) > NOW() - INTERVAL ? MINUTE "
+        "ORDER BY z.name, z.name, stats.mlvl, skill");
 
-    const auto rset = db::preparedStmt(Query, lookbackTime);
+    const auto rset = db::preparedStmt(query, lookbackTime);
     if (rset && rset->rowsCount())
     {
         while (rset->next())
@@ -5264,7 +5862,7 @@ sol::table GetRecentFishers(uint16 minutes)
     return fishers;
 }
 
-std::string GetServerMessage(uint8 language)
+auto GetServerMessage(uint8 language) -> std::string
 {
     TracyZoneScoped;
 
@@ -5288,28 +5886,28 @@ std::string GetServerMessage(uint8 language)
  *                                                                       *
  ************************************************************************/
 
-CItem* GetReadOnlyItem(uint32 id)
+auto GetReadOnlyItem(uint32 id) -> const CItem*
 {
     TracyZoneScoped;
 
-    return itemutils::GetItemPointer(id);
+    return xi::items::lookup(id);
 }
 
-CAbility* GetAbility(uint16 id)
+auto GetAbility(uint16 id) -> CAbility*
 {
     TracyZoneScoped;
 
-    return ability::GetAbility(id);
+    return ability::GetAbility(static_cast<xi::JobAbility>(id));
 }
 
-CSpell* GetSpell(uint16 id)
+auto GetSpell(xi::Spell id) -> CSpell*
 {
     TracyZoneScoped;
 
-    return spell::GetSpell(static_cast<SpellID>(id));
+    return spell::GetSpell(id);
 }
 
-sol::table NearLocation(const sol::table& table, float radius, float theta)
+auto NearLocation(const sol::table& table, float radius, float theta) -> sol::table
 {
     TracyZoneScoped;
 
@@ -5329,7 +5927,7 @@ sol::table NearLocation(const sol::table& table, float radius, float theta)
     return nearPos;
 }
 
-sol::table GetFurthestValidPosition(CLuaBaseEntity* fromTarget, float distance, float theta)
+auto GetFurthestValidPosition(CLuaBaseEntity* fromTarget, float distance, float theta) -> sol::table
 {
     if (!fromTarget || !fromTarget->GetBaseEntity())
     {
@@ -5340,17 +5938,16 @@ sol::table GetFurthestValidPosition(CLuaBaseEntity* fromTarget, float distance, 
     CBaseEntity* entity = fromTarget->GetBaseEntity();
     position_t   pos    = nearPosition(entity->loc.p, distance, theta);
 
-    float validPos[3];
-    bool  success = entity->loc.zone->m_navMesh->findFurthestValidPoint(entity->loc.p, pos, validPos);
-    if (!success)
+    const auto validPos = entity->loc.zone->navMesh()->findFurthestValidPoint(entity->loc.p, pos);
+    if (!validPos)
     {
         return sol::lua_nil;
     }
 
     sol::table outPos = lua.create_table();
-    outPos["x"]       = validPos[0];
-    outPos["y"]       = validPos[1];
-    outPos["z"]       = validPos[2];
+    outPos["x"]       = validPos->x;
+    outPos["y"]       = validPos->y;
+    outPos["z"]       = validPos->z;
 
     return outPos;
 }
@@ -5383,11 +5980,11 @@ void OnPlayerMount(CCharEntity* PChar)
     callGlobal<void>("xi.player.onPlayerMount", PChar);
 }
 
-void OnPlayerEmote(CCharEntity* PChar, Emote EmoteID)
+void OnPlayerEmote(CCharEntity* PChar, const xi::Emote emote)
 {
     TracyZoneScoped;
 
-    callGlobal<void>("xi.player.onPlayerEmote", PChar, static_cast<uint8>(EmoteID));
+    callGlobal<void>("xi.player.onPlayerEmote", PChar, emote);
 }
 
 void OnPlayerVolunteer(CCharEntity* PChar, const std::string& text)
@@ -5397,11 +5994,34 @@ void OnPlayerVolunteer(CCharEntity* PChar, const std::string& text)
     callGlobal<void>("xi.player.onPlayerVolunteer", PChar, text);
 }
 
-bool OnChocoboDig(CCharEntity* PChar)
+auto OnChocoboDig(CCharEntity* PChar) -> ChocoboDigResult
 {
     TracyZoneScoped;
 
-    return callGlobal<bool>("xi.chocoboDig.start", PChar);
+    auto func = detail::findGlobalLuaFunction("xi.chocoboDig.start");
+    if (!func.valid())
+    {
+        ShowErrorFmt("luautils::OnChocoboDig: xi.chocoboDig.start: Function not found");
+        return {};
+    }
+
+    const auto result = func(PChar);
+    if (!result.valid())
+    {
+        const auto err = result.get<sol::error>();
+        ShowErrorFmt("luautils::OnChocoboDig: {}", err.what());
+        return {};
+    }
+
+    const auto returned = [&](const int index)
+    {
+        return result.get_type(index) == sol::type::boolean && result.get<bool>(index);
+    };
+
+    return ChocoboDigResult{
+        .dug        = returned(0),
+        .keepGreens = returned(1),
+    };
 }
 
 // Loads a Lua function with a fallback hierarchy
@@ -5410,18 +6030,13 @@ bool OnChocoboDig(CCharEntity* PChar)
 // 2) 2nd try: The instance script if the player is in one
 // 3) 3rd try: The battlefield script if the player is in one
 // 4) 4th try: The zone script for the zone the player is in
-sol::function LoadEventScript(CCharEntity* PChar, const char* functionName)
+auto LoadEventScript(CCharEntity* PChar, const char* functionName) -> sol::function
 {
     TracyZoneScoped;
 
-    const auto currentEventEntry = GetCacheEntryFromFilename(PChar->currentEvent->scriptFile);
-    if (currentEventEntry.valid())
+    if (auto funcFromChar = getCachedFileFunction(PChar->currentEvent->scriptFile, functionName); funcFromChar.valid())
     {
-        const auto funcFromChar = currentEventEntry[functionName];
-        if (funcFromChar.valid())
-        {
-            return funcFromChar;
-        }
+        return funcFromChar;
     }
 
     if (PChar->PInstance)
@@ -5431,32 +6046,22 @@ sol::function LoadEventScript(CCharEntity* PChar, const char* functionName)
             PChar->PInstance->GetZone()->getName(),
             PChar->PInstance->GetName());
 
-        const auto instanceEntry = GetCacheEntryFromFilename(instanceFilename);
-        if (instanceEntry.valid())
+        if (auto funcFromInstance = getCachedFileFunction(instanceFilename, functionName); funcFromInstance.valid())
         {
-            const auto funcFromInstance = instanceEntry[functionName];
-            if (funcFromInstance.valid())
-            {
-                return funcFromInstance;
-            }
+            return funcFromInstance;
         }
     }
 
     const auto zoneFilename = fmt::format("./scripts/zones/{}/Zone.lua", PChar->loc.zone->getName());
-    const auto zoneEntry    = GetCacheEntryFromFilename(zoneFilename);
-    if (zoneEntry.valid())
+    if (auto funcFromZone = getCachedFileFunction(zoneFilename, functionName); funcFromZone.valid())
     {
-        const auto funcFromZone = zoneEntry[functionName];
-        if (funcFromZone.valid())
-        {
-            return funcFromZone;
-        }
+        return funcFromZone;
     }
 
     return sol::lua_nil;
 }
 
-uint16 GetDespoilDebuff(uint16 itemId)
+auto GetDespoilDebuff(uint16 itemId) -> uint16
 {
     TracyZoneScoped;
 
@@ -5473,21 +6078,17 @@ void OnFurniturePlaced(CCharEntity* PChar, CItemFurnishing* PItem)
 {
     TracyZoneScoped;
 
-    auto name = PItem->getName();
+    auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    auto onFurniturePlaced = lua["xi"]["items"][name]["onFurniturePlaced"];
-    if (!onFurniturePlaced.valid())
-    {
-        return;
-    }
+    auto onFurniturePlacedFramework = lua["InteractionGlobal"]["onFurniturePlaced"];
+    auto onFurniturePlaced          = getCachedFileFunction(filename, "onFurniturePlaced");
 
-    auto result = onFurniturePlaced(PChar);
+    auto result = onFurniturePlacedFramework(PChar, PItem, onFurniturePlaced);
     if (!result.valid())
     {
         sol::error err = result;
-        ShowError("luautils::onFurniturePlaced: %s", err.what());
+        ShowError("luautils::OnFurniturePlaced: %s", err.what());
         ReportErrorToPlayer(PChar, err.what());
-        return;
     }
 }
 
@@ -5495,32 +6096,29 @@ void OnFurnitureRemoved(CCharEntity* PChar, CItemFurnishing* PItem)
 {
     TracyZoneScoped;
 
-    auto name = PItem->getName();
+    auto filename = fmt::format("./scripts/items/{}.lua", PItem->getName());
 
-    auto onFurnitureRemoved = lua["xi"]["items"][name]["onFurnitureRemoved"];
-    if (!onFurnitureRemoved.valid())
-    {
-        return;
-    }
+    auto onFurnitureRemovedFramework = lua["InteractionGlobal"]["onFurnitureRemoved"];
+    auto onFurnitureRemoved          = getCachedFileFunction(filename, "onFurnitureRemoved");
 
-    auto result = onFurnitureRemoved(PChar);
+    auto result = onFurnitureRemovedFramework(PChar, PItem, onFurnitureRemoved);
     if (!result.valid())
     {
         sol::error err = result;
-        ShowError("luautils::onFurnitureRemoved: %s", err.what());
+        ShowError("luautils::OnFurnitureRemoved: %s", err.what());
         ReportErrorToPlayer(PChar, err.what());
-        return;
     }
 }
 
-uint16 SelectDailyItem(CLuaBaseEntity* PLuaBaseEntity, uint8 dial)
+auto SelectDailyItem(CLuaBaseEntity* PLuaBaseEntity, uint8 dial) -> uint16
 {
     TracyZoneScoped;
+
     CCharEntity* player = dynamic_cast<CCharEntity*>(PLuaBaseEntity->GetBaseEntity());
     return daily::SelectItem(player, dial);
 }
 
-std::string SetCustomMenuContext(CCharEntity* PChar, sol::table table)
+auto SetCustomMenuContext(CCharEntity* PChar, sol::table table) -> std::string
 {
     customMenuContext[PChar->id] = table;
 
@@ -5549,7 +6147,7 @@ std::string SetCustomMenuContext(CCharEntity* PChar, sol::table table)
     return outStr;
 }
 
-bool HasCustomMenuContext(CCharEntity* PChar)
+auto HasCustomMenuContext(CCharEntity* PChar) -> bool
 {
     auto context = customMenuContext.find(PChar->id);
     return context != customMenuContext.end();
@@ -5593,45 +6191,45 @@ void HandleCustomMenu(CCharEntity* PChar, const std::string& selection)
         return;
     }
 
-    // clang-format off
-        // Messages used to denote the player cancelled the GM tell manually..
-        const std::vector<std::string> cancelMsgs =
+    // Messages used to denote the player cancelled the GM tell manually..
+    const std::vector<std::string> cancelMsgs = {
+        // JP: GMTELL(%s):質問(%s):結果(キャンセル)
+        "\x3A\x8C\x8B\x89\xCA\x28\x83\x4C\x83\x83\x83\x93\x83\x5A\x83\x8B\x29",
+
+        // NA: GMTELL(%s): Question(%s): Result (Canceled.)
+        "\x3A\x20\x52\x65\x73\x75\x6C\x74\x20\x28\x43\x61\x6E\x63\x65\x6C\x65\x64\x2E\x29",
+    };
+
+    // Messages used to denote the player cancelled the GM tell automatically due to an event or other conditions..
+    const std::vector<std::string> eventCancelMsgs = {
+        // JP: 現在イベント中です。このgmtellは無効です。
+        "\x8C\xBB\x8D\xDD\x83\x43\x83\x78\x83\x93\x83\x67\x92\x86\x82\xC5\x82\xB7\x81\x42\x82\xB1\x82\xCC\x67\x6D\x74\x65\x6C\x6C\x82\xCD\x96\xB3\x8C\xF8\x82\xC5\x82\xB7\x81\x42",
+        // JP: 現在4つのgmtellを受け付けています。このgmtellは無効です。
+        "\x8C\xBB\x8D\xDD\x34\x82\xC2\x82\xCC\x67\x6D\x74\x65\x6C\x6C\x82\xF0\x8E\xF3\x82\xAF\x95\x74\x82\xAF\x82\xC4\x82\xA2\x82\xDC\x82\xB7\x81\x42\x82\xB1\x82\xCC\x67\x6D\x74\x65\x6C\x6C\x82\xCD\x96\xB3\x8C\xF8\x82\xC5\x82\xB7\x81\x42",
+        // JP: GMTELL(%s):質問(%s):結果(イベントが起動したためキャンセル)
+        "\x3A\x8C\x8B\x89\xCA\x28\x83\x43\x83\x78\x83\x93\x83\x67\x82\xAA\x8B\x4E\x93\xAE\x82\xB5\x82\xBD\x82\xBD\x82\xDF\x83\x4C\x83\x83\x83\x93\x83\x5A\x83\x8B\x29",
+
+        // NA: Currently in an event. This GMTELL was invalidated.
+        "\x43\x75\x72\x72\x65\x6E\x74\x6C\x79\x20\x69\x6E\x20\x61\x6E\x20\x65\x76\x65\x6E\x74\x2E\x20\x54\x68\x69\x73\x20\x47\x4D\x54\x45\x4C\x4C\x20\x77\x61\x73\x20\x69\x6E\x76\x61\x6C\x69\x64\x61\x74\x65\x64\x2E",
+        // NA: Currently four GMTELL's have been received. This GMTELL was invalidated.
+        "\x43\x75\x72\x72\x65\x6E\x74\x6C\x79\x20\x66\x6F\x75\x72\x20\x47\x4D\x54\x45\x4C\x4C\x27\x73\x20\x68\x61\x76\x65\x20\x62\x65\x65\x6E\x20\x72\x65\x63\x65\x69\x76\x65\x64\x2E\x20\x54\x68\x69\x73\x20\x47\x4D\x54\x45\x4C\x4C\x20\x77\x61\x73\x20\x69\x6E\x76\x61\x6C\x69\x64\x61\x74\x65\x64\x2E",
+        // NA: GMTELL(%s): Question(%s): Result (Canceled due to event activation.)
+        "\x3A\x20\x52\x65\x73\x75\x6C\x74\x20\x28\x43\x61\x6E\x63\x65\x6C\x65\x64\x20\x64\x75\x65\x20\x74\x6F\x20\x65\x76\x65\x6E\x74\x20\x61\x63\x74\x69\x76\x61\x74\x69\x6F\x6E\x2E\x29",
+    };
+
+    const auto wasCancelled = std::ranges::any_of(
+        cancelMsgs,
+        [&selection](const auto& s)
         {
-            // JP: GMTELL(%s):質問(%s):結果(キャンセル)
-            "\x3A\x8C\x8B\x89\xCA\x28\x83\x4C\x83\x83\x83\x93\x83\x5A\x83\x8B\x29",
-
-            // NA: GMTELL(%s): Question(%s): Result (Canceled.)
-            "\x3A\x20\x52\x65\x73\x75\x6C\x74\x20\x28\x43\x61\x6E\x63\x65\x6C\x65\x64\x2E\x29",
-        };
-
-        // Messages used to denote the player cancelled the GM tell automatically due to an event or other conditions..
-        const std::vector<std::string> eventCancelMsgs =
-        {
-            // JP: 現在イベント中です。このgmtellは無効です。
-            "\x8C\xBB\x8D\xDD\x83\x43\x83\x78\x83\x93\x83\x67\x92\x86\x82\xC5\x82\xB7\x81\x42\x82\xB1\x82\xCC\x67\x6D\x74\x65\x6C\x6C\x82\xCD\x96\xB3\x8C\xF8\x82\xC5\x82\xB7\x81\x42",
-            // JP: 現在4つのgmtellを受け付けています。このgmtellは無効です。
-            "\x8C\xBB\x8D\xDD\x34\x82\xC2\x82\xCC\x67\x6D\x74\x65\x6C\x6C\x82\xF0\x8E\xF3\x82\xAF\x95\x74\x82\xAF\x82\xC4\x82\xA2\x82\xDC\x82\xB7\x81\x42\x82\xB1\x82\xCC\x67\x6D\x74\x65\x6C\x6C\x82\xCD\x96\xB3\x8C\xF8\x82\xC5\x82\xB7\x81\x42",
-            // JP: GMTELL(%s):質問(%s):結果(イベントが起動したためキャンセル)
-            "\x3A\x8C\x8B\x89\xCA\x28\x83\x43\x83\x78\x83\x93\x83\x67\x82\xAA\x8B\x4E\x93\xAE\x82\xB5\x82\xBD\x82\xBD\x82\xDF\x83\x4C\x83\x83\x83\x93\x83\x5A\x83\x8B\x29",
-
-            // NA: Currently in an event. This GMTELL was invalidated.
-            "\x43\x75\x72\x72\x65\x6E\x74\x6C\x79\x20\x69\x6E\x20\x61\x6E\x20\x65\x76\x65\x6E\x74\x2E\x20\x54\x68\x69\x73\x20\x47\x4D\x54\x45\x4C\x4C\x20\x77\x61\x73\x20\x69\x6E\x76\x61\x6C\x69\x64\x61\x74\x65\x64\x2E",
-            // NA: Currently four GMTELL's have been received. This GMTELL was invalidated.
-            "\x43\x75\x72\x72\x65\x6E\x74\x6C\x79\x20\x66\x6F\x75\x72\x20\x47\x4D\x54\x45\x4C\x4C\x27\x73\x20\x68\x61\x76\x65\x20\x62\x65\x65\x6E\x20\x72\x65\x63\x65\x69\x76\x65\x64\x2E\x20\x54\x68\x69\x73\x20\x47\x4D\x54\x45\x4C\x4C\x20\x77\x61\x73\x20\x69\x6E\x76\x61\x6C\x69\x64\x61\x74\x65\x64\x2E",
-            // NA: GMTELL(%s): Question(%s): Result (Canceled due to event activation.)
-            "\x3A\x20\x52\x65\x73\x75\x6C\x74\x20\x28\x43\x61\x6E\x63\x65\x6C\x65\x64\x20\x64\x75\x65\x20\x74\x6F\x20\x65\x76\x65\x6E\x74\x20\x61\x63\x74\x69\x76\x61\x74\x69\x6F\x6E\x2E\x29",
-        };
-
-        const auto wasCancelled = std::any_of(cancelMsgs.begin(), cancelMsgs.end(), [&selection](const auto& s)
-        {
-            return selection.find(s) != selection.npos;
+            return selection.contains(s);
         });
 
-        const auto wasCancelledEvent = std::any_of(eventCancelMsgs.begin(), eventCancelMsgs.end(), [&selection](const auto& s)
+    const auto wasCancelledEvent = std::ranges::any_of(
+        eventCancelMsgs,
+        [&selection](const auto& s)
         {
-            return selection.find(s) != selection.npos;
+            return selection.contains(s);
         });
-    // clang-format on
 
     const auto context = customMenuContext[PChar->id];
 
@@ -5691,7 +6289,7 @@ void HandleCustomMenu(CCharEntity* PChar, const std::string& selection)
     customMenuContext.erase(PChar->id);
 }
 
-SendToDBoxReturnCode SendItemToDeliveryBox(const std::string& playerName, uint16 itemId, uint32 quantity, const std::string& senderText)
+auto SendItemToDeliveryBox(const std::string& playerName, uint16 itemId, uint32 quantity, const std::string& senderText) -> SendToDBoxReturnCode
 {
     uint32 playerID = charutils::getCharIdFromName(playerName);
     if (playerID == 0)
@@ -5703,7 +6301,7 @@ SendToDBoxReturnCode SendItemToDeliveryBox(const std::string& playerName, uint16
 
     // Check to confirm that the item legitimately exists
     // exclude gil as gil does not have an item pointer
-    auto* PItem = itemutils::GetItemPointer(itemId);
+    auto* PItem = xi::items::lookup(itemId);
     if (PItem == nullptr && !isGil)
     {
         return SendToDBoxReturnCode::ITEM_NOT_FOUND;
@@ -5722,21 +6320,27 @@ SendToDBoxReturnCode SendItemToDeliveryBox(const std::string& playerName, uint16
     // limit the quantity to the stack size of the item
     quantity = std::clamp<uint32>(quantity, 1, stackSize);
 
-    // clang-format off
-        const bool success = db::transaction([&]()
+    const bool success = db::transaction(
+        [&]()
         {
-            const auto rset = db::preparedStmt("INSERT INTO delivery_box (charid, box, itemid, quantity, senderid, sender) VALUES (?, ?, ?, ?, ?, ?)",
-                                               playerID, 1, itemId, quantity, playerID, senderText);
+            const auto rset = db::preparedStmt(
+                "INSERT INTO delivery_box (charid, box, itemid, quantity, senderid, sender) VALUES (?, ?, ?, ?, ?, ?)",
+                playerID,
+                1,
+                itemId,
+                quantity,
+                playerID,
+                senderText.substr(0, 15));
+
             if (!rset)
             {
                 throw std::runtime_error(fmt::format("Failed to insert item into delivery box for player: {} ({}), itemId: {}", playerName, playerID, itemId));
             }
         });
-        if (!success)
-        {
-            return SendToDBoxReturnCode::QUERY_ERROR;
-        }
-    // clang-format on
+    if (!success)
+    {
+        return SendToDBoxReturnCode::QUERY_ERROR;
+    }
 
     if (quantityMoreThanStackSize)
     {
@@ -5748,7 +6352,7 @@ SendToDBoxReturnCode SendItemToDeliveryBox(const std::string& playerName, uint16
     }
 }
 
-uint16 GetItemIDByName(const std::string& name)
+auto GetItemIDByName(const std::string& name) -> uint16
 {
     uint16 id   = 0;
     auto   rset = db::preparedStmt("SELECT itemid FROM item_basic WHERE name LIKE ? OR sortname LIKE ?", name, name);
@@ -5771,7 +6375,7 @@ uint16 GetItemIDByName(const std::string& name)
     return id;
 }
 
-CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
+auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table) -> CBaseEntity*
 {
     CBaseEntity* PEntity = nullptr;
     if (table.get_or<uint8>("objtype", TYPE_NPC) == TYPE_NPC)
@@ -5782,7 +6386,7 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
     else
     {
         auto groupId     = table.get_or<uint32>("groupId", 0);
-        auto groupZoneId = table.get_or<uint32>("groupZoneId", 0);
+        auto groupZoneId = static_cast<xi::ZoneId>(table.get_or<uint32>("groupZoneId", 0));
 
         PEntity = mobutils::InstantiateDynamicMob(groupId, groupZoneId, PZone->GetID());
     }
@@ -5795,7 +6399,7 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
     }
 
     // NOTE: Mob allegiance is the default for NPCs
-    PEntity->allegiance = static_cast<ALLEGIANCE_TYPE>(table.get_or<uint8>("allegiance", ALLEGIANCE_TYPE::MOB));
+    PEntity->allegiance = static_cast<xi::Allegiance>(table.get_or<uint8>("allegiance", xi::Allegiance::Mob));
 
     if (PInstance)
     {
@@ -5859,21 +6463,21 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
 
     if (auto* PNpc = dynamic_cast<CNpcEntity*>(PEntity))
     {
-        PNpc->namevis     = table.get_or<uint8>("namevis", 0);
-        PNpc->status      = STATUS_TYPE::NORMAL;
+        PNpc->namevis     = static_cast<xi::NameVis>(table.get_or<uint8>("namevis", 0));
+        PNpc->status      = xi::Status::Normal;
         PNpc->name_prefix = 32;
 
         // TODO: Does this even work?
-        PNpc->widescan = table.get_or<uint8>("widescan", 1);
+        PNpc->setWidescan(table.get_or<uint8>("widescan", 1));
 
-        uint32 flags  = table.get_or<uint32>("entityFlags", 0);
-        PNpc->m_flags = flags == 0 ? PNpc->m_flags : flags;
+        auto flags    = static_cast<xi::EntityFlags>(table.get_or<uint32>("entityFlags", 0));
+        PNpc->m_flags = flags == xi::EntityFlags::None ? PNpc->m_flags : flags;
 
         // Ensure that the npc is triggerable if onTrigger is passed in
         auto onTrigger = table["onTrigger"].get_or<sol::function>(sol::lua_nil);
         if (onTrigger.valid())
         {
-            PNpc->m_triggerable = true;
+            PNpc->setTriggerable(true);
         }
 
         PZone->InsertNPC(PNpc);
@@ -5928,11 +6532,11 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
         if (skillList > 0)
         {
             PMob->m_MobSkillList = skillList;
-            PMob->setMobMod(MOBMOD_SKILL_LIST, skillList);
+            PMob->setMobMod(xi::MobMod::SkillList, skillList);
         }
 
-        const auto spellList = table["spellList"].get_or<uint16>(0);
-        if (spellList > 0)
+        const auto spellList = static_cast<xi::MobSpellList>(table["spellList"].get_or<uint16>(0));
+        if (spellList != xi::MobSpellList::None)
         {
             mobutils::SetSpellList(PMob, spellList);
         }
@@ -5940,6 +6544,13 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
         const auto respawn = table["respawn"].get_or<uint32>(0);
         if (respawn > 0)
         {
+            if (PMob->m_bReleaseTargIDOnDisappear)
+            {
+                ShowWarning("luautils::GenerateDynamicEntity: %s in zone %s asks for respawn but also releaseIdOnDisappear. It will not respawn.",
+                            PMob->name.c_str(),
+                            PZone->getName().c_str());
+            }
+
             PMob->m_RespawnTime  = std::chrono::seconds(respawn);
             PMob->m_AllowRespawn = true;
         }
@@ -5951,7 +6562,7 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
         const auto spawnType = table["spawnType"].get_or<uint16>(0);
         if (spawnType > 0)
         {
-            PMob->m_SpawnType = (SPAWNTYPE)spawnType;
+            PMob->m_SpawnType = static_cast<xi::SpawnType>(spawnType);
         }
 
         const auto modelSize = table["modelSize"].get_or<uint8>(0);
@@ -5985,10 +6596,10 @@ CBaseEntity* GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::tabl
 
         PMob->m_isAggroable = table["isAggroable"].get_or(false);
 
-        PMob->spawnAnimation = static_cast<SPAWN_ANIMATION>(table["specialSpawnAnimation"].get_or(false) ? 1 : 0);
+        PMob->spawnAnimation = table["specialSpawnAnimation"].get_or(false) ? xi::SpawnAnimation::Special : xi::SpawnAnimation::Normal;
 
-        uint32 flags  = table.get_or<uint32>("entityFlags", 0);
-        PMob->m_flags = flags == 0 ? PMob->m_flags : flags;
+        auto flags    = static_cast<xi::EntityFlags>(table.get_or<uint32>("entityFlags", 0));
+        PMob->m_flags = flags == xi::EntityFlags::None ? PMob->m_flags : flags;
 
         // Ensure mobs get a function for onMobDeath
         auto onMobDeath = table["onMobDeath"].get<sol::function>();
@@ -6046,7 +6657,7 @@ void InitializeFishingContestSystem()
 {
     // IMPORTANT: This should only be called on the Zone Init in Selbina
     // Do not run this from multiple server instances
-    if (g_PZoneList[ZONEID::ZONE_SELBINA] != nullptr)
+    if (g_PZoneList[xi::ZoneId::Selbina] != nullptr)
     {
         fishingcontest::InitializeFishingContestSystem();
     }
@@ -6063,7 +6674,7 @@ auto GetSynergyRecipeByID(uint32 id) -> sol::table
     {
         return sol::lua_nil;
     }
-    const auto result = *maybeResult;
+    const auto& result = *maybeResult;
 
     sol::table table = lua.create_table();
 
@@ -6119,7 +6730,7 @@ auto GetSynergyRecipeByTrade(CLuaTradeContainer luaTradeContainer) -> sol::table
     }
 
     // We will sort now, because we want to insert zeroes at the end of the vector for lookup
-    std::sort(itemIds.begin(), itemIds.end());
+    std::ranges::sort(itemIds);
 
     // We will still need to fill out the call to GetSynergyRecipeByIngredients
     // with zeroes for empty slots.
@@ -6134,7 +6745,7 @@ auto GetSynergyRecipeByTrade(CLuaTradeContainer luaTradeContainer) -> sol::table
     {
         return sol::lua_nil;
     }
-    const auto result = *maybeResult;
+    const auto& result = *maybeResult;
 
     sol::table table = lua.create_table();
 

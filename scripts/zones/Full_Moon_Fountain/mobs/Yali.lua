@@ -7,16 +7,13 @@
 local entity = {}
 
 entity.onMobInitialize = function(mob)
-    mob:setSpellList(135)
+    mob:setSpellList(xi.mobSpellList.YALI)
 end
 
 entity.onMobSpawn = function(mob)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
     mob:addImmunity(xi.immunity.SILENCE)
     mob:addImmunity(xi.immunity.TERROR)
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

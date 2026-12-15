@@ -20,12 +20,12 @@ spellObject.onMagicCastingCheck = function(caster, target, spell)
     return 0
 end
 
-spellObject.onSpellCast = function(caster, target, spell)
-    local power = 4
-    local tick = 0
+spellObject.onSpellCast = function(caster, target, spell, action)
+    local power    = 4
+    local tick     = 0
     local duration = xi.spells.blue.calculateDurationWithDiffusion(caster, 300)
 
-    if not target:addStatusEffect(xi.effect.BLINK, power, tick, duration) then
+    if not target:addStatusEffect(xi.effect.BLINK, { power = power, duration = duration, origin = caster, tick = tick }) then
         spell:setMsg(xi.msg.basic.MAGIC_NO_EFFECT)
     end
 

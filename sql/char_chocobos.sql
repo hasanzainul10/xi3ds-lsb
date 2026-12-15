@@ -16,8 +16,9 @@ CREATE TABLE `char_chocobos` (
   `stage` tinyint unsigned NOT NULL,
   `location` tinyint unsigned NOT NULL,
   `color` tinyint unsigned NOT NULL,
-  `dominant_gene` tinyint unsigned NOT NULL,
-  `recessive_gene` tinyint unsigned NOT NULL,
+  `allele1` tinyint unsigned NOT NULL DEFAULT 0,
+  `allele2` tinyint unsigned NOT NULL DEFAULT 0,
+  `allele3` tinyint unsigned NOT NULL DEFAULT 0,
   `strength` tinyint unsigned NOT NULL,
   `endurance` tinyint unsigned NOT NULL,
   `discernment` tinyint unsigned NOT NULL,
@@ -33,5 +34,8 @@ CREATE TABLE `char_chocobos` (
   `hunger` tinyint unsigned NOT NULL,
   `care_plan` int unsigned NOT NULL,
   `held_item` int unsigned NOT NULL,
+  `locked_plan` tinyint unsigned NOT NULL DEFAULT 0,
+  `appearance` tinyint unsigned NOT NULL DEFAULT 0,
+  `walk_progress` int unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (`charid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

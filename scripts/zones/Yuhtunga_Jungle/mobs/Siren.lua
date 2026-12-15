@@ -11,12 +11,9 @@ local entity = {}
 entity.onMobFight = function(mob, target)
     local clarsachCall = mob:getLocalVar('ClarsachCall')
     if mob:getHPP() <= 25 and clarsachCall == 0 then
-        mob:useMobAbility(3515)
+        mob:useMobAbility(xi.mobSkill.CLARSACH_CALL)
         mob:setLocalVar('ClarsachCall', 1)
     end
-end
-
-entity.onMobDeath = function(mob, player, optParams)
 end
 
 return entity

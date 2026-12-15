@@ -10,7 +10,7 @@ local quest = Quest:new(xi.questLog.OUTLANDS, xi.quest.id.outlands.SECRET_OF_THE
 
 quest.reward =
 {
-    fame     = 75,
+    fame     = 30,
     fameArea = xi.fameArea.NORG,
     item     = xi.item.SCROLL_OF_JUBAKU_ICHI,
     title    = xi.title.CRACKER_OF_THE_SECRET_CODE,
@@ -68,6 +68,25 @@ quest.sections =
                     end
                 end,
             },
+        },
+    },
+
+    {
+        check = function(player, status, vars)
+            return status ~= xi.questStatus.QUEST_COMPLETED and
+                not player:hasItem(xi.item.DAMP_SCROLL)
+        end,
+
+        [xi.zone.SEA_SERPENT_GROTTO] =
+        {
+            onFishingCheck = function(player, areaId)
+                -- It only bites in fishing area 2, the pond under the bridge
+                if areaId ~= 2 then
+                    return {}
+                end
+
+                return { xi.item.DAMP_SCROLL }
+            end,
         },
     },
 }
