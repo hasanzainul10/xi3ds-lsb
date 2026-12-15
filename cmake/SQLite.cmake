@@ -1,7 +1,6 @@
 # SQLite in place of MariaDB, for the lite server (XI_SQLITE). The shim in
-# src/common/sqlite provides the part of Connector/C++ that
-# src/common/database.h uses, under the target names the MariaDB find
-# modules define.
+# src/common/sqlite turns MariaDB's queries into SQLite's. The db:: backend
+# on top of it, sqlite_database.cpp, is part of xi_common.
 CPMAddPackage(
     NAME sqlite3
     URL https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip
@@ -29,6 +28,6 @@ target_compile_definitions(xi_sqlite
 set_source_files_properties(${sqlite3_SOURCE_DIR}/sqlite3.c PROPERTIES COMPILE_OPTIONS "-w")
 set_target_properties(xi_sqlite PROPERTIES CXX_CLANG_TIDY "")
 
+# ext/ links this name for the database.
 add_library(mariadbclient INTERFACE)
-add_library(mariadbcpp INTERFACE)
-target_link_libraries(mariadbcpp INTERFACE xi_sqlite)
+target_link_libraries(mariadbclient INTERFACE xi_sqlite)

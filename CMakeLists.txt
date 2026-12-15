@@ -34,8 +34,26 @@ find_package(Python 3 REQUIRED)
 message(STATUS "Python_EXECUTABLE: ${Python_EXECUTABLE}")
 message(STATUS "Python_VERSION: ${Python_VERSION}")
 
+# The lite server is for small devices such as the 3DS: it loads data
+# when first used instead of all at start.
+option(XI_LITE "Build the lite server." OFF)
+if(XI_LITE)
+    add_compile_definitions(XI_LITE)
+endif()
+message(STATUS "XI_LITE: ${XI_LITE}")
+
+# SQLite in place of MariaDB, for the lite server. It defines the mariadbclient
+# target that ext/ links.
+option(XI_SQLITE "Use SQLite instead of MariaDB." OFF)
+message(STATUS "XI_SQLITE: ${XI_SQLITE}")
+
 # Bundled under ext/ on Windows, from the system elsewhere. Each defines a target, see ext/.
-find_package(MariaDB REQUIRED)
+if(XI_SQLITE)
+    add_compile_definitions(XI_SQLITE)
+    include(SQLite)
+else()
+    find_package(MariaDB REQUIRED)
+endif()
 find_package(ZeroMQ REQUIRED)
 find_package(LuaJIT REQUIRED)
 find_package(OpenSSLlibcrypto REQUIRED)

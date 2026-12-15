@@ -96,6 +96,15 @@ set(COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/version.h
 )
 
+# The SQLite backend replaces the libmariadb one. Its result set is plain data and stays.
+if(XI_SQLITE)
+    list(FILTER COMMON_SOURCES EXCLUDE REGEX "libmariadb_(connection|database|prepared_statement|include)\\.")
+    list(APPEND COMMON_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/sqlite/sqlite_database.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/sqlite/sqlite_database.h
+    )
+endif()
+
 xi_add_library(xi_common ${COMMON_SOURCES})
 add_dependencies(xi_common enum_codegen)
 add_dependencies(xi_common xi_version) # refreshes generated/version.cpp
