@@ -58,6 +58,7 @@ void FreeZoneList();
 // Unloads every zone that has been empty for a minute. Must not run inside
 // a zone's own task.
 void UnloadIdleZones();
+void PreloadLastZone();
 #endif
 void InitializeWeather();
 void TOTDChange(vanadiel_time::TOTD TOTD);

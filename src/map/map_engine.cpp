@@ -27,6 +27,10 @@
 #include "common/database.h"
 #include "common/debug.h"
 #include "common/ipp.h"
+#include "common/lite_prof.h"
+#ifdef XI_3DS
+#include "common/compat3ds/openfiles.h"
+#endif
 #include "common/logging.h"
 #include "common/macros.h"
 #include "common/settings.h"
@@ -190,6 +194,52 @@ void MapEngine::gameLoop()
                         timer::count_milliseconds(tickDuration),
                         timer::count_milliseconds(tickDiffTime));
 
+#ifdef XI_LITE
+    {
+        // One line per 10 s in log/prof.txt: the worst and mean tick, so
+        // lag on the 3DS can be told apart from a slow phase.
+        static auto    windowStart = timer::now();
+        static int     ticks       = 0;
+        static int     late        = 0;
+        static int64_t sumMs = 0, maxMs = 0, maxTasks = 0, maxNet = 0;
+        const auto     total = timer::count_milliseconds(tickDuration);
+        ++ticks;
+        sumMs += total;
+        maxMs    = std::max<int64_t>(maxMs, total);
+        maxTasks = std::max<int64_t>(maxTasks, timer::count_milliseconds(tasksDuration));
+        maxNet   = std::max<int64_t>(maxNet, timer::count_milliseconds(networkDuration));
+        late += tickDiffTime < 0ms ? 1 : 0;
+        if (timer::now() - windowStart >= 10s)
+        {
+            if (FILE* f = fopen("log/prof.txt", "a"))
+            {
+                fprintf(f, "t=%lld ticks=%d mean=%lldms max=%lldms maxTasks=%lldms maxNet=%lldms late=%d lua=%zuKB sql=%llu/%llums\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(timer::now().time_since_epoch()).count()), ticks, static_cast<long long>(sumMs / ticks), static_cast<long long>(maxMs), static_cast<long long>(maxTasks), static_cast<long long>(maxNet), late, luautils::luaMemoryKb(), static_cast<unsigned long long>(liteprof::sqlCount.load()), static_cast<unsigned long long>(liteprof::sqlMicros.load() / 1000));
+                fclose(f);
+            }
+#ifdef XI_3DS
+            // The open files, whenever their count reaches a new high.
+            static int  most = 0;
+            static char list[4096];
+            int         refused = 0;
+            const int   open    = xi3ds_files_list(list, sizeof(list), &refused);
+            if (open > most || refused)
+            {
+                most = std::max(most, open);
+                ShowWarningFmt("{} files open, {} opens refused:{}", open, refused, list);
+            }
+#endif
+            // Lines under warn wait in the buffer; this writes them.
+            spdlog::apply_all([](const std::shared_ptr<spdlog::logger>& l)
+                              {
+                                  l->flush();
+                              });
+            windowStart = timer::now();
+            ticks = late = 0;
+            sumMs = maxMs = maxTasks = maxNet = 0;
+        }
+    }
+#endif
+
     if (watchdog_)
     {
         watchdog_->update();
@@ -303,6 +353,9 @@ void MapEngine::do_init()
 
     ShowInfo("do_init: loading zones");
     zoneutils::Initialize(mapIPP, engineConfig_.lazyZones, !engineConfig_.isTestServer);
+#ifdef XI_LITE
+    zoneutils::PreloadLastZone();
+#endif
 
     if (!engineConfig_.lazyZones)
     {

@@ -132,6 +132,7 @@ auto findGlobalLuaFunction(const std::string& funcName) -> sol::function;
 
 void init(IPP mapIPP, bool isRunningInCI);
 void garbageCollectStep();
+auto luaMemoryKb() -> size_t;
 void garbageCollectFull();
 void cleanup();
 

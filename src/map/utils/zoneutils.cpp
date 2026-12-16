@@ -1303,6 +1303,33 @@ auto GetWeatherElement(const Weather weather) -> int
  ************************************************************************/
 
 #ifdef XI_LITE
+namespace
+{
+// The zone PreloadLastZone loaded, kept until a player has entered it.
+uint16 keptZone = 0;
+} // namespace
+
+// Loads the zone of the character played last, while the player waits for
+// the start anyway. Loading it at zone in stops the map loop for seconds,
+// and the client sends its login again and again in that time.
+void PreloadLastZone()
+{
+    const auto rset = db::preparedStmt("SELECT pos_zone FROM chars ORDER BY last_logout DESC LIMIT 1");
+    if (!rset || !rset->next())
+    {
+        return;
+    }
+
+    const auto zoneId = rset->get<uint16>("pos_zone");
+    if (!lazyLoad.managedZones.contains(zoneId))
+    {
+        return;
+    }
+
+    LoadZones({ zoneId });
+    keptZone = zoneId;
+}
+
 void UnloadIdleZones()
 {
     TracyZoneScoped;
@@ -1311,7 +1338,12 @@ void UnloadIdleZones()
     for (const auto& [zoneId, PZone] : g_PZoneList)
     {
         // Zone 0 is the fallback zone LoadZones always keeps.
-        if (zoneId != 0 && PZone->IsIdle(60s))
+        if (zoneId == keptZone && !PZone->IsIdle(0s))
+        {
+            keptZone = 0;
+        }
+
+        if (zoneId != 0 && zoneId != keptZone && PZone->IsIdle(60s))
         {
             idle.emplace_back(zoneId);
         }

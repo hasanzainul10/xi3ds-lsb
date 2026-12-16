@@ -22,6 +22,7 @@
 #include "ipc_client.h"
 
 #include "common/ipp.h"
+#include "common/lite_prof.h"
 
 #include <concurrentqueue.h>
 #include <queue>
@@ -210,6 +211,7 @@ void IPCClient::handleMessage_CharZone(const IPP& ipp, const ipc::CharZone& mess
     // server is busy would each get an empty answer.
     if (zoneutils::IsLazyLoadingEnabled() && !zoneutils::GetZone(message.destinationZoneId))
     {
+        liteprof::Scope timing("load zone " + std::to_string(message.destinationZoneId), 100);
         zoneutils::LoadZones({ message.destinationZoneId });
     }
 #endif

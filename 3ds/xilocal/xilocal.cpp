@@ -49,6 +49,7 @@
 #include <unistd.h>
 
 extern "C" int  xi_local_thread(void);
+extern "C" void xi_local_cores(int* map, int helpers[4], int* failed);
 extern "C" void xi_bundle_open(const char* dir);
 
 namespace
@@ -144,6 +145,11 @@ extern "C" void xi3ds_server_ready(const char* name)
     setStatus(std::string(name) + " server ready (" + std::to_string(ready) + " of " + std::to_string(serverCount) + ")");
     if (ready == serverCount)
     {
+        int map = 0;
+        int helpers[4]{};
+        int failed = 0;
+        xi_local_cores(&map, helpers, &failed);
+        setStatus("map server on core " + std::to_string(map) + ", helper threads on cores 0/1/2/3: " + std::to_string(helpers[0]) + "/" + std::to_string(helpers[1]) + "/" + std::to_string(helpers[2]) + "/" + std::to_string(helpers[3]) + ", not started: " + std::to_string(failed));
         state = XI_LOCAL_READY;
     }
 }

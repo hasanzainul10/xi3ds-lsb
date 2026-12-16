@@ -165,14 +165,20 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
     {
 #ifdef XI_3DS
         auto logger = std::make_shared<spdlog::logger>(name, sinks.begin(), sinks.end());
-        logger->flush_on(spdlog::level::trace);
+        // Each flush is a write to the card, some 10 ms on the 3DS: only a
+        // warning forces one, and the map loop flushes the rest.
+        logger->flush_on(spdlog::level::warn);
 #else
         auto logger = std::make_shared<spdlog::async_logger>(name, sinks.begin(), sinks.end(), spdlog::thread_pool());
 #endif
         spdlog::register_logger(logger);
     }
 
+#ifdef XI_3DS
+    spdlog::set_level(spdlog::level::info);
+#else
     spdlog::set_level(spdlog::level::debug);
+#endif
 
     spdlog::enable_backtrace(16);
 }

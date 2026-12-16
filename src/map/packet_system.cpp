@@ -21,6 +21,7 @@
 
 #include "common/async.h"
 #include "common/database.h"
+#include "common/lite_prof.h"
 #include "common/logging.h"
 #include "common/mmo.h"
 #include "common/task_manager.h"
@@ -228,11 +229,20 @@ void ValidatedPacketHandler(MapSession* const PSession, CCharEntity* const PChar
             return;
         }
 
+#ifdef XI_LITE
+        liteprof::Scope timing(std::string("packet ") + std::string(packet->getName()), 200);
+#endif
         packet->process(PSession, PChar);
     }
     else
     {
+#ifdef XI_LITE
+        // A client that waits for its login answer sends the packet again
+        // and again; one line in five seconds says so.
+        RATE_LIMIT(5s, ShowWarningFmt("Invalid {} packet from {}: {} ", packet->getName(), PChar->name, result.errorString()));
+#else
         ShowWarningFmt("Invalid {} packet from {}: {} ", packet->getName(), PChar->name, result.errorString());
+#endif
     }
 }
 
