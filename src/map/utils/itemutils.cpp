@@ -25,7 +25,7 @@
 
 #include "common/database.h"
 #include "common/logging.h"
-#include "common/sjis.h"
+
 
 #include <common/types/hash_map.h>
 
@@ -116,188 +116,10 @@ void LootContainer::ForEachItem(FnRef<void(const DropItem_t&)> func)
     }
 }
 
-namespace xi::items
-{
-
-// Built on first use from the loaded templates.
-auto lookupIdByName(const std::string_view name) -> Maybe<uint16>
-{
-    static const auto byName = []
-    {
-        HashMap<std::string, uint16> names;
-        for (const auto& item : itemTemplates)
-        {
-            if (!item)
-            {
-                continue;
-            }
-
-            const auto [entry, inserted] = names.try_emplace(item->getName(), item->getID());
-            if (!inserted)
-            {
-                // Some items have duplicate names (PUP attachments)
-                // This gets the lowest ID until the names get properly sorted
-                entry->second = std::min(entry->second, item->getID());
-            }
-        }
-        return names;
-    }();
-
-    const auto entry = byName.find(std::string{ name });
-    if (entry == byName.end())
-    {
-        return std::nullopt;
-    }
-
-    return entry->second;
-}
-
-auto lookup(const uint16 itemId) -> const CItem*
-{
-    if (itemId >= MAX_ITEMID)
-    {
-        ShowWarning("xi::items::lookup: itemId %u too big", itemId);
-        return nullptr;
-    }
-
-    return itemTemplates[itemId].get();
-}
-
-auto clone(const CItem& source) -> std::unique_ptr<CItem>
-{
-    if (source.isType(ITEM_WEAPON))
-    {
-        return std::make_unique<CItemWeapon>(static_cast<const CItemWeapon&>(source));
-    }
-
-    if (source.isType(ITEM_EQUIPMENT))
-    {
-        return std::make_unique<CItemEquipment>(static_cast<const CItemEquipment&>(source));
-    }
-
-    if (source.isType(ITEM_USABLE))
-    {
-        return std::make_unique<CItemUsable>(static_cast<const CItemUsable&>(source));
-    }
-
-    if (source.isType(ITEM_LINKSHELL))
-    {
-        return std::make_unique<CItemLinkshell>(static_cast<const CItemLinkshell&>(source));
-    }
-
-    // Flowerpot check has to go before Furnishing because isType is a bitwise check and flowerpots are a child class
-    if (source.isType(ITEM_FLOWERPOT))
-    {
-        return std::make_unique<CItemFlowerpot>(static_cast<const CItemFlowerpot&>(source));
-    }
-
-    if (source.isType(ITEM_FURNISHING))
-    {
-        return std::make_unique<CItemFurnishing>(static_cast<const CItemFurnishing&>(source));
-    }
-
-    if (source.isType(ITEM_PUPPET))
-    {
-        return std::make_unique<CItemPuppet>(static_cast<const CItemPuppet&>(source));
-    }
-
-    if (source.isType(ITEM_GENERAL))
-    {
-        return std::make_unique<CItemGeneral>(static_cast<const CItemGeneral&>(source));
-    }
-
-    if (source.isType(ITEM_CURRENCY))
-    {
-        return std::make_unique<CItemCurrency>(static_cast<const CItemCurrency&>(source));
-    }
-
-    return nullptr;
-}
-
-auto spawn(uint16 itemId) -> std::unique_ptr<CItem>
-{
-    if (itemId == 0xFFFF)
-    {
-        return std::make_unique<CItemCurrency>(itemId);
-    }
-
-    if (const CItem* tpl = lookup(itemId))
-    {
-        return clone(*tpl);
-    }
-
-    return nullptr;
-}
-
-auto unarmed() -> CItemWeapon*
-{
-    return unarmedItem.get();
-}
-
-auto unarmedH2H() -> CItemWeapon*
-{
-    return unarmedH2HItem.get();
-}
-
-} // namespace xi::items
-
-namespace itemutils
-{
-
-auto GetDropList(uint16 DropID) -> DropList_t*
-{
-    if (DropID < MAX_DROPID)
-    {
-        // False positive: this is DropList_t*, so it's OK
-        // cppcheck-suppress CastIntegerToAddressAtReturn
-        return g_pDropList[DropID];
-    }
-    ShowWarning("DropID %u too big", DropID);
-    return nullptr;
-}
-
 namespace
 {
 
-/************************************************************************
- *                                                                       *
- *  Load the items                                                       *
- *                                                                       *
- ************************************************************************/
-
-void LoadItemList()
-{
-    // Bootstrap item templates from DB
-    auto buildFromType = [](uint16 itemId, ItemType itemType) -> std::unique_ptr<CItem>
-    {
-        switch (itemType)
-        {
-            case ItemType::General:
-            case ItemType::TrustEquipment:
-                return std::make_unique<CItemGeneral>(itemId);
-            case ItemType::Linkshell:
-                return std::make_unique<CItemLinkshell>(itemId);
-            case ItemType::Furnishing:
-                return std::make_unique<CItemFurnishing>(itemId);
-            case ItemType::Puppet:
-                return std::make_unique<CItemPuppet>(itemId);
-            case ItemType::Usable:
-                return std::make_unique<CItemUsable>(itemId);
-            case ItemType::Equipment:
-                return std::make_unique<CItemEquipment>(itemId);
-            case ItemType::Weapon:
-                return std::make_unique<CItemWeapon>(itemId);
-            case ItemType::Currency:
-                return std::make_unique<CItemCurrency>(itemId);
-            case ItemType::FlowerPot:
-                return std::make_unique<CItemFlowerpot>(itemId);
-            default:
-                ShowErrorFmt("LoadItemList({}): Unknown item type {}", itemId, static_cast<uint8>(itemType));
-                return std::make_unique<CItemGeneral>(itemId);
-        }
-    };
-
-    auto rset = db::preparedStmt("SELECT "
+const std::string itemQuery = "SELECT "
                                  "b.itemId,b.name,b.sortname,b.name_jp,b.type,b.stackSize,b.flags,"
                                  "b.aH,b.BaseSell,b.subid,"
                                  "u.validTargets,u.activation,u.animation,u.animationTime,"
@@ -315,9 +137,38 @@ void LoadItemList()
                                  "LEFT JOIN item_equipment  AS a USING (itemId) "
                                  "LEFT JOIN item_weapon AS w USING (itemId) "
                                  "LEFT JOIN item_furnishing AS f USING (itemId) "
-                                 "LEFT JOIN item_puppet AS p USING (itemId) "
-                                 "WHERE itemId < ?",
-                                 MAX_ITEMID);
+                                 "LEFT JOIN item_puppet AS p USING (itemId) ";
+auto buildFromType(const uint16 itemId, const ItemType itemType) -> std::unique_ptr<CItem>
+{
+    switch (itemType)
+    {
+        case ItemType::General:
+        case ItemType::TrustEquipment:
+            return std::make_unique<CItemGeneral>(itemId);
+        case ItemType::Linkshell:
+            return std::make_unique<CItemLinkshell>(itemId);
+        case ItemType::Furnishing:
+            return std::make_unique<CItemFurnishing>(itemId);
+        case ItemType::Puppet:
+            return std::make_unique<CItemPuppet>(itemId);
+        case ItemType::Usable:
+            return std::make_unique<CItemUsable>(itemId);
+        case ItemType::Equipment:
+            return std::make_unique<CItemEquipment>(itemId);
+        case ItemType::Weapon:
+            return std::make_unique<CItemWeapon>(itemId);
+        case ItemType::Currency:
+            return std::make_unique<CItemCurrency>(itemId);
+        case ItemType::FlowerPot:
+            return std::make_unique<CItemFlowerpot>(itemId);
+        default:
+            ShowErrorFmt("LoadItemList({}): Unknown item type {}", itemId, static_cast<uint8>(itemType));
+            return std::make_unique<CItemGeneral>(itemId);
+    }
+}
+
+void addItems(auto& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         auto   tplOwn = buildFromType(rset->get<uint16>("itemId"), rset->get<ItemType>("type"));
@@ -459,11 +310,10 @@ void LoadItemList()
             luautils::LoadLuaObjectFromFile(filename);
         }
     }
+}
 
-    rset = db::preparedStmt("SELECT itemId, modId, value "
-                            "FROM item_mods "
-                            "WHERE itemId IN "
-                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+void addMods(auto& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto ItemID = rset->get<uint16>("itemId");
@@ -475,11 +325,10 @@ void LoadItemList()
             static_cast<CItemEquipment*>(tpl)->addModifier(CModifier(modID, value));
         }
     }
+}
 
-    rset = db::preparedStmt("SELECT itemId, modId, value, petType "
-                            "FROM item_mods_pet "
-                            "WHERE itemId IN "
-                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+void addPetMods(auto& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto ItemID  = rset->get<uint16>("itemId");
@@ -492,11 +341,10 @@ void LoadItemList()
             static_cast<CItemEquipment*>(tpl)->addPetModifier(CPetModifier(modID, petType, value));
         }
     }
+}
 
-    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam "
-                            "FROM item_latents "
-                            "WHERE itemId IN "
-                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+void addLatents(auto& rset)
+{
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
         const auto ItemID      = rset->get<uint16>("itemId");
@@ -510,6 +358,229 @@ void LoadItemList()
             static_cast<CItemEquipment*>(tpl)->addLatent(latentId, latentParam, modID, value);
         }
     }
+}
+
+#ifdef XI_LITE
+// Items whose rows have been asked for, found or not.
+std::bitset<MAX_ITEMID> itemAsked;
+
+void ensureItem(const uint16 itemId)
+{
+    if (itemId >= MAX_ITEMID || itemAsked[itemId])
+    {
+        return;
+    }
+    itemAsked[itemId] = true;
+
+    auto rset = db::preparedStmt(itemQuery + "WHERE itemId = ?", itemId);
+    addItems(rset);
+    const CItem* tpl = itemTemplates[itemId].get();
+    if (tpl == nullptr || !tpl->isType(ITEM_EQUIPMENT))
+    {
+        return;
+    }
+
+    rset = db::preparedStmt("SELECT itemId, modId, value FROM item_mods WHERE itemId = ?", itemId);
+    addMods(rset);
+    rset = db::preparedStmt("SELECT itemId, modId, value, petType FROM item_mods_pet WHERE itemId = ?", itemId);
+    addPetMods(rset);
+    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam FROM item_latents WHERE itemId = ?", itemId);
+    addLatents(rset);
+}
+#endif
+
+} // namespace
+
+namespace xi::items
+{
+
+// Built on first use from the loaded templates.
+auto lookupIdByName(const std::string_view name) -> Maybe<uint16>
+{
+#ifdef XI_LITE
+    // Not every item is loaded, so ask the database.
+    const auto rset = db::preparedStmt("SELECT itemId FROM item_basic WHERE name = ? ORDER BY itemId LIMIT 1", std::string{ name });
+    if (rset && rset->rowsCount() && rset->next())
+    {
+        return rset->get<uint16>("itemId");
+    }
+
+    return std::nullopt;
+#endif
+
+    static const auto byName = []
+    {
+        HashMap<std::string, uint16> names;
+        for (const auto& item : itemTemplates)
+        {
+            if (!item)
+            {
+                continue;
+            }
+
+            const auto [entry, inserted] = names.try_emplace(item->getName(), item->getID());
+            if (!inserted)
+            {
+                // Some items have duplicate names (PUP attachments)
+                // This gets the lowest ID until the names get properly sorted
+                entry->second = std::min(entry->second, item->getID());
+            }
+        }
+        return names;
+    }();
+
+    const auto entry = byName.find(std::string{ name });
+    if (entry == byName.end())
+    {
+        return std::nullopt;
+    }
+
+    return entry->second;
+}
+
+auto lookup(const uint16 itemId) -> const CItem*
+{
+    if (itemId >= MAX_ITEMID)
+    {
+        ShowWarning("xi::items::lookup: itemId %u too big", itemId);
+        return nullptr;
+    }
+
+#ifdef XI_LITE
+    ensureItem(itemId);
+#endif
+
+    return itemTemplates[itemId].get();
+}
+
+auto clone(const CItem& source) -> std::unique_ptr<CItem>
+{
+    if (source.isType(ITEM_WEAPON))
+    {
+        return std::make_unique<CItemWeapon>(static_cast<const CItemWeapon&>(source));
+    }
+
+    if (source.isType(ITEM_EQUIPMENT))
+    {
+        return std::make_unique<CItemEquipment>(static_cast<const CItemEquipment&>(source));
+    }
+
+    if (source.isType(ITEM_USABLE))
+    {
+        return std::make_unique<CItemUsable>(static_cast<const CItemUsable&>(source));
+    }
+
+    if (source.isType(ITEM_LINKSHELL))
+    {
+        return std::make_unique<CItemLinkshell>(static_cast<const CItemLinkshell&>(source));
+    }
+
+    // Flowerpot check has to go before Furnishing because isType is a bitwise check and flowerpots are a child class
+    if (source.isType(ITEM_FLOWERPOT))
+    {
+        return std::make_unique<CItemFlowerpot>(static_cast<const CItemFlowerpot&>(source));
+    }
+
+    if (source.isType(ITEM_FURNISHING))
+    {
+        return std::make_unique<CItemFurnishing>(static_cast<const CItemFurnishing&>(source));
+    }
+
+    if (source.isType(ITEM_PUPPET))
+    {
+        return std::make_unique<CItemPuppet>(static_cast<const CItemPuppet&>(source));
+    }
+
+    if (source.isType(ITEM_GENERAL))
+    {
+        return std::make_unique<CItemGeneral>(static_cast<const CItemGeneral&>(source));
+    }
+
+    if (source.isType(ITEM_CURRENCY))
+    {
+        return std::make_unique<CItemCurrency>(static_cast<const CItemCurrency&>(source));
+    }
+
+    return nullptr;
+}
+
+auto spawn(uint16 itemId) -> std::unique_ptr<CItem>
+{
+    if (itemId == 0xFFFF)
+    {
+        return std::make_unique<CItemCurrency>(itemId);
+    }
+
+    if (const CItem* tpl = lookup(itemId))
+    {
+        return clone(*tpl);
+    }
+
+    return nullptr;
+}
+
+auto unarmed() -> CItemWeapon*
+{
+    return unarmedItem.get();
+}
+
+auto unarmedH2H() -> CItemWeapon*
+{
+    return unarmedH2HItem.get();
+}
+
+} // namespace xi::items
+
+namespace itemutils
+{
+
+auto GetDropList(uint16 DropID) -> DropList_t*
+{
+    if (DropID < MAX_DROPID)
+    {
+        // False positive: this is DropList_t*, so it's OK
+        // cppcheck-suppress CastIntegerToAddressAtReturn
+        return g_pDropList[DropID];
+    }
+    ShowWarning("DropID %u too big", DropID);
+    return nullptr;
+}
+
+namespace
+{
+
+/************************************************************************
+ *                                                                       *
+ *  Load the items                                                       *
+ *                                                                       *
+ ************************************************************************/
+
+void LoadItemList()
+{
+#ifdef XI_LITE
+    // Items load on first use, in ensureItem().
+    return;
+#endif
+    auto rset = db::preparedStmt(itemQuery + "WHERE itemId < ?", MAX_ITEMID);
+    addItems(rset);
+
+    rset = db::preparedStmt("SELECT itemId, modId, value "
+                            "FROM item_mods "
+                            "WHERE itemId IN "
+                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+    addMods(rset);
+
+    rset = db::preparedStmt("SELECT itemId, modId, value, petType "
+                            "FROM item_mods_pet "
+                            "WHERE itemId IN "
+                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+    addPetMods(rset);
+
+    rset = db::preparedStmt("SELECT itemId, modId, value, latentId, latentParam "
+                            "FROM item_latents "
+                            "WHERE itemId IN "
+                            "(SELECT itemId FROM item_basic LEFT JOIN item_equipment USING (itemId))");
+    addLatents(rset);
 }
 
 /************************************************************************

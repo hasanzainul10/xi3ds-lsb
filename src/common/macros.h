@@ -24,7 +24,9 @@
 #include <cstdlib>
 #include <utility>
 
+#ifndef XI_3DS
 static_assert(sizeof(void*) == 8, "Only 64-bit builds are supported");
+#endif
 
 // Debug mode
 #if defined(_DEBUG) && !defined(DEBUG)

@@ -106,6 +106,9 @@ CZone::CZone(Scheduler& scheduler, MapConfig config, const xi::ZoneId ZoneID, co
 
     m_spawnHandler   = std::make_unique<SpawnHandler>(this);
     nominateManager_ = std::make_unique<NominateManager>(*this);
+#ifdef XI_LITE
+    m_timeZoneEmpty = timer::now();
+#endif
 
     LoadZoneSettings(settings);
     LoadZoneLines(settings);
@@ -873,6 +876,13 @@ void CZone::DecreaseZoneCounter(CCharEntity* PChar)
 
     m_zoneEntities->DecreaseZoneCounter(PChar);
 
+#ifdef XI_LITE
+    if (m_zoneEntities->CharListEmpty())
+    {
+        m_timeZoneEmpty = timer::now();
+    }
+#endif
+
     if (!m_zoneEntities->CharListEmpty())
     {
         m_zoneEntities->DespawnPC(PChar);
@@ -1110,6 +1120,25 @@ void CZone::ForEachAllyInstance(CBaseEntity* PEntity, FnRef<void(CMobEntity*)> f
     ForEachAlly(func);
 }
 
+#ifdef XI_LITE
+bool CZone::IsIdle(const timer::duration emptyFor) const
+{
+    return m_zoneEntities->CharListEmpty() && m_timeZoneEmpty + emptyFor < timer::now();
+}
+
+bool CZone::HasZoneTimers() const
+{
+    return static_cast<bool>(zoneTimerToken_);
+}
+
+void CZone::StopZoneTimers()
+{
+    zoneTimerToken_.reset();
+    zoneTimerTriggerAreasToken_.reset();
+    spawnHandlerTimerToken_.reset();
+}
+#endif
+
 void CZone::createZoneTimers()
 {
     TracyZoneScoped;
@@ -1149,6 +1178,14 @@ void CZone::createZoneTimers()
 void CZone::CharZoneIn(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
+#ifdef XI_LITE
+    // The zone was about to be unloaded.
+    if (!HasZoneTimers())
+    {
+        createZoneTimers();
+    }
+#endif
 
     PChar->loc.zone        = this;
     PChar->loc.destination = xi::ZoneId::Unknown;

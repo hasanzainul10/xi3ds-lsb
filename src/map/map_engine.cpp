@@ -212,6 +212,7 @@ auto MapEngine::init() -> Task<void>
     synergyutils::LoadSynergyRecipes();
     CItemEquipment::LoadAugmentData(); // TODO: Move to itemutils
 
+    ShowInfo("do_init: loading zones");
     co_await zoneutils::Initialize(scheduler_, config_);
     instanceutils::Initialize(config_);
 
@@ -220,6 +221,7 @@ auto MapEngine::init() -> Task<void>
         ShipHandler::getInstance()->InitializeShips();
     }
 
+    ShowInfo("do_init: loading fishing");
     fishingutils::InitializeFishingSystem();
 
     monstrosity::LoadStaticData();
@@ -237,6 +239,16 @@ auto MapEngine::init() -> Task<void>
     {
         mapCleanupToken_        = scheduler_.intervalOnMainThread(kSessionCleanupInterval, std::bind(&MapEngine::sessionCleanup, this));
         mapGarbageCollectToken_ = scheduler_.intervalOnMainThread(kGarbageCollectionInterval, std::bind(&MapEngine::garbageCollect, this));
+
+#ifdef XI_LITE
+        unloadZonesToken_ = scheduler_.intervalOnMainThread(
+            10s,
+            []() -> Task<void>
+            {
+                zoneutils::UnloadIdleZones();
+                co_return;
+            });
+#endif
 
         timeServerToken_ = scheduler_.intervalOnMainThread(
             kTimeServerTickInterval,

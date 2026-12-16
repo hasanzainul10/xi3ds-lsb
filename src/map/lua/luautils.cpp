@@ -55,6 +55,10 @@
 #include <map/lua/lua_weaponskill.h>
 #include <map/lua/lua_zone.h>
 
+#ifdef XI_LITE
+#include "textmap.h"
+#endif
+
 #include "ai/ai_container.h"
 
 #include "entities/base_entity.h"
@@ -193,6 +197,217 @@ auto entityDataRoot() -> sol::table
 
 } // namespace
 
+#ifdef XI_LITE
+void ensureZoneIDs(uint16 zoneId, const std::string& zoneName);
+
+namespace
+{
+// The lite server runs a cached script the first time its entry in xi.* is
+// read, not at start. xiLiteDefer() keeps each waiting script by table and
+// key, and the table's __index runs it.
+const char* deferScript = R"(
+do
+    local waiting = setmetatable({}, { __mode = 'k' })
+    function xiLiteDefer(t, k, file)
+        local w = waiting[t]
+        if w == nil then
+            w = {}
+            waiting[t] = w
+            local mt = getmetatable(t) or {}
+            local old = mt.__index
+            mt.__index = function(tt, key)
+                local f = w[key]
+                if f ~= nil then
+                    w[key] = nil
+                    xiLiteLoad(f)
+                    return rawget(tt, key)
+                end
+                if type(old) == 'function' then
+                    return old(tt, key)
+                elseif type(old) == 'table' then
+                    return old[key]
+                end
+            end
+            setmetatable(t, mt)
+        end
+        w[k] = file
+    end
+
+    -- Empties zone id's text table until a number is first read from it,
+    -- so that only the zones in use read their dialogue file.
+    function xiLiteText(id, name)
+        local text = rawget(zones[id] or {}, 'text')
+        if text == nil or getmetatable(text) ~= nil then
+            return
+        end
+        local values = {}
+        for k, v in pairs(text) do
+            values[k] = v
+            text[k] = nil
+        end
+        setmetatable(text, {
+            __index = function(t, key)
+                setmetatable(t, nil)
+                for k, v in pairs(values) do
+                    rawset(t, k, v)
+                end
+                xiLiteMapText(id, name)
+                return rawget(t, key)
+            end,
+        })
+    end
+
+    -- names maps zone IDs to the zone folders that hold an IDs.lua.
+    function xiLiteZones(names)
+        zones = zones or {}
+        setmetatable(zones, {
+            __index = function(t, id)
+                local name = names[id]
+                if name == nil then
+                    return nil
+                end
+                names[id] = nil
+                xiLiteZoneIDs(id, name)
+                return rawget(t, id)
+            end,
+        })
+        for id, name in pairs(names) do
+            package.preload['scripts/zones/' .. name .. '/IDs'] = function()
+                return zones[id]
+            end
+        end
+    end
+end
+)";
+
+// Logs how long the step of the Lua start that just ended took.
+void startStep(const char* step)
+{
+    static auto last = std::chrono::steady_clock::now();
+    const auto  now  = std::chrono::steady_clock::now();
+    ShowInfo("luautils: %s took %d ms", step, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count()));
+    last = now;
+}
+
+// True while xiLiteLoad runs a script, so that one is not deferred again.
+bool loadingNow = false;
+
+void loadNow(const std::string& filename)
+{
+    // Called from Lua (a table's __index): no C++ exception may cross it.
+    loadingNow = true;
+    try
+    {
+        LoadLuaObjectFromFile(filename);
+    }
+    catch (const std::exception& e)
+    {
+        ShowError(fmt::format("luautils: loading {} failed: {}", filename, e.what()));
+    }
+    loadingNow = false;
+}
+
+// Moves zone's text numbers to the lines the player's dialogue file has them
+// on (textmap.h).
+void mapTextIds(const uint16 zoneId, const std::string& zoneName)
+{
+    char path[256];
+    if (!textmap::dialoguePaths()(zoneId, path, sizeof(path)))
+    {
+        return;
+    }
+
+    // In the card folder, the servers' working directory.
+    static textmap::Cache cache("textmap.bin");
+
+    const auto      start   = std::chrono::steady_clock::now();
+    const auto      source  = textmap::readFile(fmt::format("scripts/zones/{}/IDs.lua", zoneName));
+    const auto      entries = textmap::readEntries(source);
+    std::error_code error;
+    const auto      size    = static_cast<uint32>(std::filesystem::file_size(path, error));
+    auto            numbers = error ? std::vector<uint32_t>{} : cache.find(zoneId, size, source);
+    const bool      kept    = numbers.size() == entries.size();
+    if (!kept)
+    {
+        numbers = textmap::mapNumbers(textmap::readFile(path), entries);
+        if (!error && numbers.size() == entries.size())
+        {
+            cache.store(zoneId, size, source, numbers);
+        }
+    }
+    sol::table text = lua["zones"][zoneId]["text"];
+    if (numbers.size() != entries.size() || !text.valid())
+    {
+        ShowWarning(fmt::format("luautils: {} text numbers not mapped to {}", zoneName, path));
+        return;
+    }
+
+    int moved = 0;
+    for (std::size_t i = 0; i < entries.size(); ++i)
+    {
+        // Only the numbers of the text table have quotes to go by.
+        if (numbers[i] != entries[i].number && text[entries[i].key].get_or<uint32>(0) == entries[i].number)
+        {
+            text[entries[i].key] = numbers[i];
+            ++moved;
+        }
+    }
+    const auto taken = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    ShowInfo(fmt::format("luautils: {}: {} text numbers moved, {} ms{}", zoneName, moved, taken.count(), kept ? " (saved)" : ""));
+}
+
+// Called from Lua (a table's __index): no C++ exception may cross it.
+void mapTextNow(const uint16 zoneId, const std::string& zoneName)
+{
+    try
+    {
+        mapTextIds(zoneId, zoneName);
+    }
+    catch (const std::exception& e)
+    {
+        ShowError(fmt::format("luautils: mapping {} text numbers failed: {}", zoneName, e.what()));
+    }
+}
+
+// Registers every zone's IDs.lua to run the first time zones[id] is read.
+void deferZoneIDs()
+{
+    sol::table names = lua.create_table();
+    const auto rset  = db::preparedStmt("SELECT zoneid, name FROM zone_settings");
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        const auto name = rset->get<std::string>("name");
+        if (name != "286" && std::filesystem::exists(fmt::format("scripts/zones/{}/IDs.lua", name)))
+        {
+            names[rset->get<uint16>("zoneid")] = name;
+        }
+    }
+    lua["xiLiteZones"](names);
+}
+
+// Registers the script at filename to run on first use. parts is its
+// path under xi, as LoadLuaObjectFromFile builds it.
+void deferObject(const std::string& filename, const std::vector<std::string>& parts)
+{
+    auto table = lua["xi"].get_or_create<sol::table>();
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i)
+    {
+        table = table[parts[i]].get_or_create<sol::table>(lua.create_table());
+    }
+
+    if (table.raw_get<sol::object>(parts.back()).valid())
+    {
+        return;
+    }
+
+    lua["xiLiteDefer"](table, parts.back(), filename);
+}
+} // namespace
+#define LITE_STEP(step) startStep(step)
+#else
+#define LITE_STEP(step)
+#endif
+
 namespace detail
 {
 
@@ -265,6 +480,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     TracyZoneScoped;
 
     ShowInfo("luautils: Lua initializing");
+    LITE_STEP("nothing");
 
     //
     // Lua docs for math.random():
@@ -318,6 +534,12 @@ void init(IPP mapIPP, bool isRunningInCI)
         return xirand::GetNormalNumber(mean, stddev, lower.value_or(-inf), upper.value_or(inf));
     };
 
+#ifdef XI_LITE
+    lua.set_function("xiLiteLoad", &loadNow);
+    lua.set_function("xiLiteMapText", &mapTextNow);
+    lua.set_function("xiLiteZoneIDs", &ensureZoneIDs);
+    lua.safe_script(deferScript);
+#endif
     lua.set_function("GarbageCollectStep", &luautils::garbageCollectStep);
     lua.set_function("GarbageCollectFull", &luautils::garbageCollectFull);
     lua.set_function("GetZone", &luautils::GetZone);
@@ -496,7 +718,12 @@ void init(IPP mapIPP, bool isRunningInCI)
         }
     }
 
+#ifdef XI_LITE
+    deferZoneIDs();
+#else
     PopulateIDLookupsByFilename();
+#endif
+    LITE_STEP("zone IDs");
 
     // Collect globals parts so we can apply overrides after modules are registered
     std::vector<std::vector<std::string>> globalsParts;
@@ -534,6 +761,8 @@ void init(IPP mapIPP, bool isRunningInCI)
             globalsParts.emplace_back(std::move(parts));
         }
     }
+
+    LITE_STEP("globals");
 
     // Load Commands
     for (const auto& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/commands"))
@@ -581,6 +810,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     }
 
     moduleutils::LoadLuaModules(mapIPP);
+    LITE_STEP("modules");
 
     for (const auto& parts : globalsParts)
     {
@@ -1054,7 +1284,17 @@ void LoadLuaObjectFromFile(const std::string& filename, bool overwriteCurrentEnt
         return;
     }
 
-    if (!std::filesystem::exists(filename))
+#ifdef XI_LITE
+    if (!overwriteCurrentEntry && !loadingNow)
+    {
+        deferObject(filename, parts);
+        return;
+    }
+#endif
+
+    // A name the file system cannot take (an NPC's, with characters outside
+    // its set) is an error, not a missing file: the throwing form would throw.
+    if (std::error_code ec; !std::filesystem::exists(filename, ec))
     {
         ShowTrace("luautils::LoadLuaObjectFromFile: Tried to load file but it does not exist: %s", filename);
         return;
@@ -1472,6 +1712,12 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
         sol::error err = result;
         ShowError(err.what());
     }
+#ifdef XI_LITE
+    if (textmap::dialoguePaths())
+    {
+        lua["xiLiteText"](zoneId, zoneName);
+    }
+#endif
 
     lua.set_function(
         "GetFirstID",
@@ -1492,6 +1738,14 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
 }
 
 } // namespace
+
+#ifdef XI_LITE
+// Builds zone's ID table the first time a script reads it.
+void ensureZoneIDs(const uint16 zoneId, const std::string& zoneName)
+{
+    PopulateIDLookups(static_cast<xi::ZoneId>(zoneId), zoneName, {});
+}
+#endif
 
 void PopulateIDLookupsByFilename(Maybe<std::string> maybeFilename)
 {

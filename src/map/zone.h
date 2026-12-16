@@ -208,9 +208,12 @@ public:
     void SetWeather(xi::Weather weather);
     void UpdateWeather();
 
-    // True when no player has been in the zone for the given time and its
-    // logic timer has stopped.
+#ifdef XI_LITE
+    // True when no player has been in the zone for the given time.
     bool IsIdle(timer::duration emptyFor) const;
+    bool HasZoneTimers() const;
+    void StopZoneTimers();
+#endif
 
     virtual void SpawnPCs(CCharEntity* PChar);
     virtual void SpawnMOBs(CCharEntity* PChar);
@@ -293,6 +296,9 @@ protected:
     Scheduler& scheduler_;
     MapConfig  config_;
 
+#ifdef XI_LITE
+    timer::time_point m_timeZoneEmpty;
+#endif
     Maybe<Scheduler::Token> zoneTimerToken_;
     Maybe<Scheduler::Token> zoneTimerTriggerAreasToken_;
     Maybe<Scheduler::Token> spawnHandlerTimerToken_;
