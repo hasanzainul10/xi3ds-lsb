@@ -164,11 +164,14 @@ auto MapEngine::init() -> Task<void>
     // we're still allowing it in CI, but regular usage will demand them.
     if (!config_.inCI)
     {
+#ifndef XI_LITE
+        // The lite build ships prebuilt navmeshes and no ximeshes.
         if (!std::filesystem::exists("./ximeshes/") || std::filesystem::is_empty("./ximeshes/"))
         {
             ShowCritical("./ximeshes/ directory isn't present or is empty! Check your setup.");
             std::exit(-1);
         }
+#endif
 
         if (!std::filesystem::exists("./navmeshes/") || std::filesystem::is_empty("./navmeshes/"))
         {

@@ -1,11 +1,12 @@
 #!/bin/bash
 # Makes the card folder of xiserver.3dsx in $1 (sdmc:/3ds/xiserver):
-# scripts, settings, modules, res, the navmeshes in $2 of the zones $3
-# names ("106,235", or "all"), and xi.sqlite from the MariaDB database $4
+# scripts, settings, modules, res, data, the navmeshes in $2 of the zones $3
+# names ("Bastok_Markets,Port_Bastok", or "all"; the .nav files
+# are named by zone), and xi.sqlite from the MariaDB database $4
 # on host "database". With $5 "release", the database keeps no accounts,
 # characters, sessions or IP records.
 #
-#   make_card.sh /w/card/xiserver /nav 106,235 xi3ds
+#   make_card.sh /w/card/xiserver /nav North_Gustaberg,Bastok_Markets xi3ds
 set -e
 out=$1
 nav=$2
@@ -17,6 +18,10 @@ src=/w/src
 rm -rf "$out"
 mkdir -p "$out/navmeshes" "$out/log"
 cp -r "$src/scripts" "$src/settings" "$src/modules" "$src/res" "$out/"
+# The servers read zone and game data from data/*.yaml. The schemas and
+# enum lists are only for the build.
+cp -r "$src/data" "$out/"
+rm -rf "$out/data/schemas" "$out/data/enums"
 if [ "$zones" = all ]; then
 	cp "$nav"/*.nav "$out/navmeshes/"
 else
@@ -27,11 +32,13 @@ fi
 
 python3 "$src/3ds/make_sqlite.py" --host database --db "$db" --out "$out/xi.sqlite"
 # One map server on the 3DS serves every zone, on the client's loopback.
-sqlite3 "$out/xi.sqlite" "UPDATE zone_settings SET zoneip = '127.0.0.1', zoneport = 57240; DELETE FROM accounts_sessions;"
+sql() { python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); [print(r) for q in sys.argv[2].split(";") if q.strip() for r in c.execute(q)]; c.commit()' "$out/xi.sqlite" "$1"; }
+sql "UPDATE zone_settings SET zoneip = '127.0.0.1', zoneport = 57240; DELETE FROM accounts_sessions;"
 if [ "$release" = release ]; then
 	# The chars trigger takes each character's rows in other tables with it.
-	sqlite3 "$out/xi.sqlite" "DELETE FROM chars; DELETE FROM accounts; DELETE FROM account_ip_record; VACUUM;"
-	sqlite3 "$out/xi.sqlite" "SELECT 'accounts', COUNT(*) FROM accounts; SELECT 'chars', COUNT(*) FROM chars;"
+	sql "DELETE FROM chars; DELETE FROM accounts; DELETE FROM account_ip_record"
+	python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("VACUUM")' "$out/xi.sqlite"
+	sql "SELECT 'accounts', COUNT(*) FROM accounts; SELECT 'chars', COUNT(*) FROM chars"
 fi
 
 # The servers find the database by SQL_DATABASE. The ports are the 57xxx
