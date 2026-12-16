@@ -61,6 +61,18 @@ Application::Application(const ApplicationConfig& appConfig, int argc, char** ar
 , serverName_(appConfig.serverName)
 , args_(std::make_unique<Arguments>(appConfig, argc, argv))
 {
+#ifdef XI_3DS
+    // Every server runs in one process: the first one made sets up the
+    // logs, Lua and settings that all of them share.
+    static bool processReady = false;
+    if (!processReady)
+    {
+        processReady = true;
+        prepareLogging();
+        lua_init();
+        settings::init();
+    }
+#else
     // Common Application initialization
     prepareLogging();
     trySetConsoleTitle();
@@ -75,6 +87,7 @@ Application::Application(const ApplicationConfig& appConfig, int argc, char** ar
 
     lua_init();
     settings::init();
+#endif
 
     //
     // It is safe to use the logging macros and settings from this point on
@@ -94,9 +107,12 @@ Application::Application(const ApplicationConfig& appConfig, int argc, char** ar
 
 Application::~Application()
 {
+#ifndef XI_3DS
+    // On the 3DS the logs are the process's, not one server's.
     tryRestoreTimerResolution();
     tryRestoreQuickEditMode();
     logging::ShutDown();
+#endif
 }
 
 void Application::trySetConsoleTitle()

@@ -325,7 +325,14 @@ void data_session::read_func()
                 ShowWarning(fmt::format("data_session: login data corrupt (0xA2). Disconnecting client {}", ipAddress));
 
                 loginHelpers::generateErrorMessage(buffer_.data(), loginErrors::errorCode::COULD_NOT_CONNECT_TO_LOBBY_SERVER);
+#ifdef XI_3DS
+                // Written now: the 3DS's select() reactor would send an async
+                // write only after the close below aborts it.
+                std::error_code writeError;
+                asio::write(socket_.next_layer(), asio::buffer(buffer_.data(), 0x24), writeError);
+#else
                 do_write(0x24);
+#endif
                 socket_.lowest_layer().close();
                 return;
             }

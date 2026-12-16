@@ -27,6 +27,22 @@
 
 #include "map/zone.h"
 
+#ifdef XI_3DS
+// The 3DS build serves no HTTP status API.
+class Scheduler;
+
+class HTTPServer
+{
+public:
+    explicit HTTPServer(Scheduler&)
+    {
+    }
+
+    void LockingUpdate()
+    {
+    }
+};
+#else
 #include <httplib.h>
 
 class HTTPServer
@@ -53,3 +69,4 @@ private:
 
     SynchronizedShared<APIDataCache> apiDataCache_;
 };
+#endif // XI_3DS
