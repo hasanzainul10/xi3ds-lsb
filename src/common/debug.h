@@ -23,7 +23,16 @@
 
 #include <common/types/maybe.h>
 
+#ifdef XI_3DS
+namespace cpptrace
+{
+struct stacktrace
+{
+};
+} // namespace cpptrace
+#else
 #include <cpptrace/cpptrace.hpp>
+#endif
 
 #include <string>
 

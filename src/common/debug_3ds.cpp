@@ -37,3 +37,45 @@ bool debug::isUserRoot()
 {
     return false;
 }
+
+void debug::setCoreDumpsEnabled(bool)
+{
+}
+
+auto debug::processId() -> int
+{
+    return 1;
+}
+
+auto debug::executablePath() -> Maybe<std::string>
+{
+    return std::nullopt;
+}
+
+auto debug::commandLine() -> Maybe<std::string>
+{
+    return std::nullopt;
+}
+
+auto debug::coreDumpHint() -> Maybe<std::string>
+{
+    return std::nullopt;
+}
+
+auto debug::beginCrashReport() -> bool
+{
+    return false;
+}
+
+void debug::installTerminateHandler()
+{
+}
+
+void debug::registerMainThread()
+{
+}
+
+auto debug::captureMainThreadTrace() -> Maybe<cpptrace::stacktrace>
+{
+    return std::nullopt;
+}

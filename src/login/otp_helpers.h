@@ -22,10 +22,10 @@
 
 #include <cctype>
 #include <chrono>
-#ifndef XI_3DS
 #include <openssl/crypto.h>
-#include <openssl/hmac.h>
 #include <openssl/rand.h>
+#ifndef XI_3DS
+#include <openssl/hmac.h>
 #include <openssl/sha.h>
 #endif
 #include <stdexcept>

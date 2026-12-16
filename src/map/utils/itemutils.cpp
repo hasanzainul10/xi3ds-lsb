@@ -25,6 +25,7 @@
 
 #include "common/database.h"
 #include "common/logging.h"
+#include "common/sjis.h"
 
 
 #include <common/types/hash_map.h>
@@ -119,25 +120,26 @@ void LootContainer::ForEachItem(FnRef<void(const DropItem_t&)> func)
 namespace
 {
 
-const std::string itemQuery = "SELECT "
-                                 "b.itemId,b.name,b.sortname,b.name_jp,b.type,b.stackSize,b.flags,"
-                                 "b.aH,b.BaseSell,b.subid,"
-                                 "u.validTargets,u.activation,u.animation,u.animationTime,"
-                                 "u.maxCharges,u.useDelay,u.reuseDelay,u.aoe,"
-                                 "a.level,a.ilevel,a.jobs,a.MId,"
-                                 "a.shieldSize,a.scriptType,a.slot,a.rslot,"
-                                 "a.su_level,a.rslotlook,"
-                                 "w.skill,w.subskill,w.ilvl_skill,w.ilvl_parry,"
-                                 "w.ilvl_macc,w.delay,w.dmg,w.dmgType,"
-                                 "w.hit,w.unlock_points,"
-                                 "f.storage,f.moghancement,f.element,f.aura,f.placement AS furn_placement,f.size_x,f.size_y,f.height AS furn_height,"
-                                 "p.slot AS pup_slot,p.element AS pup_element "
-                                 "FROM item_basic AS b "
-                                 "LEFT JOIN item_usable AS u USING (itemId) "
-                                 "LEFT JOIN item_equipment  AS a USING (itemId) "
-                                 "LEFT JOIN item_weapon AS w USING (itemId) "
-                                 "LEFT JOIN item_furnishing AS f USING (itemId) "
-                                 "LEFT JOIN item_puppet AS p USING (itemId) ";
+#define XI_ITEM_QUERY \
+    "SELECT " \
+    "b.itemId,b.name,b.sortname,b.name_jp,b.type,b.stackSize,b.flags," \
+    "b.aH,b.BaseSell,b.subid," \
+    "u.validTargets,u.activation,u.animation,u.animationTime," \
+    "u.maxCharges,u.useDelay,u.reuseDelay,u.aoe," \
+    "a.level,a.ilevel,a.jobs,a.MId," \
+    "a.shieldSize,a.scriptType,a.slot,a.rslot," \
+    "a.su_level,a.rslotlook," \
+    "w.skill,w.subskill,w.ilvl_skill,w.ilvl_parry," \
+    "w.ilvl_macc,w.delay,w.dmg,w.dmgType," \
+    "w.hit,w.unlock_points," \
+    "f.storage,f.moghancement,f.element,f.aura,f.placement AS furn_placement,f.size_x,f.size_y,f.height AS furn_height," \
+    "p.slot AS pup_slot,p.element AS pup_element " \
+    "FROM item_basic AS b " \
+    "LEFT JOIN item_usable AS u USING (itemId) " \
+    "LEFT JOIN item_equipment  AS a USING (itemId) " \
+    "LEFT JOIN item_weapon AS w USING (itemId) " \
+    "LEFT JOIN item_furnishing AS f USING (itemId) " \
+    "LEFT JOIN item_puppet AS p USING (itemId) "
 auto buildFromType(const uint16 itemId, const ItemType itemType) -> std::unique_ptr<CItem>
 {
     switch (itemType)
@@ -167,7 +169,7 @@ auto buildFromType(const uint16 itemId, const ItemType itemType) -> std::unique_
     }
 }
 
-void addItems(auto& rset)
+void addItems(const std::unique_ptr<db::ResultSet>& rset)
 {
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
@@ -312,7 +314,7 @@ void addItems(auto& rset)
     }
 }
 
-void addMods(auto& rset)
+void addMods(const std::unique_ptr<db::ResultSet>& rset)
 {
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
@@ -327,7 +329,7 @@ void addMods(auto& rset)
     }
 }
 
-void addPetMods(auto& rset)
+void addPetMods(const std::unique_ptr<db::ResultSet>& rset)
 {
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
@@ -343,7 +345,7 @@ void addPetMods(auto& rset)
     }
 }
 
-void addLatents(auto& rset)
+void addLatents(const std::unique_ptr<db::ResultSet>& rset)
 {
     FOR_DB_MULTIPLE_RESULTS(rset)
     {
@@ -372,7 +374,7 @@ void ensureItem(const uint16 itemId)
     }
     itemAsked[itemId] = true;
 
-    auto rset = db::preparedStmt(itemQuery + "WHERE itemId = ?", itemId);
+    auto rset = db::preparedStmt(XI_ITEM_QUERY "WHERE itemId = ?", itemId);
     addItems(rset);
     const CItem* tpl = itemTemplates[itemId].get();
     if (tpl == nullptr || !tpl->isType(ITEM_EQUIPMENT))
@@ -561,7 +563,7 @@ void LoadItemList()
     // Items load on first use, in ensureItem().
     return;
 #endif
-    auto rset = db::preparedStmt(itemQuery + "WHERE itemId < ?", MAX_ITEMID);
+    auto rset = db::preparedStmt(XI_ITEM_QUERY "WHERE itemId < ?", MAX_ITEMID);
     addItems(rset);
 
     rset = db::preparedStmt("SELECT itemId, modId, value "

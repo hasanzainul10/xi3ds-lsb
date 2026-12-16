@@ -31,7 +31,7 @@ SearchEngine::SearchEngine(Scheduler& scheduler)
     // The 3DS's only client is in the same program. The servers share one Lua
     // state, which the map server uses on its own thread, so this one keeps
     // out of it.
-    m_ipWhitelist.write(
+    ipWhitelist_.write(
         [](auto& ipWhitelist)
         {
             ipWhitelist.insert("127.0.0.1");

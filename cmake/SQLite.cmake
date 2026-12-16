@@ -24,6 +24,15 @@ target_compile_definitions(xi_sqlite
         SQLITE_OMIT_LOAD_EXTENSION
         SQLITE_OMIT_DEPRECATED
 )
+# The root CMakeLists adds these flags to everything after this file, so the
+# shim would otherwise name int32_t as long while its callers name it int.
+if(XI_3DS)
+    target_compile_options(xi_sqlite PRIVATE
+        -U__INT32_TYPE__ -D__INT32_TYPE__=int
+        -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int"
+        -U__INT_LEAST32_TYPE__ -D__INT_LEAST32_TYPE__=int
+        -U__UINT_LEAST32_TYPE__ "-D__UINT_LEAST32_TYPE__=unsigned int")
+endif()
 # Third-party C code: its warnings are not ours to fix.
 set_source_files_properties(${sqlite3_SOURCE_DIR}/sqlite3.c PROPERTIES COMPILE_OPTIONS "-w")
 set_target_properties(xi_sqlite PROPERTIES CXX_CLANG_TIDY "")

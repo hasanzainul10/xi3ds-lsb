@@ -1516,34 +1516,6 @@ void UnloadIdleZones()
 {
     TracyZoneScoped;
 
-    std::vector<uint16> idle;
-    for (const auto& [zoneId, PZone] : g_PZoneList)
-    {
-        // Zone 0 is the fallback zone LoadZones always keeps.
-        if (zoneId != 0 && PZone->IsIdle(60s))
-        {
-            idle.emplace_back(zoneId);
-        }
-    }
-
-    for (const auto zoneId : idle)
-    {
-        CZone* PZone = g_PZoneList[zoneId];
-        ShowInfo(fmt::format("Unloading zone {}", PZone->getName()));
-
-        // The zone's tasks (spawns, weather) hold a pointer to it.
-        CTaskManager::getInstance()->RemoveTasksFor(PZone);
-        g_PZoneList.erase(zoneId);
-        destroy(PZone);
-    }
-}
-#endif
-
-#ifdef XI_LITE
-void UnloadIdleZones()
-{
-    TracyZoneScoped;
-
     std::vector<xi::ZoneId> idle;
     for (const auto& [zoneId, PZone] : g_PZoneList)
     {

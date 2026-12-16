@@ -29,7 +29,9 @@
 #include "data_session.h"
 #include "view_session.h"
 
+#ifndef XI_3DS
 #include "common/cert_helpers.h"
+#endif
 #include "common/scheduler/scheduler.h"
 #include "common/zmq/channel.h"
 
@@ -42,7 +44,11 @@ public:
     handler(Scheduler& scheduler, unsigned int port, ipc::Channel<zmq::message_t> dealerChannel)
     : scheduler_(scheduler)
     , acceptor_(scheduler_.mainContext(), asio::ip::tcp::endpoint(asio::ip::tcp::v4(), port))
+#ifdef XI_3DS
+    , sslContext_(asio::ssl::context::tls_server)
+#else
     , sslContext_(certificateHelpers::serverContext())
+#endif
     , dealerChannel_(dealerChannel)
     {
         acceptor_.set_option(asio::socket_base::reuse_address(true));
