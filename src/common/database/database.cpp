@@ -58,6 +58,11 @@ auto db::checkCharset() -> void
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    // SQLite stores UTF-8 and has no charset variables to read.
+    return;
+#endif
+
     // Check that the SQL charset is what we require
     const auto rset = preparedStmt("SELECT @@character_set_database, @@collation_database");
     if (rset && rset->rowsCount())
@@ -89,7 +94,11 @@ auto db::checkCharset() -> void
 
 auto db::checkTriggers() -> void
 {
+#ifdef XI_SQLITE
+    constexpr auto triggerQuery = Query("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE ?");
+#else
     constexpr auto triggerQuery = Query("SHOW TRIGGERS WHERE `Trigger` LIKE ?");
+#endif
 
     constexpr auto triggers = std::array{
         "account_delete",
@@ -225,7 +234,11 @@ auto db::getTableColumnNames(const std::string& tableName) -> std::vector<std::s
 {
     TracyZoneScoped;
 
+#ifdef XI_SQLITE
+    const auto rset = db::preparedStmt("SELECT name FROM pragma_table_info(?)", tableName);
+#else
     const auto rset = db::preparedStmt("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_NAME = ? AND TABLE_SCHEMA = ?", tableName, db::getDatabaseSchema());
+#endif
     if (rset && rset->rowsCount())
     {
         std::vector<std::string> columnNames;

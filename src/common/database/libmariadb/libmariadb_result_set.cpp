@@ -23,6 +23,8 @@
 
 #include <common/logging.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <set>
 #include <string>
@@ -186,7 +188,15 @@ auto db::LibMariaDBResultSet::cellAt(const std::string& key) const -> const Cell
         return nullCell;
     }
 
-    const auto it = schema_->index.find(key);
+    auto it = schema_->index.find(key);
+#ifdef XI_SQLITE
+    if (it == schema_->index.end())
+    {
+        std::string lower = key;
+        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        it = schema_->index.find(lower);
+    }
+#endif
     if (it == schema_->index.end())
     {
         if (firstWarning(query(), key))

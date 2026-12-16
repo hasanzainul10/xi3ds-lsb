@@ -26,6 +26,8 @@
 
 #include "conncpp.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <memory>
 #include <string>
 #include <variant>
@@ -106,6 +108,12 @@ public:
         for (std::size_t i = 0; i < labels.size(); ++i)
         {
             schema->index.emplace(labels[i], i);
+
+            // SQLite names a column as the table declares it. A query may
+            // spell it differently, as MariaDB allows.
+            std::string lower = labels[i];
+            std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            schema->index.emplace(std::move(lower), i);
         }
         schema->names = std::move(labels);
 

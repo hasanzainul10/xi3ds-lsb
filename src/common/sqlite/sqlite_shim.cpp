@@ -168,6 +168,39 @@ void fnField(sqlite3_context* ctx, int argc, sqlite3_value** argv)
     sqlite3_result_int(ctx, 0);
 }
 
+// FIND_IN_SET(x, 'a,b,c'): the 1-based place of x in the list, 0 if absent.
+void fnFindInSet(sqlite3_context* ctx, int, sqlite3_value** argv)
+{
+    const auto* needle = reinterpret_cast<const char*>(sqlite3_value_text(argv[0]));
+    const auto* list   = reinterpret_cast<const char*>(sqlite3_value_text(argv[1]));
+    if (!needle || !list)
+    {
+        sqlite3_result_null(ctx);
+        return;
+    }
+
+    const auto  len   = std::strlen(needle);
+    int         index = 1;
+    const char* item  = list;
+    while (true)
+    {
+        const char* end = std::strchr(item, ',');
+        const auto  n   = end ? static_cast<size_t>(end - item) : std::strlen(item);
+        if (n == len && std::strncmp(item, needle, len) == 0)
+        {
+            sqlite3_result_int(ctx, index);
+            return;
+        }
+        if (!end)
+        {
+            break;
+        }
+        item = end + 1;
+        ++index;
+    }
+    sqlite3_result_int(ctx, 0);
+}
+
 // SUBTIME(datetime, 'HH:MM:SS')
 void fnSubtime(sqlite3_context* ctx, int, sqlite3_value** argv)
 {
@@ -202,6 +235,7 @@ void addFunctions(sqlite3* db)
     sqlite3_create_function(db, "DATEDIFF", 2, flags | SQLITE_DETERMINISTIC, nullptr, fnDatediff, nullptr, nullptr);
     sqlite3_create_function(db, "CONCAT", -1, flags | SQLITE_DETERMINISTIC, nullptr, fnConcat, nullptr, nullptr);
     sqlite3_create_function(db, "FIELD", -1, flags | SQLITE_DETERMINISTIC, nullptr, fnField, nullptr, nullptr);
+    sqlite3_create_function(db, "FIND_IN_SET", 2, flags | SQLITE_DETERMINISTIC, nullptr, fnFindInSet, nullptr, nullptr);
     sqlite3_create_function(db, "SUBTIME", 2, flags | SQLITE_DETERMINISTIC, nullptr, fnSubtime, nullptr, nullptr);
     sqlite3_create_function(db, "PASSWORD", 1, flags | SQLITE_DETERMINISTIC, nullptr, fnPassword, nullptr, nullptr);
 }
