@@ -34,6 +34,10 @@ function InteractionGlobal.initZones(zoneMapping)
         return
     end
 
+    if not ok and not tostring(index):find('not found', 1, true) then
+        printf('container_index failed, loading every zone at start: %s', tostring(index))
+    end
+
     InteractionGlobal.loadDefaultActions(false)
     InteractionGlobal.loadContainers(false)
 end
