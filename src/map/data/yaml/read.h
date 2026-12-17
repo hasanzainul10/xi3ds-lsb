@@ -29,6 +29,8 @@
 #ifdef XI_LITE
 #include <glaze/beve.hpp>
 
+#include "common/lite_pack.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -89,122 +91,20 @@ auto typeName() -> std::string_view
 namespace pack
 {
 
-inline constexpr const char* kPack  = "cache/yaml.pack";
-inline constexpr const char* kIndex = "cache/yaml.idx";
-
-// An index entry: the key, then where the copy starts and its size.
-struct Entry
+inline auto store() -> litepack::Store&
 {
-    uint64_t key;
-    uint32_t offset;
-    uint32_t size;
-};
-
-// The files stay open: on the 3DS each open searches its folder.
-struct Store
-{
-    std::mutex                                                  mutex;
-    bool                                                        loaded   = false;
-    long                                                        packSize = 0;
-    FILE*                                                       reader   = nullptr;
-    FILE*                                                       packOut  = nullptr;
-    FILE*                                                       indexOut = nullptr;
-    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> entries;
-};
-
-inline auto store() -> Store&
-{
-    static Store instance;
+    static litepack::Store instance("cache/yaml.pack", "cache/yaml.idx");
     return instance;
-}
-
-// Needs the store's lock.
-inline void load(Store& s)
-{
-    s.loaded = true;
-    if (FILE* f = std::fopen(kPack, "rb"))
-    {
-        std::fseek(f, 0, SEEK_END);
-        s.packSize = std::ftell(f);
-        std::fclose(f);
-    }
-    FILE* f = std::fopen(kIndex, "rb");
-    if (f == nullptr)
-    {
-        return;
-    }
-    // An entry cut short at the end, or one past the pack's end, is left out.
-    Entry entry{};
-    while (std::fread(&entry, sizeof(entry), 1, f) == 1)
-    {
-        if (static_cast<long>(entry.offset) + static_cast<long>(entry.size) <= s.packSize)
-        {
-            s.entries[entry.key] = { entry.offset, entry.size };
-        }
-    }
-    std::fclose(f);
 }
 
 inline auto find(const uint64_t key, std::string& bytes) -> bool
 {
-    auto&           s = store();
-    std::lock_guard lock(s.mutex);
-    if (!s.loaded)
-    {
-        load(s);
-    }
-    const auto it = s.entries.find(key);
-    if (it == s.entries.end())
-    {
-        return false;
-    }
-    if (s.reader == nullptr)
-    {
-        s.reader = std::fopen(kPack, "rb");
-        if (s.reader == nullptr)
-        {
-            return false;
-        }
-    }
-    bytes.resize(it->second.second);
-    return std::fseek(s.reader, static_cast<long>(it->second.first), SEEK_SET) == 0 &&
-           std::fread(bytes.data(), 1, bytes.size(), s.reader) == bytes.size();
+    return litepack::find(store(), key, bytes);
 }
 
 inline void add(const uint64_t key, const std::string_view bytes)
 {
-    auto&           s = store();
-    std::lock_guard lock(s.mutex);
-    if (!s.loaded)
-    {
-        load(s);
-    }
-    if (s.packOut == nullptr || s.indexOut == nullptr)
-    {
-        std::error_code error;
-        std::filesystem::create_directories("cache", error);
-        s.packOut  = s.packOut ? s.packOut : std::fopen(kPack, "ab");
-        s.indexOut = s.indexOut ? s.indexOut : std::fopen(kIndex, "ab");
-        if (s.packOut == nullptr || s.indexOut == nullptr)
-        {
-            return;
-        }
-    }
-
-    // The copy reaches the card before its index entry: a start cut short
-    // leaves bytes nothing points to, never an entry without its copy.
-    const long offset = s.packSize;
-    if (std::fwrite(bytes.data(), 1, bytes.size(), s.packOut) != bytes.size() || std::fflush(s.packOut) != 0)
-    {
-        return;
-    }
-    s.packSize = offset + static_cast<long>(bytes.size());
-
-    const Entry entry{ key, static_cast<uint32_t>(offset), static_cast<uint32_t>(bytes.size()) };
-    if (std::fwrite(&entry, sizeof(entry), 1, s.indexOut) == 1 && std::fflush(s.indexOut) == 0)
-    {
-        s.entries[key] = { entry.offset, entry.size };
-    }
+    litepack::add(store(), key, bytes);
 }
 
 } // namespace pack

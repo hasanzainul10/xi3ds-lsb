@@ -1,0 +1,184 @@
+/*
+ * Keeps the bytecode LuaJIT makes of each bundled script, so later starts
+ * skip parsing the text. The server's start parses megabytes of Lua, and
+ * the 3DS takes most of a second on the largest files.
+ *
+ * The link wraps luaL_loadfile and luaL_loadfilex (-Wl,--wrap), which take
+ * the scripts loaded by require, dofile and loadfile, and lua_load, which
+ * takes those sol2 loads by path: sol2 keeps its own copy of
+ * luaL_loadfilex, which reads the file through lua_load. A
+ * script that xi.bundle serves is looked up in cache/lua.pack under its
+ * path and the bundle's stamp (3ds/make_bundle.py). Without a copy the text
+ * is parsed as before, and the bytecode LuaJIT dumps of it is kept. A new
+ * bundle has a new stamp: the pack is emptied, and its scripts are parsed
+ * once again. Files the bundle lacks are always read from the card.
+ */
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+
+#include <lua.hpp>
+
+#include "common/lite_pack.h"
+
+extern "C" int  xi_bundle_has(const char* path);
+extern "C" void xi_bytecode_open(void);
+extern "C" int  __real_luaL_loadfilex(lua_State* L, const char* filename, const char* mode);
+extern "C" int  __wrap_luaL_loadfilex(lua_State* L, const char* filename, const char* mode);
+extern "C" int  __wrap_luaL_loadfile(lua_State* L, const char* filename);
+extern "C" int  __real_lua_load(lua_State* L, lua_Reader reader, void* data, const char* name);
+extern "C" int  __wrap_lua_load(lua_State* L, lua_Reader reader, void* data, const char* name);
+
+namespace
+{
+
+auto hash(const char* text, uint64_t h = 14695981039346656037ull) -> uint64_t
+{
+    for (; *text; ++text)
+    {
+        h = (h ^ static_cast<unsigned char>(*text)) * 1099511628211ull;
+    }
+    return h;
+}
+
+auto store() -> litepack::Store&
+{
+    static litepack::Store instance("cache/lua.pack", "cache/lua.idx");
+    return instance;
+}
+
+// The bundle's stamp, mixed with the LuaJIT version, which sets the
+// bytecode's form. None while the card has no bundle, or one made before
+// bundles had stamps. A pack kept for another stamp is removed.
+auto stamp() -> const std::optional<uint64_t>&
+{
+    static const std::optional<uint64_t> value = []() -> std::optional<uint64_t>
+    {
+        if (!xi_bundle_has("xi.bundle.stamp"))
+        {
+            return std::nullopt;
+        }
+        FILE* f = std::fopen("xi.bundle.stamp", "rb");
+        if (f == nullptr)
+        {
+            return std::nullopt;
+        }
+        char         text[129] = {};
+        const size_t n         = std::fread(text, 1, sizeof(text) - 1, f);
+        std::fclose(f);
+        if (n == 0)
+        {
+            return std::nullopt;
+        }
+        const std::string value = std::to_string(hash(text, hash(LUAJIT_VERSION)));
+
+        char  kept[32] = {};
+        FILE* note     = std::fopen("cache/lua.stamp", "rb");
+        if (note != nullptr)
+        {
+            std::fread(kept, 1, sizeof(kept) - 1, note);
+            std::fclose(note);
+        }
+        if (value != kept)
+        {
+            std::remove("cache/lua.pack");
+            std::remove("cache/lua.idx");
+            std::error_code error;
+            std::filesystem::create_directories("cache", error);
+            if ((note = std::fopen("cache/lua.stamp", "wb")) != nullptr)
+            {
+                std::fwrite(value.data(), 1, value.size(), note);
+                std::fclose(note);
+            }
+        }
+        return std::stoull(value);
+    }();
+    return value;
+}
+
+auto collect(lua_State*, const void* bytes, size_t size, void* out) -> int
+{
+    static_cast<std::string*>(out)->append(static_cast<const char*>(bytes), size);
+    return 0;
+}
+
+} // namespace
+
+// Reads the stamp in the card folder, before the servers load a script.
+// The call also links this file in: the link takes it from its archive
+// only for a name that something before LuaJIT asks for.
+extern "C" void xi_bytecode_open(void)
+{
+    stamp();
+}
+
+namespace
+{
+
+// Loads the bundled script at path from its kept bytecode, or by parse,
+// whose result is kept.
+auto cached(lua_State* L, const char* path, const std::function<int()>& parse) -> int
+{
+    const uint64_t key = hash(path, *stamp());
+    std::string    bytes;
+    if (litepack::find(store(), key, bytes))
+    {
+        // The chunk name comes from the bytecode: the one it was parsed under.
+        if (luaL_loadbuffer(L, bytes.data(), bytes.size(), path) == 0)
+        {
+            return 0;
+        }
+        lua_pop(L, 1);
+    }
+
+    const int status = parse();
+    if (status == 0)
+    {
+        bytes.clear();
+        if (lua_dump(L, collect, &bytes) == 0 && !bytes.empty())
+        {
+            litepack::add(store(), key, bytes);
+        }
+    }
+    return status;
+}
+
+} // namespace
+
+extern "C" int __wrap_luaL_loadfilex(lua_State* L, const char* filename, const char* mode)
+{
+    // A stdin load, or one that refuses bytecode, goes on as asked.
+    if (filename == nullptr || (mode != nullptr && std::strchr(mode, 'b') == nullptr) ||
+        !stamp() || !xi_bundle_has(filename))
+    {
+        return __real_luaL_loadfilex(L, filename, mode);
+    }
+    return cached(L, filename, [&]
+                  {
+                      return __real_luaL_loadfilex(L, filename, mode);
+                  });
+}
+
+// A chunk named "@path" is the file at path. The reader has opened it, and
+// its caller closes it whether the reader ran or not.
+extern "C" int __wrap_lua_load(lua_State* L, lua_Reader reader, void* data, const char* name)
+{
+    if (name == nullptr || name[0] != '@' || !stamp() || !xi_bundle_has(name + 1))
+    {
+        return __real_lua_load(L, reader, data, name);
+    }
+    return cached(L, name + 1, [&]
+                  {
+                      return __real_lua_load(L, reader, data, name);
+                  });
+}
+
+// LuaJIT's own luaL_loadfile calls luaL_loadfilex inside its object file,
+// where the link does not wrap it.
+extern "C" int __wrap_luaL_loadfile(lua_State* L, const char* filename)
+{
+    return __wrap_luaL_loadfilex(L, filename, nullptr);
+}

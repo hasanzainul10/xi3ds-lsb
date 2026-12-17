@@ -526,6 +526,53 @@ void deferObject(const std::string& filename, const std::vector<std::string>& pa
 
     lua["xiLiteDefer"](table, parts.back(), filename);
 }
+
+// The bundle's list of the paths it holds (3ds/make_bundle.py), one a line.
+// Empty without a bundle, or with one made before bundles had lists.
+auto bundleList() -> std::string
+{
+    std::string list;
+    if (FILE* f = std::fopen("xi.bundle.files", "rb"))
+    {
+        char   buffer[16384];
+        size_t n = 0;
+        while ((n = std::fread(buffer, 1, sizeof(buffer), f)) > 0)
+        {
+            list.append(buffer, n);
+        }
+        std::fclose(f);
+    }
+    return list;
+}
+
+// The Lua files under dir and its subfolders, as the walk of
+// sorted_directory_iterator finds them. On the 3DS a walk of a scripts
+// folder costs up to a second, and the bundle already serves every script
+// there is. Without a list, the folder is walked.
+auto scriptFiles(const std::string& list, const std::string& dir) -> std::set<std::filesystem::path>
+{
+    if (list.empty())
+    {
+        return sorted_directory_iterator<std::filesystem::recursive_directory_iterator>(dir);
+    }
+    const bool        dotted = dir.starts_with("./");
+    const std::string prefix = (dotted ? dir.substr(2) : dir) + "/";
+
+    std::set<std::filesystem::path> files;
+    std::size_t                     start = 0;
+    while (start < list.size())
+    {
+        const auto end  = std::min(list.find('\n', start), list.size());
+        const auto path = std::string_view(list).substr(start, end - start);
+        if (path.starts_with(prefix) && path.ends_with(".lua"))
+        {
+            files.emplace(dotted ? "./" + std::string(path) : std::string(path));
+        }
+        start = end + 1;
+    }
+    return files;
+}
+
 } // namespace
 #define LITE_STEP(step) startStep(step)
 #else
@@ -822,10 +869,18 @@ void init(IPP mapIPP, bool isRunningInCI)
         "./scripts/combat",
     };
 
+#ifdef XI_LITE
+    const auto list = bundleList();
+#endif
+
     std::set<std::filesystem::path> loadedScripts;
     for (const auto& dir : globalScriptDirs)
     {
+#ifdef XI_LITE
+        for (const auto& entry : scriptFiles(list, dir))
+#else
         for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>(dir))
+#endif
         {
             if (entry.extension() != ".lua" || !loadedScripts.insert(entry).second)
             {
@@ -859,7 +914,11 @@ void init(IPP mapIPP, bool isRunningInCI)
 #endif
 
     // Then the rest...
+#ifdef XI_LITE
+    for (const auto& entry : scriptFiles(list, "./scripts/globals"))
+#else
     for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts/globals"))
+#endif
     {
         if (entry.extension() == ".lua")
         {

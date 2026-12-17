@@ -55,6 +55,7 @@ extern "C" char* fake_heap_end;
 extern "C" int  xi_local_thread(void);
 extern "C" void xi_local_cores(int* map, int helpers[4], int* failed);
 extern "C" void xi_bundle_open(const char* dir);
+extern "C" void xi_bytecode_open(void);
 
 namespace
 {
@@ -175,6 +176,7 @@ extern "C" void xi_local_run(void*)
         {
             throw std::runtime_error("no " + dir);
         }
+        xi_bytecode_open();
 
         setStatus("loading the servers");
         // The map server's arguments; a test may give its own in map.args.
