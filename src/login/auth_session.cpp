@@ -131,12 +131,15 @@ void auth_session::read_func()
     std::array<uint8_t, 3> version             = loginHelpers::jsonGet<uint8, 3>(jsonBuffer, "version").value_or(std::array<uint8_t, 3>{ 0, 0, 0 });
 
     // Check major.minor but ignore trivial
+#ifndef XI_LITE
+    // The 3DS client is not xiloader and reports its own version.
     if (version[0] != SupportedXiloaderVersion[0] || version[1] != SupportedXiloaderVersion[1])
     {
         std::string errorMessage = fmt::format("Unsupported xiloader version {}.{}.{}.\nThis server requires version {}.{}.x.", version[0], version[1], version[2], SupportedXiloaderVersion[0], SupportedXiloaderVersion[1]);
         sendJsonOnlyErrorMessage(errorMessage);
         return;
     }
+#endif
 
     DebugSockets(fmt::format("auth code: {} from {}", code, ipAddress));
 

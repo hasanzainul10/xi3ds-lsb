@@ -80,7 +80,9 @@ private:
     auto pumpRouter(RouterQueues& router) -> void;
     auto pumpDealer(DealerQueues& dealer, const std::string& endpoint, uint64 routingId) -> void;
 
-    std::mutex                                          mutex_;
-    std::map<std::string, std::unique_ptr<RouterQueues>> routers_;
-    std::map<uint64, std::unique_ptr<DealerQueues>>      dealers_;
+    // Static: each server in the process has its own Application and its
+    // own ZMQService, but they all talk over one bus.
+    static inline std::mutex                                          mutex_;
+    static inline std::map<std::string, std::unique_ptr<RouterQueues>> routers_;
+    static inline std::map<uint64, std::unique_ptr<DealerQueues>>      dealers_;
 };
