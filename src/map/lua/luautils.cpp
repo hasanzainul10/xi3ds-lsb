@@ -20,6 +20,7 @@
 */
 
 #include "luautils.h"
+#include "common/lite_prof.h"
 
 #include "common/logging_context.h"
 
@@ -296,6 +297,7 @@ void loadNow(const std::string& filename)
 {
     // Called from Lua (a table's __index): no C++ exception may cross it.
     loadingNow = true;
+    liteprof::Scope timing("load script " + filename, 40);
     try
     {
         LoadLuaObjectFromFile(filename);
@@ -3342,6 +3344,9 @@ void OnNpcSpawn(CBaseEntity* PNpc)
         return;
     }
 
+#ifdef XI_LITE
+    liteprof::Scope timing(std::string("npc spawn ") + PNpc->getName(), 100);
+#endif
     auto onSpawn = getEntityCachedFunction(PNpc, "onSpawn");
     if (!onSpawn.valid())
     {

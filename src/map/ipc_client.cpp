@@ -24,6 +24,7 @@
 #include "common/logging_context.h"
 
 #include "common/ipp.h"
+#include "common/lite_prof.h"
 
 #include <concurrentqueue.h>
 
@@ -223,6 +224,18 @@ void IPCClient::handleMessage_CharZone(const IPP& ipp, const ipc::CharZone& mess
         // Create a pending session that the character might use ahead of time
         networking_.sessions().createPendingSession(message.charId);
     }
+
+#ifdef XI_LITE
+    // The lite server loads a zone when a character first comes, which takes
+    // a 3DS seconds. Loaded now, as the lobby sends the character, the
+    // client's login is answered at once: logins it sends again while the
+    // server is busy would each get an empty answer.
+    if (zoneutils::IsLazyLoadingEnabled() && !zoneutils::GetZone(message.destinationZoneId))
+    {
+        liteprof::Scope timing("load zone " + std::to_string(static_cast<uint16>(message.destinationZoneId)), 100);
+        zoneutils::EnsureZoneLoaded(networking_.scheduler(), networking_.config(), message.destinationZoneId);
+    }
+#endif
 }
 
 void IPCClient::handleMessage_CharVarUpdate(const IPP& ipp, const ipc::CharVarUpdate& message)

@@ -20,6 +20,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "openfiles.h"
+
+int __real_fclose(FILE *f);
 FILE *__real_fopen(const char *path, const char *mode);
 int __real_stat(const char *path, struct stat *st);
 
@@ -46,6 +49,18 @@ static uint64_t fnv1a64(const char *s)
 	return h;
 }
 
+/* opens a file of the card, and notes it */
+static FILE *card_fopen(const char *path, const char *mode)
+{
+	FILE *f = __real_fopen(path, mode);
+
+	if (f)
+		xi3ds_file_opened((uintptr_t)f, path);
+	else
+		xi3ds_file_refused(path, errno);
+	return f;
+}
+
 void xi_bundle_open(const char *dir)
 {
 	char magic[4], path[300];
@@ -58,7 +73,7 @@ void xi_bundle_open(const char *dir)
 	snprintf(base, sizeof(base), "%s%s", nodev,
 		 len && nodev[len - 1] == '/' ? "" : "/");
 	snprintf(path, sizeof(path), "%s/xi.bundle", dir);
-	bundle = __real_fopen(path, "rb");
+	bundle = card_fopen(path, "rb");
 	if (bundle && fread(magic, 1, 4, bundle) == 4 &&
 	    memcmp(magic, "XIB1", 4) == 0 && fread(&n, 4, 1, bundle) == 1 &&
 	    (index = malloc(sizeof(*index) * n)) &&
@@ -123,6 +138,27 @@ static const struct entry *find(const char *path)
 	return NULL;
 }
 
+/*
+ * The bundle holds every Lua file of scripts/, which nothing writes, so a
+ * Lua path there that the bundle lacks is not on the card either. Asking
+ * the card costs 0.1 s in a folder of a hundred files and over a second in
+ * scripts/items, and a zone load asks for hundreds of scripts that do not
+ * exist. settings/ and modules/ are left to the card: the player and the
+ * game add files there after the bundle is made.
+ */
+static int bundled_absent(const char *path)
+{
+	char rel[512];
+	size_t n;
+
+	if (!__atomic_load_n(&entries, __ATOMIC_ACQUIRE))
+		return 0;
+	normalize(path, rel, sizeof(rel));
+	n = strlen(rel);
+	return n > 4 && strcmp(rel + n - 4, ".lua") == 0 &&
+	       strncmp(rel, "scripts/", 8) == 0;
+}
+
 struct memfile {
 	char *data;
 	size_t size;
@@ -168,14 +204,27 @@ static int mem_close(void *cookie)
 	return 0;
 }
 
+int __wrap_fclose(FILE *f)
+{
+	xi3ds_file_closed((uintptr_t)f);
+	return __real_fclose(f);
+}
+
 FILE *__wrap_fopen(const char *path, const char *mode)
 {
 	const struct entry *e;
 	struct memfile *m;
 	cookie_io_functions_t io = { mem_read, NULL, mem_seek, mem_close };
 
-	if (mode[0] != 'r' || strchr(mode, '+') || !(e = find(path)))
-		return __real_fopen(path, mode);
+	if (mode[0] != 'r' || strchr(mode, '+'))
+		return card_fopen(path, mode);
+	e = find(path);
+	if (!e && bundled_absent(path)) {
+		errno = ENOENT;
+		return NULL;
+	}
+	if (!e)
+		return card_fopen(path, mode);
 
 	m = malloc(sizeof(*m));
 	if (!m)
@@ -194,7 +243,7 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 	    fread(m->data, 1, e->size, bundle) != e->size) {
 		pthread_mutex_unlock(&lock);
 		mem_close(m);
-		return __real_fopen(path, mode);
+		return card_fopen(path, mode);
 	}
 	pthread_mutex_unlock(&lock);
 	return fopencookie(m, mode, io);
@@ -204,6 +253,10 @@ int __wrap_stat(const char *path, struct stat *st)
 {
 	const struct entry *e = find(path);
 
+	if (!e && bundled_absent(path)) {
+		errno = ENOENT;
+		return -1;
+	}
 	if (!e)
 		return __real_stat(path, st);
 	memset(st, 0, sizeof(*st));

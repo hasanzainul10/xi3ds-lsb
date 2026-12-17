@@ -966,6 +966,11 @@ auto MapNetworking::scheduler() -> Scheduler&
     return scheduler_;
 }
 
+auto MapNetworking::config() const -> MapConfig
+{
+    return config_;
+}
+
 auto MapNetworking::socket() -> Socket&
 {
     return *socket_;

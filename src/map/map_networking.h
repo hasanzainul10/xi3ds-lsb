@@ -93,6 +93,7 @@ public:
     auto ipp() const -> IPP;
     auto sessions() -> MapSessionContainer&;
     auto scheduler() -> Scheduler&;
+    auto config() const -> MapConfig;
     auto socket() -> Socket&;
     auto packetSystem() -> PacketSystem&;
 

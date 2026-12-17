@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/iosupport.h>
@@ -418,7 +419,10 @@ void __cxa_guard_abort(int *guard)
 #include <stdarg.h>
 #include <time.h>
 
+#include "openfiles.h"
+
 int __real_open(const char *path, int flags, ...);
+int __real_close(int fd);
 
 int __wrap_open(const char *path, int flags, ...)
 {
@@ -434,7 +438,12 @@ int __wrap_open(const char *path, int flags, ...)
 			mode = va_arg(args, int);
 			va_end(args);
 		}
-		return __real_open(path, flags, mode);
+		fds[0] = __real_open(path, flags, mode);
+		if (fds[0] >= 0)
+			xi3ds_file_opened((uintptr_t)fds[0] + 1, path);
+		else
+			xi3ds_file_refused(path, errno);
+		return fds[0];
 	}
 
 	if (!state)
@@ -455,4 +464,88 @@ int __wrap_open(const char *path, int flags, ...)
 	}
 	close(fds[1]);
 	return fds[0];
+}
+
+int __wrap_close(int fd)
+{
+	xi3ds_file_closed((uintptr_t)fd + 1);
+	return __real_close(fd);
+}
+
+/*
+ * A table of the open files, for the log. A descriptor's key is it plus one,
+ * a stream's its address, so the two do not meet.
+ */
+#define OPEN_MAX_KEPT 128
+
+static pthread_mutex_t files_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+	uintptr_t key;
+	char path[80];
+} open_files[OPEN_MAX_KEPT];
+static int refused_count;
+
+void xi3ds_file_opened(uintptr_t key, const char *path)
+{
+	size_t len = strlen(path);
+	int i;
+
+	pthread_mutex_lock(&files_lock);
+	for (i = 0; i < OPEN_MAX_KEPT; i++) {
+		if (open_files[i].key)
+			continue;
+		open_files[i].key = key;
+		/* the end of a long path says the most */
+		if (len >= sizeof(open_files[i].path))
+			path += len - sizeof(open_files[i].path) + 1;
+		strcpy(open_files[i].path, path);
+		break;
+	}
+	pthread_mutex_unlock(&files_lock);
+}
+
+void xi3ds_file_closed(uintptr_t key)
+{
+	int i;
+
+	pthread_mutex_lock(&files_lock);
+	for (i = 0; i < OPEN_MAX_KEPT; i++) {
+		if (open_files[i].key == key) {
+			open_files[i].key = 0;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&files_lock);
+}
+
+void xi3ds_file_refused(const char *path, int err)
+{
+	(void)path;
+	/* the file system's "out of resource" */
+	if ((((uint32_t)err >> 21) & 0x3f) == 3)
+		__atomic_add_fetch(&refused_count, 1, __ATOMIC_RELAXED);
+}
+
+int xi3ds_files_list(char *out, size_t n, int *refused)
+{
+	size_t at = 0;
+	int i, open = 0;
+
+	if (n)
+		out[0] = '\0';
+	pthread_mutex_lock(&files_lock);
+	for (i = 0; i < OPEN_MAX_KEPT; i++) {
+		int len;
+
+		if (!open_files[i].key)
+			continue;
+		open++;
+		if (at >= n)
+			continue;
+		len = snprintf(out + at, n - at, "\n  %s", open_files[i].path);
+		at += len > 0 ? (size_t)len : 0;
+	}
+	pthread_mutex_unlock(&files_lock);
+	*refused = __atomic_load_n(&refused_count, __ATOMIC_RELAXED);
+	return open;
 }

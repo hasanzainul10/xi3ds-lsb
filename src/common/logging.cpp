@@ -198,9 +198,9 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
     for (std::size_t i = 0; i < logNames.size(); ++i)
     {
 #ifdef XI_3DS
+        auto logger = std::make_shared<spdlog::logger>(std::string(logNames[i]), sinks.begin(), sinks.end());
         // A crash keeps nothing still queued: each line goes to the card
         // before the call returns.
-        auto logger = std::make_shared<spdlog::logger>(std::string(logNames[i]), sinks.begin(), sinks.end());
         logger->flush_on(spdlog::level::trace);
 #else
         auto logger = std::make_shared<spdlog::async_logger>(std::string(logNames[i]), sinks.begin(), sinks.end(), spdlog::thread_pool());
@@ -209,8 +209,11 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
     }
 
     logging::RefreshLoggerCache();
-
+#ifdef XI_3DS
+    spdlog::set_level(spdlog::level::info);
+#else
     spdlog::set_level(spdlog::level::debug);
+#endif
 }
 
 void logging::ShutDown()

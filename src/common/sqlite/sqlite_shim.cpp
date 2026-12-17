@@ -19,6 +19,7 @@
 ===========================================================================
 */
 
+#include "../lite_prof.h"
 #include "conncpp.hpp"
 
 #include <sqlite3.h>
@@ -790,6 +791,24 @@ void PreparedStatement::setBlob(const int32_t index, std::istream* stream)
 
 void PreparedStatement::run(std::vector<std::string>* labels, std::vector<std::vector<Value>>* rows)
 {
+#ifdef XI_LITE
+    const auto timerStart = std::chrono::steady_clock::now();
+    struct Done
+    {
+        std::chrono::steady_clock::time_point start;
+        const std::string&                    sql;
+        ~Done()
+        {
+            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+            liteprof::sqlCount++;
+            liteprof::sqlMicros += static_cast<uint64_t>(us);
+            if (us >= 100000)
+            {
+                liteprof::note("slow " + std::to_string(us / 1000) + "ms sql " + sql.substr(0, 160));
+            }
+        }
+    } done{ timerStart, query_ };
+#endif
     sqlite3_reset(stmt_);
     sqlite3_clear_bindings(stmt_);
     for (std::size_t i = 0; i < params_.size(); ++i)
