@@ -25,11 +25,16 @@
 #include "common/logging.h"
 #include "data/enums/zone.h"
 #include "data/yaml/merge.h"
+#include "data/yaml/read.h"
 
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fmt/format.h>
+#ifdef XI_LITE
+#include <mutex>
+#include <unordered_map>
+#endif
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,19 +54,45 @@ inline auto zoneFilePath(const xi::ZoneId zoneId, const std::string_view name) -
 
 // Per-zone data file. No core file means the zone declares none of this kind.
 template <class Dataset>
-auto loadZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Records>
+auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Records>
 {
     const auto path = zoneFilePath(zoneId, Dataset::kDataPath);
-    if (!std::filesystem::exists(path))
+#ifdef XI_LITE
+    const auto noted = yaml::snapshot::lookup(path);
+    if (noted && !noted->present)
     {
         return std::nullopt;
     }
-
-    const auto modules = getDataModulePaths(zoneDataName(zoneId, Dataset::kDataPath), ".yaml");
-
+#endif
     try
     {
-        auto records = Dataset::decode(loadMergedYaml(path, modules));
+#ifdef XI_LITE
+        if (noted)
+        {
+            if (auto records = yaml::snapshot::decode<Dataset>(*noted))
+            {
+                if constexpr (requires { Dataset::verifyZone(*records, zoneId); })
+                {
+                    Dataset::verifyZone(*records, zoneId);
+                }
+                return records;
+            }
+        }
+#endif
+        if (!std::filesystem::exists(path))
+        {
+#ifdef XI_LITE
+            yaml::snapshot::noteAbsent(path);
+#endif
+            return std::nullopt;
+        }
+
+        const auto modules = getDataModulePaths(zoneDataName(zoneId, Dataset::kDataPath), ".yaml");
+        const auto text    = loadMergedYaml(path, modules);
+        auto       records = Dataset::decode(text);
+#ifdef XI_LITE
+        yaml::snapshot::notePresent(path, text);
+#endif
         if constexpr (requires { Dataset::verifyZone(records, zoneId); })
         {
             Dataset::verifyZone(records, zoneId);
@@ -75,6 +106,29 @@ auto loadZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Re
         ShowCriticalFmt("{} is not valid: {}", path, error.what());
         std::exit(-1);
     }
+}
+
+template <class Dataset>
+auto loadZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Records>
+{
+#ifdef XI_LITE
+    // On the 3DS the map, world and connect servers share one process, and
+    // each reads every zone's settings at its start. The map reads them
+    // again in play. Each file is decoded once and kept, as they are small.
+    if constexpr (Dataset::kDataPath == std::string_view{ "zone" })
+    {
+        static std::mutex                                                               mutex;
+        static std::unordered_map<xi::ZoneId, std::optional<typename Dataset::Records>> kept;
+
+        const std::lock_guard lock(mutex);
+        if (const auto found = kept.find(zoneId); found != kept.end())
+        {
+            return found->second;
+        }
+        return kept.emplace(zoneId, decodeZoneFile<Dataset>(zoneId)).first->second;
+    }
+#endif
+    return decodeZoneFile<Dataset>(zoneId);
 }
 
 } // namespace xi::data

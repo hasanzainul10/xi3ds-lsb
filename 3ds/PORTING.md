@@ -27,7 +27,9 @@ the commit is the last column.
 | Quest and mission handlers loaded per zone | `3ds/make_container_index.py` `scripts/globals/interaction/interaction_global.lua` | `scripts/globals/interaction` `scripts/quests` `scripts/missions` | cde6198f1e |
 | Scripts loaded on first use, from one bundle | `src/map/lua/luautils.cpp` `3ds/make_bundle.py` `3ds/xilocal/bundle.c` | `src/map/lua/luautils.cpp` `scripts/globals` | cde6198f1e |
 | Global scripts run the first time their xi table is read | `3ds/make_defer_list.py` `src/map/lua/luautils.cpp` | `src/map/lua/luautils.cpp` `scripts/globals` | cde6198f1e |
-| YAML data read from a binary copy made on first start | `src/map/data/yaml/read.h` | `src/map/data/yaml` `src/map/data/loader.h` `src/map/utils/dataset_loader.h` | cde6198f1e |
+| YAML data read from a binary copy made on first start; with the card's data stamp, later starts open no YAML file | `src/map/data/yaml/read.h` `src/map/data/loader.h` `src/map/utils/dataset_loader.h` `3ds/make_data_stamp.py` | `src/map/data/yaml` `src/map/data/loader.h` `src/map/utils/dataset_loader.h` `src/map/data/datasets` | cde6198f1e |
+| Zone settings decoded once for all four servers | `src/map/data/loader.h` | `src/map/data/loader.h` `src/login/login_helpers.cpp` `src/world/zone_settings.h` | cde6198f1e |
+| Daily tally lists read at the first dial turned | `src/map/daily_system.cpp` | `src/map/daily_system.cpp` | cde6198f1e |
 | Ship routes taken from the zones made at start | `src/map/transports/ship_handler.cpp` `src/map/utils/zoneutils.cpp` | `src/map/transports/ship_handler.cpp` `src/map/data/datasets/zones/settings` | cde6198f1e |
 | Items loaded on first use | `src/map/utils/itemutils.cpp` | `src/map/utils/itemutils.cpp` `sql/item_*.sql` | cde6198f1e |
 | Synth recipes read in pages | `src/map/utils/synthutils.cpp` | `src/map/utils/synthutils.cpp` `sql/synth_recipes.sql` | cde6198f1e |

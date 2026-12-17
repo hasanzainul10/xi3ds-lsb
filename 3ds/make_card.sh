@@ -57,6 +57,7 @@ grep -n "INACTIVITY_WATCHDOG_PERIOD" "$out/settings/default/main.lua"
 python3 "$src/3ds/make_container_index.py" "$out"
 python3 "$src/3ds/make_defer_list.py" "$out"
 python3 "$src/3ds/make_bundle.py" "$out"
+python3 "$src/3ds/make_data_stamp.py" "$out"
 grep -n "SQL_DATABASE" "$out/settings/default/network.lua"
 du -sh "$out"
 find "$out" -type f | wc -l

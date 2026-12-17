@@ -9,7 +9,8 @@ A file is listed when every top-level statement is a local, a require, or
 an assignment into an xi table the file creates itself
 ("xi.name = xi.name or {}"). A table is kept off the list if any file that
 is not listed creates or fills it, as that file would make the table
-before the listed ones run.
+before the listed ones run. The folders in START_DIRS always run at start
+(luautils.cpp, globalScriptDirs), so their tables are kept too.
 
   python3 make_defer_list.py /w/card/xiserver
 """
@@ -29,6 +30,8 @@ TOKEN = re.compile(
   | (?P<nl>\n)
   | (?P<ws>[ \t\r]+)
 ''', re.S | re.X)
+
+START_DIRS = ('enum', 'utils', 'data', 'combat')
 
 # Tokens after which a line at column 0 still continues the statement.
 CONTINUES = {'=', ',', '..', 'and', 'or', '(', '{', '+', '-', '*', '/'}
@@ -132,10 +135,25 @@ def scan(root):
     return files
 
 
+def start_tables(root):
+    """Returns the xi tables that the start folders' files touch."""
+    tables = set()
+    for sub in START_DIRS:
+        for folder, _, names in os.walk(os.path.join(root, 'scripts', sub)):
+            for name in names:
+                if not name.endswith('.lua'):
+                    continue
+                path = os.path.join(folder, name)
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    tables |= set(re.findall(r'^xi\.(\w+)', f.read(), re.M))
+    return tables
+
+
 def main():
+    """Writes the list for the card folder given on the command line."""
     root = sys.argv[1]
     files = scan(root)
-    kept = set()
+    kept = start_tables(root)
     for own, fills, ok in files.values():
         if not ok:
             kept |= own | fills
