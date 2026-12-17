@@ -49,7 +49,7 @@ auto readEntries(std::string_view source) -> std::vector<Entry>;
 
 // The number of each entry's line in the dialogue file image, in the order
 // of entries. Empty when the image is not a dialogue file.
-auto mapNumbers(std::string_view image, const std::vector<Entry>& entries) -> std::vector<uint32_t>;
+auto mapNumbers(std::string image, const std::vector<Entry>& entries) -> std::vector<uint32_t>;
 
 // A whole file, or "" when it cannot be read.
 auto readFile(const std::string& path) -> std::string;

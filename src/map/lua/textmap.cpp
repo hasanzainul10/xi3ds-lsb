@@ -164,13 +164,16 @@ auto word32(const std::string_view data, const size_t at) -> uint32_t
 class Dialogue
 {
 public:
-    explicit Dialogue(const std::string_view image)
+    // Takes the image: a second copy of a large file does not fit the 3DS.
+    explicit Dialogue(std::string image)
+    : body_(std::move(image))
     {
-        if (image.size() < 8 || (static_cast<uint8_t>(image[3]) & 0xF0) != 0x10)
+        if (body_.size() < 8 || (static_cast<uint8_t>(body_[3]) & 0xF0) != 0x10)
         {
+            body_.clear();
             return;
         }
-        body_.assign(image.substr(4));
+        body_.erase(0, 4);
         for (char& c : body_)
         {
             c = static_cast<char>(c ^ 0x80);
@@ -349,9 +352,9 @@ auto readEntries(const std::string_view source) -> std::vector<Entry>
     return entries;
 }
 
-auto mapNumbers(const std::string_view image, const std::vector<Entry>& entries) -> std::vector<uint32_t>
+auto mapNumbers(std::string image, const std::vector<Entry>& entries) -> std::vector<uint32_t>
 {
-    const Dialogue dialogue(image);
+    const Dialogue dialogue(std::move(image));
     if (dialogue.size() == 0)
     {
         return {};
