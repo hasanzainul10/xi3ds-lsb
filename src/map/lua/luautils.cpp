@@ -278,6 +278,86 @@ do
             end
         end
     end
+
+    -- Global scripts listed in scripts/deferred_globals.lua run the first
+    -- time one of the xi tables they fill is read, or when required. Files
+    -- that share a table run together, in the order the server would have
+    -- run them at start.
+    local globalsWaiting = {}
+    local globalsTables = {}
+    local globalsDone = {}
+    local globalsBusy = {}
+    local runTable
+
+    -- A file that ran makes its tables, so the other files of those
+    -- tables run now too: no later read would reach __index. A file counts
+    -- as loaded once it starts, so a group member that requires it does
+    -- not start it a second time. While it runs, its own reads of its
+    -- tables do not start the group, as the group may need what the rest
+    -- of the file defines.
+    local function runFile(file)
+        if globalsDone[file] then
+            return
+        end
+        globalsDone[file] = true
+        package.loaded[(file:gsub('%.lua$', ''))] = true
+        local tables = globalsTables[file]
+        for _, name in ipairs(tables) do
+            globalsBusy[name] = (globalsBusy[name] or 0) + 1
+        end
+        xiLiteRunGlobal(file)
+        for _, name in ipairs(tables) do
+            globalsBusy[name] = globalsBusy[name] - 1
+        end
+        for _, name in ipairs(tables) do
+            runTable(name)
+        end
+    end
+
+    -- Re-entered when a file of the group requires another one. The inner
+    -- call runs the rest of the list, and the outer one skips what it ran.
+    runTable = function(name)
+        local files = globalsWaiting[name]
+        if files == nil or (globalsBusy[name] or 0) > 0 then
+            return
+        end
+        for _, file in ipairs(files) do
+            runFile(file)
+        end
+        globalsWaiting[name] = nil
+    end
+
+    local installed = false
+    function xiLiteDeferGlobal(file, tables)
+        if not installed then
+            installed = true
+            local mt = getmetatable(xi) or {}
+            local old = mt.__index
+            mt.__index = function(t, key)
+                runTable(key)
+                local value = rawget(t, key)
+                if value ~= nil then
+                    return value
+                end
+                if type(old) == 'function' then
+                    return old(t, key)
+                elseif type(old) == 'table' then
+                    return old[key]
+                end
+            end
+            setmetatable(xi, mt)
+        end
+        globalsTables[file] = tables
+        for _, name in ipairs(tables) do
+            local files = globalsWaiting[name] or {}
+            files[#files + 1] = file
+            globalsWaiting[name] = files
+        end
+        package.preload[(file:gsub('%.lua$', ''))] = function()
+            runFile(file)
+            return true
+        end
+    end
 end
 )";
 
@@ -307,6 +387,48 @@ void loadNow(const std::string& filename)
         ShowError(fmt::format("luautils: loading {} failed: {}", filename, e.what()));
     }
     loadingNow = false;
+}
+
+void runGlobal(const std::string& filename)
+{
+    liteprof::Scope timing("global " + filename, 40);
+    if (const auto result = lua.safe_script_file(filename); !result.valid())
+    {
+        const sol::error err = result;
+        ShowError(err.what());
+    }
+}
+
+void runGlobalNow(const std::string& filename)
+{
+    // Called from Lua (a table's __index): no C++ exception may cross it.
+    const bool outer = loadingNow;
+    loadingNow       = true;
+    try
+    {
+        runGlobal(filename);
+    }
+    catch (const std::exception& e)
+    {
+        ShowError(fmt::format("luautils: loading {} failed: {}", filename, e.what()));
+    }
+    loadingNow = outer;
+}
+
+// The global scripts 3ds/make_defer_list.py found safe to run on first use,
+// by path, with the xi tables each fills. Empty when the card has no list.
+auto deferredGlobals() -> sol::table
+{
+    const char* list = "scripts/deferred_globals.lua";
+    if (std::filesystem::exists(list))
+    {
+        if (auto result = lua.safe_script_file(list); result.valid() && result.get_type() == sol::type::table)
+        {
+            return result.get<sol::table>();
+        }
+        ShowWarning(fmt::format("luautils: {} is not a table, all global scripts run at start", list));
+    }
+    return lua.create_table();
 }
 
 // Moves zone's text numbers to the lines the player's dialogue file has them
@@ -540,6 +662,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("xiLiteLoad", &loadNow);
     lua.set_function("xiLiteMapText", &mapTextNow);
     lua.set_function("xiLiteZoneIDs", &ensureZoneIDs);
+    lua.set_function("xiLiteRunGlobal", &runGlobalNow);
     lua.safe_script(deferScript);
 #endif
     lua.set_function("GarbageCollectStep", &luautils::garbageCollectStep);
@@ -731,6 +854,10 @@ void init(IPP mapIPP, bool isRunningInCI)
     std::vector<std::vector<std::string>> globalsParts;
     globalsParts.reserve(64);
 
+#ifdef XI_LITE
+    const auto deferred = deferredGlobals();
+#endif
+
     // Then the rest...
     for (const auto& entry : sorted_directory_iterator<std::filesystem::recursive_directory_iterator>("./scripts/globals"))
     {
@@ -740,12 +867,24 @@ void init(IPP mapIPP, bool isRunningInCI)
 
             ShowTrace("Loading global script %s", relative_path_string);
 
+#ifdef XI_LITE
+            const auto listed = relative_path_string.starts_with("./") ? relative_path_string.substr(2) : relative_path_string;
+            if (const sol::object tables = deferred[listed]; tables.is<sol::table>())
+            {
+                lua["xiLiteDeferGlobal"](listed, tables);
+            }
+            else
+            {
+                runGlobal(relative_path_string);
+            }
+#else
             const auto result = lua.safe_script_file(relative_path_string);
             if (!result.valid())
             {
                 const sol::error err = result;
                 ShowError(err.what());
             }
+#endif
 
             std::vector<std::string> parts;
             for (auto part : entry)
