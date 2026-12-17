@@ -45,8 +45,12 @@
 #include <thread>
 #include <vector>
 
+#include <malloc.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// libctru's end of the heap that sbrk hands out.
+extern "C" char* fake_heap_end;
 
 extern "C" int  xi_local_thread(void);
 extern "C" void xi_local_cores(int* map, int helpers[4], int* failed);
@@ -65,6 +69,15 @@ std::mutex                            statusMutex;
 std::string                           status = "not started";
 std::chrono::steady_clock::time_point startTime;
 
+// The heap the program can still take: free blocks malloc holds, and what
+// it has not asked the system for yet.
+auto heapFreeKb() -> long
+{
+    const struct mallinfo info = mallinfo();
+    const long            top  = static_cast<long>(fake_heap_end - static_cast<char*>(sbrk(0)));
+    return (static_cast<long>(info.fordblks) + top) / 1024;
+}
+
 void setStatus(const std::string& text)
 {
     const std::lock_guard lock(statusMutex);
@@ -76,7 +89,7 @@ void setStatus(const std::string& text)
         if (FILE* f = std::fopen((dir + "/log/xilocal.txt").c_str(), "a"))
         {
             const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - startTime).count();
-            std::fprintf(f, "%lld s: %s\n", static_cast<long long>(seconds), text.c_str());
+            std::fprintf(f, "%lld s: %s (%ld KB heap free)\n", static_cast<long long>(seconds), text.c_str(), heapFreeKb());
             std::fclose(f);
         }
     }
