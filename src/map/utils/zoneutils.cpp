@@ -76,6 +76,10 @@ using RegionsDataset      = xi::data::datasets::zones::regions::Dataset;
 
 Synchronized<std::deque<CMobSpellList>> ownedSpellLists;
 
+#ifdef XI_LITE
+std::unordered_map<xi::ZoneId, std::vector<xi::data::TransportData>> zoneTransports;
+#endif
+
 // Each zone's entity files, parsed once: the id lookups and the entity inserts both read these.
 struct ZoneEntityFiles
 {
@@ -890,6 +894,10 @@ auto CreateZone(Scheduler& scheduler, MapConfig config, const xi::ZoneId ZoneID)
 
     const auto settings = xi::data::loadZoneFile<ZoneSettingsDataset>(ZoneID);
 
+#ifdef XI_LITE
+    zoneTransports[ZoneID] = settings ? settings->Transports : std::vector<xi::data::TransportData>{};
+#endif
+
     if (!settings)
     {
         return make(xi::ZoneType::Unknown, uint8{}, settings);
@@ -1519,6 +1527,12 @@ auto GetWeatherElement(const xi::Weather weather) -> int
  ************************************************************************/
 
 #ifdef XI_LITE
+auto ZoneTransports(const xi::ZoneId zoneId) -> const std::vector<xi::data::TransportData>*
+{
+    const auto found = zoneTransports.find(zoneId);
+    return found == zoneTransports.end() ? nullptr : &found->second;
+}
+
 void UnloadIdleZones()
 {
     TracyZoneScoped;
