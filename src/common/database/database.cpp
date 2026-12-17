@@ -260,6 +260,8 @@ auto db::clearStatementCache() -> void
 
 auto db::checkStatementUsage() -> void
 {
+    // SQLite has no server-wide statement limit to watch.
+#ifndef XI_SQLITE
     const auto rset = db::preparedStmt("SELECT CAST(VARIABLE_VALUE AS UNSIGNED) AS used, @@max_prepared_stmt_count AS max_count "
                                        "FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'PREPARED_STMT_COUNT'");
     if (!rset || !rset->next())
@@ -278,4 +280,5 @@ auto db::checkStatementUsage() -> void
         ShowWarningFmt("Prepared statements are at {} of {}, purging this process's statement caches", used, maxCount);
         getDatabase().purgeStatementCaches();
     }
+#endif
 }

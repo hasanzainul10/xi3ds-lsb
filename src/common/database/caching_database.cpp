@@ -86,6 +86,7 @@ auto db::CachingDatabase::getState() -> detail::ConnectionState&
         state.connection = createConnection();
         state.statements.clear();
 
+#ifndef XI_SQLITE
         std::call_once(
             statementLimitRead,
             [&]
@@ -107,6 +108,7 @@ auto db::CachingDatabase::getState() -> detail::ConnectionState&
                     ShowWarningFmt("Could not read max_prepared_stmt_count, caching up to {} statements per connection: {}", maxCachedStatements.load(), e.what());
                 }
             });
+#endif
     }
 
     if (const auto generation = purgeGeneration_.load(); state.purgeGeneration != generation)
