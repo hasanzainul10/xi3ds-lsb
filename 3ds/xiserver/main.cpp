@@ -29,6 +29,7 @@ extern "C" void xi3ds_platform_init(void);
 extern "C" void xi3ds_platform_wait(void);
 extern "C" void xi3ds_note(const char* fmt, ...);
 extern "C" int  xi3ds_main_loop(void);
+extern "C" void xi3ds_mem_note(const char* tag);
 
 int main()
 {
@@ -41,13 +42,21 @@ int main()
     // The status every five seconds (300 frames) while the servers start.
     for (int frame = 1; xi3ds_main_loop() && xi_local_state() == XI_LOCAL_STARTING; ++frame)
     {
-        if (frame % 300 == 0)
+        if (frame % 120 == 0)
         {
             xi3ds_note("%s", xi_local_status());
+            xi3ds_mem_note("start");
         }
     }
     xi3ds_note("%s: %s", xi_local_state() == XI_LOCAL_READY ? "ready" : "stopped", xi_local_status());
 
+    for (int frame = 1; frame <= 1800 && xi3ds_main_loop(); ++frame)
+    {
+        if (frame % 300 == 0)
+        {
+            xi3ds_mem_note("after");
+        }
+    }
     xi3ds_platform_wait();
     return 0;
 }

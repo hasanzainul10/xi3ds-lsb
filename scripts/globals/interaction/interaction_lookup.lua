@@ -221,6 +221,24 @@ function InteractionLookup:addContainer(container, validZoneTable)
     end
 end
 
+-- Add a container's handlers for one zone, keeping those it has in others
+function InteractionLookup:addContainerForZone(container, zoneId)
+    if container.id == nil then
+        printf('The following container doesn\'t have an id, there is something wrong with the file: ' .. container.filename)
+        return
+    end
+
+    self.containers[container.id] = true
+
+    for _, section in ipairs(container.sections) do
+        local secondLevel = section[zoneId]
+        if secondLevel then
+            self.data[zoneId] = self.data[zoneId] or {}
+            addHandlers(secondLevel, self.data[zoneId], section.check, container)
+        end
+    end
+end
+
 -- Remove handlers for a container
 function InteractionLookup:removeContainer(container)
     for _, section in ipairs(container.sections) do

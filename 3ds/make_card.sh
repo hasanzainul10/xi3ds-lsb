@@ -54,6 +54,7 @@ grep -n "VER_LOCK" "$out/settings/default/login.lua"
 # watchdog, which stops the program, waits two minutes.
 sed -i -E "s/(INACTIVITY_WATCHDOG_PERIOD *=) *[0-9]+/\1 120000/" "$out/settings/default/main.lua"
 grep -n "INACTIVITY_WATCHDOG_PERIOD" "$out/settings/default/main.lua"
+python3 "$src/3ds/make_container_index.py" "$out"
 python3 "$src/3ds/make_bundle.py" "$out"
 grep -n "SQL_DATABASE" "$out/settings/default/network.lua"
 du -sh "$out"

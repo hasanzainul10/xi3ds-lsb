@@ -1019,6 +1019,13 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     campaign::LoadState();
     campaign::LoadNations();
 
+#ifdef XI_LITE
+    for (auto zoneId : zonesIdsToLoad)
+    {
+        luautils::LoadInteractionZone(zoneId);
+    }
+#endif
+
     for (auto zoneId : zonesIdsToLoad)
     {
         if (g_PZoneList[zoneId]->GetIP() != 0)

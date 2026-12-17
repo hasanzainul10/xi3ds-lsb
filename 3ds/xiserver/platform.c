@@ -37,6 +37,21 @@ void xi3ds_note(const char *fmt, ...)
 	fflush(boot);
 }
 
+/* Heap in use and the most it has been, in KB, and what the system still
+ * has free for the application. */
+void xi3ds_mem_note(const char *tag)
+{
+	static unsigned long peak;
+	struct mallinfo mi = mallinfo();
+	unsigned long used = (unsigned long)mi.uordblks >> 10;
+
+	if (used > peak)
+		peak = used;
+	xi3ds_note("mem %s: used %lu KB, peak %lu KB, arena %lu KB, free %lu KB",
+		   tag, used, peak, (unsigned long)mi.arena >> 10,
+		   (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
+}
+
 void xi3ds_platform_init(void)
 {
 	boot = fopen("sdmc:/3ds/xiserver/boot.txt", "w");
