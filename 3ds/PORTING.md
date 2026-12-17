@@ -34,7 +34,7 @@ the commit is the last column.
 | Daily tally lists read at the first dial turned | `src/map/daily_system.cpp` | `src/map/daily_system.cpp` | cde6198f1e |
 | Ship routes taken from the zones made at start | `src/map/transports/ship_handler.cpp` `src/map/utils/zoneutils.cpp` | `src/map/transports/ship_handler.cpp` `src/map/data/datasets/zones/settings` | cde6198f1e |
 | Items loaded on first use | `src/map/utils/itemutils.cpp` | `src/map/utils/itemutils.cpp` `sql/item_*.sql` | cde6198f1e |
-| Synth recipes read in pages | `src/map/utils/synthutils.cpp` | `src/map/utils/synthutils.cpp` `sql/synth_recipes.sql` | cde6198f1e |
+| Synth recipes read at their first synth | `src/map/utils/synthutils.cpp` | `src/map/utils/synthutils.cpp` `sql/synth_recipes.sql` | cde6198f1e |
 | Zones loaded at zone-in, not at start | `src/map/utils/zoneutils.cpp` `src/map/zone.cpp` `src/map/ipc_client.cpp` | `src/map/utils/zoneutils.cpp` `src/map/zone.cpp` `src/map/ipc_client.cpp` | cde6198f1e |
 | SQLite in place of MariaDB | `src/common/sqlite` `3ds/make_sqlite.py` `3ds/sqlite_triggers.sql` `src/common/database/database.cpp` `src/common/database/caching_database.cpp` | `sql` `src/common/database` `src/common/database.h` | cde6198f1e |
 | Message bus inside one process | `src/common/zmq/zmq_service_inproc.cpp` `src/common/inproc` `src/common/inproc_bus.h` | `src/common/zmq` `src/common/ipc.h` `src/common/ipc_structs.h` | cde6198f1e |
