@@ -24,6 +24,10 @@
 #include "common/debug.h"
 #include "common/huffman.h"
 #include "common/ipp.h"
+#ifdef XI_LITE
+#include "common/lite_pack.h"
+#include "common/lite_prof.h"
+#endif
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/timer.h"
@@ -72,11 +76,40 @@
 #include "utils/trustutils.h"
 #include "utils/zoneutils.h"
 
+#ifdef XI_3DS
+#include "common/compat3ds/openfiles.h"
+#endif
+
 #include <cstdlib>
 #include <thread>
 
 #ifdef _WIN32
 #include <io.h>
+#endif
+
+#ifdef XI_3DS
+namespace
+{
+
+// The most files the game and its servers had open at once, each time that
+// grows, and any opens the system refused since the last note.
+void noteOpenFiles()
+{
+    static int  mostNoted    = 0;
+    static int  refusedNoted = 0;
+    static char list[4096];
+    int         open    = 0;
+    int         refused = 0;
+    const int   most    = xi3ds_files_peak(list, sizeof(list), &open, &refused);
+    if (most > mostNoted || refused > refusedNoted)
+    {
+        mostNoted    = most;
+        refusedNoted = refused;
+        liteprof::note("files: " + std::to_string(open) + " open, " + std::to_string(most) + " at most, " + std::to_string(refused) + " refused; at most:" + list);
+    }
+}
+
+} // namespace
 #endif
 
 MapEngine::MapEngine(Application& application, MapConfig& config)
@@ -249,6 +282,10 @@ auto MapEngine::init() -> Task<void>
             []() -> Task<void>
             {
                 zoneutils::UnloadIdleZones();
+                litepack::settle();
+#ifdef XI_3DS
+                noteOpenFiles();
+#endif
                 co_return;
             });
 #endif

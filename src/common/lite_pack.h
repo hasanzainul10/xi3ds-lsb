@@ -6,9 +6,11 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -28,65 +30,115 @@ struct Entry
     uint32_t size;
 };
 
-struct Store;
-inline void commit(Store& s);
+// New copies wait in memory and are written in batches, as each write to
+// the card takes tens of ms.
+constexpr size_t kPendingCount = 256;
+constexpr size_t kPendingBytes = 256 * 1024;
 
-// The files stay open: on the 3DS each open searches its folder. New
-// entries wait in pending and are written in batches, as each write to the
-// card takes tens of ms.
 struct Store
 {
-    Store(const char* packPath, const char* indexPath)
-    : pack(packPath)
-    , index(indexPath)
-    {
-    }
-
-    ~Store()
-    {
-        std::lock_guard lock(mutex);
-        commit(*this);
-    }
+    Store(const char* packPath, const char* indexPath);
+    ~Store();
 
     const char*                                                 pack;
     const char*                                                 index;
-    std::mutex                                                  mutex;
-    bool                                                        loaded   = false;
-    long                                                        packSize = 0;
-    FILE*                                                       reader   = nullptr;
-    FILE*                                                       packOut  = nullptr;
-    FILE*                                                       indexOut = nullptr;
-    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> entries;
-    std::vector<Entry>                                          pending;
+    bool                                                        loaded       = false;
+    size_t                                                      pendingBytes = 0;
+    std::vector<Entry>                                          entries; // by key, as the index had them
+    std::unordered_map<uint64_t, Entry>                         added;   // written since
+    std::unordered_map<uint64_t, std::string>                   pending;
 };
 
-// Writes the pending entries, after the pack bytes they point to, so the
-// index never names bytes the pack lacks. Needs the store's lock.
+// What the stores share. The 3DS refuses an open past a few dozen files,
+// the game's included, so at most one pack is open at a time, and none
+// once nothing has been read for a while. It is not closed after each read:
+// an open costs tens of ms.
+struct Shared
+{
+    std::mutex          mutex;
+    std::vector<Store*> stores;
+    const Store*        readerOf = nullptr;
+    FILE*               reader   = nullptr;
+    bool                used     = false;
+};
+
+inline auto shared() -> Shared&
+{
+    static Shared instance;
+    return instance;
+}
+
+// The functions below, up to locate(), need the shared lock.
+inline void closeReader()
+{
+    auto& all = shared();
+    if (all.reader != nullptr)
+    {
+        std::fclose(all.reader);
+    }
+    all.reader   = nullptr;
+    all.readerOf = nullptr;
+}
+
+// Writes the waiting copies, then the entries that point to them, so the
+// index never names bytes the pack lacks. A failed write drops them: a
+// later start makes them again.
 inline void commit(Store& s)
 {
-    if (s.pending.empty() || std::fflush(s.packOut) != 0)
+    if (s.pending.empty())
     {
         return;
     }
-    if (std::fwrite(s.pending.data(), sizeof(Entry), s.pending.size(), s.indexOut) == s.pending.size() &&
-        std::fflush(s.indexOut) == 0)
+    const auto pending = std::exchange(s.pending, {});
+    s.pendingBytes     = 0;
+    closeReader();
+
+    std::error_code error;
+    std::filesystem::create_directories("cache", error);
+    FILE* f = std::fopen(s.pack, "ab");
+    if (f == nullptr)
     {
-        for (const Entry& entry : s.pending)
-        {
-            s.entries[entry.key] = { entry.offset, entry.size };
-        }
+        return;
     }
-    s.pending.clear();
+    std::fseek(f, 0, SEEK_END);
+    auto               offset = static_cast<uint32_t>(std::ftell(f));
+    bool               good   = true;
+    std::vector<Entry> written;
+    for (const auto& [key, bytes] : pending)
+    {
+        good = good && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        written.push_back({ key, offset, static_cast<uint32_t>(bytes.size()) });
+        offset += static_cast<uint32_t>(bytes.size());
+    }
+    if (std::fclose(f) != 0 || !good)
+    {
+        return;
+    }
+
+    f = std::fopen(s.index, "ab");
+    if (f == nullptr)
+    {
+        return;
+    }
+    good = std::fwrite(written.data(), sizeof(Entry), written.size(), f) == written.size();
+    if (std::fclose(f) != 0 || !good)
+    {
+        return;
+    }
+    for (const Entry& entry : written)
+    {
+        s.added[entry.key] = entry;
+    }
 }
 
-// Needs the store's lock.
 inline void load(Store& s)
 {
-    s.loaded = true;
+    s.loaded      = true;
+    long packSize = 0;
     if (FILE* f = std::fopen(s.pack, "rb"))
     {
         std::fseek(f, 0, SEEK_END);
-        s.packSize = std::ftell(f);
+        packSize = std::ftell(f);
         std::fclose(f);
     }
     FILE* f = std::fopen(s.index, "rb");
@@ -98,68 +150,113 @@ inline void load(Store& s)
     Entry entry{};
     while (std::fread(&entry, sizeof(entry), 1, f) == 1)
     {
-        if (static_cast<long>(entry.offset) + static_cast<long>(entry.size) <= s.packSize)
+        if (static_cast<long>(entry.offset) + static_cast<long>(entry.size) <= packSize)
         {
-            s.entries[entry.key] = { entry.offset, entry.size };
+            s.entries.push_back(entry);
         }
     }
     std::fclose(f);
+    std::ranges::stable_sort(s.entries, {}, &Entry::key);
+}
+
+// Where the newest written copy of key is, or null.
+inline auto locate(const Store& s, const uint64_t key) -> const Entry*
+{
+    if (const auto it = s.added.find(key); it != s.added.end())
+    {
+        return &it->second;
+    }
+    // The last of equal keys is the newest.
+    const auto after = std::ranges::upper_bound(s.entries, key, {}, &Entry::key);
+    if (after == s.entries.begin() || std::prev(after)->key != key)
+    {
+        return nullptr;
+    }
+    return &*std::prev(after);
+}
+
+inline Store::Store(const char* packPath, const char* indexPath)
+: pack(packPath)
+, index(indexPath)
+{
+    auto&           all = shared();
+    std::lock_guard lock(all.mutex);
+    all.stores.push_back(this);
+}
+
+inline Store::~Store()
+{
+    auto&           all = shared();
+    std::lock_guard lock(all.mutex);
+    commit(*this);
+    closeReader();
+    std::erase(all.stores, this);
 }
 
 inline auto find(Store& s, const uint64_t key, std::string& bytes) -> bool
 {
-    std::lock_guard lock(s.mutex);
+    auto&           all = shared();
+    std::lock_guard lock(all.mutex);
     if (!s.loaded)
     {
         load(s);
     }
-    const auto it = s.entries.find(key);
-    if (it == s.entries.end())
+    if (const auto it = s.pending.find(key); it != s.pending.end())
+    {
+        bytes = it->second;
+        return true;
+    }
+    const Entry* entry = locate(s, key);
+    if (entry == nullptr)
     {
         return false;
     }
-    if (s.reader == nullptr)
+    if (all.readerOf != &s)
     {
-        s.reader = std::fopen(s.pack, "rb");
-        if (s.reader == nullptr)
+        closeReader();
+        all.reader = std::fopen(s.pack, "rb");
+        if (all.reader == nullptr)
         {
             return false;
         }
+        all.readerOf = &s;
     }
-    bytes.resize(it->second.second);
-    return std::fseek(s.reader, static_cast<long>(it->second.first), SEEK_SET) == 0 &&
-           std::fread(bytes.data(), 1, bytes.size(), s.reader) == bytes.size();
+    all.used = true;
+    bytes.resize(entry->size);
+    return std::fseek(all.reader, static_cast<long>(entry->offset), SEEK_SET) == 0 &&
+           std::fread(bytes.data(), 1, bytes.size(), all.reader) == bytes.size();
 }
 
 inline void add(Store& s, const uint64_t key, const std::string_view bytes)
 {
-    std::lock_guard lock(s.mutex);
+    auto&           all = shared();
+    std::lock_guard lock(all.mutex);
     if (!s.loaded)
     {
         load(s);
     }
-    if (s.packOut == nullptr || s.indexOut == nullptr)
-    {
-        std::error_code error;
-        std::filesystem::create_directories("cache", error);
-        s.packOut  = s.packOut ? s.packOut : std::fopen(s.pack, "ab");
-        s.indexOut = s.indexOut ? s.indexOut : std::fopen(s.index, "ab");
-        if (s.packOut == nullptr || s.indexOut == nullptr)
-        {
-            return;
-        }
-    }
-
-    const long offset = s.packSize;
-    if (std::fwrite(bytes.data(), 1, bytes.size(), s.packOut) != bytes.size())
-    {
-        return;
-    }
-    s.packSize = offset + static_cast<long>(bytes.size());
-    s.pending.push_back({ key, static_cast<uint32_t>(offset), static_cast<uint32_t>(bytes.size()) });
-    if (s.pending.size() >= 32)
+    s.pending[key] = bytes;
+    s.pendingBytes += bytes.size();
+    if (s.pending.size() >= kPendingCount || s.pendingBytes >= kPendingBytes)
     {
         commit(s);
+    }
+}
+
+// Writes what waits, and closes a pack not read since the last call. The
+// map server calls it every few seconds: the game ends its process without
+// the stores' destructors.
+inline void settle()
+{
+    auto&           all = shared();
+    std::lock_guard lock(all.mutex);
+    for (Store* s : all.stores)
+    {
+        commit(*s);
+    }
+    if (!std::exchange(all.used, false))
+    {
+        closeReader();
     }
 }
 

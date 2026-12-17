@@ -12,6 +12,10 @@
  * is parsed as before, and the bytecode LuaJIT dumps of it is kept. A new
  * bundle has a new stamp: the pack is emptied, and its scripts are parsed
  * once again. Files the bundle lacks are always read from the card.
+ *
+ * Parsing takes the 3DS minutes in all, so a card gets its pack filled
+ * beforehand: a start that finds the file cache/fill, made by hand in an
+ * emulator, parses every bundled script and then removes the file.
  */
 #include <cstdio>
 #include <cstring>
@@ -25,6 +29,7 @@
 #include "common/lite_pack.h"
 
 extern "C" int  xi_bundle_has(const char* path);
+extern "C" uint64_t xi_bundle_key(const char* path);
 extern "C" void xi_bytecode_open(void);
 extern "C" int  __real_luaL_loadfilex(lua_State* L, const char* filename, const char* mode);
 extern "C" int  __wrap_luaL_loadfilex(lua_State* L, const char* filename, const char* mode);
@@ -107,14 +112,6 @@ auto collect(lua_State*, const void* bytes, size_t size, void* out) -> int
 
 } // namespace
 
-// Reads the stamp in the card folder, before the servers load a script.
-// The call also links this file in: the link takes it from its archive
-// only for a name that something before LuaJIT asks for.
-extern "C" void xi_bytecode_open(void)
-{
-    stamp();
-}
-
 namespace
 {
 
@@ -122,7 +119,7 @@ namespace
 // whose result is kept.
 auto cached(lua_State* L, const char* path, const std::function<int()>& parse) -> int
 {
-    const uint64_t key = hash(path, *stamp());
+    const uint64_t key = xi_bundle_key(path) ^ *stamp();
     std::string    bytes;
     if (litepack::find(store(), key, bytes))
     {
@@ -181,4 +178,55 @@ extern "C" int __wrap_lua_load(lua_State* L, lua_Reader reader, void* data, cons
 extern "C" int __wrap_luaL_loadfile(lua_State* L, const char* filename)
 {
     return __wrap_luaL_loadfilex(L, filename, nullptr);
+}
+
+namespace
+{
+
+// Parses every bundled script that has no copy yet, and runs none.
+void fill()
+{
+    FILE* list = std::fopen("xi.bundle.files", "rb");
+    if (list == nullptr)
+    {
+        return;
+    }
+    char line[512];
+    while (std::fgets(line, sizeof(line), list) != nullptr)
+    {
+        line[std::strcspn(line, "\r\n")] = '\0';
+        const std::string path           = std::string("./") + line;
+        if (!xi_bundle_has(path.c_str()))
+        {
+            continue;
+        }
+        lua_State* L = luaL_newstate();
+        if (L == nullptr)
+        {
+            break;
+        }
+        __wrap_luaL_loadfilex(L, path.c_str(), nullptr);
+        lua_close(L);
+    }
+    std::fclose(list);
+    litepack::settle();
+}
+
+} // namespace
+
+// Reads the stamp in the card folder, before the servers load a script.
+// The call also links this file in: the link takes it from its archive
+// only for a name that something before LuaJIT asks for.
+extern "C" void xi_bytecode_open(void)
+{
+    if (!stamp())
+    {
+        return;
+    }
+    if (FILE* f = std::fopen("cache/fill", "rb"))
+    {
+        std::fclose(f);
+        fill();
+        std::remove("cache/fill");
+    }
 }

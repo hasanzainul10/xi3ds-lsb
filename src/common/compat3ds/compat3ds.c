@@ -479,11 +479,11 @@ int __wrap_close(int fd)
 #define OPEN_MAX_KEPT 128
 
 static pthread_mutex_t files_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct {
+static struct open_file {
 	uintptr_t key;
 	char path[80];
-} open_files[OPEN_MAX_KEPT];
-static int refused_count;
+} open_files[OPEN_MAX_KEPT], peak_files[OPEN_MAX_KEPT];
+static int open_count, peak_count, refused_count;
 
 void xi3ds_file_opened(uintptr_t key, const char *path)
 {
@@ -499,6 +499,10 @@ void xi3ds_file_opened(uintptr_t key, const char *path)
 		if (len >= sizeof(open_files[i].path))
 			path += len - sizeof(open_files[i].path) + 1;
 		strcpy(open_files[i].path, path);
+		if (++open_count > peak_count) {
+			peak_count = open_count;
+			memcpy(peak_files, open_files, sizeof(peak_files));
+		}
 		break;
 	}
 	pthread_mutex_unlock(&files_lock);
@@ -512,6 +516,7 @@ void xi3ds_file_closed(uintptr_t key)
 	for (i = 0; i < OPEN_MAX_KEPT; i++) {
 		if (open_files[i].key == key) {
 			open_files[i].key = 0;
+			open_count--;
 			break;
 		}
 	}
@@ -526,10 +531,10 @@ void xi3ds_file_refused(const char *path, int err)
 		__atomic_add_fetch(&refused_count, 1, __ATOMIC_RELAXED);
 }
 
-int xi3ds_files_list(char *out, size_t n, int *refused)
+int xi3ds_files_peak(char *out, size_t n, int *open, int *refused)
 {
 	size_t at = 0;
-	int i, open = 0;
+	int i, peak;
 
 	if (n)
 		out[0] = '\0';
@@ -537,15 +542,14 @@ int xi3ds_files_list(char *out, size_t n, int *refused)
 	for (i = 0; i < OPEN_MAX_KEPT; i++) {
 		int len;
 
-		if (!open_files[i].key)
+		if (!peak_files[i].key || at >= n)
 			continue;
-		open++;
-		if (at >= n)
-			continue;
-		len = snprintf(out + at, n - at, "\n  %s", open_files[i].path);
+		len = snprintf(out + at, n - at, "\n  %s", peak_files[i].path);
 		at += len > 0 ? (size_t)len : 0;
 	}
+	peak = peak_count;
+	*open = open_count;
 	pthread_mutex_unlock(&files_lock);
 	*refused = __atomic_load_n(&refused_count, __ATOMIC_RELAXED);
-	return open;
+	return peak;
 }

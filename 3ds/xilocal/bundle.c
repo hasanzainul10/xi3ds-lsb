@@ -143,6 +143,14 @@ int xi_bundle_has(const char *path)
 	return find(path) != NULL;
 }
 
+/* The same for each spelling of a path ("./x", "x"), or 0 without it. */
+uint64_t xi_bundle_key(const char *path)
+{
+	const struct entry *e = find(path);
+
+	return e ? e->hash : 0;
+}
+
 /*
  * The bundle holds every Lua file of scripts/, which nothing writes, so a
  * Lua path there that the bundle lacks is not on the card either. Asking
