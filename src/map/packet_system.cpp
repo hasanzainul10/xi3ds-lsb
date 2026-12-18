@@ -23,8 +23,10 @@
 
 #include "common/logging_context.h"
 
+#include "common/lite_prof.h"
 #include "common/logging.h"
 #include "common/tracy.h"
+#include "common/utils.h"
 
 #include "entities/char_entity.h"
 #include "map_session.h"
@@ -218,11 +220,20 @@ void ValidatedPacketHandler(MapSession* const PSession, CCharEntity* const PChar
             return;
         }
 
+#ifdef XI_LITE
+        liteprof::Scope timing(std::string("packet ") + std::string(T::name), 200);
+#endif
         packet->process(PSession, PChar);
     }
     else
     {
+#ifdef XI_LITE
+        // A client that waits for its login answer sends the packet again
+        // and again; one line in five seconds says so.
+        RATE_LIMIT(5, ShowWarningFmt("Invalid {} packet from {}: {}", T::name, PChar->getName(), result.errorString()));
+#else
         ShowWarningFmt("Invalid {} packet from {}: {}", T::name, PChar->getName(), result.errorString());
+#endif
     }
 }
 

@@ -185,6 +185,9 @@ auto readEntityDataPath(const sol::table& table, const Key& key, const Rest&... 
 void init(IPP mapIPP, bool isRunningInCI);
 void garbageCollectStep();
 void garbageCollectFull();
+#ifdef XI_LITE
+auto luaMemoryKb() -> size_t;
+#endif
 void cleanup();
 
 // Find and call a global function in Lua from C++.

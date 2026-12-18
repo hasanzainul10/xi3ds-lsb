@@ -283,6 +283,8 @@ auto MapEngine::init() -> Task<void>
             {
                 zoneutils::UnloadIdleZones();
                 litepack::settle();
+                // Totals so far, so lag can be matched to Lua or the database.
+                liteprof::note("lua " + std::to_string(luautils::luaMemoryKb()) + " KB, sql " + std::to_string(liteprof::sqlCount.load()) + " queries in " + std::to_string(liteprof::sqlMicros.load() / 1000) + " ms");
 #ifdef XI_3DS
                 noteOpenFiles();
 #endif

@@ -1148,6 +1148,13 @@ void cleanup()
     moduleutils::CleanupLuaModules();
 }
 
+#ifdef XI_LITE
+auto luaMemoryKb() -> size_t
+{
+    return lua.memory_used() / 1024;
+}
+#endif
+
 void garbageCollectStep()
 {
     TracyZoneScoped;
