@@ -365,6 +365,15 @@ do
             runFile(file)
             return true
         end
+        -- A table that exists already was read before this file's turn,
+        -- by an earlier file that runs at start. No later read reaches
+        -- __index, so the file runs now, where the server would run it.
+        for _, name in ipairs(tables) do
+            if rawget(xi, name) ~= nil then
+                runFile(file)
+                break
+            end
+        end
     end
 end
 )";
