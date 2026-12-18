@@ -424,6 +424,9 @@ auto OnEventFinish(CCharEntity* PChar, uint16 eventID, uint32 result) -> int32;
 void OnTrade(CCharEntity* PChar, CBaseEntity* PNpc);
 
 void OnNpcSpawn(CBaseEntity* PNpc); // triggers when a patrol npc spawns
+#ifdef XI_LITE
+void SpawnZoneNpcs(CZone* PZone); // OnNpcSpawn for each NPC whose script has an onSpawn
+#endif
 
 void OnEffectGain(CBattleEntity* PEntity, CStatusEffect* StatusEffect);
 void OnEffectTick(CBattleEntity* PEntity, CStatusEffect* StatusEffect);

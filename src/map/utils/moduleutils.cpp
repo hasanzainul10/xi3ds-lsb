@@ -453,6 +453,11 @@ void CleanupLuaModules()
     overrides.clear();
 }
 
+auto HasLuaOverrides(const std::string& path) -> bool
+{
+    return overrides.contains(path);
+}
+
 void TryApplyLuaModules(const std::vector<std::string>& parts, bool isReload)
 {
     if (parts.empty())

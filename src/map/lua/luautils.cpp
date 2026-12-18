@@ -94,6 +94,10 @@
 #include "daily_system.h"
 #include "data/datasets/zones/mobs/dataset.h"
 #include "data/datasets/zones/npcs/dataset.h"
+#ifdef XI_LITE
+#include "data/datasets/zones/regions/dataset.h"
+#include "data/yaml/read.h"
+#endif
 #include "data/enums/mob_mod.h"
 #include "data/enums/msg_basic.h"
 #include "data/loader.h"
@@ -125,8 +129,11 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
+#include <optional>
 #include <ranges>
 #include <string>
+#include <tuple>
 
 #include <fmt/ranges.h>
 
@@ -200,6 +207,7 @@ auto entityDataRoot() -> sol::table
 
 #ifdef XI_LITE
 void ensureZoneIDs(uint16 zoneId, const std::string& zoneName);
+void fillZoneCache();
 
 namespace
 {
@@ -431,6 +439,93 @@ auto deferredGlobals() -> sol::table
     return lua.create_table();
 }
 
+// What a zone's scripts ask of its data, kept in cache/server.pack. A quest
+// file reads the IDs and text of every zone the quest goes through, so a
+// town's load asks for dozens of zones. The card's data stamp keys it, and
+// nothing is kept on a card without one.
+auto keptKey(const std::string& what, const std::string& zoneName) -> std::optional<uint64_t>
+{
+    const auto& stamp = xi::data::yaml::snapshot::stamp();
+    if (!stamp)
+    {
+        return std::nullopt;
+    }
+    return xi::data::yaml::cacheHash(zoneName, xi::data::yaml::cacheHash(what, *stamp));
+}
+
+template <class T>
+auto findKept(const std::optional<uint64_t>& key) -> std::optional<T>
+{
+    T           value{};
+    std::string bytes;
+    if (!key || !xi::data::yaml::pack::find(*key, bytes) || glz::read_beve(value, bytes))
+    {
+        return std::nullopt;
+    }
+    return value;
+}
+
+template <class T>
+void keep(const std::optional<uint64_t>& key, const T& value)
+{
+    std::string bytes;
+    if (key && !glz::write_beve(value, bytes))
+    {
+        xi::data::yaml::pack::add(*key, bytes);
+    }
+}
+
+// The size of the dialogue file a zone's text numbers were moved for, and
+// the numbers that moved, by name.
+using MovedText = std::tuple<uint32_t, std::map<std::string, uint32_t>>;
+
+// The NPCs of a zone whose script has an onSpawn, by name. Few have one, and
+// asking a script for it runs the script.
+auto npcsThatSpawn(const std::string& zoneName, const std::set<std::string>& npcs) -> std::set<std::string>
+{
+    static const std::string scripts = textmap::readFile("xi.bundle.stamp");
+    const auto               key     = scripts.empty() ? std::nullopt : keptKey("npcs that spawn " + scripts, zoneName);
+    if (const auto kept = findKept<std::set<std::string>>(key))
+    {
+        return *kept;
+    }
+
+    std::set<std::string> found;
+    bool                  allRead = true;
+    for (const auto& npc : npcs)
+    {
+        const auto path = fmt::format("./scripts/zones/{}/npcs/{}.lua", zoneName, npc);
+        if (std::error_code ec; !std::filesystem::exists(path, ec))
+        {
+            continue;
+        }
+        const auto text = textmap::readFile(path.c_str());
+        if (text.empty())
+        {
+            allRead = false;
+        }
+        if (text.empty() || text.find("onSpawn") != std::string::npos)
+        {
+            found.insert(npc);
+        }
+    }
+    if (allRead)
+    {
+        keep(key, found);
+    }
+    return found;
+}
+
+auto movedTextKey(const std::string& zoneName) -> std::optional<uint64_t>
+{
+    static const std::string scripts = textmap::readFile("xi.bundle.stamp");
+    if (scripts.empty())
+    {
+        return std::nullopt;
+    }
+    return keptKey("moved text " + scripts, zoneName);
+}
+
 // Moves zone's text numbers to the lines the player's dialogue file has them
 // on (textmap.h).
 void mapTextIds(const uint16 zoneId, const std::string& zoneName)
@@ -439,6 +534,24 @@ void mapTextIds(const uint16 zoneId, const std::string& zoneName)
     if (!textmap::dialoguePaths()(zoneId, path, sizeof(path)))
     {
         return;
+    }
+
+    // Only a zone that is loaded shows its text, so only its file's size is
+    // checked: that takes the 3DS tens of milliseconds.
+    const auto movedKey = movedTextKey(zoneName);
+    if (const auto moved = findKept<MovedText>(movedKey))
+    {
+        std::error_code error;
+        if (!zoneutils::GetZone(static_cast<xi::ZoneId>(zoneId)) ||
+            std::filesystem::file_size(path, error) == std::get<0>(*moved))
+        {
+            sol::table text = lua["zones"][zoneId]["text"];
+            for (const auto& [name, number] : std::get<1>(*moved))
+            {
+                text[name] = number;
+            }
+            return;
+        }
     }
 
     // In the card folder, the servers' working directory.
@@ -466,18 +579,19 @@ void mapTextIds(const uint16 zoneId, const std::string& zoneName)
         return;
     }
 
-    int moved = 0;
+    MovedText moved{ size, {} };
     for (std::size_t i = 0; i < entries.size(); ++i)
     {
         // Only the numbers of the text table have quotes to go by.
         if (numbers[i] != entries[i].number && text[entries[i].key].get_or<uint32>(0) == entries[i].number)
         {
             text[entries[i].key] = numbers[i];
-            ++moved;
+            std::get<1>(moved)[entries[i].key] = numbers[i];
         }
     }
+    keep(movedKey, moved);
     const auto taken = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-    ShowInfo(fmt::format("luautils: {}: {} text numbers moved, {} ms{}", zoneName, moved, taken.count(), kept ? " (saved)" : ""));
+    ShowInfo(fmt::format("luautils: {}: {} text numbers moved, {} ms{}", zoneName, std::get<1>(moved).size(), taken.count(), kept ? " (saved)" : ""));
 }
 
 // Called from Lua (a table's __index): no C++ exception may cross it.
@@ -1011,6 +1125,9 @@ void init(IPP mapIPP, bool isRunningInCI)
 
     moduleutils::LoadLuaModules(mapIPP);
     LITE_STEP("modules");
+#ifdef XI_LITE
+    fillZoneCache();
+#endif
 
     for (const auto& parts : globalsParts)
     {
@@ -1746,20 +1863,12 @@ auto CalculateExperiencePoints(CCharEntity* PMember, CMobEntity* PMob, const Cal
 namespace
 {
 
-void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, const ZoneEntityRecords& preloaded)
+using IDLookup = HashMap<std::string, std::vector<uint32>>;
+
+// Load all Name/ID pairs from mobs and npcs
+auto readIDLookup(const xi::ZoneId zoneId, const ZoneEntityRecords& preloaded) -> IDLookup
 {
-    TracyZoneScoped;
-
-    // NOTE:
-    // This has an entry in zone_settings, but going there crashes the client, so don't bother loading anything for it.
-    // So bail out now.
-    if (zoneName == "286")
-    {
-        return;
-    }
-
-    // Load all Name/ID pairs from mobs and npcs
-    HashMap<std::string, std::vector<uint32>> lookup;
+    IDLookup lookup;
 
     std::vector<uint16> effectiveZones;
     effectiveZones.push_back(static_cast<uint16>(zoneId));
@@ -1836,12 +1945,63 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
         }
     }
 
+    return lookup;
+}
+
+void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, const ZoneEntityRecords& preloaded)
+{
+    TracyZoneScoped;
+
+#ifdef XI_LITE
+    liteprof::Scope timing("ids of " + zoneName, 20);
+#endif
+
+    // NOTE:
+    // This has an entry in zone_settings, but going there crashes the client, so don't bother loading anything for it.
+    // So bail out now.
+    if (zoneName == "286")
+    {
+        return;
+    }
+
+#ifdef XI_LITE
+    // The IDs of each name IDs.lua asked for before, none for a name the
+    // zone lacks. The zone's data is read for a name not asked for yet.
+    using AskedIDs       = std::map<std::string, std::vector<uint32>>;
+    const auto keptIDs   = keptKey("IDs asked for", zoneName);
+    auto       asked     = findKept<AskedIDs>(keptIDs).value_or(AskedIDs{});
+    const auto askedOnce = asked.size();
+    auto       all       = std::optional<IDLookup>{};
+    IDLookup   lookup;
+    const auto need = [&](const std::string& name)
+    {
+        if (!asked.contains(name))
+        {
+            if (!all)
+            {
+                all = readIDLookup(zoneId, preloaded);
+            }
+            asked[name] = all->contains(name) ? (*all)[name] : std::vector<uint32>{};
+        }
+        if (!asked[name].empty())
+        {
+            lookup[name] = asked[name];
+        }
+    };
+#else
+    auto       lookup = readIDLookup(zoneId, preloaded);
+    const auto need   = [](const std::string&)
+    {
+    };
+#endif
+
     // Update GetFirstID to use this new lookup
 
     lua.set_function(
         "GetFirstID",
         [&](const std::string& name) -> Maybe<uint32>
         {
+            need(name);
             if (lookup.contains(name))
             {
                 return lookup[name].front();
@@ -1864,6 +2024,7 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
             {
                 return idLuaTables[name];
             }
+            need(name);
 
             // If we have no entries, bail out and return nil
             if (!lookup.contains(name))
@@ -1913,6 +2074,10 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
         ShowError(err.what());
     }
 #ifdef XI_LITE
+    if (asked.size() != askedOnce)
+    {
+        keep(keptIDs, asked);
+    }
     if (textmap::dialoguePaths())
     {
         lua["xiLiteText"](zoneId, zoneName);
@@ -1944,6 +2109,54 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
 void ensureZoneIDs(const uint16 zoneId, const std::string& zoneName)
 {
     PopulateIDLookups(static_cast<xi::ZoneId>(zoneId), zoneName, {});
+}
+
+// Puts what every zone's load keeps in cache/server.pack, so that a card has
+// it before a zone is first entered. Run in an emulator, by a start that
+// finds cache/fill_zones: it leaves the tables of the zones empty.
+void fillZoneCache()
+{
+    const char* request = "cache/fill_zones";
+    if (!std::filesystem::exists(request))
+    {
+        return;
+    }
+    std::vector<std::pair<uint16, std::string>> names;
+    const auto                                  rset = db::preparedStmt("SELECT zoneid, name FROM zone_settings");
+    FOR_DB_MULTIPLE_RESULTS(rset)
+    {
+        names.emplace_back(rset->get<uint16>("zoneid"), rset->get<std::string>("name"));
+    }
+    for (const auto& [id, name] : names)
+    {
+        const auto zoneId = static_cast<xi::ZoneId>(id);
+        if (const auto npcs = xi::data::loadZoneFile<xi::data::datasets::zones::npcs::Dataset>(zoneId))
+        {
+            std::set<std::string> scripts;
+            for (const auto& npc : *npcs)
+            {
+                scripts.insert(npc.Script);
+            }
+            npcsThatSpawn(name, scripts);
+        }
+        xi::data::loadZoneFile<xi::data::datasets::zones::mobs::Dataset>(zoneId);
+        xi::data::loadZoneFile<xi::data::datasets::zones::regions::Dataset>(zoneId);
+
+        // Reading any name of a zone's text table moves its numbers.
+        if (const sol::object zone = lua["zones"][id]; zone.is<sol::table>())
+        {
+            if (const sol::object text = zone.as<sol::table>()["text"]; text.is<sol::table>())
+            {
+                const sol::object number = text.as<sol::table>()["none"];
+            }
+            lua["zones"][id]                                                    = sol::lua_nil;
+            lua["package"]["loaded"][fmt::format("scripts/zones/{}/IDs", name)] = sol::lua_nil;
+        }
+        lua.collect_garbage();
+    }
+    litepack::settle();
+    std::filesystem::remove(request);
+    ShowInfo("luautils: kept the load of %d zones, start the game again", static_cast<int>(names.size()));
 }
 #endif
 
@@ -3094,6 +3307,9 @@ void OnZoneInitialize(const xi::ZoneId ZoneID)
         return;
     }
 
+#ifdef XI_LITE
+    liteprof::Scope timing("zone setup " + std::string(name), 100);
+#endif
     auto result = onInitialize(PZone);
     if (!result.valid())
     {
@@ -3558,6 +3774,30 @@ void OnNpcSpawn(CBaseEntity* PNpc)
         ShowError("luautils::onNpcSpawn: %s", err.what());
     }
 }
+
+#ifdef XI_LITE
+void SpawnZoneNpcs(CZone* PZone)
+{
+    const auto            zoneName = PZone->getName();
+    std::set<std::string> names;
+    PZone->ForEachNpc(
+        [&](CNpcEntity* PNpc)
+        {
+            names.insert(PNpc->getName());
+        });
+
+    const auto spawning = npcsThatSpawn(zoneName, names);
+    PZone->ForEachNpc(
+        [&](CNpcEntity* PNpc)
+        {
+            const auto& name = PNpc->getName();
+            if (spawning.contains(name) || moduleutils::HasLuaOverrides(fmt::format("xi.zones.{}.npcs.{}", zoneName, name)))
+            {
+                OnNpcSpawn(PNpc);
+            }
+        });
+}
+#endif
 
 // Used by mobs
 void OnAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender, action_result_t* Action, int32 damage)

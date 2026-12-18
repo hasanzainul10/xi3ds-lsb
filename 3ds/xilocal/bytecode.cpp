@@ -7,7 +7,7 @@
  * the scripts loaded by require, dofile and loadfile, and lua_load, which
  * takes those sol2 loads by path: sol2 keeps its own copy of
  * luaL_loadfilex, which reads the file through lua_load. A
- * script that xi.bundle serves is looked up in cache/lua.pack under its
+ * script that xi.bundle serves is looked up in cache/server.pack under its
  * path and the bundle's stamp (3ds/make_bundle.py). Without a copy the text
  * is parsed as before, and the bytecode LuaJIT dumps of it is kept. A new
  * bundle has a new stamp: the pack is emptied, and its scripts are parsed
@@ -49,12 +49,6 @@ auto hash(const char* text, uint64_t h = 14695981039346656037ull) -> uint64_t
     return h;
 }
 
-auto store() -> litepack::Store&
-{
-    static litepack::Store instance("cache/lua.pack", "cache/lua.idx");
-    return instance;
-}
-
 // The bundle's stamp, mixed with the LuaJIT version, which sets the
 // bytecode's form. None while the card has no bundle, or one made before
 // bundles had stamps. A pack kept for another stamp is removed.
@@ -89,8 +83,8 @@ auto stamp() -> const std::optional<uint64_t>&
         }
         if (value != kept)
         {
-            std::remove("cache/lua.pack");
-            std::remove("cache/lua.idx");
+            std::remove(litepack::kServerPack);
+            std::remove(litepack::kServerIndex);
             std::error_code error;
             std::filesystem::create_directories("cache", error);
             if ((note = std::fopen("cache/lua.stamp", "wb")) != nullptr)
@@ -121,7 +115,7 @@ auto cached(lua_State* L, const char* path, const std::function<int()>& parse) -
 {
     const uint64_t key = xi_bundle_key(path) ^ *stamp();
     std::string    bytes;
-    if (litepack::find(store(), key, bytes))
+    if (litepack::find(litepack::server(), key, bytes))
     {
         // The chunk name comes from the bytecode: the one it was parsed under.
         if (luaL_loadbuffer(L, bytes.data(), bytes.size(), path) == 0)
@@ -137,7 +131,7 @@ auto cached(lua_State* L, const char* path, const std::function<int()>& parse) -
         bytes.clear();
         if (lua_dump(L, collect, &bytes) == 0 && !bytes.empty())
         {
-            litepack::add(store(), key, bytes);
+            litepack::add(litepack::server(), key, bytes);
         }
     }
     return status;

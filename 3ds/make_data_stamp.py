@@ -2,7 +2,7 @@
 
 The lite server reads hundreds of YAML files at each start, and opening a
 file costs the 3DS tens of milliseconds. With a stamp, the server keeps
-what each file held in cache/yaml.pack under the stamp, and later starts
+what each file held in cache/server.pack under the stamp, and later starts
 open none of them (src/map/data/yaml/read.h, namespace snapshot).
 
 The stamp is a hash of every file under data/ and modules/, so any change

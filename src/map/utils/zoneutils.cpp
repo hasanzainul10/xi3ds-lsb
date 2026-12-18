@@ -28,6 +28,7 @@
 #include "battlefield.h"
 #include "battleutils.h"
 #include "campaign_system.h"
+#include "common/lite_prof.h"
 #include "common/logging.h"
 #include "common/synchronized.h"
 #include "conquest_system.h"
@@ -93,6 +94,22 @@ auto buildDropList(const xi::ZoneId zoneId, const std::string& templateName, con
     // Zones build these on worker threads, and every mob holds a pointer, so a deque keeps the earlier entries put.
     static Synchronized<std::deque<DropList_t>> ownedDropLists;
 
+#ifdef XI_LITE
+    // Zones load again after an unload. Their lists are kept, so they are
+    // built once.
+    static Synchronized<HashMap<std::string, const DropList_t*>> builtDropLists;
+
+    const auto key = fmt::format("{}:{}", static_cast<uint32>(zoneId), templateName);
+    if (const auto* built = builtDropLists.read([&](const auto& lists) -> const DropList_t*
+                                                {
+                                                    const auto found = lists.find(key);
+                                                    return found == lists.end() ? nullptr : found->second;
+                                                }))
+    {
+        return built;
+    }
+#endif
+
     const auto resolve = [&](const std::string& name) -> uint16
     {
         if (name == "nothing")
@@ -138,10 +155,17 @@ auto buildDropList(const xi::ZoneId zoneId, const std::string& templateName, con
         dropList.Items.emplace_back(DROP_DESPOIL, resolve(name), weight);
     }
 
-    return ownedDropLists.write([&](auto& lists) -> const DropList_t*
-                                {
-                                    return &lists.emplace_back(std::move(dropList));
-                                });
+    const auto* owned = ownedDropLists.write([&](auto& lists) -> const DropList_t*
+                                             {
+                                                 return &lists.emplace_back(std::move(dropList));
+                                             });
+#ifdef XI_LITE
+    builtDropLists.write([&](auto& lists)
+                         {
+                             lists[key] = owned;
+                         });
+#endif
+    return owned;
 }
 
 auto buildSpellList(const std::vector<xi::data::MobSpellData>& spells) -> CMobSpellList*
@@ -714,11 +738,15 @@ auto LoadNPCList(Scheduler& scheduler, const std::vector<xi::ZoneId>& zoneIds, c
                     luautils::OnEntityLoad(PNpc);
                 });
 
+#ifdef XI_LITE
+            luautils::SpawnZoneNpcs(PZone);
+#else
             PZone->ForEachNpc(
                 [](CNpcEntity* PNpc)
                 {
                     luautils::OnNpcSpawn(PNpc);
                 });
+#endif
         });
 }
 
@@ -933,6 +961,14 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     }
 
     ShowInfo(fmt::format("Loading {} zones", zonesIdsToLoad.size()));
+#ifdef XI_3DS
+    // The game shares this heap. Lua's uncollected garbage, often several
+    // MB, would otherwise sit beside both zones while this one loads.
+    luautils::garbageCollectFull();
+#endif
+#ifdef XI_LITE
+    liteprof::Steps steps("zone " + std::to_string(static_cast<uint16>(zonesIdsToLoad.front())));
+#endif
 
     for (auto zoneId : zonesIdsToLoad)
     {
@@ -945,6 +981,9 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
         // cppcheck-suppress stlFindInsert
         g_PZoneList[xi::ZoneId::Unknown] = CreateZone(scheduler, config, xi::ZoneId::Unknown);
     }
+#ifdef XI_LITE
+    steps.done("create");
+#endif
 
     // Phase 1: Load ximeshes (navmesh build depends on ximesh)
     co_await runOnWorkerThreads(
@@ -968,6 +1007,9 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     {
         co_await g_PZoneList[zoneId]->LoadNavMesh();
     }
+#ifdef XI_LITE
+    steps.done("meshes");
+#endif
 
     // Parse each zone's entity files once, on workers.
     // Everything below reads these records.
@@ -991,12 +1033,18 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
                     });
             }
         });
+#ifdef XI_LITE
+    steps.done("entities");
+#endif
 
     // IDs attached to xi.zone[name] need to be populated before NPCs and Mobs are loaded
     for (const auto& [zoneId, records] : std::views::zip(zonesIdsToLoad, parsed))
     {
         luautils::PopulateIDLookupsByZone(zoneId, { records.Npcs, records.Mobs });
     }
+#ifdef XI_LITE
+    steps.done("ids");
+#endif
 
     // A template with its own skills gets a list ID here, on the main thread, before the workers insert its mobs.
     for (auto& records : parsed)
@@ -1020,18 +1068,29 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     {
         LoadRoamRegions(g_PZoneList[zoneId]);
     }
+#ifdef XI_LITE
+    steps.done("regions");
+#endif
 
     co_await LoadNPCList(scheduler, zonesIdsToLoad, parsed);
+#ifdef XI_LITE
+    steps.done("npcs");
+#endif
     co_await LoadMOBList(scheduler, zonesIdsToLoad, parsed);
+#ifdef XI_LITE
+    steps.done("mobs");
+#endif
 
     campaign::LoadState();
     campaign::LoadNations();
 
 #ifdef XI_LITE
+    steps.done("campaign");
     for (auto zoneId : zonesIdsToLoad)
     {
         luautils::LoadInteractionZone(zoneId);
     }
+    steps.done("quests");
 #endif
 
     for (auto zoneId : zonesIdsToLoad)
@@ -1047,6 +1106,9 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     {
         g_PZoneList[zoneId]->createZoneTimers();
     }
+#ifdef XI_LITE
+    steps.done("initialize");
+#endif
 }
 
 auto LoadZoneList(Scheduler& scheduler, MapConfig config) -> Task<void>
@@ -1564,6 +1626,12 @@ void UnloadIdleZones()
         ShowInfo(fmt::format("Unloading zone {}", PZone->getName()));
         g_PZoneList.erase(zoneId);
         destroy(PZone);
+    }
+
+    if (!idle.empty())
+    {
+        // The zone's scripts and objects are Lua garbage now.
+        luautils::garbageCollectFull();
     }
 }
 #endif

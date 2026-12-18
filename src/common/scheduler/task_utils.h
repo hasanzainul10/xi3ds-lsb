@@ -45,6 +45,18 @@
 template <typename F>
 [[nodiscard]] auto runOnWorkerThreads(Scheduler& scheduler, const std::size_t reserveSize, F fill) -> Task<void>
 {
+#ifdef XI_LITE
+    // The lite server runs the jobs in place. A wait here would let other
+    // tasks run, and a character's login could then enter a zone that is
+    // only half loaded. It loads one zone at a time, so nothing is lost.
+    auto add = []<detail::IsInvocableReturnsVoid Job>(Job&& job)
+    {
+        job();
+    };
+
+    fill(add);
+    co_return;
+#else
     const auto executor = scheduler.workerExecutor();
 
     using DeferredOp = decltype(asio::co_spawn(executor, std::declval<Task<void>>(), detail::recycled(asio::deferred)));
@@ -79,6 +91,7 @@ template <typename F>
             std::rethrow_exception(exception);
         }
     }
+#endif
 }
 
 //

@@ -70,9 +70,9 @@ auto readYaml(const std::string_view yaml) -> T
 // by the text, the type and the build, and later reads take that. Changed
 // data, or a new build, goes back to the YAML.
 //
-// The copies sit one after another in cache/yaml.pack, found through
-// cache/yaml.idx. One file per copy would put hundreds of files in a folder,
-// and FAT reads the whole folder to open any of them.
+// The copies sit one after another in cache/server.pack (lite_pack.h). One
+// file per copy would put hundreds of files in a folder, and FAT reads the
+// whole folder to open any of them.
 inline auto cacheHash(const std::string_view text, uint64_t hash = 14695981039346656037ull) -> uint64_t
 {
     for (const char c : text)
@@ -91,20 +91,14 @@ auto typeName() -> std::string_view
 namespace pack
 {
 
-inline auto store() -> litepack::Store&
-{
-    static litepack::Store instance("cache/yaml.pack", "cache/yaml.idx");
-    return instance;
-}
-
 inline auto find(const uint64_t key, std::string& bytes) -> bool
 {
-    return litepack::find(store(), key, bytes);
+    return litepack::find(litepack::server(), key, bytes);
 }
 
 inline void add(const uint64_t key, const std::string_view bytes)
 {
-    litepack::add(store(), key, bytes);
+    litepack::add(litepack::server(), key, bytes);
 }
 
 } // namespace pack

@@ -1026,6 +1026,16 @@ auto CZone::ZoneServer(timer::time_point tick) -> Task<void>
 {
     TracyZoneScopedN("CZone::ZoneServer");
 
+#ifdef XI_3DS
+    std::vector<position_t> positions;
+    ForEachChar(
+        [&](const CCharEntity* PChar)
+        {
+            positions.push_back(PChar->loc.p);
+        });
+    navMesh_->keepNear(positions);
+#endif
+
     co_await m_zoneEntities->ZoneServer(tick);
 
     if (m_BattlefieldHandler != nullptr)

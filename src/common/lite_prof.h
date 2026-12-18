@@ -55,6 +55,50 @@ private:
 // Statements run and the time they took, since the start.
 inline std::atomic<uint64_t> sqlCount{ 0 };
 inline std::atomic<uint64_t> sqlMicros{ 0 };
+
+// Copies read from the packs (lite_pack.h) and the time they took.
+inline std::atomic<uint64_t> packCount{ 0 };
+inline std::atomic<uint64_t> packMicros{ 0 };
+
+// Writes one line with the time of each step of a long job, and how much of
+// it went to the database and the packs.
+class Steps
+{
+public:
+    explicit Steps(const std::string& what)
+    : line_("steps " + what + ":")
+    , sqlCount_(sqlCount)
+    , sqlMicros_(sqlMicros)
+    , packCount_(packCount)
+    , packMicros_(packMicros)
+    , last_(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~Steps()
+    {
+        line_ += " | sql " + std::to_string(sqlCount - sqlCount_) + " in " + std::to_string((sqlMicros - sqlMicros_) / 1000) + "ms";
+        line_ += ", pack " + std::to_string(packCount - packCount_) + " in " + std::to_string((packMicros - packMicros_) / 1000) + "ms";
+        note(line_);
+    }
+
+    // Ends the step that began at the last call, or at the start.
+    void done(const char* step)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        line_ += std::string(" ") + step + " " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - last_).count());
+        last_ = now;
+    }
+
+private:
+    std::string                           line_;
+    uint64_t                              sqlCount_;
+    uint64_t                              sqlMicros_;
+    uint64_t                              packCount_;
+    uint64_t                              packMicros_;
+    std::chrono::steady_clock::time_point last_;
+};
+
 } // namespace liteprof
 
 #endif

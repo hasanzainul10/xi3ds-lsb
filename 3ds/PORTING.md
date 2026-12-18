@@ -36,7 +36,9 @@ the commit is the last column.
 | Items loaded on first use | `src/map/utils/itemutils.cpp` | `src/map/utils/itemutils.cpp` `sql/item_*.sql` | cde6198f1e |
 | Synth recipes read at their first synth | `src/map/utils/synthutils.cpp` | `src/map/utils/synthutils.cpp` `sql/synth_recipes.sql` | cde6198f1e |
 | Zones loaded at zone-in, not at start | `src/map/utils/zoneutils.cpp` `src/map/zone.cpp` `src/map/ipc_client.cpp` | `src/map/utils/zoneutils.cpp` `src/map/zone.cpp` `src/map/ipc_client.cpp` | cde6198f1e |
+| A zone loads in one piece: its jobs run in place, so no login enters it half loaded | `src/common/scheduler/task_utils.h` | `src/common/scheduler/task_utils.h` `src/map/utils/zoneutils.cpp` | cde6198f1e |
+| What scripts ask of a zone (IDs by name, moved text numbers, NPCs with an onSpawn) kept in cache/server.pack | `src/map/lua/luautils.cpp` `src/common/lite_pack.h` `src/map/utils/moduleutils.cpp` | `src/map/lua/luautils.cpp` `scripts/zones/*/IDs.lua` | cde6198f1e |
 | SQLite in place of MariaDB | `src/common/sqlite` `3ds/make_sqlite.py` `3ds/sqlite_triggers.sql` `src/common/database/database.cpp` `src/common/database/caching_database.cpp` | `sql` `src/common/database` `src/common/database.h` | cde6198f1e |
 | Message bus inside one process | `src/common/zmq/zmq_service_inproc.cpp` `src/common/inproc` `src/common/inproc_bus.h` | `src/common/zmq` `src/common/ipc.h` `src/common/ipc_structs.h` | cde6198f1e |
-| Four servers on threads of the game | `3ds/xilocal/xilocal.cpp` `src/common/compat3ds/memnet.c` | `src/login` `src/world` `src/search` `src/common/application.cpp` | cde6198f1e |
+| One host: the world, connect and search engines on the map server's event loop, with no servers of their own | `3ds/xilocal/xilocal.cpp` `src/common/compat3ds/memnet.c` | `src/login` `src/world` `src/search` `src/common/application.cpp` | cde6198f1e |
 | Sign-in without xiloader's version | `src/login/auth_session.cpp` | `src/login/auth_session.cpp` | cde6198f1e |

@@ -1,12 +1,17 @@
 /*
  * Copies the lite server keeps on the card between starts, by a 64-bit
- * key, in one pack file and its index. Writes only append: a key added
- * again points at its newest copy, and a start cut short leaves bytes
- * nothing points to, never an entry without its copy.
+ * key, in one pack file, cache/server.pack, and its index: bytecode
+ * (3ds/xilocal/bytecode.cpp), data files (src/map/data/yaml/read.h) and
+ * what zones ask of them (src/map/lua/luautils.cpp). Writes only append: a
+ * key added again points at its newest copy, and a start cut short leaves
+ * bytes nothing points to, never an entry without its copy.
  */
 #pragma once
 
+#include "common/lite_prof.h"
+
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -34,6 +39,9 @@ struct Entry
 // the card takes tens of ms.
 constexpr size_t kPendingCount = 256;
 constexpr size_t kPendingBytes = 256 * 1024;
+
+constexpr const char* kServerPack  = "cache/server.pack";
+constexpr const char* kServerIndex = "cache/server.idx";
 
 struct Store
 {
@@ -223,8 +231,12 @@ inline auto find(Store& s, const uint64_t key, std::string& bytes) -> bool
     }
     all.used = true;
     bytes.resize(entry->size);
-    return std::fseek(all.reader, static_cast<long>(entry->offset), SEEK_SET) == 0 &&
-           std::fread(bytes.data(), 1, bytes.size(), all.reader) == bytes.size();
+    const auto start = std::chrono::steady_clock::now();
+    const bool good  = std::fseek(all.reader, static_cast<long>(entry->offset), SEEK_SET) == 0 &&
+                       std::fread(bytes.data(), 1, bytes.size(), all.reader) == bytes.size();
+    liteprof::packCount++;
+    liteprof::packMicros += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+    return good;
 }
 
 inline void add(Store& s, const uint64_t key, const std::string_view bytes)
@@ -258,6 +270,14 @@ inline void settle()
     {
         closeReader();
     }
+}
+
+// The server's one pack. A zone's load takes bytecode and data in turns, so
+// two packs would mean an open for nearly every read.
+inline auto server() -> Store&
+{
+    static Store instance(kServerPack, kServerIndex);
+    return instance;
 }
 
 } // namespace litepack

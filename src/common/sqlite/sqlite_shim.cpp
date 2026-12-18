@@ -241,6 +241,14 @@ void addFunctions(sqlite3* db)
     sqlite3_create_function(db, "PASSWORD", 1, flags | SQLITE_DETERMINISTIC, nullptr, fnPassword, nullptr, nullptr);
 }
 
+// Indexes the lite server's own queries need and LSB's schema lacks. Loot
+// names its items, and each name costs a scan of item_basic without one.
+// Cards made before an index was added get it on their next start.
+void addIndexes(sqlite3* db)
+{
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS item_basic_name ON item_basic (name);", nullptr, nullptr, nullptr);
+}
+
 auto toInteger(const Value& v) -> int64_t
 {
     switch (v.kind)
@@ -1001,6 +1009,7 @@ Connection::Connection(const std::string& path)
         sqlite3_busy_timeout(s.db, 5000);
         sqlite3_exec(s.db, "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", nullptr, nullptr, nullptr);
         addFunctions(s.db);
+        addIndexes(s.db);
     }
     ++s.users;
     db_ = s.db;
@@ -1032,6 +1041,7 @@ Connection::Connection(const std::string& path)
     sqlite3_busy_timeout(db_, 5000);
     sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", nullptr, nullptr, nullptr);
     addFunctions(db_);
+    addIndexes(db_);
 }
 
 Connection::~Connection()

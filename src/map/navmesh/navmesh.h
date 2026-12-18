@@ -52,4 +52,12 @@ public:
     virtual auto findFurthestValidPoint(const position_t& startPosition, const position_t& endPosition) const -> Maybe<position_t>     = 0;
     virtual auto snapToValidPosition(position_t& position) const -> void                                                               = 0;
     virtual auto moveAlongSurface(const position_t& start, const position_t& end, position_t& result) const -> bool                    = 0;
+
+#ifdef XI_3DS
+    // Called each zone tick with the players' positions. A mesh that keeps
+    // only the part near them loads and drops pieces here.
+    virtual auto keepNear([[maybe_unused]] const std::vector<position_t>& positions) -> void
+    {
+    }
+#endif
 };
