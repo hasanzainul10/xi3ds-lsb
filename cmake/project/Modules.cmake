@@ -1,12 +1,13 @@
-# modules/init.txt lists what to build into xi_map: a directory of sources, a single .cpp, or a
+# modules/init.txt, or the list XI_MODULES_INIT names, says what to build into
+# xi_map: a directory of sources, a single .cpp, or a
 # directory with its own CMakeLists.txt, which the caller includes once xi_map exists.
 function(xi_collect_modules sources_var include_dirs_var cmakelists_var)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/modules/init.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/modules/${XI_MODULES_INIT}")
 
     set(sources "")
     set(include_dirs "")
     set(cmakelists "")
-    file(STRINGS ${CMAKE_SOURCE_DIR}/modules/init.txt entries REGEX "^[^#\n].*")
+    file(STRINGS ${CMAKE_SOURCE_DIR}/modules/${XI_MODULES_INIT} entries REGEX "^[^#\n].*")
     foreach(entry ${entries})
         set(module_path "${CMAKE_SOURCE_DIR}/modules/${entry}")
         if(IS_DIRECTORY "${module_path}")

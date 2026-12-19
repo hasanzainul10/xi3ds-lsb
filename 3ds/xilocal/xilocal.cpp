@@ -26,6 +26,7 @@
 // what the engines do stays LandSandBoat's own code.
 
 #include "xilocal.h"
+#include "squad_service.h"
 
 #include "login/connect_engine.h"
 #include "login/login_helpers.h"
@@ -174,6 +175,7 @@ extern "C" void xi_local_run(void*)
         auto connect = std::make_unique<ConnectEngine>(map->scheduler(), map->zmqService());
         auto search  = std::make_unique<SearchEngine>(map->scheduler());
         search->onInitialize();
+        startSquadService(map->scheduler());
 
         setStatus("loading the scripts and zones");
         map->run();

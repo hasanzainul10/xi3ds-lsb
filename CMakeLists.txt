@@ -42,6 +42,12 @@ if(XI_LITE)
 endif()
 message(STATUS "XI_LITE: ${XI_LITE}")
 
+# The module list, under modules/, that is built in and loaded at run time.
+# The 3DS's is init_3ds.txt.
+set(XI_MODULES_INIT "init.txt" CACHE STRING "The module list under modules/.")
+add_compile_definitions(XI_MODULES_INIT="./modules/${XI_MODULES_INIT}")
+message(STATUS "XI_MODULES_INIT: ${XI_MODULES_INIT}")
+
 # SQLite in place of MariaDB, for the lite server. It defines the mariadbclient
 # target that ext/ links.
 option(XI_SQLITE "Use SQLite instead of MariaDB." OFF)

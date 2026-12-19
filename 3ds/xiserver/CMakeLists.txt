@@ -5,6 +5,7 @@ add_library(xilocal STATIC
     ${CMAKE_SOURCE_DIR}/3ds/xilocal/xilocal_thread.c
     ${CMAKE_SOURCE_DIR}/3ds/xilocal/bundle.c
     ${CMAKE_SOURCE_DIR}/3ds/xilocal/bytecode.cpp
+    ${CMAKE_SOURCE_DIR}/3ds/xilocal/squad_service.cpp
 )
 target_include_directories(xilocal PUBLIC ${CMAKE_SOURCE_DIR}/3ds/xilocal)
 target_link_libraries(xilocal PUBLIC xi_map_lib xi_world_lib xi_connect_lib xi_search_lib xi3ds_compat)

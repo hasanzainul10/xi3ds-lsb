@@ -50,6 +50,11 @@ void lua_init()
     TracyZoneScoped;
 
     lua.open_libraries();
+#ifdef XI_3DS
+    // Lua lets its heap grow to twice what it holds before it collects. With
+    // 15 MB held, the 3DS has no room for that.
+    lua_gc(lua.lua_state(), LUA_GCSETPAUSE, 120);
+#endif
 
     // Globally require bit library
     lua.do_string("if not bit then bit = require('bit') end");

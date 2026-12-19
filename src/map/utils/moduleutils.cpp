@@ -79,6 +79,15 @@ auto applyOverride(sol::state& lua, sol::table table, Override& override, bool s
 
         if (i == override.nameParts.size() - 1)
         {
+#ifdef XI_LITE
+            // Reading the path can run a deferred script, whose load applies
+            // this same override. Applying it again would make it its own
+            // super, and a call through it would never end.
+            if (override.applied)
+            {
+                return true;
+            }
+#endif
             DebugModulesFmt("Applying override: {}", override.overrideName);
 
             if (table[part] == sol::lua_nil)
@@ -303,7 +312,7 @@ void LoadLuaModules(IPP mapIPP)
     // Read module list from init.txt
     std::vector<std::string> list;
     {
-        std::ifstream file("./modules/init.txt", std::ios_base::in);
+        std::ifstream file(XI_MODULES_INIT, std::ios_base::in);
         std::string   line;
         while (std::getline(file, line))
         {

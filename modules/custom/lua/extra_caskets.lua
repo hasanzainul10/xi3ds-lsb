@@ -11,7 +11,15 @@
 -- GM test: !extracasket   spawns one at your feet (in any area).
 -----------------------------------
 require('modules/module_utils')
-local loot = require('modules/custom/lua/casket_loot_custom')
+-- The loot lists take about 1 MB of Lua memory, so they load when the first
+-- casket needs them.
+local loot = setmetatable({}, {
+    __index = function(proxy, key)
+        local lists = require('modules/custom/lua/casket_loot_custom')
+        setmetatable(proxy, { __index = lists })
+        return lists[key]
+    end,
+})
 -----------------------------------
 local m = Module:new('extra_caskets')
 

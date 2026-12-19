@@ -30,7 +30,9 @@
 #include <common/logging.h>
 #include <common/settings.h>
 #include <common/timer.h>
+#ifndef XI_3DS
 #include <common/tombstone.h>
+#endif
 #include <common/types/maybe.h>
 #include <common/utils.h>
 #include <common/vana_time.h>
@@ -146,7 +148,7 @@ namespace
 // (XI: Forever Offline diagnostic) The Lua stack of the main Lua state as text, for a tombstone: which script was
 // running when the map server went down. Only reads the stack (luaL_traceback) and restores its top. Runs inside the
 // crash handler, after the normal tombstone is written, guarded there (tombstone.cpp).
-std::size_t luaStackForTombstone(char* buf, std::size_t cap)
+[[maybe_unused]] std::size_t luaStackForTombstone(char* buf, std::size_t cap)
 {
     lua_State* L = lua.lua_state();
     if (L == nullptr || buf == nullptr || cap == 0)
@@ -798,7 +800,9 @@ void init(IPP mapIPP, bool isRunningInCI)
     LITE_STEP("nothing");
 
     // (XI: Forever Offline diagnostic) a map server tombstone also shows which Lua script was running
+#ifndef XI_3DS
     tombstone::setExtraSection("Lua stack at the crash", &luaStackForTombstone);
+#endif
 
     // XI: Forever Offline: this engine builds a squad Puppetmaster mate's automaton from her own record (petutils::LoadPet, puppetutils::LoadSquadAutomaton).
     // The Squads pet table adds a Puppetmaster row only when this is set, so a build without the patch never raises a stat-less automaton.
@@ -861,6 +865,8 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("xiLiteMapText", &mapTextNow);
     lua.set_function("xiLiteZoneIDs", &ensureZoneIDs);
     lua.set_function("xiLiteRunGlobal", &runGlobalNow);
+    // Modules read it to skip what only a PC has the memory for.
+    lua["XI_LITE"] = true;
     lua.safe_script(deferScript);
 #endif
     lua.set_function("GarbageCollectStep", &luautils::garbageCollectStep);
@@ -1279,7 +1285,9 @@ void ReportStaleEntityOnce()
 
 void cleanup()
 {
+#ifndef XI_3DS
     tombstone::setExtraSection(nullptr, nullptr); // (the Lua state is being torn down)
+#endif
     luaCache.clear();
 
     moduleutils::CleanupLuaModules();

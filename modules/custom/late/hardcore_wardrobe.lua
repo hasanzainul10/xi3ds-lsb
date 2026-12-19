@@ -89,7 +89,22 @@ local function buildList()
     -- (2026-12-08, Hurami: "usable items in the wardrobe ... without having to put it back into your inventory (example xp
     -- rings)") every piece of gear with an enchantment goes in too: Exp rings and bands, warp rings, teleport earrings...
     -- Worn from Wardrobe 8 it is used from the Items menu or with /item, as the costumes already are.
-    if type(GetReadOnlyItem) == 'function' and type(xi.item) == 'table' and xi.itemType then
+    -- The 3DS card lists them ahead (3ds/make_enchanted_gear.py): its server keeps every item it loads, and loading them
+    -- all does not fit in its memory.
+    local okGear, gear = pcall(require, 'modules/custom/lua/hardcore_enchanted_gear')
+    if okGear and type(gear) == 'table' and type(xi.item) == 'table' then
+        local named = {}
+        for _, itemId in pairs(xi.item) do
+            named[itemId] = true
+        end
+
+        for _, itemId in ipairs(gear) do
+            if named[itemId] and not allowed[itemId] then
+                allowed[itemId] = true
+                count = count + 1
+            end
+        end
+    elseif type(GetReadOnlyItem) == 'function' and type(xi.item) == 'table' and xi.itemType then
         for _, itemId in pairs(xi.item) do
             if type(itemId) == 'number' and not allowed[itemId] then
                 local item = GetReadOnlyItem(itemId)

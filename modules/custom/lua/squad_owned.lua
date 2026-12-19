@@ -99,8 +99,9 @@ local lazySubskill =
 }
 
 -- once: everything a job can wear, from every job's pool (level 99 and below, no item-level gear)
+-- The 3DS's lite server (XI_LITE) has no room for all of it, so it asks for each piece when it is needed.
 function L.warm()
-    if L.warmed or type(GetSquadGearPool) ~= 'function' then
+    if L.warmed or rawget(_G, 'XI_LITE') or type(GetSquadGearPool) ~= 'function' then
         return
     end
 

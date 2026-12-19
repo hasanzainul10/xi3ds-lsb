@@ -12,7 +12,13 @@ is not listed creates or fills it, as that file would make the table
 before the listed ones run. The folders in START_DIRS always run at start
 (luautils.cpp, globalScriptDirs), so their tables are kept too.
 
-  python3 make_defer_list.py /w/card/xiserver
+Modules load after the globals and patch their tables, for instance
+xi.spells.enhancing.spellPTable, which only exists once that file ran. So
+a table is also kept if a Lua module in the card's module list (the second
+argument, under modules/) reads it outside a function, or names it in a
+string such as an override's path.
+
+  python3 make_defer_list.py /w/card/xiserver init_3ds.txt
 """
 
 import os
@@ -135,6 +141,64 @@ def scan(root):
     return files
 
 
+def module_files(root, listing):
+    """Returns the Lua files the module list names, folders walked."""
+    path = os.path.join(root, 'modules', listing)
+    if not os.path.exists(path):
+        return []
+    found = []
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            entry = os.path.join(root, 'modules', line)
+            if os.path.isdir(entry):
+                for folder, _, names in os.walk(entry):
+                    found += [os.path.join(folder, n) for n in names
+                              if n.endswith('.lua')]
+            elif entry.endswith('.lua') and os.path.exists(entry):
+                found.append(entry)
+    return found
+
+
+def module_tables(root, listing):
+    """Returns the xi tables the listed modules touch while they load."""
+    tables = set()
+    for path in module_files(root, listing):
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        tables |= set(re.findall(r'[\'"]xi\.(\w+)', text))
+        # Blocks still open, and how many of them are functions.
+        stack = []
+        functions = 0
+        loop_header = False
+        names = []
+        for match in TOKEN.finditer(text):
+            kind = match.lastgroup
+            if kind in ('comment', 'ws', 'nl', 'str', 'lstr'):
+                continue
+            token = match.group()
+            names = (names + [token])[-3:]
+            if token == 'do':
+                if loop_header:
+                    loop_header = False
+                else:
+                    stack.append('do')
+            elif token in ('for', 'while'):
+                loop_header = True
+                stack.append(token)
+            elif token in OPENS:
+                stack.append(token)
+                functions += token == 'function'
+            elif token in CLOSES and stack:
+                functions -= stack.pop() == 'function'
+            if functions == 0 and names[:2] == ['xi', '.'] and \
+                    kind == 'name':
+                tables.add(token)
+    return tables
+
+
 def start_tables(root):
     """Returns the xi tables that the start folders' files touch."""
     tables = set()
@@ -152,8 +216,9 @@ def start_tables(root):
 def main():
     """Writes the list for the card folder given on the command line."""
     root = sys.argv[1]
+    listing = sys.argv[2] if len(sys.argv) > 2 else 'init.txt'
     files = scan(root)
-    kept = start_tables(root)
+    kept = start_tables(root) | module_tables(root, listing)
     for own, fills, ok in files.values():
         if not ok:
             kept |= own | fills

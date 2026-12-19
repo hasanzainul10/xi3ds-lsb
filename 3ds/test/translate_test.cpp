@@ -26,6 +26,8 @@ int main()
         "UPDATE unity_system JOIN (SELECT unity_leader, COUNT(*) AS members FROM char_profile GROUP BY unity_leader) TMP ON unity_system.leader = unity_leader SET unity_system.members_current = members",
         "DELETE char_equip FROM char_equip WHERE charid = ? AND slotid = ? AND containerid = ? LIMIT 1",
         "SELECT leader, CASE WHEN members_prev = 0 THEN 0 ELSE FLOOR(points_prev/members_prev) END AS eval FROM unity_system ORDER BY eval DESC",
+        "UPDATE char_vars SET varname = REPLACE(UUID(), '-', '') WHERE charid = ?",
+        "INSERT into audit_gm (date_time, gm_name, command, full_string) VALUES(CURRENT_TIMESTAMP(3), ?, ?, ?)",
     };
 
     sql::Connection conn(":memory:");
@@ -45,6 +47,7 @@ int main()
                  "CREATE TABLE chars(charid INT, charname TEXT);"
                  "CREATE TABLE unity_system(leader INT, members_current INT, members_prev INT, points_prev INT);"
                  "CREATE TABLE char_profile(charid INT, unity_leader INT);"
+                 "CREATE TABLE audit_gm(date_time TEXT, gm_name TEXT, command TEXT, full_string TEXT);"
                  "CREATE TABLE char_equip(charid INT, slotid INT, containerid INT);"
                  "CREATE TABLE accounts(id INT, timelastmodify TEXT);"
                  "CREATE TABLE char_inventory(charid INT, itemid INT, location INT);",

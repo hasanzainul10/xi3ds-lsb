@@ -550,10 +550,11 @@ auto translateQuery(const std::string& query) -> std::string
     static const std::regex insertLimit(R"(^(\s*(?:INSERT|REPLACE)\b[\s\S]*?)\s+LIMIT\s+\d+\s*$)", std::regex::icase);
     static const std::regex startTransaction(R"(^\s*START\s+TRANSACTION\b)", std::regex::icase);
     static const std::regex forUpdate(R"(\s+FOR\s+UPDATE\b)", std::regex::icase);
-    static const std::regex nowParens(R"(\bCURRENT_TIMESTAMP\s*\(\s*\))", std::regex::icase);
+    static const std::regex nowParens(R"(\bCURRENT_TIMESTAMP\s*\(\s*\d*\s*\))", std::regex::icase);
     static const std::regex ifCall(R"(\bIF\s*\()", std::regex::icase);
     static const std::regex greatest(R"(\bGREATEST\s*\()", std::regex::icase);
     static const std::regex least(R"(\bLEAST\s*\()", std::regex::icase);
+    static const std::regex uuidHex(R"(\bREPLACE\s*\(\s*UUID\s*\(\s*\)\s*,\s*'-'\s*,\s*''\s*\))", std::regex::icase);
     static const std::regex dateAdd(R"(\bDATE_(ADD|SUB)\s*\(\s*([^,]+?)\s*,\s*INTERVAL\s+(\?|-?\d+)\s+(SECOND|MINUTE|HOUR|DAY|MONTH|YEAR)\s*\))", std::regex::icase);
     static const std::regex interval(R"(((?:\w+\s*\(\s*\))|CURRENT_TIMESTAMP)\s*([+-])\s*INTERVAL\s+(\?|-?\d+)\s+(SECOND|MINUTE|HOUR|DAY|MONTH|YEAR)\b)", std::regex::icase);
 
@@ -578,6 +579,7 @@ auto translateQuery(const std::string& query) -> std::string
     q = std::regex_replace(q, ifCall, "IIF(");
     q = std::regex_replace(q, greatest, "MAX(");
     q = std::regex_replace(q, least, "MIN(");
+    q = std::regex_replace(q, uuidHex, "lower(hex(randomblob(16)))");
 
     // DATE_ADD(x, INTERVAL n DAY) and x - INTERVAL n DAY -> DATETIME(x, '+' || n || ' DAYs')
     std::string out;
@@ -726,9 +728,54 @@ auto ResultSet::getString(const char* column) const -> std::string
     return toText(value(column));
 }
 
+namespace
+{
+
+// Modules make their own tables and columns in MariaDB's words at start.
+// make_sqlite.py has made them already, so when the table or column is
+// there the statement does nothing.
+auto schemaThere(sqlite3* db, const std::string& query) -> bool
+{
+    static const std::regex createTable(R"(^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?(\w+)`?)", std::regex::icase);
+    static const std::regex addColumn(R"(^\s*ALTER\s+TABLE\s+`?(\w+)`?\s+ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+`?(\w+)`?)", std::regex::icase);
+
+    std::smatch m;
+    std::string sql;
+    if (std::regex_search(query, m, createTable))
+    {
+        sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1";
+    }
+    else if (std::regex_search(query, m, addColumn))
+    {
+        sql = "SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2";
+    }
+    else
+    {
+        return false;
+    }
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+    {
+        return false;
+    }
+    const auto table  = m[1].str();
+    const auto column = m.size() > 2 ? m[2].str() : std::string();
+    sqlite3_bind_text(stmt, 1, table.c_str(), -1, SQLITE_TRANSIENT);
+    if (!column.empty())
+    {
+        sqlite3_bind_text(stmt, 2, column.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    const bool there = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    return there;
+}
+
+} // namespace
+
 PreparedStatement::PreparedStatement(sqlite3* db, const std::string& query)
 : db_(db)
-, query_(translateQuery(query))
+, query_(schemaThere(db, query) ? std::string("SELECT 1 WHERE 0") : translateQuery(query))
 {
     if (sqlite3_prepare_v2(db_, query_.c_str(), -1, &stmt_, nullptr) != SQLITE_OK)
     {

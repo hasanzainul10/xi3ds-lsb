@@ -4,7 +4,9 @@
 # names ("Bastok_Markets,Port_Bastok", or "all"; the .nav files
 # are named by zone), and xi.sqlite from the MariaDB database $4
 # on host "database". With $5 "release", the database keeps no accounts,
-# characters, sessions or IP records.
+# characters, sessions or IP records. MODULES_INIT names the module list
+# under modules/ that the server was built with (CMake's XI_MODULES_INIT,
+# init.txt if unset): the global scripts its modules patch run at start.
 #
 #   make_card.sh /w/card/xiserver /nav North_Gustaberg,Bastok_Markets xi3ds
 set -e
@@ -55,7 +57,8 @@ grep -n "VER_LOCK" "$out/settings/default/login.lua"
 sed -i -E "s/(INACTIVITY_WATCHDOG_PERIOD *=) *[0-9]+/\1 120000/" "$out/settings/default/main.lua"
 grep -n "INACTIVITY_WATCHDOG_PERIOD" "$out/settings/default/main.lua"
 python3 "$src/3ds/make_container_index.py" "$out"
-python3 "$src/3ds/make_defer_list.py" "$out"
+python3 "$src/3ds/make_enchanted_gear.py" "$out"
+python3 "$src/3ds/make_defer_list.py" "$out" "${MODULES_INIT:-init.txt}"
 python3 "$src/3ds/make_bundle.py" "$out"
 python3 "$src/3ds/make_data_stamp.py" "$out"
 grep -n "SQL_DATABASE" "$out/settings/default/network.lua"

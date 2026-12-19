@@ -421,9 +421,29 @@ class HardcoreModule : public CPPModule
                                    return result;
                                }
 
+                               std::vector<uint16> ids;
+#ifdef XI_LITE
+                               // The lite server keeps every item it looks up, and all of them do not fit in the
+                               // 3DS's memory. The database narrows the search to the level 1 gear of this job.
+                               const auto rset = db::preparedStmt("SELECT e.itemId FROM item_equipment AS e "
+                                                                  "JOIN item_basic AS b USING (itemId) "
+                                                                  "WHERE e.level <= 1 AND e.ilevel = 0 AND (e.jobs & ?) != 0 "
+                                                                  "AND b.aH > 0 AND b.aH < 99",
+                                                                  1U << (job - 1));
+                               while (rset && rset->next())
+                               {
+                                   ids.push_back(rset->get<uint16>("itemId"));
+                               }
+#else
                                for (uint32 id = 1; id < MAX_ITEMID; ++id)
                                {
-                                   const auto* PItem = xi::items::lookup<CItemEquipment>(static_cast<uint16>(id));
+                                   ids.push_back(static_cast<uint16>(id));
+                               }
+#endif
+
+                               for (const uint16 id : ids)
+                               {
+                                   const auto* PItem = xi::items::lookup<CItemEquipment>(id);
                                    if (PItem == nullptr || PItem->getReqLvl() > 1 || PItem->getILvl() > 0 ||
                                        !(PItem->getJobs() & (1U << (job - 1))) || !PItem->isEquippableByRace(race))
                                    {

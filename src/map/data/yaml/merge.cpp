@@ -119,7 +119,7 @@ auto slurp(const std::string_view path) -> std::string
 auto getDataModulePaths(const std::string_view name, const std::string_view extension) -> std::vector<std::string>
 {
     std::vector<std::string> modules;
-    std::ifstream            file("./modules/init.txt", std::ios_base::in);
+    std::ifstream            file(XI_MODULES_INIT, std::ios_base::in);
     if (!file)
     {
         return modules;

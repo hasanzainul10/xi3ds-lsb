@@ -78,6 +78,7 @@
 
 #ifdef XI_3DS
 #include "common/compat3ds/openfiles.h"
+#include "common/lua.h"
 #endif
 
 #include <cstdlib>
@@ -107,6 +108,22 @@ void noteOpenFiles()
         refusedNoted = refused;
         liteprof::note("files: " + std::to_string(open) + " open, " + std::to_string(most) + " at most, " + std::to_string(refused) + " refused; at most:" + list);
     }
+}
+
+// Set by the watchdog thread while the main tick is stuck; runs inside the
+// stuck Lua code on the main thread.
+std::atomic<bool> luaStuckHooked{ false };
+
+void luaStuckHook(lua_State* L, lua_Debug* /* ar */)
+{
+    lua_sethook(L, nullptr, 0, 0);
+    luaStuckHooked = false;
+    luaL_traceback(L, L, "main tick stuck in Lua", 0);
+    const std::string trace = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+    lua_pop(L, 1);
+    ShowCriticalFmt("{}", trace);
+    liteprof::note(trace);
+    luaL_error(L, "main tick stuck in Lua for 30 s");
 }
 
 } // namespace
@@ -287,6 +304,23 @@ auto MapEngine::init() -> Task<void>
                 liteprof::note("lua " + std::to_string(luautils::luaMemoryKb()) + " KB, sql " + std::to_string(liteprof::sqlCount.load()) + " queries in " + std::to_string(liteprof::sqlMicros.load() / 1000) + " ms");
 #ifdef XI_3DS
                 noteOpenFiles();
+                // Lua waits until its heap is 1.2 times what it held before
+                // it collects again. With 20 MB held, the 3DS has no room for
+                // that once a zone is loaded, so it collects at 1 MB more.
+                static size_t heldKb = 0;
+                const size_t  nowKb  = luautils::luaMemoryKb();
+                if (heldKb == 0 || nowKb < heldKb)
+                {
+                    heldKb = nowKb;
+                }
+                else if (nowKb > heldKb + 1024)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    lua.collect_garbage();
+                    heldKb = luautils::luaMemoryKb();
+                    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                    liteprof::note("lua collected " + std::to_string(nowKb) + " -> " + std::to_string(heldKb) + " KB in " + std::to_string(ms) + " ms");
+                }
 #endif
                 co_return;
             });
@@ -329,6 +363,10 @@ auto MapEngine::init() -> Task<void>
     moduleutils::OnInit();
 
     luautils::OnServerStart();
+#ifdef XI_3DS
+    // The start scripts leave megabytes of garbage that the 3DS needs back.
+    lua.collect_garbage();
+#endif
 
     if (!config_.isTestServer)
     {
@@ -380,6 +418,12 @@ auto MapEngine::watchdogUpdater() -> Task<void>
         // We do this because if the main thread is blocked severely enough to trigger the watchdog,
         // your server is degraded - likely beyond repair.
         watchdogLastUpdate_ = timer::now();
+#ifdef XI_3DS
+        if (luaStuckHooked.exchange(false))
+        {
+            lua_sethook(lua.lua_state(), nullptr, 0, 0);
+        }
+#endif
         co_await scheduler_.yieldFor(kMainThreadBacklogThreshold);
     }
 }
@@ -402,6 +446,18 @@ auto MapEngine::watchdogWatcher() -> Task<void>
     while (!scheduler_.closeRequested())
     {
         const auto lastUpdate = watchdogLastUpdate_.load();
+#ifdef XI_3DS
+        // A main tick stuck in Lua is stopped with a Lua error, and its
+        // traceback is logged, so one script's endless loop does not take the
+        // whole server down. lua_sethook may be called from another thread.
+        static auto hookedFor = timer::time_point{};
+        if ((timer::now() - lastUpdate) >= 30s && hookedFor != lastUpdate)
+        {
+            hookedFor      = lastUpdate;
+            luaStuckHooked = true;
+            lua_sethook(lua.lua_state(), luaStuckHook, LUA_MASKCOUNT, 1000);
+        }
+#endif
         if ((timer::now() - lastUpdate) >= periodMs)
         {
             if (debug::isRunningUnderDebugger())
@@ -425,7 +481,11 @@ auto MapEngine::watchdogWatcher() -> Task<void>
             }
         }
 
+#ifdef XI_3DS
+        co_await scheduler_.yieldFor(std::min<std::chrono::milliseconds>(periodMs, 5s));
+#else
         co_await scheduler_.yieldFor(periodMs);
+#endif
     }
 }
 
