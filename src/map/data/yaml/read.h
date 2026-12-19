@@ -223,8 +223,12 @@ auto decode(const Note& note) -> std::optional<typename Dataset::Records>
 template <class T>
 auto read(const std::string_view yaml) -> T
 {
-    // The build's time keys the copy too: a new build may lay T out anew.
-    static const uint64_t typeKey = cacheHash(__DATE__ " " __TIME__, cacheHash(typeName<T>()));
+    // Not keyed on the build, so a card's copies serve any build that reads
+    // the same data: the 3DS rebuilt them for minutes after each new
+    // build. BEVE keeps each field's name and type, and a copy that no
+    // longer reads back is made again below. T's size catches most other
+    // layout changes.
+    static const uint64_t typeKey = cacheHash(std::to_string(sizeof(T)), cacheHash(typeName<T>()));
 
     const uint64_t* known = snapshot::knownText;
     snapshot::knownText   = nullptr;
