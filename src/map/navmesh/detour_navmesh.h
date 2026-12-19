@@ -74,7 +74,8 @@ private:
         bool      loaded;
     };
 
-    auto loadTiles(const std::vector<size_t>& wanted) -> void;
+    // false when the file would not open
+    auto loadTiles(const std::vector<size_t>& wanted) -> bool;
     auto tileLoaded(const position_t& position) const -> bool;
 
     std::vector<TileEntry>           tiles_;
