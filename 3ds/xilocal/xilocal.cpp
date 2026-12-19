@@ -121,6 +121,11 @@ void onTerminate()
 
 } // namespace
 
+extern "C" long xi3ds_heap_free_kb(void)
+{
+    return heapFreeKb();
+}
+
 extern "C" void xi3ds_memnet_start(void);
 
 extern "C" void xi3ds_socket_failed(int domain, int type, int err)

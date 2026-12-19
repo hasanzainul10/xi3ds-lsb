@@ -89,6 +89,8 @@
 #endif
 
 #ifdef XI_3DS
+extern "C" long xi3ds_heap_free_kb(void);
+
 namespace
 {
 
@@ -304,6 +306,7 @@ auto MapEngine::init() -> Task<void>
                 liteprof::note("lua " + std::to_string(luautils::luaMemoryKb()) + " KB, sql " + std::to_string(liteprof::sqlCount.load()) + " queries in " + std::to_string(liteprof::sqlMicros.load() / 1000) + " ms");
 #ifdef XI_3DS
                 noteOpenFiles();
+                liteprof::note("heap " + std::to_string(xi3ds_heap_free_kb()) + " KB free");
                 // Lua waits until its heap is 1.2 times what it held before
                 // it collects again. With 20 MB held, the 3DS has no room for
                 // that once a zone is loaded, so it collects at 1 MB more.
