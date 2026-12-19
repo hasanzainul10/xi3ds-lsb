@@ -98,6 +98,9 @@ private:
     Maybe<Scheduler::Token> mapCleanupToken_;
     Maybe<Scheduler::Token> mapGarbageCollectToken_;
     Maybe<Scheduler::Token> timeServerToken_;
+#ifdef XI_LITE
+    Maybe<Scheduler::Token> unloadZonesToken_;
+#endif
     Maybe<Scheduler::Token> transportToken_;
     Maybe<Scheduler::Token> persistVolatileServerVarsToken_;
     Maybe<Scheduler::Token> pumpIPCToken_;

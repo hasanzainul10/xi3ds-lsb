@@ -52,10 +52,11 @@ set(COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/types/maybe.h
     ${CMAKE_CURRENT_SOURCE_DIR}/types/variant.h
     ${CMAKE_CURRENT_SOURCE_DIR}/debug.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/debug.cpp
+    $<$<NOT:$<BOOL:${XI_3DS}>>:${CMAKE_CURRENT_SOURCE_DIR}/debug.cpp>
     $<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/debug_linux.cpp>
     $<$<PLATFORM_ID:Darwin>:${CMAKE_CURRENT_SOURCE_DIR}/debug_osx.cpp>
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/debug_windows.cpp>
+    $<$<BOOL:${XI_3DS}>:${CMAKE_CURRENT_SOURCE_DIR}/debug_3ds.cpp>
     ${CMAKE_CURRENT_SOURCE_DIR}/earth_time.h
     ${CMAKE_CURRENT_SOURCE_DIR}/engine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/engine.h
@@ -80,7 +81,7 @@ set(COMMON_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/settings.h
     ${CMAKE_CURRENT_SOURCE_DIR}/scheduler/task_utils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timer.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/tombstone.cpp
+    $<$<NOT:$<BOOL:${XI_3DS}>>:${CMAKE_CURRENT_SOURCE_DIR}/tombstone.cpp>
     ${CMAKE_CURRENT_SOURCE_DIR}/tombstone.h
     ${CMAKE_CURRENT_SOURCE_DIR}/tracy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tracy.h
@@ -94,6 +95,25 @@ set(COMMON_SOURCES
     ${CMAKE_BINARY_DIR}/generated/version.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/version.h
 )
+
+# The 3DS build moves messages in process: zmq_service_inproc replaces the
+# ZeroMQ endpoints and I/O thread.
+if(XI_3DS)
+    list(FILTER COMMON_SOURCES EXCLUDE REGEX "zmq/(endpoint|router_endpoint|dealer_endpoint)\\.")
+    list(APPEND COMMON_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/zmq/zmq_service_inproc.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/zmq/zmq_service_inproc.h
+    )
+endif()
+
+# The SQLite backend replaces the libmariadb one. Its result set is plain data and stays.
+if(XI_SQLITE)
+    list(FILTER COMMON_SOURCES EXCLUDE REGEX "libmariadb_(connection|database|prepared_statement|include)\\.")
+    list(APPEND COMMON_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/sqlite/sqlite_database.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/sqlite/sqlite_database.h
+    )
+endif()
 
 xi_add_library(xi_common ${COMMON_SOURCES})
 add_dependencies(xi_common enum_codegen)

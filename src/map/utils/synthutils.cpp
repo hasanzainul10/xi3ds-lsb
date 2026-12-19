@@ -253,15 +253,23 @@ auto crystalProps(uint16 itemId) -> CrystalProps
 
 } // namespace
 
+// Recipes are read at their first synth (readRecipes): the whole table takes
+// the 3DS over a second.
 void LoadSynthRecipes()
 {
     TracyZoneScoped;
 
-    ShowInfo("Loading synth recipes");
-
     synthRecipes.clear();
+}
 
-    // TODO: If we limit by ID ranges, we could use multiple threads to load the recipes
+namespace
+{
+
+// Adds the recipes of these ingredients, one for each crystal element. Of
+// two with the same key, the higher ID stays.
+void readRecipes(const std::array<uint16, 8>& ingredients)
+{
+    TracyZoneScoped;
 
     const auto rset = db::preparedStmt("SELECT "
                                        "ID, "
@@ -295,9 +303,20 @@ void LoadSynthRecipes()
                                        "ResultHQ3Qty, "
                                        "ResultName, "
                                        "content_tag "
-                                       "FROM synth_recipes");
+                                       "FROM synth_recipes "
+                                       "WHERE Ingredient1 = ? AND Ingredient2 = ? AND Ingredient3 = ? AND Ingredient4 = ? "
+                                       "AND Ingredient5 = ? AND Ingredient6 = ? AND Ingredient7 = ? AND Ingredient8 = ? "
+                                       "ORDER BY ID",
+                                       ingredients[0],
+                                       ingredients[1],
+                                       ingredients[2],
+                                       ingredients[3],
+                                       ingredients[4],
+                                       ingredients[5],
+                                       ingredients[6],
+                                       ingredients[7]);
 
-    if (!rset || !rset->rowsCount())
+    if (!rset)
     {
         ShowError("Failed to load synth recipes");
         return;
@@ -343,9 +362,6 @@ void LoadSynthRecipes()
     }
 }
 
-namespace
-{
-
 /********************************************************************************************************************************
  * We check the availability of the recipe and the possibility of its synthesis.                                                 *
  * If its difficulty is 15 levels higher than character skill then recipe is considered too difficult and the synth is canceled. *
@@ -369,6 +385,11 @@ auto resolveRecipe(CCharEntity* PChar, const SynthOffer& offer) -> bool
     const auto possibleRecipeKey = SynthRecipe::ingredientKey(offer.crystal.itemId, ingredientIds);
 
     auto it = synthRecipes.find(possibleRecipeKey);
+    if (it == synthRecipes.end())
+    {
+        readRecipes(ingredientIds);
+        it = synthRecipes.find(possibleRecipeKey);
+    }
     if (it == synthRecipes.end())
     {
         PChar->pushPacket<GP_SERV_COMMAND_COMBINE_ANS>(PChar, SynthesisResult::CancelBadRecipe);

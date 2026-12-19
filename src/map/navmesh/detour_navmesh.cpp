@@ -29,8 +29,11 @@
 #include "common/xirand.h"
 
 #include <algorithm>
+#include <cmath>
 #include <common/types/maybe.h>
+#include <cstdio>
 #include <fstream>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -117,20 +120,159 @@ auto DetourNavMesh::flagLinks() -> void
     const auto& navMesh = std::as_const(*navMesh_);
     for (int i = 0; i < navMesh.getMaxTiles(); ++i)
     {
-        const auto* tile = navMesh.getTile(i);
-        if (!tile || !tile->header)
+        flagTileLinks(navMesh.getTile(i));
+    }
+}
+
+auto DetourNavMesh::flagTileLinks(const dtMeshTile* tile) -> void
+{
+    if (!tile || !tile->header)
+    {
+        return;
+    }
+
+    const auto base = std::as_const(*navMesh_).getPolyRefBase(tile);
+    for (int c = 0; c < tile->header->offMeshConCount; ++c)
+    {
+        const auto poly = tile->offMeshCons[c].poly;
+        navMesh_->setPolyFlags(base | poly, tile->polys[poly].flags | SamplePolyFlags::SAMPLE_POLYFLAGS_JUMP);
+    }
+}
+
+#ifdef XI_3DS
+namespace
+{
+
+// Meshes up to this size load whole, which covers the towns.
+constexpr int kWholeMeshBytes = 1536 * 1024;
+
+// Tiles are kept within this many yalms of a player, in both axes. It is
+// wider than any mob's aggro or chase range.
+constexpr float kKeepYalms = 100.0f;
+
+} // namespace
+
+auto DetourNavMesh::loadTiles(const std::vector<size_t>& wanted) -> void
+{
+    if (wanted.empty())
+    {
+        return;
+    }
+
+    FILE* file = std::fopen(filename_.c_str(), "rb");
+    if (!file)
+    {
+        return;
+    }
+
+    for (const auto i : wanted)
+    {
+        auto& entry = tiles_[i];
+        auto* data  = static_cast<unsigned char*>(dtAlloc(entry.size, DT_ALLOC_PERM));
+        if (!data)
         {
+            break;
+        }
+
+        if (std::fseek(file, entry.offset, SEEK_SET) != 0 ||
+            std::fread(data, 1, entry.size, file) != static_cast<size_t>(entry.size))
+        {
+            dtFree(data);
+            break;
+        }
+
+        dtTileRef ref = 0;
+        if (dtStatusFailed(navMesh_->addTile(data, entry.size, DT_TILE_FREE_DATA, entry.ref, &ref)))
+        {
+            dtFree(data);
             continue;
         }
 
-        const auto base = navMesh.getPolyRefBase(tile);
-        for (int c = 0; c < tile->header->offMeshConCount; ++c)
+        entry.loaded = true;
+        flagTileLinks(std::as_const(*navMesh_).getTileByRef(ref));
+    }
+
+    std::fclose(file);
+}
+
+auto DetourNavMesh::tileLoaded(const position_t& position) const -> bool
+{
+    if (!partial_)
+    {
+        return true;
+    }
+
+    const auto pos = toDetour(position);
+    int        tx  = 0;
+    int        ty  = 0;
+    navMesh_->calcTileLoc(pos.data(), &tx, &ty);
+
+    const dtMeshTile* found = nullptr;
+    return std::as_const(*navMesh_).getTilesAt(tx, ty, &found, 1) > 0;
+}
+
+auto DetourNavMesh::keepNear(const std::vector<position_t>& positions) -> void
+{
+    if (!partial_ || !navMesh_ || positions.empty())
+    {
+        return;
+    }
+
+    std::vector<std::pair<int, int>> centres;
+    centres.reserve(positions.size());
+    for (const auto& position : positions)
+    {
+        const auto pos = toDetour(position);
+        int        tx  = 0;
+        int        ty  = 0;
+        navMesh_->calcTileLoc(pos.data(), &tx, &ty);
+        centres.emplace_back(tx, ty);
+    }
+
+    std::sort(centres.begin(), centres.end());
+    centres.erase(std::unique(centres.begin(), centres.end()), centres.end());
+    if (centres == lastCentres_)
+    {
+        return;
+    }
+
+    lastCentres_ = centres;
+
+    const auto* params = navMesh_->getParams();
+    const int   reach  = static_cast<int>(std::ceil(kKeepYalms / std::max(params->tileWidth, 1.0f)));
+
+    const auto isNear = [&](const TileEntry& entry)
+    {
+        for (const auto& [cx, cy] : centres)
         {
-            const auto poly = tile->offMeshCons[c].poly;
-            navMesh_->setPolyFlags(base | poly, tile->polys[poly].flags | SamplePolyFlags::SAMPLE_POLYFLAGS_JUMP);
+            if (std::abs(entry.x - cx) <= reach && std::abs(entry.y - cy) <= reach)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<size_t> wanted;
+    for (size_t i = 0; i < tiles_.size(); ++i)
+    {
+        auto&      entry = tiles_[i];
+        const bool near  = isNear(entry);
+
+        if (near && !entry.loaded)
+        {
+            wanted.push_back(i);
+        }
+        else if (!near && entry.loaded)
+        {
+            navMesh_->removeTile(navMesh_->getTileRefAt(entry.x, entry.y, entry.layer), nullptr, nullptr);
+            entry.loaded = false;
         }
     }
+
+    loadTiles(wanted);
 }
+#endif
 
 auto DetourNavMesh::lookupPoly(const std::array<float, 3>& pos, const float* extents, const dtQueryFilter& filter) const -> Maybe<DetourNavMesh::PolyLookup>
 {
@@ -202,6 +344,55 @@ auto DetourNavMesh::load(const std::string& filename) -> bool
         return false;
     }
 
+#ifdef XI_3DS
+    // Index the tiles: each one's place in the file and its grid cell, from
+    // the first fields of its dtMeshHeader.
+    long offset = static_cast<long>(sizeof(header));
+    long total  = 0;
+    tiles_.clear();
+    tiles_.reserve(header.numTiles);
+    for (int i = 0; i < header.numTiles; ++i)
+    {
+        NavMeshTileHeader tileHeader{};
+        int               cell[5]{};
+        file.seekg(offset);
+        file.read(reinterpret_cast<char*>(&tileHeader), sizeof(tileHeader));
+        if (!file.good() || !tileHeader.tileRef || tileHeader.dataSize < static_cast<int>(sizeof(cell)))
+        {
+            break;
+        }
+
+        file.read(reinterpret_cast<char*>(cell), sizeof(cell));
+        offset += static_cast<long>(sizeof(tileHeader));
+        tiles_.push_back({ cell[2], cell[3], cell[4], tileHeader.tileRef, offset, tileHeader.dataSize, false });
+        offset += tileHeader.dataSize;
+        total += tileHeader.dataSize;
+    }
+    file.close();
+
+    status = navMeshQuery_.init(navMesh_, kMaxNavPolys);
+    if (dtStatusFailed(status))
+    {
+        ShowError("DetourNavMesh::load Error loading navMeshQuery_ (%s)", filename);
+        ShowError(detourStatusString(status));
+        return false;
+    }
+
+    partial_ = total > kWholeMeshBytes;
+    if (partial_)
+    {
+        ShowInfoFmt("Navmesh {}: {} tiles, {} KB, loaded near players", filename, tiles_.size(), total / 1024);
+    }
+    else
+    {
+        std::vector<size_t> all(tiles_.size());
+        std::iota(all.begin(), all.end(), size_t{ 0 });
+        loadTiles(all);
+        tiles_.clear();
+    }
+
+    return true;
+#else
     // Read tiles
     for (int i = 0; i < header.numTiles; ++i)
     {
@@ -236,6 +427,7 @@ auto DetourNavMesh::load(const std::string& filename) -> bool
     flagLinks();
 
     return true;
+#endif
 }
 
 auto DetourNavMesh::unload() -> void
@@ -452,6 +644,14 @@ auto DetourNavMesh::findRandomPosition(const position_t& start, float maxRadius)
 
     DebugNavmesh("DetourNavMesh::findRandomPosition (%f, %f, %f) (%u)", start.x, start.y, start.z, zoneID_);
 
+#ifdef XI_3DS
+    // Off the loaded tiles, answer as a zone without a mesh does.
+    if (!tileLoaded(start))
+    {
+        return start;
+    }
+#endif
+
     const auto filter    = makeFilter(AvoidLinks::No);
     const auto spos      = toDetour(start);
     const auto startPoly = lookupPoly(spos, polyPickExt, filter);
@@ -485,6 +685,12 @@ auto DetourNavMesh::validPosition(const position_t& position) const -> bool
     TracyZoneScoped;
 
     DebugNavmesh("DetourNavMesh::validPosition (%f, %f, %f) (%u)", position.x, position.y, position.z, zoneID_);
+#ifdef XI_3DS
+    if (!tileLoaded(position))
+    {
+        return true;
+    }
+#endif
     return lookupPoly(toDetour(position), smallPolyPickExt, makeFilter(AvoidLinks::No)).has_value();
 }
 

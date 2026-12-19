@@ -1338,8 +1338,13 @@ auto GetChestPool(const xi::ZoneId zoneId) -> std::vector<uint32>
 
 auto GetMessageOffset(const xi::ZoneId ZoneID) -> uint16
 {
+#ifdef XI_LITE
+    // Read when it is used: reading a zone's numbers reads its dialogue file.
+    return luautils::GetTextIDVariable(ZoneID, "FISHING_MESSAGE_OFFSET");
+#else
     const auto it = MessageOffset.find(ZoneID);
     return it != MessageOffset.end() ? it->second : 0;
+#endif
 }
 
 auto IsFish(const CItem* fish) -> bool
@@ -3268,11 +3273,13 @@ auto GetFish(uint16 itemid) -> std::unique_ptr<CItem>
  ************************************************************************/
 void LoadFishingMessages()
 {
+#ifndef XI_LITE
     zoneutils::ForEachZone(
         [](const CZone* PZone)
         {
             MessageOffset[PZone->GetID()] = luautils::GetTextIDVariable(PZone->GetID(), "FISHING_MESSAGE_OFFSET");
         });
+#endif
 }
 
 void LoadFishingAreas()

@@ -278,6 +278,12 @@ xi.voidwalker.zoneOnInit = function(zone)
     local zoneId         = zone:getID()
     local voidwalkerMobs = zones[zoneId].mob.VOIDWALKER
 
+    -- A zone can be initialized again (the lite server unloads idle zones):
+    -- free its positions first, or searchEmptyPos finds none and never ends.
+    for _, entry in ipairs(xi.voidwalker.pos[zoneId] or {}) do
+        entry.mobId = nil
+    end
+
     for ki, mobs in pairs(voidwalkerMobs) do
         for _, mob in pairs(mobs) do
             setRandomPos(zoneId, mob)

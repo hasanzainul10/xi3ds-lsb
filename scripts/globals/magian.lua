@@ -264,27 +264,31 @@ end
 -- Set onEquip and onUnequip functions for trial items that require
 -- a listener.  This avoids having to create an item file for every magian item,
 -- since onItemEquip/unEquip functions only exist for two items.
--- NOTE: This function isn't the most efficient, but is only executed on server
--- start, or magian reload.
 xi.magian.registerTrialListeners = function()
     xi.items = xi.items or {}
 
-    for trialId, magianData in pairs(xi.magian.trials) do
+    local listenerItems = {}
+
+    for _, magianData in pairs(xi.magian.trials) do
         if
             magianData.defeatMob or
             magianData.gainExp or
             magianData.useWeaponskill
         then
-            for itemKey, itemId in pairs(xi.item) do
-                if magianData.requiredItem.itemId == itemId then
-                    local itemName = string.lower(itemKey)
+            listenerItems[magianData.requiredItem.itemId] = true
+        end
+    end
 
-                    xi.items[itemName]                  = xi.items[itemName] or {}
-                    xi.items[itemName]['onItemEquip']   = xi.magian.onItemEquip
-                    xi.items[itemName]['onItemUnequip'] = xi.magian.onItemUnequip
-                    break
-                end
-            end
+    for itemKey, itemId in pairs(xi.item) do
+        if listenerItems[itemId] then
+            local itemName = string.lower(itemKey)
+
+            xi.items[itemName]                  = xi.items[itemName] or {}
+            xi.items[itemName]['onItemEquip']   = xi.magian.onItemEquip
+            xi.items[itemName]['onItemUnequip'] = xi.magian.onItemUnequip
+
+            -- An item ID can have more than one name. Only the first counts.
+            listenerItems[itemId] = nil
         end
     end
 end

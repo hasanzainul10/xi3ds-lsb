@@ -19,8 +19,43 @@ function InteractionGlobal.initZones(zoneMapping)
         InteractionGlobal.zones[zoneId] = zoneName
     end
 
+    -- Lite card: a zone's handlers load with the zone (loadZone).
+    local ok, index = pcall(require, 'scripts/globals/interaction/container_index')
+    if ok and type(index) == 'table' then
+        InteractionGlobal.index = index
+        InteractionGlobal.zonesLoaded = {}
+        local containers = {}
+        for i, path in ipairs(index.always) do
+            containers[i] = utils.prequire(path)
+            containers[i].filename = path
+        end
+
+        InteractionGlobal.lookup:addContainers(containers)
+        return
+    end
+
+    if not ok and not tostring(index):find('not found', 1, true) then
+        printf('container_index failed, loading every zone at start: %s', tostring(index))
+    end
+
     InteractionGlobal.loadDefaultActions(false)
     InteractionGlobal.loadContainers(false)
+end
+
+-- Lite card: load the default actions and containers of one zone, once.
+function InteractionGlobal.loadZone(zoneId)
+    local index = InteractionGlobal.index
+    if not index or InteractionGlobal.zonesLoaded[zoneId] then
+        return
+    end
+
+    InteractionGlobal.zonesLoaded[zoneId] = true
+    InteractionGlobal.loadDefaultActionsForZone(zoneId, false)
+    for _, path in ipairs(index.zones[zoneId] or {}) do
+        local container = utils.prequire(path)
+        container.filename = path
+        InteractionGlobal.lookup:addContainerForZone(container, zoneId)
+    end
 end
 
 -- Add container handlers found for the added zones

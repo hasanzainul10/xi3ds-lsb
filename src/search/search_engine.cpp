@@ -27,6 +27,16 @@ SearchEngine::SearchEngine(Scheduler& scheduler)
 : scheduler_(scheduler)
 , searchListener_(scheduler_, settings::get<uint32>("network.SEARCH_PORT"), ipWhitelist_)
 {
+#ifdef XI_3DS
+    // The 3DS's only client is in the same program. The servers share one Lua
+    // state, which the map server uses on its own thread, so this one keeps
+    // out of it.
+    ipWhitelist_.write(
+        [](auto& ipWhitelist)
+        {
+            ipWhitelist.insert("127.0.0.1");
+        });
+#else
     const auto accessWhitelist = lua["xi"]["settings"]["search"]["ACCESS_WHITELIST"].get_or_create<sol::table>();
     for (const auto& [_, value] : accessWhitelist)
     {
@@ -37,6 +47,7 @@ SearchEngine::SearchEngine(Scheduler& scheduler)
                 ipWhitelist.insert(str);
             });
     }
+#endif
 
     if (settings::get<bool>("search.EXPIRE_AUCTIONS"))
     {

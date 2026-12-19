@@ -25,6 +25,10 @@
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
 
+#ifdef XI_LITE
+#include <mutex>
+#endif
+
 namespace daily
 {
 
@@ -49,10 +53,21 @@ std::vector<uint16> gobbieJunk = {
     4539  // Goblin Pie
 };
 
+void readDailyItems();
+
+#ifdef XI_LITE
+// The 3DS reads the lists at the first dial turned, not at the start: the
+// query scans every item, which takes it more than half a second.
+std::once_flag dailyItemsRead;
+#endif
+
 } // namespace
 
 auto SelectItem(CCharEntity* player, uint8 dial) -> uint16
 {
+#ifdef XI_LITE
+    std::call_once(dailyItemsRead, readDailyItems);
+#endif
     std::reference_wrapper<std::vector<uint16>> dialItems = gobbieJunk;
 
     switch (dial)
@@ -101,6 +116,16 @@ auto SelectItem(CCharEntity* player, uint8 dial) -> uint16
 }
 
 void LoadDailyItems()
+{
+#ifndef XI_LITE
+    readDailyItems();
+#endif
+}
+
+namespace
+{
+
+void readDailyItems()
 {
     const auto rset = db::preparedStmt("SELECT itemid, aH, flags FROM item_basic WHERE flags & 4 > 0");
 
@@ -196,5 +221,7 @@ void LoadDailyItems()
         ShowError("Failed to load daily tally items");
     }
 }
+
+} // namespace
 
 } // namespace daily

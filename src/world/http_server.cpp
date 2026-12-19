@@ -19,6 +19,8 @@
 ===========================================================================
 */
 
+// The 3DS build has its stand-in in http_server.h.
+#ifndef XI_3DS
 #include "http_server.h"
 
 #include "common/database.h"
@@ -258,3 +260,4 @@ void HTTPServer::LockingUpdate()
             lastUpdate_.store(now);
         });
 }
+#endif

@@ -48,6 +48,25 @@ constexpr auto isBcryptHash(const std::string& passHash) -> bool
            passHash[3] == '$';
 }
 
+#ifdef XI_3DS
+// A cost of 12 takes the 3DS's CPU seconds, past the client's wait. The
+// offline world's one account has a random password and no network.
+constexpr int hashCost = 4;
+#else
+constexpr int hashCost = 12;
+#endif
+
+std::string hashPassword(const std::string& password)
+{
+    return BCrypt::generateHash(password, hashCost);
+}
+
+// The cost is the two digits after "$2a$".
+bool costsMore(const std::string& passHash)
+{
+    return (passHash[4] - '0') * 10 + (passHash[5] - '0') > hashCost;
+}
+
 } // namespace
 
 void auth_session::read_func()
@@ -115,12 +134,15 @@ void auth_session::read_func()
     std::array<uint8_t, 3> version             = loginHelpers::jsonGet<uint8, 3>(jsonBuffer, "version").value_or(std::array<uint8_t, 3>{ 0, 0, 0 });
 
     // Check major.minor but ignore trivial
+#ifndef XI_LITE
+    // The 3DS client is not xiloader and reports its own version.
     if (version[0] != SupportedXiloaderVersion[0] || version[1] != SupportedXiloaderVersion[1])
     {
         std::string errorMessage = fmt::format("Unsupported xiloader version {}.{}.{}.\nThis server requires version {}.{}.x.", version[0], version[1], version[2], SupportedXiloaderVersion[0], SupportedXiloaderVersion[1]);
         sendJsonOnlyErrorMessage(errorMessage);
         return;
     }
+#endif
 
     DebugSockets(fmt::format("auth code: {} from {}", code, ipAddress));
 
@@ -406,7 +428,7 @@ void auth_session::read_func()
                     "VALUES(?, ?, ?, ?, NULL, ?, ?)",
                     accid,
                     username,
-                    BCrypt::generateHash(password),
+                    hashPassword(password),
                     strtimecreate,
                     static_cast<uint8>(ACCOUNT_STATUS_CODE::NORMAL),
                     static_cast<uint8>(ACCOUNT_PRIVILEGE_CODE::USER));
@@ -468,7 +490,7 @@ void auth_session::read_func()
 
                 const auto rset2 = db::preparedStmt(
                     "UPDATE accounts SET accounts.password = ? WHERE accounts.id = ?",
-                    BCrypt::generateHash(updated_password),
+                    hashPassword(updated_password),
                     accid);
 
                 if (!rset2)
@@ -648,6 +670,10 @@ auto auth_session::validatePassword(std::string username, std::string password) 
         {
             return std::nullopt;
         }
+        if (costsMore(passHash))
+        {
+            db::preparedStmt("UPDATE accounts SET accounts.password = ? WHERE accounts.login = ?", hashPassword(password), username);
+        }
     }
     else
     {
@@ -661,7 +687,7 @@ auto auth_session::validatePassword(std::string username, std::string password) 
                 return std::nullopt;
             }
 
-            passHash = BCrypt::generateHash(password);
+            passHash = hashPassword(password);
             db::preparedStmt("UPDATE accounts SET accounts.password = ? WHERE accounts.login = ?", passHash, username);
             if (!BCrypt::validatePassword(password, passHash))
             {

@@ -11,7 +11,7 @@ if(${CMAKE_SOURCE_DIR} MATCHES " +")
         "Your path contains spaces, this is not recommended.")
 endif()
 
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+if(NOT XI_3DS AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Only 64-bit builds are supported")
 endif()
 

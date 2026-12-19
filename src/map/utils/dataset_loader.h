@@ -24,6 +24,7 @@
 #include "common/logging.h"
 #include "data/loader.h"
 #include "data/yaml/merge.h"
+#include "data/yaml/read.h"
 
 #include <chrono>
 #include <exception>
@@ -39,11 +40,26 @@ auto loadDataset() -> typename Dataset::Records
     const auto dataPath = Dataset::kDataPath;
     const auto start    = std::chrono::steady_clock::now();
     const auto corePath = fmt::format("data/{}.yaml", dataPath);
-    const auto modules  = getDataModulePaths(dataPath, ".yaml");
+#ifdef XI_LITE
+    if (const auto noted = yaml::snapshot::lookup(corePath); noted && noted->present)
+    {
+        if (auto result = yaml::snapshot::decode<Dataset>(*noted))
+        {
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            ShowInfoFmt("[data] {} {} entries loaded in {}ms (kept)", dataPath, result->size(), ms);
+            return std::move(*result);
+        }
+    }
+#endif
+    const auto modules = getDataModulePaths(dataPath, ".yaml");
 
     try
     {
-        auto       result       = Dataset::decode(loadMergedYaml(corePath, modules));
+        const auto text   = loadMergedYaml(corePath, modules);
+        auto       result = Dataset::decode(text);
+#ifdef XI_LITE
+        yaml::snapshot::notePresent(corePath, text);
+#endif
         const auto ms           = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         const auto moduleSuffix = [&]() -> std::string
         {

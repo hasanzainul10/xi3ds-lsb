@@ -19,6 +19,8 @@
 ===========================================================================
 */
 
+// The 3DS build has its stand-in in filewatcher.h.
+#ifndef XI_3DS
 #include "filewatcher.h"
 
 #include "tracy.h"
@@ -104,3 +106,4 @@ auto Filewatcher::popChangedLuaFilesList() -> std::vector<std::pair<std::filesys
 
     return results;
 }
+#endif

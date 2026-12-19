@@ -64,6 +64,17 @@ auto IsZoneReady(Scheduler& scheduler, MapConfig config, xi::ZoneId zoneId) -> T
 
 auto GetManagedZones() -> std::vector<std::pair<xi::ZoneId, std::string>>;
 void FreeZoneList();
+
+#ifdef XI_LITE
+// Unloads every zone that has been empty for a minute. Must not run inside
+// a zone's own task.
+void UnloadIdleZones();
+
+// The ship routes CreateZone read from the zone's settings, so the ship
+// handler need not parse every zone.yaml a second time at start. Null for
+// a zone not created here.
+auto ZoneTransports(xi::ZoneId zoneId) -> const std::vector<xi::data::TransportData>*;
+#endif
 void InitializeWeather();
 void TOTDChange(vanadiel_time::TOTD TOTD);
 void SavePlayTime();

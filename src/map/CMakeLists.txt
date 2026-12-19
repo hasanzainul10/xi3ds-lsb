@@ -232,6 +232,20 @@ add_subdirectory(packets)
 add_subdirectory(transports)
 add_subdirectory(utils)
 
+if(XI_3DS)
+    # The 3DS program links the map server as one archive (3ds/xiserver).
+    set(xi_map_lib_sources ${module_sources})
+    list(REMOVE_ITEM xi_map_lib_sources ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
+    add_library(xi_map_lib STATIC ${xi_map_lib_sources})
+    foreach(group xi_map_core_objects xi_map_lua xi_map_battle xi_map_entities
+            xi_map_packets_c2s xi_map_packets_s2c)
+        target_sources(xi_map_lib PRIVATE $<TARGET_OBJECTS:${group}>)
+    endforeach()
+    target_link_libraries(xi_map_lib PUBLIC xi_map_deps)
+    target_include_directories(xi_map_lib PUBLIC ${module_include_dirs})
+    add_dependencies(xi_map_lib enum_codegen)
+endif()
+
 target_include_directories(xi_map PRIVATE ${module_include_dirs})
 target_link_libraries(xi_map PRIVATE xi_map_core)
 xi_precompile_headers(xi_map) # its own: module code can add defines the shared PCH never saw

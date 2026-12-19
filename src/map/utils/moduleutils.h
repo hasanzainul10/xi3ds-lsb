@@ -123,6 +123,9 @@ void CleanupLuaModules();
 void ClearLuaModuleRegistries();
 void TryApplyLuaModules(const std::vector<std::string>& parts, bool isReload = false);
 void TryApplyRemainingLuaModules();
+
+// True when a module overrides something directly under path, e.g. xi.zones.Bastok_Mines.npcs.Azette.
+auto HasLuaOverrides(const std::string& path) -> bool;
 void ReportLuaModuleUsage();
 
 }; // namespace moduleutils

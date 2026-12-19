@@ -34,6 +34,10 @@ CPMAddPackage(
         "SPDLOG_ENABLE_PCH ON"
         "SPDLOG_FMT_EXTERNAL ON"
 ) # defines: spdlog
+if(XI_3DS AND TARGET spdlog)
+    # newlib has no tm_gmtoff.
+    target_compile_definitions(spdlog PUBLIC SPDLOG_NO_TZ_OFFSET)
+endif()
 
 CPMAddPackage(
     NAME recastnavigation
@@ -143,6 +147,16 @@ CPMAddPackage(
     GITHUB_REPOSITORY chriskohlhoff/asio
     GIT_TAG asio-1-38-0 # asio uses non-standard version tag, we must specify GIT_TAG
 ) #defines asio
+if(XI_3DS AND asio_SOURCE_DIR)
+    # libctru gives ESHUTDOWN the value of ENOTSOCK, which makes two switch
+    # cases in asio equal. The default case gives the same result.
+    set(_asio_err "${asio_SOURCE_DIR}/include/asio/impl/error.ipp")
+    file(READ "${_asio_err}" _asio_txt)
+    string(REPLACE "    case shut_down:\n      return std::error_condition(ev, asio::system_category());\n" "" _asio_new "${_asio_txt}")
+    if(NOT _asio_new STREQUAL _asio_txt)
+        file(WRITE "${_asio_err}" "${_asio_new}")
+    endif()
+endif()
 
 # ASIO doesn't use CMake, we have to configure it manually. Extra notes for using on Windows:
 #
@@ -245,6 +259,7 @@ elseif(UNIX)
     )
 endif()
 
+if(NOT XI_3DS)
 CPMAddPackage(
     NAME cpptrace
     GITHUB_REPOSITORY jeremy-rifkin/cpptrace
@@ -256,6 +271,7 @@ CPMAddPackage(
         # only thing in the build requiring Ninja 1.11+ or barring Unix Makefiles.
         "CPPTRACE_DISABLE_CXX_20_MODULES ON"
 ) # defines: cpptrace::cpptrace
+endif()
 
 # What each server links from the libraries above. Forks can add their own with
 # target_link_libraries(xi_ext_map INTERFACE <target>) instead of editing these lists.
@@ -281,8 +297,10 @@ target_link_libraries(xi_ext_shared INTERFACE
     utf8cpp
     unordered_dense::unordered_dense
     function2
-    cpptrace::cpptrace
 )
+if(NOT XI_3DS)
+    target_link_libraries(xi_ext_shared INTERFACE cpptrace::cpptrace)
+endif()
 
 add_library(xi_ext_connect INTERFACE)
 target_link_libraries(xi_ext_connect INTERFACE

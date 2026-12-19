@@ -185,6 +185,9 @@ auto readEntityDataPath(const sol::table& table, const Key& key, const Rest&... 
 void init(IPP mapIPP, bool isRunningInCI);
 void garbageCollectStep();
 void garbageCollectFull();
+#ifdef XI_LITE
+auto luaMemoryKb() -> size_t;
+#endif
 void cleanup();
 
 // (XI: Forever Offline diagnostic) Logs the Lua stack after a warning or error that a Lua binding just logged, once per
@@ -306,6 +309,9 @@ void PopulateIDLookupsByZone(Maybe<xi::ZoneId> maybeZoneId = std::nullopt, const
 
 void SendEntityVisualPacket(uint32 npcId, const char* command);
 void InitInteractionGlobal();
+#ifdef XI_LITE
+void LoadInteractionZone(xi::ZoneId zoneId);
+#endif
 auto GetZone(xi::ZoneId zoneId) -> CZone*;
 auto GetItemByID(uint32 itemId) -> const CItem*;
 auto GetItemFlagsByID(uint32 itemId) -> xi::ItemFlag;
@@ -428,6 +434,9 @@ auto OnEventFinish(CCharEntity* PChar, uint16 eventID, uint32 result) -> int32;
 void OnTrade(CCharEntity* PChar, CBaseEntity* PNpc);
 
 void OnNpcSpawn(CBaseEntity* PNpc); // triggers when a patrol npc spawns
+#ifdef XI_LITE
+void SpawnZoneNpcs(CZone* PZone); // OnNpcSpawn for each NPC whose script has an onSpawn
+#endif
 
 void OnEffectGain(CBattleEntity* PEntity, CStatusEffect* StatusEffect);
 void OnEffectTick(CBattleEntity* PEntity, CStatusEffect* StatusEffect);

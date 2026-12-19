@@ -172,12 +172,17 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
 
     // If you create more than one worker thread, messages may be delivered out of order
     spdlog::init_thread_pool(8192, 1);
+#ifndef XI_3DS
     spdlog::flush_on(spdlog::level::warn);
     spdlog::flush_every(5s);
+#endif
 
-    // Sink to console
+    // Sink to console. On the 3DS the console is the bottom screen, which
+    // the player's menus use: the lines go to the log file only.
     std::vector<spdlog::sink_ptr> sinks;
+#ifndef XI_3DS
     sinks.emplace_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+#endif
 
     // Daily Sink, creating new files at midnight
     if (appendDate)
@@ -192,13 +197,23 @@ void logging::InitializeLog(const std::string& serverName, const std::string& lo
 
     for (std::size_t i = 0; i < logNames.size(); ++i)
     {
+#ifdef XI_3DS
+        auto logger = std::make_shared<spdlog::logger>(std::string(logNames[i]), sinks.begin(), sinks.end());
+        // A crash keeps nothing still queued: each line goes to the card
+        // before the call returns.
+        logger->flush_on(spdlog::level::trace);
+#else
         auto logger = std::make_shared<spdlog::async_logger>(std::string(logNames[i]), sinks.begin(), sinks.end(), spdlog::thread_pool());
+#endif
         spdlog::register_logger(logger);
     }
 
     logging::RefreshLoggerCache();
-
+#ifdef XI_3DS
+    spdlog::set_level(spdlog::level::info);
+#else
     spdlog::set_level(spdlog::level::debug);
+#endif
 }
 
 void logging::ShutDown()

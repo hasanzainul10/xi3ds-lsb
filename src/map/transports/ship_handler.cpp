@@ -61,6 +61,25 @@ void ShipHandler::InitializeShips()
     // Read every zone's file and keep whichever half is ours.
     for (const auto& [name, zoneId] : xi::data::EnumTraits<xi::ZoneId>::kEntries)
     {
+#ifdef XI_LITE
+        std::optional<std::vector<xi::data::TransportData>> read;
+
+        const auto* transports = zoneutils::ZoneTransports(zoneId);
+        if (transports == nullptr)
+        {
+            if (const auto settings = xi::data::loadZoneFile<ZoneSettingsDataset>(zoneId))
+            {
+                read       = settings->Transports;
+                transports = &*read;
+            }
+        }
+        if (transports == nullptr)
+        {
+            continue;
+        }
+
+        for (const auto& entry : *transports)
+#else
         const auto settings = xi::data::loadZoneFile<ZoneSettingsDataset>(zoneId);
         if (!settings)
         {
@@ -68,6 +87,7 @@ void ShipHandler::InitializeShips()
         }
 
         for (const auto& entry : settings->Transports)
+#endif
         {
             registerShip(entry, zoneutils::GetZone(zoneId));
             registerVoyage(entry);

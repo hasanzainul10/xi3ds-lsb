@@ -24,6 +24,10 @@
 #include "common/debug.h"
 #include "common/huffman.h"
 #include "common/ipp.h"
+#ifdef XI_LITE
+#include "common/lite_pack.h"
+#include "common/lite_prof.h"
+#endif
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/timer.h"
@@ -72,11 +76,40 @@
 #include "utils/trustutils.h"
 #include "utils/zoneutils.h"
 
+#ifdef XI_3DS
+#include "common/compat3ds/openfiles.h"
+#endif
+
 #include <cstdlib>
 #include <thread>
 
 #ifdef _WIN32
 #include <io.h>
+#endif
+
+#ifdef XI_3DS
+namespace
+{
+
+// The most files the game and its servers had open at once, each time that
+// grows, and any opens the system refused since the last note.
+void noteOpenFiles()
+{
+    static int  mostNoted    = 0;
+    static int  refusedNoted = 0;
+    static char list[4096];
+    int         open    = 0;
+    int         refused = 0;
+    const int   most    = xi3ds_files_peak(list, sizeof(list), &open, &refused);
+    if (most > mostNoted || refused > refusedNoted)
+    {
+        mostNoted    = most;
+        refusedNoted = refused;
+        liteprof::note("files: " + std::to_string(open) + " open, " + std::to_string(most) + " at most, " + std::to_string(refused) + " refused; at most:" + list);
+    }
+}
+
+} // namespace
 #endif
 
 MapEngine::MapEngine(Application& application, MapConfig& config)
@@ -164,11 +197,14 @@ auto MapEngine::init() -> Task<void>
     // we're still allowing it in CI, but regular usage will demand them.
     if (!config_.inCI)
     {
+#ifndef XI_LITE
+        // The lite build ships prebuilt navmeshes and no ximeshes.
         if (!std::filesystem::exists("./ximeshes/") || std::filesystem::is_empty("./ximeshes/"))
         {
             ShowCritical("./ximeshes/ directory isn't present or is empty! Check your setup.");
             std::exit(-1);
         }
+#endif
 
         if (!std::filesystem::exists("./navmeshes/") || std::filesystem::is_empty("./navmeshes/"))
         {
@@ -212,6 +248,7 @@ auto MapEngine::init() -> Task<void>
     synergyutils::LoadSynergyRecipes();
     CItemEquipment::LoadAugmentData(); // TODO: Move to itemutils
 
+    ShowInfo("do_init: loading zones");
     co_await zoneutils::Initialize(scheduler_, config_);
     instanceutils::Initialize(config_);
 
@@ -220,6 +257,7 @@ auto MapEngine::init() -> Task<void>
         ShipHandler::getInstance()->InitializeShips();
     }
 
+    ShowInfo("do_init: loading fishing");
     fishingutils::InitializeFishingSystem();
 
     monstrosity::LoadStaticData();
@@ -237,6 +275,22 @@ auto MapEngine::init() -> Task<void>
     {
         mapCleanupToken_        = scheduler_.intervalOnMainThread(kSessionCleanupInterval, std::bind(&MapEngine::sessionCleanup, this));
         mapGarbageCollectToken_ = scheduler_.intervalOnMainThread(kGarbageCollectionInterval, std::bind(&MapEngine::garbageCollect, this));
+
+#ifdef XI_LITE
+        unloadZonesToken_ = scheduler_.intervalOnMainThread(
+            10s,
+            []() -> Task<void>
+            {
+                zoneutils::UnloadIdleZones();
+                litepack::settle();
+                // Totals so far, so lag can be matched to Lua or the database.
+                liteprof::note("lua " + std::to_string(luautils::luaMemoryKb()) + " KB, sql " + std::to_string(liteprof::sqlCount.load()) + " queries in " + std::to_string(liteprof::sqlMicros.load() / 1000) + " ms");
+#ifdef XI_3DS
+                noteOpenFiles();
+#endif
+                co_return;
+            });
+#endif
 
         timeServerToken_ = scheduler_.intervalOnMainThread(
             kTimeServerTickInterval,

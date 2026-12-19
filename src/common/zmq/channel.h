@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <functional>
 #include <utility>
 
 #include <concurrentqueue.h>
@@ -37,9 +38,12 @@ template <typename MessageT>
 class Channel
 {
 public:
-    Channel(moodycamel::ConcurrentQueue<MessageT>& incoming, moodycamel::ConcurrentQueue<MessageT>& outgoing)
+    // onSend, when set, runs after each send. The in-process build uses it
+    // to hand the message to its receiver, as it has no I/O thread.
+    Channel(moodycamel::ConcurrentQueue<MessageT>& incoming, moodycamel::ConcurrentQueue<MessageT>& outgoing, std::function<void()> onSend = {})
     : incoming_(incoming)
     , outgoing_(outgoing)
+    , onSend_(std::move(onSend))
     {
     }
 
@@ -53,11 +57,16 @@ public:
     auto send(MessageT message) -> void
     {
         outgoing_.enqueue(std::move(message));
+        if (onSend_)
+        {
+            onSend_();
+        }
     }
 
 private:
     moodycamel::ConcurrentQueue<MessageT>& incoming_;
     moodycamel::ConcurrentQueue<MessageT>& outgoing_;
+    std::function<void()>                  onSend_;
 };
 
 } // namespace ipc

@@ -26,6 +26,22 @@
 #include <stdexcept>
 #include <string_view>
 
+#ifdef XI_LITE
+#include <glaze/beve.hpp>
+
+#include "common/lite_pack.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#endif
+
 namespace xi::data::yaml
 {
 
@@ -36,7 +52,7 @@ inline constexpr glz::opts kStrictYaml{
 
 // Decode one YAML document with strict field checks.
 template <class T>
-auto read(const std::string_view yaml) -> T
+auto readYaml(const std::string_view yaml) -> T
 {
     T          value{};
     const auto error = glz::read_yaml<kStrictYaml>(value, yaml);
@@ -47,5 +63,202 @@ auto read(const std::string_view yaml) -> T
 
     return value;
 }
+
+#ifdef XI_LITE
+// Reading YAML takes the 3DS seconds at each start and at each zone's first
+// load. The first read of a document keeps it in Glaze's binary form, keyed
+// by the text, the type and the build, and later reads take that. Changed
+// data, or a new build, goes back to the YAML.
+//
+// The copies sit one after another in cache/server.pack (lite_pack.h). One
+// file per copy would put hundreds of files in a folder, and FAT reads the
+// whole folder to open any of them.
+inline auto cacheHash(const std::string_view text, uint64_t hash = 14695981039346656037ull) -> uint64_t
+{
+    for (const char c : text)
+    {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    }
+    return hash;
+}
+
+template <class T>
+auto typeName() -> std::string_view
+{
+    return __PRETTY_FUNCTION__;
+}
+
+namespace pack
+{
+
+inline auto find(const uint64_t key, std::string& bytes) -> bool
+{
+    return litepack::find(litepack::server(), key, bytes);
+}
+
+inline void add(const uint64_t key, const std::string_view bytes)
+{
+    litepack::add(litepack::server(), key, bytes);
+}
+
+} // namespace pack
+
+// With a data stamp on the card, a load also notes which text each data
+// file held, so later starts skip the YAML files. Opening a file costs the
+// 3DS tens of milliseconds, and a start reads hundreds.
+//
+// 3ds/make_data_stamp.py writes data/stamp.txt from every data and module
+// file the card has. Data changed on the card by hand needs a new stamp, or
+// no stamp: without one, every load reads its files.
+namespace snapshot
+{
+
+// What a data file held: no file, or the hash of its text.
+struct Note
+{
+    bool     present;
+    uint64_t text;
+};
+
+// Set while a dataset decodes a noted text: read() takes the copy by this
+// hash, and gets no text.
+inline thread_local const uint64_t* knownText = nullptr;
+
+// read() found no copy for a noted text.
+struct NotKept : std::runtime_error
+{
+    NotKept()
+    : std::runtime_error("no kept copy")
+    {
+    }
+};
+
+inline auto stamp() -> const std::optional<uint64_t>&
+{
+    static const std::optional<uint64_t> value = []() -> std::optional<uint64_t>
+    {
+        FILE* f = std::fopen("data/stamp.txt", "rb");
+        if (f == nullptr)
+        {
+            return std::nullopt;
+        }
+        std::string text(128, '\0');
+        text.resize(std::fread(text.data(), 1, text.size(), f));
+        std::fclose(f);
+        if (text.empty())
+        {
+            return std::nullopt;
+        }
+        return cacheHash(text, cacheHash("data stamp"));
+    }();
+    return value;
+}
+
+inline auto noteKey(const std::string_view path) -> uint64_t
+{
+    return cacheHash(path, *stamp());
+}
+
+inline auto lookup(const std::string_view path) -> std::optional<Note>
+{
+    if (!stamp())
+    {
+        return std::nullopt;
+    }
+    std::string bytes;
+    if (!pack::find(noteKey(path), bytes))
+    {
+        return std::nullopt;
+    }
+    if (bytes.empty())
+    {
+        return Note{ false, 0 };
+    }
+    if (bytes.size() != sizeof(uint64_t))
+    {
+        return std::nullopt;
+    }
+    Note note{ true, 0 };
+    std::memcpy(&note.text, bytes.data(), sizeof(note.text));
+    return note;
+}
+
+inline void noteAbsent(const std::string_view path)
+{
+    if (stamp())
+    {
+        pack::add(noteKey(path), {});
+    }
+}
+
+inline void notePresent(const std::string_view path, const std::string_view text)
+{
+    if (stamp())
+    {
+        const uint64_t hash = cacheHash(text);
+        pack::add(noteKey(path), std::string_view(reinterpret_cast<const char*>(&hash), sizeof(hash)));
+    }
+}
+
+// Decodes the noted text from its kept copy, or nothing if there is none.
+template <class Dataset>
+auto decode(const Note& note) -> std::optional<typename Dataset::Records>
+{
+    knownText = &note.text;
+    try
+    {
+        auto records = Dataset::decode(std::string_view{});
+        knownText    = nullptr;
+        return records;
+    }
+    catch (const NotKept&)
+    {
+        knownText = nullptr;
+        return std::nullopt;
+    }
+}
+
+} // namespace snapshot
+
+template <class T>
+auto read(const std::string_view yaml) -> T
+{
+    // The build's time keys the copy too: a new build may lay T out anew.
+    static const uint64_t typeKey = cacheHash(__DATE__ " " __TIME__, cacheHash(typeName<T>()));
+
+    const uint64_t* known = snapshot::knownText;
+    snapshot::knownText   = nullptr;
+    const auto key        = cacheHash(typeName<T>(), known ? *known : cacheHash(yaml)) ^ typeKey;
+
+    T           value{};
+    std::string bytes;
+    if (pack::find(key, bytes))
+    {
+        if (!glz::read_beve(value, bytes))
+        {
+            return value;
+        }
+        value = T{};
+    }
+    if (known)
+    {
+        throw snapshot::NotKept{};
+    }
+
+    value = readYaml<T>(yaml);
+    bytes.clear();
+    if (!glz::write_beve(value, bytes))
+    {
+        pack::add(key, bytes);
+    }
+    return value;
+}
+#else
+template <class T>
+auto read(const std::string_view yaml) -> T
+{
+    return readYaml<T>(yaml);
+}
+#endif
 
 } // namespace xi::data::yaml

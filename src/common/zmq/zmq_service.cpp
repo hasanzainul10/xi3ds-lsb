@@ -21,6 +21,8 @@
 
 #include <common/zmq/zmq_service.h>
 
+#ifndef XI_3DS
+
 #include <common/logging.h>
 #include <common/tracy.h>
 #include <common/zmq/dealer_endpoint.h>
@@ -193,3 +195,5 @@ auto ZMQService::run() -> void
         ep->close();
     }
 }
+
+#endif // XI_3DS

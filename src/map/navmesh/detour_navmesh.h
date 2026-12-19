@@ -54,7 +54,36 @@ public:
 
     [[nodiscard]] static auto detourStatusString(uint32 status) -> std::string;
 
+#ifdef XI_3DS
+    auto keepNear(const std::vector<position_t>& positions) -> void override;
+#endif
+
 private:
+#ifdef XI_3DS
+    // A field zone's mesh is 7 to 11 MB, too much for the heap the game
+    // shares. Large meshes keep only the tiles near players. The rest stay
+    // in the file, found through this index.
+    struct TileEntry
+    {
+        int       x;
+        int       y;
+        int       layer;
+        dtTileRef ref;
+        long      offset;
+        int       size;
+        bool      loaded;
+    };
+
+    auto loadTiles(const std::vector<size_t>& wanted) -> void;
+    auto tileLoaded(const position_t& position) const -> bool;
+
+    std::vector<TileEntry>           tiles_;
+    std::vector<std::pair<int, int>> lastCentres_;
+    bool                             partial_{ false };
+#endif
+
+    auto flagTileLinks(const dtMeshTile* tile) -> void;
+
     // Traversal filter: walk all flags, skip DISABLED, and skip links when asked to.
     auto makeFilter(AvoidLinks avoidLinks) const -> dtQueryFilter;
 
