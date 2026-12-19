@@ -28,6 +28,7 @@
 
 #include <common/types/hash_map.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -325,7 +326,31 @@ void LoadLuaModules(IPP mapIPP)
 
     // Expand directories into individual file paths
     std::vector<std::string> expandedList = list;
+#ifdef XI_LITE
+    // On the 3DS each folder walk and each stat goes to the SD card. The
+    // card's init lists data folders with over a thousand files in them,
+    // which cost a minute and a half to look at. The bundle already lists
+    // every Lua file there is, and nothing else is loaded.
+    const auto expandStart = std::chrono::steady_clock::now();
+    const auto bundled     = luautils::bundleList();
+    if (!bundled.empty())
+    {
+        for (const auto& entry : list)
+        {
+            if (entry.ends_with(".lua"))
+            {
+                continue;
+            }
+            for (const auto& file : luautils::scriptFiles(bundled, entry))
+            {
+                expandedList.emplace_back(file.relative_path().generic_string());
+            }
+        }
+    }
+    for (const auto& entry : bundled.empty() ? list : std::vector<std::string>{})
+#else
     for (const auto& entry : list)
+#endif
     {
         if (std::filesystem::is_directory(entry))
         {
@@ -347,11 +372,22 @@ void LoadLuaModules(IPP mapIPP)
     // Cache zone -> port mapping for multi-process override filtering
     HashMap<std::string, uint16> zoneSettingsPorts;
 
+#ifdef XI_LITE
+    const auto queryStart = std::chrono::steady_clock::now();
+#endif
     const auto rset = db::preparedStmt("SELECT name, zoneport FROM zone_settings");
     while (rset && rset->next())
     {
         zoneSettingsPorts[rset->get<std::string>("name")] = rset->get<uint16>("zoneport");
     }
+#ifdef XI_LITE
+    const auto msSince = [](auto start)
+    {
+        const auto taken = std::chrono::steady_clock::now() - start;
+        return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(taken).count());
+    };
+    ShowInfo("moduleutils: %zu files from %zu lines took %d ms, zone ports %d ms", expandedList.size(), list.size(), msSince(expandStart), msSince(queryStart));
+#endif
 
     const auto currentPort = [&]() -> uint16
     {
@@ -368,7 +404,12 @@ void LoadLuaModules(IPP mapIPP)
     {
         const auto path = std::filesystem::path(entry).relative_path();
 
+#ifdef XI_LITE
+        // The extension first: the stat goes to the SD card.
+        if (path.filename() == "module_utils.lua" || path.extension() != ".lua" || (bundled.empty() && std::filesystem::is_directory(path)))
+#else
         if (path.filename() == "module_utils.lua" || std::filesystem::is_directory(path) || path.extension() != ".lua")
+#endif
         {
             continue;
         }

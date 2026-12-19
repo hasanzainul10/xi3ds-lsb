@@ -673,6 +673,8 @@ void deferObject(const std::string& filename, const std::vector<std::string>& pa
     lua["xiLiteDefer"](table, parts.back(), filename);
 }
 
+} // namespace
+
 // The bundle's list of the paths it holds (3ds/make_bundle.py), one a line.
 // Empty without a bundle, or with one made before bundles had lists.
 auto bundleList() -> std::string
@@ -719,7 +721,6 @@ auto scriptFiles(const std::string& list, const std::string& dir) -> std::set<st
     return files;
 }
 
-} // namespace
 #define LITE_STEP(step) startStep(step)
 #else
 #define LITE_STEP(step)

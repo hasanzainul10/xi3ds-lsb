@@ -44,8 +44,10 @@
 #include "data/enums/region.h"
 
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -187,6 +189,8 @@ void garbageCollectStep();
 void garbageCollectFull();
 #ifdef XI_LITE
 auto luaMemoryKb() -> size_t;
+auto bundleList() -> std::string;
+auto scriptFiles(const std::string& list, const std::string& dir) -> std::set<std::filesystem::path>;
 #endif
 void cleanup();
 
