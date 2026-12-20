@@ -1076,6 +1076,81 @@ auto awayChar(unsigned accid, const json& req) -> coop::Away
     throw Refused("That character is not away on a visit.");
 }
 
+struct ListedWorld
+{
+    std::string  name;
+    bool         official = false;
+    coop::Invite invite;
+};
+
+// launcher_coop.read_worlds: the open worlds in a worlds.json, the official
+// ones first. An entry that is not an open world's link is left out, and so
+// is a second entry for the same world.
+auto readWorlds(std::istream& in) -> std::vector<ListedWorld>
+{
+    const json found = json::parse(in, nullptr, false);
+    if (!found.is_object() || !found.contains("worlds") || !found["worlds"].is_array())
+    {
+        return {};
+    }
+    std::vector<ListedWorld> out;
+    std::set<std::string>    seen;
+    for (const auto& world : found["worlds"])
+    {
+        auto link = textIn(world, "link", "");
+        link.erase(std::remove_if(link.begin(), link.end(), [](unsigned char c)
+                                  {
+                                      return std::isspace(c);
+                                  }),
+                   link.end());
+        ListedWorld listed;
+        try
+        {
+            listed.invite = coop::readInvite(link);
+        }
+        catch (const coop::Error&)
+        {
+            continue;
+        }
+        if (!listed.invite.open || !seen.insert(link).second)
+        {
+            continue;
+        }
+        listed.name     = textIn(world, "name", listed.invite.world.c_str());
+        listed.official = world.is_object() && world.value("official", false) == true;
+        out.push_back(listed);
+        if (out.size() >= 50)
+        {
+            break;
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const ListedWorld& a, const ListedWorld& b)
+                     {
+                         return a.official && !b.official;
+                     });
+    return out;
+}
+
+// launcher_coop.listed_worlds: the list last kept in coop/, else the one the
+// card came with. The card does not fetch the website's list.
+auto listedWorlds() -> std::vector<ListedWorld>
+{
+    for (const char* path : { "coop/worlds.json", "worlds.json" })
+    {
+        std::ifstream file(path);
+        if (!file)
+        {
+            continue;
+        }
+        auto found = readWorlds(file);
+        if (!found.empty())
+        {
+            return found;
+        }
+    }
+    return {};
+}
+
 auto doVisits(unsigned accid) -> json
 {
     json rows = json::array();
@@ -1083,7 +1158,13 @@ auto doVisits(unsigned accid) -> json
     {
         rows.push_back(visitRow(away.charid, away.name, away.host));
     }
-    return { { "visits", rows }, { "friends", json::array() }, { "worlds", json::array() } };
+    json worlds = json::array();
+    for (const auto& world : listedWorlds())
+    {
+        worlds.push_back(
+            { { "name", world.name }, { "state", world.official ? "official" : "open world" }, { "up", true } });
+    }
+    return { { "visits", rows }, { "friends", json::array() }, { "worlds", worlds } };
 }
 
 // The packed character waits here until the host has it, as the kit keeps
@@ -1200,11 +1281,21 @@ auto offMain(asio::any_io_executor executor, std::function<json()> work) -> Task
     co_return std::move(job->out);
 }
 
-// The friend's invite code a request names. The card keeps no friends or
-// world list yet, so only a typed or scanned code.
+// The world a request names: one of the listed worlds, or a typed or scanned
+// code. The card keeps no friends yet.
 auto inviteOf(const json& req) -> coop::Invite
 {
-    if (req.contains("friend") || req.contains("world"))
+    if (req.contains("world"))
+    {
+        const auto worlds = listedWorlds();
+        const auto at     = intOf(req, "world");
+        if (at < 0 || static_cast<size_t>(at) >= worlds.size())
+        {
+            throw Refused("That world is no longer on the list. Look at the list again.");
+        }
+        return worlds[at].invite;
+    }
+    if (req.contains("friend"))
     {
         throw Refused("That world is not kept here. Type or scan its invite code.");
     }
