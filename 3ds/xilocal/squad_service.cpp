@@ -65,6 +65,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <random>
 #include <regex>
@@ -1327,13 +1328,84 @@ struct Trip
     json         request;
 
     coop::VisitorKeys            keys;
+    int64                        keepDays = 0;
+    json                         alias;
+    std::string                  password;
+    bool                         resume = false;
     std::shared_ptr<coop::Bytes> zip;
 };
 
+// A visiting name and an open world's password, as the viewer asks for
+// them after a "name" or "password" refusal.
+void tripTyped(Trip& trip, const json& req)
+{
+    if (req.contains("alias") && req["alias"].is_string() && !req["alias"].get<std::string>().empty())
+    {
+        trip.alias = req["alias"];
+    }
+    trip.password = textIn(req, "world_password", "");
+}
+
+// launcher_coop.finish_arrival: an open world refused the character's name
+// or password, so it is still packed. It is handed over again.
+auto tripResume(const coop::Away& away, const json& req) -> Trip
+{
+    if (!away.host.value("open", false) || away.host.value("arrived", false))
+    {
+        throw Refused("That character is already away on a visit.");
+    }
+    Trip trip;
+    trip.charid = away.charid;
+    trip.name   = away.name;
+    trip.host   = away.host;
+    trip.there  = away.host.contains("world") ? away.host["world"] : json::object();
+    trip.mine   = versions();
+    trip.resume = true;
+    std::ifstream file(outgoing(trip.charid), std::ios::binary);
+    if (!file)
+    {
+        throw Refused("The packed character is missing. Use Cancel visit to unpack it as it was.");
+    }
+    trip.zip            = std::make_shared<coop::Bytes>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    trip.invite.address = textIn(trip.host, "address", "");
+    trip.invite.port    = trip.host.value("port", 0);
+    trip.invite.world   = textIn(trip.there, "name", "");
+    trip.invite.open    = true;
+    trip.invite.pin     = textIn(trip.host, "pin", "");
+    trip.alias          = trip.host.contains("alias") ? trip.host["alias"] : json(nullptr);
+    trip.password       = textIn(trip.host, "password", "");
+    tripTyped(trip, req);
+    try
+    {
+        trip.keys = coop::worldKeys(coop::identity(), trip.invite.pin);
+    }
+    catch (const coop::Error& e)
+    {
+        throw Refused(e.what());
+    }
+    trip.host["alias"]    = trip.alias;
+    trip.host["password"] = trip.password;
+    trip.request          = { { "op", "arrive" },
+                              { "guest_id", textIn(trip.host, "guest_id", "") },
+                              { "versions", trip.mine },
+                              { "avoid", coop::ownCharacterIds() },
+                              { "alias", trip.alias },
+                              { "password", trip.password } };
+    return trip;
+}
+
 auto tripBegin(const json& req) -> Trip
 {
-    Trip       trip;
-    const auto acc = account(req);
+    const auto acc    = account(req);
+    const auto wanted = static_cast<unsigned>(intOf(req, "char"));
+    for (const auto& away : coop::awayList(acc.id))
+    {
+        if (away.charid == wanted)
+        {
+            return tripResume(away, req);
+        }
+    }
+    Trip trip;
     trip.charid    = ownChar(acc.id, req);
     const auto who = db::preparedStmt("SELECT charname FROM chars WHERE charid = ?", trip.charid);
     trip.name      = who && who->next() ? who->get<std::string>("charname") : std::string();
@@ -1341,6 +1413,7 @@ auto tripBegin(const json& req) -> Trip
     trip.schema    = coop::schemaSignature();
     trip.world     = coop::worldIdentity();
     trip.mine      = versions();
+    tripTyped(trip, req);
     return trip;
 }
 
@@ -1373,7 +1446,14 @@ void tripCheck(Trip& trip, const json& g)
     }
     if (trip.invite.open)
     {
-        trip.keys = coop::worldKeys(coop::identity(), trip.invite.pin);
+        if (g.contains("password") && g["password"].is_boolean() && g["password"].get<bool>() && trip.password.empty())
+        {
+            throw coop::Error("That world asks for a password.", "password");
+        }
+        trip.keepDays = g.contains("keep_days") && g["keep_days"].is_number_integer()
+                            ? std::clamp<int64>(g["keep_days"].get<int64>(), 0, 3650)
+                            : 0;
+        trip.keys     = coop::worldKeys(coop::identity(), trip.invite.pin);
     }
 }
 
@@ -1394,32 +1474,61 @@ void tripRegistered(const Trip& trip, const json& reply)
 // After the checks: packs the character.
 void tripPack(Trip& trip)
 {
-    const auto where = textIn(trip.there, "name", "A world");
+    const auto where   = textIn(trip.there, "name", "A world");
+    const auto guestId = coop::randomHex(12);
     if (trip.invite.open)
     {
-        throw coop::Error(where + " knows this card now. Arriving in open worlds comes next.", "not_ready");
+        // The visitor's own key opens its place there. With no visiting
+        // name the host uses the character's own.
+        trip.host = { { "address", trip.invite.address },
+                      { "port", trip.invite.port },
+                      { "guest_id", guestId },
+                      { "gkey", coop::guestKey(trip.keys.vkey, guestId) },
+                      { "open", true },
+                      { "pin", trip.invite.pin },
+                      { "vid", trip.keys.vid },
+                      { "world", trip.there },
+                      { "arrived", false },
+                      { "started", static_cast<int64>(std::time(nullptr)) },
+                      { "alias", trip.alias },
+                      { "password", trip.password },
+                      { "keep_days", trip.keepDays } };
     }
-
-    const auto guestId = coop::randomHex(12);
-    trip.host          = { { "address", trip.invite.address },
-                           { "port", trip.invite.port },
-                           { "guest_id", guestId },
-                           { "gkey", coop::guestKey(trip.invite.secret, guestId) },
-                           { "secret", trip.invite.secret },
-                           { "world", trip.there },
-                           { "arrived", false },
-                           { "started", static_cast<int64>(std::time(nullptr)) } };
+    else
+    {
+        trip.host = { { "address", trip.invite.address },
+                      { "port", trip.invite.port },
+                      { "guest_id", guestId },
+                      { "gkey", coop::guestKey(trip.invite.secret, guestId) },
+                      { "secret", trip.invite.secret },
+                      { "world", trip.there },
+                      { "arrived", false },
+                      { "started", static_cast<int64>(std::time(nullptr)) } };
+    }
     trip.zip           = std::make_shared<coop::Bytes>(coop::depart(trip.charid, trip.host, trip.mine));
     keep(trip.charid, *trip.zip);
     ShowInfoFmt("visit: packed character {} for {} ({} bytes)", trip.charid, where, trip.zip->size());
     trip.request = { { "op", "arrive" }, { "guest_id", guestId }, { "versions", trip.mine }, { "avoid", coop::ownCharacterIds() } };
+    if (trip.invite.open)
+    {
+        trip.request["alias"]    = trip.alias;
+        trip.request["password"] = trip.password;
+    }
 }
 
 // The host did not take the character. Without an answer it may have it,
-// so the character stays packed.
+// so the character stays packed. An open world's name, password and pin
+// refusals keep it packed too, as the kit does, for another try.
 [[noreturn]] void tripRefused(const Trip& trip, const coop::Error& e)
 {
-    if (e.code != "key" && e.code != "busy" && e.code != "unreachable")
+    const bool again = e.code == "key" || e.code == "busy" || e.code == "unreachable" ||
+                       (trip.invite.open && (e.code == "name" || e.code == "password" || e.code == "pin"));
+    if (again && trip.invite.open)
+    {
+        // What was typed is kept for the next try.
+        coop::updateAway(trip.charid, trip.host);
+    }
+    if (!again)
     {
         coop::takeBack(trip.charid);
         unkeep(trip.charid);
@@ -1440,6 +1549,13 @@ auto tripArrived(Trip& trip, const json& got) -> json
     trip.host["game_address"] = game.empty() ? trip.invite.address : game;
     trip.host["last_ok"]      = static_cast<int64>(std::time(nullptr));
     trip.host.erase("secret");
+    trip.host.erase("password");
+    if (trip.invite.open)
+    {
+        const auto local   = textIn(got, "local", "");
+        trip.host["local"] = local.empty() ? trip.name : local;
+        trip.host["shelf"] = got.contains("shelf") && got["shelf"].is_boolean() && got["shelf"].get<bool>();
+    }
     coop::updateAway(trip.charid, trip.host);
     unkeep(trip.charid);
     ShowInfoFmt("visit: character {} arrived in {} as {}", trip.charid, textIn(trip.there, "name", "A world"), trip.host["login"].get<std::string>());
@@ -1448,6 +1564,13 @@ auto tripArrived(Trip& trip, const json& got) -> json
 
 auto arriveCall(const Trip& trip) -> std::function<json()>
 {
+    if (trip.invite.open)
+    {
+        return [invite = trip.invite, request = trip.request, zip = trip.zip, keys = trip.keys]()
+        {
+            return coop::call(invite, "visitor:" + keys.vid, coop::fromHex(keys.vkey), request, *zip, 60000);
+        };
+    }
     return [invite = trip.invite, request = trip.request, zip = trip.zip]()
     {
         return coop::call(invite, "invite", coop::inviteKey(invite), request, *zip, 60000);
@@ -1456,18 +1579,21 @@ auto arriveCall(const Trip& trip) -> std::function<json()>
 
 auto visitStart(asio::any_io_executor executor, json req) -> Task<json>
 {
-    auto       trip   = tripBegin(req);
-    const auto invite = trip.invite;
-    const auto g      = co_await offMain(executor, [invite]()
-                                         {
-                                        return coop::hello(invite);
-                                         });
-    tripCheck(trip, g);
-    if (trip.invite.open)
+    auto trip = tripBegin(req);
+    if (!trip.resume)
     {
-        tripRegistered(trip, co_await offMain(executor, registerCall(trip)));
+        const auto invite = trip.invite;
+        const auto g      = co_await offMain(executor, [invite]()
+                                             {
+                                            return coop::hello(invite);
+                                             });
+        tripCheck(trip, g);
+        if (trip.invite.open)
+        {
+            tripRegistered(trip, co_await offMain(executor, registerCall(trip)));
+        }
+        tripPack(trip);
     }
-    tripPack(trip);
     json got;
     try
     {
@@ -1484,12 +1610,15 @@ auto visitStart(asio::any_io_executor executor, json req) -> Task<json>
 auto visitStartNow(const json& req) -> json
 {
     auto trip = tripBegin(req);
-    tripCheck(trip, coop::hello(trip.invite));
-    if (trip.invite.open)
+    if (!trip.resume)
     {
-        tripRegistered(trip, registerCall(trip)());
+        tripCheck(trip, coop::hello(trip.invite));
+        if (trip.invite.open)
+        {
+            tripRegistered(trip, registerCall(trip)());
+        }
+        tripPack(trip);
     }
-    tripPack(trip);
     json got;
     try
     {
