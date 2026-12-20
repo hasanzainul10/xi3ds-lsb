@@ -39,6 +39,10 @@
 #include <string>
 #include <string_view>
 
+#ifdef XI_3DS
+extern "C" long xi3ds_heap_free_kb(void);
+#endif
+
 namespace xi::data
 {
 
@@ -102,9 +106,20 @@ auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::
     }
     catch (const std::exception& error)
     {
+#ifdef XI_LITE
+        // On the 3DS std::exit hangs the whole app, game included. The
+        // zone goes on without this file's data instead.
+#ifdef XI_3DS
+        ShowErrorFmt("{} is not valid, the zone goes on without it ({} KB heap free): {}", path, xi3ds_heap_free_kb(), error.what());
+#else
+        ShowErrorFmt("{} is not valid, the zone goes on without it: {}", path, error.what());
+#endif
+        return std::nullopt;
+#else
         // Catch exceptions from workers, report the file and stop deliberately.
         ShowCriticalFmt("{} is not valid: {}", path, error.what());
         std::exit(-1);
+#endif
     }
 }
 

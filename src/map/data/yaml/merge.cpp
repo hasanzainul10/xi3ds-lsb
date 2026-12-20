@@ -29,7 +29,6 @@
 #include <filesystem>
 #include <fmt/format.h>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -103,15 +102,28 @@ auto unquoteNumericKeys(std::string yaml) -> std::string
 
 auto slurp(const std::string_view path) -> std::string
 {
-    const std::ifstream input(std::string{ path }, std::ios::binary);
+    std::ifstream input(std::string{ path }, std::ios::binary | std::ios::ate);
     if (!input.is_open())
     {
         throw std::runtime_error("cannot open " + std::string{ path });
     }
 
-    std::stringstream buffer;
-    buffer << input.rdbuf();
-    return buffer.str();
+    // One allocation of the file's size. Streaming into a stringstream
+    // doubles its buffer as it goes, and on the 3DS a failed doubling
+    // quietly kept only the start of a large zone file.
+    const auto size = static_cast<std::streamoff>(input.tellg());
+    if (size < 0)
+    {
+        throw std::runtime_error("cannot size " + std::string{ path });
+    }
+    std::string text(static_cast<size_t>(size), '\0');
+    input.seekg(0);
+    input.read(text.data(), size);
+    if (input.gcount() != size)
+    {
+        throw std::runtime_error(fmt::format("cannot read {}: {} of {} bytes", path, input.gcount(), size));
+    }
+    return text;
 }
 
 } // namespace
