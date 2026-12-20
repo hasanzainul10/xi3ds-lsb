@@ -401,6 +401,19 @@ int __wrap_socket(int domain, int type, int protocol)
 	return fd;
 }
 
+/*
+ * A socket on the 3DS's own network, for a host outside the program (a
+ * friend's world). The other calls pass it through, as it is not an msock.
+ */
+int xi3ds_real_socket(int domain, int type, int protocol)
+{
+	int fd = __real_socket(domain, type, protocol);
+
+	if (fd < 0)
+		xi3ds_socket_failed(domain, type, errno);
+	return fd;
+}
+
 int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
 
 int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)

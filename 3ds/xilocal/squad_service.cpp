@@ -35,6 +35,8 @@
 
 #include "squad_service.h"
 
+#include "coop_net.h"
+
 #include "common/database.h"
 #include "common/logging.h"
 #include "common/scheduler/scheduler.h"
@@ -42,17 +44,21 @@
 #include "common/settings.h"
 
 #include <asio/as_tuple.hpp>
+#include <asio/steady_timer.hpp>
 #include <asio/ts/internet.hpp>
 #include <asio/use_awaitable.hpp>
 #include <asio/write.hpp>
 #include <bcrypt/BCrypt.hpp>
 #include <nlohmann/json.hpp>
 
+#include <pthread.h>
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
-#include <cstdio>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <map>
@@ -962,6 +968,239 @@ auto doHardcoreCreate(const Account& acc, const json& req) -> json
     return { { "made", false }, { "char", it == ready.end() ? 0 : it->second }, { "name", name } };
 }
 
+// ----- visits (launcher_coop.py and launcher_passport.py in the kit) -----
+
+// The tables a character travels with, and its squad's.
+constexpr std::array<const char*, 22> PASSPORT_TABLES = {
+    "chars", "char_stats", "char_jobs", "char_exp", "char_look", "char_profile", "char_points", "char_storage", "char_style", "char_unlocks", "char_pet", "char_history", "char_inventory", "char_equip", "char_equip_saved", "char_skills", "char_spells", "char_merit", "char_vars", "char_effects", "char_recast", "char_job_points"
+};
+constexpr std::array<const char*, 4> SQUAD_TABLES = { "squad_mate", "squad_job", "squad_equip", "squad_unlock" };
+constexpr std::array<const char*, 4> CHARS_SKIP   = { "charid", "accid", "original_accid", "gmlevel" };
+
+auto tableColumns(const char* table) -> std::vector<std::string>
+{
+    std::vector<std::string> cols;
+    const auto               rset = db::preparedStmt("SELECT name FROM pragma_table_info(?) ORDER BY cid", std::string(table));
+    while (rset && rset->next())
+    {
+        cols.push_back(rset->get<std::string>("name"));
+    }
+    return cols;
+}
+
+// pp.schema_signature: the host refuses a visitor whose tables differ.
+auto schemaSignature() -> std::string
+{
+    json layout = json::object();
+    for (const auto* table : PASSPORT_TABLES)
+    {
+        json cols = json::array();
+        for (const auto& col : tableColumns(table))
+        {
+            const bool skip = std::string(table) == "chars" ? std::find(CHARS_SKIP.begin(), CHARS_SKIP.end(), col) != CHARS_SKIP.end()
+                                                            : col == "charid";
+            if (!skip)
+            {
+                cols.push_back(col);
+            }
+        }
+        if (!cols.empty())
+        {
+            layout[table] = cols;
+        }
+    }
+    json squad = json::object();
+    for (const auto* table : SQUAD_TABLES)
+    {
+        json cols = json::array();
+        for (const auto& col : tableColumns(table))
+        {
+            if (col != "charid")
+            {
+                cols.push_back(col);
+            }
+        }
+        if (cols.empty())
+        {
+            squad = json::object();
+            break;
+        }
+        squad[table] = cols;
+    }
+    const auto has = [&](const char* table, const char* col)
+    {
+        if (!squad.contains(table))
+        {
+            return false;
+        }
+        const auto& cols = squad[table];
+        return std::find(cols.begin(), cols.end(), col) != cols.end();
+    };
+    if (!squad.empty() && (!has("squad_mate", "id") || !has("squad_mate", "slot") || !has("squad_mate", "name") ||
+                           !has("squad_job", "squad_id") || !has("squad_equip", "squad_id")))
+    {
+        squad = json::object();
+    }
+    const auto text   = json::array({ layout, squad }).dump(-1, ' ', true);
+    const auto digest = coop::sha256(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    return coop::hex(digest.data(), digest.size()).substr(0, 24);
+}
+
+// The server's VERSION.txt, as launcher_coop.versions reads it.
+auto serverVersion() -> std::string
+{
+    std::ifstream file("VERSION.txt");
+    std::string   line;
+    std::getline(file, line);
+    std::smatch found;
+    if (std::regex_search(line, found, std::regex(R"(\bv\d[\w.\-]*)")))
+    {
+        return found.str();
+    }
+    return "dev";
+}
+
+auto failure(const std::string& error, const std::string& code) -> std::string
+{
+    json out = { { "ok", false }, { "error", error } };
+    if (!code.empty())
+    {
+        out["code"] = code;
+    }
+    return out.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
+}
+
+// A request that waits on a friend's world. It runs on a thread of its own,
+// so the map goes on meanwhile; serve() waits for done.
+struct Trip
+{
+    coop::Invite      invite;
+    std::string       schema;
+    std::string       server;
+    std::string       out;
+    std::atomic<bool> done{ false };
+};
+
+auto textIn(const json& obj, const char* key, const char* fallback) -> std::string
+{
+    return obj.is_object() && obj.contains(key) && obj[key].is_string() ? obj[key].get<std::string>() : fallback;
+}
+
+// launcher_coop.start_visit up to the packing: the host answers, takes
+// visitors and stores characters as this card does.
+auto greet(const Trip& trip) -> std::string
+{
+    json g;
+    try
+    {
+        g = coop::hello(trip.invite);
+    }
+    catch (const coop::Error& e)
+    {
+        ShowInfoFmt("visit: {} said no: {} ({})", trip.invite.address, e.what(), e.code);
+        return failure(e.what(), e.code);
+    }
+    const auto world  = g.contains("world") ? textIn(g["world"], "name", "A world") : std::string("A world");
+    const auto theirs = g.contains("versions") ? textIn(g["versions"], "server", "dev") : std::string("dev");
+    ShowInfoFmt("visit: {} is {}, server {}, schema {} (here {}, {})", trip.invite.address, world, theirs, textIn(g, "schema", ""), trip.server, trip.schema);
+    if (!g.value("open", false))
+    {
+        return failure("That world is not taking visitors right now.", "closed");
+    }
+    if (trip.server != "dev" && theirs != "dev" && trip.server != theirs)
+    {
+        return failure("The two worlds are on different versions (" + theirs + " there, " + trip.server +
+                           " here). Update both to the newest version first.",
+                       "version");
+    }
+    if (textIn(g, "schema", "") != trip.schema)
+    {
+        return failure("The two worlds are on different versions. Update both to the newest version first.", "version");
+    }
+    return failure(world + " answered and can take this character. Travelling from the 3DS comes next.", "not_ready");
+}
+
+auto tripMain(void* arg) -> void*
+{
+    auto* held = static_cast<std::shared_ptr<Trip>*>(arg);
+    auto  trip = *held;
+    delete held;
+    try
+    {
+        trip->out = greet(*trip);
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("visit: {}", e.what());
+        trip->out = failure("The server could not do that.", "");
+    }
+    trip->done = true;
+    return nullptr;
+}
+
+// The friend's invite code a request names. The card keeps no friends or
+// world list yet, so only a typed or scanned code.
+auto inviteOf(const json& req) -> coop::Invite
+{
+    if (req.contains("friend") || req.contains("world"))
+    {
+        throw Refused("That world is not kept here. Type or scan its invite code.");
+    }
+    try
+    {
+        return coop::readInvite(stringOf(req, "code"));
+    }
+    catch (const coop::Error& e)
+    {
+        throw Refused(e.what());
+    }
+}
+
+// visit_start, checked here on the main thread; nullptr for any other
+// request, or with out set when it was refused.
+auto startTrip(const std::string& line, std::string& out) -> std::shared_ptr<Trip>
+{
+    const auto req = json::parse(line, nullptr, false);
+    if (!req.is_object() || stringOf(req, "do") != "visit_start")
+    {
+        return nullptr;
+    }
+    try
+    {
+        const auto acc = account(req);
+        ownChar(acc.id, req);
+        auto trip    = std::make_shared<Trip>();
+        trip->invite = inviteOf(req);
+        trip->schema = schemaSignature();
+        trip->server = serverVersion();
+
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 64 * 1024);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_t thread;
+        auto*     held = new std::shared_ptr<Trip>(trip);
+        if (pthread_create(&thread, &attr, tripMain, held) != 0)
+        {
+            delete held;
+            pthread_attr_destroy(&attr);
+            throw Refused("The 3DS could not start the trip just now.");
+        }
+        pthread_attr_destroy(&attr);
+        return trip;
+    }
+    catch (const Refused& e)
+    {
+        out = failure(e.what(), "");
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("squad service: {}", e.what());
+        out = failure("The server could not do that.", "");
+    }
+    return nullptr;
+}
+
 // ----- requests -----
 
 auto answer(const json& req) -> json
@@ -984,6 +1223,10 @@ auto answer(const json& req) -> json
     if (what == "hc_create")
     {
         return doHardcoreCreate(acc, req);
+    }
+    if (what == "visits")
+    {
+        return { { "visits", json::array() }, { "friends", json::array() }, { "worlds", json::array() } };
     }
     const auto charid = ownChar(acc.id, req);
     if (what == "squad")
@@ -1039,8 +1282,23 @@ auto serve(Scheduler& scheduler, asio::ip::tcp::socket socket) -> Task<void>
             pending.append(buffer.data(), got.value());
             for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n'))
             {
-                const auto out = reply(pending.substr(0, end));
+                const auto  line = pending.substr(0, end);
+                std::string out;
                 pending.erase(0, end + 1);
+                if (const auto trip = startTrip(line, out))
+                {
+                    asio::steady_timer timer(socket.get_executor());
+                    while (!trip->done)
+                    {
+                        timer.expires_after(50ms);
+                        co_await timer.async_wait(asio::use_awaitable);
+                    }
+                    out = trip->out;
+                }
+                else if (out.empty())
+                {
+                    out = reply(line);
+                }
                 co_await asio::async_write(socket, asio::buffer(out), asio::use_awaitable);
             }
             if (pending.size() > MAX_LINE)
