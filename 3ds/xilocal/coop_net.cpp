@@ -36,10 +36,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 
 // memnet.c's way out to the real network; a PC test has no memnet.
 extern "C" int xi3ds_real_socket(int domain, int type, int protocol) __attribute__((weak));
+
+// The viewer's pinned TLS (xinet_sock.c), for open worlds. Without the
+// viewer they are missing, and open worlds cannot be reached.
+extern "C" void* xi_tls_dial(const char* host, uint16_t port, const char* pin, int wait_ms, char* err, size_t errn) __attribute__((weak));
+extern "C" int   xi_tls_write(void* conn, const void* p, size_t n) __attribute__((weak));
+extern "C" long  xi_tls_read(void* conn, void* p, size_t n, int wait_ms) __attribute__((weak));
+extern "C" void  xi_tls_hangup(void* conn) __attribute__((weak));
 
 namespace coop
 {
@@ -99,6 +107,11 @@ auto unreachable(const std::string& address, const char* how) -> Error
     return Error("Your friend's world at " + address + " did not answer (" + how +
                      "). Is hosting on there, and is this 3DS on the same network (or both in Tailscale)?",
                  "unreachable");
+}
+
+auto unreachableOpen(const std::string& address, const char* how) -> Error
+{
+    return Error("The world at " + address + " did not answer (" + how + "). Is this 3DS online?", "unreachable");
 }
 
 auto connectTo(const std::string& address, int port, Clock::time_point end) -> int
@@ -168,18 +181,137 @@ void sendAll(int fd, const std::string& address, const uint8_t* p, size_t n, Clo
     }
 }
 
-// The body of the reply; Error with its status when that is not 200.
-auto postTo(const std::string& address, int port, const std::string& keyHeader, const Bytes& body, int timeoutMs) -> Bytes
+// One connection to a world: plain TCP, or TLS for an open world.
+class Link
 {
-    const auto end = Clock::now() + std::chrono::milliseconds(timeoutMs);
-    Socket     s;
-    s.fd = connectTo(address, port, end);
+public:
+    virtual ~Link() = default;
+
+    virtual void put(const uint8_t* p, size_t n) = 0;
+    // Bytes read, or 0 when the world closed the connection.
+    virtual auto get(uint8_t* p, size_t n) -> size_t = 0;
+};
+
+class PlainLink : public Link
+{
+public:
+    PlainLink(const std::string& address, int port, Clock::time_point end)
+    : address_(address)
+    , end_(end)
+    {
+        s_.fd = connectTo(address, port, end);
+    }
+
+    void put(const uint8_t* p, size_t n) override
+    {
+        sendAll(s_.fd, address_, p, n, end_);
+    }
+
+    auto get(uint8_t* p, size_t n) -> size_t override
+    {
+        for (;;)
+        {
+            const ssize_t got = ::recv(s_.fd, p, n, 0);
+            if (got >= 0)
+            {
+                return (size_t)got;
+            }
+            if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR)
+            {
+                throw unreachable(address_, "the connection broke");
+            }
+            if (!wait(s_.fd, POLLIN, end_))
+            {
+                throw unreachable(address_, "timed out");
+            }
+        }
+    }
+
+private:
+    std::string       address_;
+    Clock::time_point end_;
+    Socket            s_;
+};
+
+class TlsLink : public Link
+{
+public:
+    TlsLink(const std::string& address, int port, const std::string& pin, Clock::time_point end)
+    : address_(address)
+    , end_(end)
+    {
+        if (!xi_tls_dial || !xi_tls_write || !xi_tls_read || !xi_tls_hangup)
+        {
+            throw unreachableOpen(address, "no secure connections in this build");
+        }
+        char err[128] = "";
+        conn_         = xi_tls_dial(address.c_str(), (uint16_t)port, pin.c_str(), std::max(msLeft(end), 1), err, sizeof(err));
+        if (!conn_ && std::strcmp(err, "pin") == 0)
+        {
+            throw Error("That world's server key is not the one in its link, so nothing was sent. Ask for the world's link again.", "pin");
+        }
+        if (!conn_)
+        {
+            throw unreachableOpen(address, err[0] ? err : "no route");
+        }
+    }
+
+    ~TlsLink() override
+    {
+        xi_tls_hangup(conn_);
+    }
+
+    void put(const uint8_t* p, size_t n) override
+    {
+        if (!xi_tls_write(conn_, p, n))
+        {
+            throw unreachableOpen(address_, "the connection broke");
+        }
+    }
+
+    auto get(uint8_t* p, size_t n) -> size_t override
+    {
+        for (;;)
+        {
+            const long got = xi_tls_read(conn_, p, n, std::min(msLeft(end_), 500));
+            if (got != 0)
+            {
+                return got > 0 ? (size_t)got : 0;
+            }
+            if (msLeft(end_) == 0)
+            {
+                throw unreachableOpen(address_, "timed out");
+            }
+        }
+    }
+
+private:
+    std::string       address_;
+    Clock::time_point end_;
+    void*             conn_ = nullptr;
+};
+
+// The body of the reply; Error with its status when that is not 200.
+auto postTo(const Invite& where, const std::string& keyHeader, const Bytes& body, int timeoutMs) -> Bytes
+{
+    const auto&           address = where.address;
+    const int             port    = where.port;
+    const auto            end     = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    std::unique_ptr<Link> link;
+    if (where.pin.empty())
+    {
+        link = std::make_unique<PlainLink>(address, port, end);
+    }
+    else
+    {
+        link = std::make_unique<TlsLink>(address, port, where.pin, end);
+    }
 
     const std::string head = "POST /xifo HTTP/1.1\r\nHost: " + address + ":" + std::to_string(port) + "\r\nX-Coop-Key: " + keyHeader +
                              "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(body.size()) +
                              "\r\nConnection: close\r\n\r\n";
-    sendAll(s.fd, address, (const uint8_t*)head.data(), head.size(), end);
-    sendAll(s.fd, address, body.data(), body.size(), end);
+    link->put((const uint8_t*)head.data(), head.size());
+    link->put(body.data(), body.size());
 
     Bytes  got;
     size_t bodyAt = 0, length = (size_t)-1;
@@ -190,31 +322,16 @@ auto postTo(const std::string& address, int port, const std::string& keyHeader, 
         {
             break;
         }
-        uint8_t       buf[4096];
-        const ssize_t n = ::recv(s.fd, buf, sizeof(buf), 0);
-        if (n > 0)
-        {
-            got.insert(got.end(), buf, buf + n);
-            if (got.size() > MAX_REPLY)
-            {
-                throw Error("Your friend's world sent too much.", "unreachable");
-            }
-        }
-        else if (n == 0)
+        uint8_t      buf[4096];
+        const size_t n = link->get(buf, sizeof(buf));
+        if (n == 0)
         {
             break;
         }
-        else if (errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR)
+        got.insert(got.end(), buf, buf + n);
+        if (got.size() > MAX_REPLY)
         {
-            if (!wait(s.fd, POLLIN, end))
-            {
-                throw unreachable(address, "timed out");
-            }
-            continue;
-        }
-        else
-        {
-            throw unreachable(address, "the connection broke");
+            throw Error("Your friend's world sent too much.", "unreachable");
         }
         if (!bodyAt)
         {
@@ -240,7 +357,7 @@ auto postTo(const std::string& address, int port, const std::string& keyHeader, 
     }
     if (!bodyAt)
     {
-        throw unreachable(address, "no reply");
+        throw where.open ? unreachableOpen(address, "no reply") : unreachable(address, "no reply");
     }
     if (status != 200)
     {
@@ -257,7 +374,7 @@ auto call(const Invite& where, const std::string& keyHeader, const Bytes& key, c
     Bytes raw;
     try
     {
-        raw = postTo(where.address, where.port, keyHeader, seal(key, obj, blob), timeoutMs);
+        raw = postTo(where, keyHeader, seal(key, obj, blob), timeoutMs);
     }
     catch (const Error& e)
     {
@@ -265,9 +382,9 @@ auto call(const Invite& where, const std::string& keyHeader, const Bytes& key, c
         {
             throw Error("Your friend's launcher did not accept the invite code (or does not know this visit).", "key");
         }
-        if (e.code != "unreachable")
+        if (e.code != "unreachable" && e.code != "pin")
         {
-            throw unreachable(where.address, e.what());
+            throw where.open ? unreachableOpen(where.address, e.what()) : unreachable(where.address, e.what());
         }
         throw;
     }
@@ -283,6 +400,15 @@ auto call(const Invite& where, const std::string& keyHeader, const Bytes& key, c
 
 auto hello(const Invite& invite, int timeoutMs) -> nlohmann::json
 {
+    if (invite.open)
+    {
+        auto reply = call(invite, "open", inviteKey(invite), { { "op", "hello" } }, {}, timeoutMs);
+        if (!reply.value("open_world", false))
+        {
+            throw Error("That world is for invited friends only.", "closed");
+        }
+        return reply;
+    }
     return call(invite, "invite", inviteKey(invite), { { "op", "hello" } }, {}, timeoutMs);
 }
 

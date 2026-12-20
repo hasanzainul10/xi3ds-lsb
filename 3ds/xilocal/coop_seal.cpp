@@ -25,6 +25,7 @@
 
 #include "coop_seal.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 
@@ -34,7 +35,8 @@ namespace coop
 namespace
 {
 
-constexpr const char* PREFIX = "XIFO1-";
+constexpr const char* PREFIX      = "XIFO1-";
+constexpr const char* LINK_PREFIX = "XIFO2-";
 
 auto ror(uint32_t x, int n) -> uint32_t
 {
@@ -403,6 +405,45 @@ auto unseal(const Bytes& key, const Bytes& data, Bytes* blob) -> nlohmann::json
     return obj;
 }
 
+namespace
+{
+
+// launcher_coop.read_link
+auto readLink(const std::string& code) -> Invite
+{
+    const char* damaged = "That world link is damaged. Copy it again.";
+    Invite      invite;
+    invite.open = true;
+    try
+    {
+        const auto data = nlohmann::json::parse(unbase64url(code.substr(6)));
+        invite.address  = data.at("a").get<std::string>();
+        invite.port     = data.at("p").get<int>();
+        invite.pin      = data.at("f").get<std::string>();
+        if (data.contains("w") && data["w"].is_string())
+        {
+            invite.world = data["w"].get<std::string>().substr(0, 32);
+        }
+    }
+    catch (const std::exception&)
+    {
+        throw Error(damaged);
+    }
+    const auto keyChars = invite.pin.size() > 7 ? invite.pin.substr(7) : std::string();
+    const bool pinOk    = invite.pin.rfind("SHA256:", 0) == 0 && keyChars.size() >= 20 && keyChars.size() <= 64 &&
+                          std::all_of(keyChars.begin(), keyChars.end(), [](char ch)
+                                      {
+                                       return std::isalnum((unsigned char)ch) || ch == '+' || ch == '/';
+                                      });
+    if (!validAddress(invite.address) || invite.port < 1 || invite.port > 65535 || !pinOk)
+    {
+        throw Error(damaged);
+    }
+    return invite;
+}
+
+} // namespace
+
 auto readInvite(const std::string& text) -> Invite
 {
     std::string code;
@@ -412,6 +453,10 @@ auto readInvite(const std::string& text) -> Invite
         {
             code.push_back(ch);
         }
+    }
+    if (code.rfind(LINK_PREFIX, 0) == 0)
+    {
+        return readLink(code);
     }
     if (code.rfind(PREFIX, 0) != 0)
     {
@@ -443,6 +488,12 @@ auto readInvite(const std::string& text) -> Invite
 
 auto inviteKey(const Invite& invite) -> Bytes
 {
+    if (invite.open)
+    {
+        static const std::string word = "xifo-open-world";
+        const auto               d    = sha256((const uint8_t*)word.data(), word.size());
+        return Bytes(d.begin(), d.end());
+    }
     Bytes key;
     for (size_t i = 0; i + 1 < invite.secret.size(); i += 2)
     {

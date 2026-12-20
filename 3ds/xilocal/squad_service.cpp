@@ -1278,6 +1278,10 @@ void tripPack(Trip& trip, const json& g)
     {
         throw coop::Error("That invite is for your own world.", "self");
     }
+    if (trip.invite.open)
+    {
+        throw coop::Error(where + " answered and can take this character. Visiting open worlds comes next.", "not_ready");
+    }
 
     const auto guestId = coop::randomHex(12);
     trip.host          = { { "address", trip.invite.address },

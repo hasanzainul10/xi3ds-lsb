@@ -60,6 +60,10 @@ struct Invite
     int         port = 0;
     std::string secret; // 32 hex digits
     std::string world;
+    // An open world's link (XIFO2-) has no secret. Its server is reached
+    // over TLS and must show the key named by pin ("SHA256:<base64>").
+    bool        open = false;
+    std::string pin;
 };
 
 auto sha256(const uint8_t* data, size_t len) -> std::array<uint8_t, 32>;
@@ -73,8 +77,11 @@ auto seal(const Bytes& key, const nlohmann::json& obj, const Bytes& blob = {}) -
 // Throws Error when the message is not one, or not made with this key.
 auto unseal(const Bytes& key, const Bytes& data, Bytes* blob = nullptr) -> nlohmann::json;
 
-// An XIFO1- invite code. Throws Error with the launcher's words.
+// An XIFO1- invite code or an XIFO2- world link. Throws Error with the
+// launcher's words.
 auto readInvite(const std::string& text) -> Invite;
+// The key an invite's requests are sealed with: its secret, or for an open
+// world the key anyone may use for hello and register.
 auto inviteKey(const Invite& invite) -> Bytes;
 
 auto hex(const uint8_t* data, size_t len) -> std::string;
