@@ -25,7 +25,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cstdio>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <regex>
 
 namespace coop
@@ -540,6 +544,76 @@ auto guestPassword(const std::string& gkey) -> std::string
         }
     }
     return out;
+}
+
+namespace
+{
+
+auto isHex(const std::string& text, size_t size) -> bool
+{
+    return text.size() == size && std::all_of(text.begin(), text.end(), [](char ch)
+                                              {
+                                                  return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+                                              });
+}
+
+} // namespace
+
+auto identity() -> std::string
+{
+    const std::string path = "coop/identity";
+    std::string       found;
+    {
+        std::ifstream file(path);
+        std::getline(file, found);
+    }
+    while (!found.empty() && std::isspace((unsigned char)found.back()))
+    {
+        found.pop_back();
+    }
+    if (isHex(found, 64))
+    {
+        return found;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories("coop", ec);
+    if (std::filesystem::exists(path, ec))
+    {
+        // An unreadable one is kept beside the new one, never thrown away.
+        std::filesystem::rename(path, path + ".damaged-" + std::to_string(std::time(nullptr)), ec);
+    }
+    const auto made = randomHex(32);
+    {
+        std::ofstream file(path + ".part", std::ios::trunc);
+        file << made << "\n";
+        file.flush();
+        if (!file)
+        {
+            throw Error("This card could not keep its identity (coop/identity).");
+        }
+    }
+    std::filesystem::rename(path + ".part", path, ec);
+    if (ec)
+    {
+        throw Error("This card could not keep its identity (coop/identity).");
+    }
+    return made;
+}
+
+auto worldKeys(const std::string& secret, const std::string& pin) -> VisitorKeys
+{
+    if (!isHex(secret, 64) || pin.empty())
+    {
+        throw Error("This card has no identity for that world.");
+    }
+    const auto who = fromHex(secret);
+    const auto mac = [&](const std::string& what)
+    {
+        const std::string text = what + pin;
+        const auto        d    = hmacSha256(who, Bytes(text.begin(), text.end()));
+        return hex(d.data(), d.size());
+    };
+    return { mac("xifo-visitor-id|").substr(0, 32), mac("xifo-visitor-key|") };
 }
 
 auto schemaSignature() -> std::string

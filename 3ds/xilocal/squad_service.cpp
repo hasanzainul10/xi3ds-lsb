@@ -1235,6 +1235,7 @@ struct Trip
     json         host;
     json         request;
 
+    coop::VisitorKeys            keys;
     std::shared_ptr<coop::Bytes> zip;
 };
 
@@ -1252,8 +1253,8 @@ auto tripBegin(const json& req) -> Trip
     return trip;
 }
 
-// After the hello: checks the host and packs the character.
-void tripPack(Trip& trip, const json& g)
+// After the hello: checks that the host can take the character.
+void tripCheck(Trip& trip, const json& g)
 {
     trip.there        = g.contains("world") ? g["world"] : json::object();
     const auto theirs = g.contains("versions") ? textIn(g["versions"], "server", "dev") : std::string("dev");
@@ -1264,7 +1265,8 @@ void tripPack(Trip& trip, const json& g)
     {
         throw coop::Error("That world is not taking visitors right now.", "closed");
     }
-    if (here != "dev" && theirs != "dev" && here != theirs)
+    // For open worlds the same character format (schema) is enough.
+    if (!trip.invite.open && here != "dev" && theirs != "dev" && here != theirs)
     {
         throw coop::Error("The two worlds are on different versions (" + theirs + " there, " + here +
                               " here). Update both to the newest version first.",
@@ -1280,7 +1282,31 @@ void tripPack(Trip& trip, const json& g)
     }
     if (trip.invite.open)
     {
-        throw coop::Error(where + " answered and can take this character. Visiting open worlds comes next.", "not_ready");
+        trip.keys = coop::worldKeys(coop::identity(), trip.invite.pin);
+    }
+}
+
+// An open world remembers this card's id and key for it.
+auto registerCall(const Trip& trip) -> std::function<json()>
+{
+    return [invite = trip.invite, keys = trip.keys]()
+    {
+        return coop::call(invite, "open", coop::inviteKey(invite), { { "op", "register" }, { "vid", keys.vid }, { "vkey", keys.vkey } });
+    };
+}
+
+void tripRegistered(const Trip& trip, const json& reply)
+{
+    ShowInfoFmt("visit: {} {} this card ({})", textIn(trip.there, "name", "A world"), reply.value("known", false) ? "knew" : "met", trip.keys.vid);
+}
+
+// After the checks: packs the character.
+void tripPack(Trip& trip)
+{
+    const auto where = textIn(trip.there, "name", "A world");
+    if (trip.invite.open)
+    {
+        throw coop::Error(where + " knows this card now. Arriving in open worlds comes next.", "not_ready");
     }
 
     const auto guestId = coop::randomHex(12);
@@ -1345,7 +1371,12 @@ auto visitStart(asio::any_io_executor executor, json req) -> Task<json>
                                          {
                                         return coop::hello(invite);
                                          });
-    tripPack(trip, g);
+    tripCheck(trip, g);
+    if (trip.invite.open)
+    {
+        tripRegistered(trip, co_await offMain(executor, registerCall(trip)));
+    }
+    tripPack(trip);
     json got;
     try
     {
@@ -1362,7 +1393,12 @@ auto visitStart(asio::any_io_executor executor, json req) -> Task<json>
 auto visitStartNow(const json& req) -> json
 {
     auto trip = tripBegin(req);
-    tripPack(trip, coop::hello(trip.invite));
+    tripCheck(trip, coop::hello(trip.invite));
+    if (trip.invite.open)
+    {
+        tripRegistered(trip, registerCall(trip)());
+    }
+    tripPack(trip);
     json got;
     try
     {

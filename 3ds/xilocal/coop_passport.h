@@ -78,4 +78,19 @@ auto fromHex(const std::string& text) -> Bytes;
 auto guestKey(const std::string& secret, const std::string& guestId) -> std::string;
 auto guestPassword(const std::string& gkey) -> std::string;
 
+// launcher_coop.identity: this card's own secret (64 hex digits), made the
+// first time it is needed and kept in coop/identity. It is never sent.
+// Each open world is shown an id and key worked out from it (worldKeys).
+// Losing the file means starting as a new visitor everywhere.
+auto identity() -> std::string;
+
+struct VisitorKeys
+{
+    std::string vid;  // 32 hex digits
+    std::string vkey; // 64 hex digits
+};
+
+// launcher_coop.world_keys, for the world whose server has the key pin.
+auto worldKeys(const std::string& secret, const std::string& pin) -> VisitorKeys;
+
 } // namespace coop
