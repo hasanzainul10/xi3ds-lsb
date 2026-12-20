@@ -65,6 +65,7 @@ public:
     auto isInTransaction() -> bool override;
     void clearStatementCache() override;
     void purgeStatementCaches() override;
+    void closeConnection() override;
 
     auto getSchema() -> std::string override;
     auto getVersion() -> std::string override;

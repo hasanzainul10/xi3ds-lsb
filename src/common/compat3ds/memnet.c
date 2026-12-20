@@ -6,9 +6,11 @@
  * does not report everything a PC's does.
  *
  * Once xi3ds_memnet_start() has run, each new AF_INET socket lives here:
- * TCP as byte streams, UDP as datagrams, and only to 127.0.0.1. The link
- * wraps the socket calls (3ds/xiserver/CMakeLists.txt). Calls on the
- * service's own sockets, made before the start, pass straight through.
+ * TCP as byte streams, UDP as datagrams, to 127.0.0.1. A socket that
+ * connects or sends to any other address gets a real one in its place
+ * (go_real). The link wraps the socket calls (3ds/xiserver/CMakeLists.txt).
+ * Calls on the service's own sockets, made before the start, pass straight
+ * through.
  *
  * One lock guards all of it. A call that has to wait sleeps on one
  * condition, which every change wakes.
@@ -337,19 +339,29 @@ static void fill_addr(struct sockaddr *addr, socklen_t *len, uint16_t port)
 	*len = sizeof(a);
 }
 
+/* an IPv4 address other than 127.0.0.1 and 0.0.0.0 */
+static int is_remote(const struct sockaddr *addr, socklen_t len)
+{
+	const struct sockaddr_in *a = (const struct sockaddr_in *)addr;
+	uint32_t ip;
+
+	if (!addr || len < sizeof(*a) || a->sin_family != AF_INET)
+		return 0;
+	ip = ntohl(a->sin_addr.s_addr);
+	return ip != INADDR_ANY && ip != INADDR_LOOPBACK;
+}
+
 /* the port of a 127.0.0.1 address (or of 0.0.0.0), else 0 and an error */
 static uint16_t local_port(const struct sockaddr *addr, socklen_t len,
 			   int *err)
 {
 	const struct sockaddr_in *a = (const struct sockaddr_in *)addr;
-	uint32_t ip;
 
 	if (!addr || len < sizeof(*a) || a->sin_family != AF_INET) {
 		*err = EINVAL;
 		return 0;
 	}
-	ip = ntohl(a->sin_addr.s_addr);
-	if (ip != INADDR_ANY && ip >> 24 != 127) {
+	if (is_remote(addr, len)) {
 		*err = ENETUNREACH;
 		return 0;
 	}
@@ -415,6 +427,46 @@ int xi3ds_real_socket(int domain, int type, int protocol)
 }
 
 int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
+int __real_fcntl(int fd, int cmd, ...);
+
+/*
+ * Puts a real socket behind fd in place of its msock, when the program
+ * talks to a host outside it (a friend's world). The msock must not be
+ * connected yet. It keeps the msock's port where it can, and its
+ * blocking mode. The other calls then pass fd through.
+ */
+static int go_real(int fd, struct msock *s)
+{
+	struct sockaddr_in a;
+	int rfd, err;
+
+	pthread_mutex_lock(&net_lock);
+	err = s->connected || s->listening || s->peer ? EISCONN : 0;
+	pthread_mutex_unlock(&net_lock);
+	if (err)
+		return fail(err);
+	rfd = __real_socket(AF_INET, s->type, 0);
+	if (rfd < 0) {
+		xi3ds_socket_failed(AF_INET, s->type, errno);
+		return -1;
+	}
+	if (s->nonblock)
+		__real_fcntl(rfd, F_SETFL, O_NONBLOCK);
+	if (s->port) {
+		memset(&a, 0, sizeof(a));
+		a.sin_family = AF_INET;
+		a.sin_port = htons(s->port);
+		__real_bind(rfd, (struct sockaddr *)&a, sizeof(a));
+	}
+	/* fd now shares rfd's handle; its msock is closed and freed */
+	if (dup2(rfd, fd) < 0) {
+		err = errno;
+		close(rfd);
+		return fail(err);
+	}
+	close(rfd);
+	return 0;
+}
 
 int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
 {
@@ -465,6 +517,8 @@ int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t len)
 
 	if (!s)
 		return __real_connect(fd, addr, len);
+	if (is_remote(addr, len))
+		return go_real(fd, s) ? -1 : __real_connect(fd, addr, len);
 	port = local_port(addr, len, &err);
 	if (err)
 		return fail(err);
@@ -670,6 +724,9 @@ ssize_t __wrap_sendto(int fd, const void *p, size_t n, int flags,
 
 	if (!s)
 		return __real_sendto(fd, p, n, flags, to, tolen);
+	if (s->type == SOCK_DGRAM && is_remote(to, tolen))
+		return go_real(fd, s) ? -1 :
+					__real_sendto(fd, p, n, flags, to, tolen);
 	if (s->type == SOCK_DGRAM && to) {
 		port = local_port(to, tolen, &err);
 		if (err)
@@ -814,8 +871,6 @@ int __wrap_getsockopt(int fd, int level, int name, void *value,
 	}
 	return 0;
 }
-
-int __real_fcntl(int fd, int cmd, ...);
 
 int __wrap_fcntl(int fd, int cmd, ...)
 {

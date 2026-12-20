@@ -27,7 +27,6 @@
 
 #include <cctype>
 #include <cstring>
-#include <random>
 
 namespace coop
 {
@@ -360,12 +359,8 @@ auto seal(const Bytes& key, const nlohmann::json& obj, const Bytes& blob, const 
 
 auto seal(const Bytes& key, const nlohmann::json& obj, const Bytes& blob) -> Bytes
 {
-    std::random_device dev;
-    Bytes              nonce(16);
-    for (auto& b : nonce)
-    {
-        b = (uint8_t)dev();
-    }
+    Bytes nonce(16);
+    xi_local_random(nonce.data(), nonce.size());
     return seal(key, obj, blob, nonce);
 }
 

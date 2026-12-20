@@ -8,6 +8,7 @@ add_library(xilocal STATIC
     ${CMAKE_SOURCE_DIR}/3ds/xilocal/squad_service.cpp
     ${CMAKE_SOURCE_DIR}/3ds/xilocal/coop_seal.cpp
     ${CMAKE_SOURCE_DIR}/3ds/xilocal/coop_net.cpp
+    ${CMAKE_SOURCE_DIR}/3ds/xilocal/coop_passport.cpp
 )
 target_include_directories(xilocal PUBLIC ${CMAKE_SOURCE_DIR}/3ds/xilocal)
 target_link_libraries(xilocal PUBLIC xi_map_lib xi_world_lib xi_connect_lib xi_search_lib xi3ds_compat)

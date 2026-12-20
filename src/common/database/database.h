@@ -92,6 +92,11 @@ public:
     virtual void purgeStatementCaches()
     {
     }
+
+    // Close the calling thread's connection and its statements.
+    virtual void closeConnection()
+    {
+    }
 };
 
 // Get the active database backend.
@@ -199,6 +204,9 @@ auto enableTimers() -> void;
 
 // Close the calling thread's cached statements, freeing their slots on the server.
 auto clearStatementCache() -> void;
+
+// Close the calling thread's connection. The next query opens a new one.
+auto closeConnection() -> void;
 
 // Log the server's prepared statement usage, and purge every thread's cache once it reaches 75% of the limit.
 auto checkStatementUsage() -> void;

@@ -258,6 +258,12 @@ void db::CachingDatabase::purgeStatementCaches()
     ++purgeGeneration_;
 }
 
+void db::CachingDatabase::closeConnection()
+{
+    // The state's statements go before its connection.
+    tlsStates.erase(this);
+}
+
 auto db::CachingDatabase::getSchema() -> std::string
 {
     TracyZoneScoped;

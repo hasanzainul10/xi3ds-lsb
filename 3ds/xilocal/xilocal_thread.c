@@ -128,3 +128,29 @@ void xi_local_cores(int *map, int helpers[4], int *failed)
 					     __ATOMIC_RELAXED);
 	*failed = __atomic_load_n(&helpers_failed, __ATOMIC_RELAXED);
 }
+
+/*
+ * Random bytes from the system. std::random_device gives the same numbers
+ * on every start here, so ids and seals would repeat from card to card.
+ */
+void xi_local_random(void *buf, size_t n)
+{
+	u8 *out = buf;
+	u64 x, z;
+	size_t i;
+
+	if (R_SUCCEEDED(psInit())) {
+		Result got = PS_GenerateRandomBytes(buf, n);
+
+		psExit();
+		if (R_SUCCEEDED(got))
+			return;
+	}
+	x = svcGetSystemTick() ^ (osGetTime() << 20) ^ (uintptr_t)buf;
+	for (i = 0; i < n; i++) {
+		x += 0x9e3779b97f4a7c15ULL;
+		z = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+		z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+		out[i] = (u8)(z ^ (z >> 31));
+	}
+}

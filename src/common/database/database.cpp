@@ -258,6 +258,11 @@ auto db::clearStatementCache() -> void
     getDatabase().clearStatementCache();
 }
 
+auto db::closeConnection() -> void
+{
+    getDatabase().closeConnection();
+}
+
 auto db::checkStatementUsage() -> void
 {
     // SQLite has no server-wide statement limit to watch.

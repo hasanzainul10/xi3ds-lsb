@@ -35,11 +35,17 @@
 #include "search/search_engine.h"
 #include "world/world_engine.h"
 
+#include "common/database.h"
+#include "common/logging.h"
+#include "common/settings.h"
+
 #include <sqlite3.h>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <memory>
@@ -48,6 +54,7 @@
 #include <vector>
 
 #include <malloc.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -117,6 +124,72 @@ void onTerminate()
     }
     setStatus(what);
     std::abort();
+}
+
+// Requests answered before the servers start (xi_local_ask), one at a
+// time, on a thread of their own: a trip waits on the network for up to a
+// minute, and the client's own stack is small.
+struct Ask
+{
+    std::mutex              mutex;
+    std::condition_variable wake;
+    std::string             line;
+    std::string             answer;
+    bool                    started = false;
+    bool                    busy    = false;
+    bool                    done    = false;
+};
+
+Ask ask;
+
+auto askMain(void*) -> void*
+{
+    for (;;)
+    {
+        std::string line;
+        {
+            std::unique_lock lock(ask.mutex);
+            ask.wake.wait(lock, []
+                          {
+                              return ask.busy && !ask.done;
+                          });
+            line = ask.line;
+        }
+        auto answer = squadAsk(line);
+        // The servers' start opens the file again; no handle may stay open.
+        db::closeConnection();
+        {
+            const std::lock_guard lock(ask.mutex);
+            ask.answer = std::move(answer);
+            ask.done   = true;
+        }
+    }
+    return nullptr;
+}
+
+// The little the requests need of what the map server sets up.
+auto askSetUp() -> bool
+{
+    if (chdir(dir.c_str()) != 0)
+    {
+        return false;
+    }
+    mkdir("log", 0777);
+    logging::InitializeLog("visit", "log/visit.log", false);
+    // settings/default/network.lua's file; the servers read it there.
+    settings::set("network.SQL_DATABASE", std::string("xi.sqlite"));
+    settings::set("logging.LOG_INFO", true);
+    settings::set("logging.LOG_WARNING", true);
+    settings::set("logging.LOG_DEBUG", false);
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 256 * 1024);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t  thread;
+    const bool made = pthread_create(&thread, &attr, askMain, nullptr) == 0;
+    pthread_attr_destroy(&attr);
+    return made;
 }
 
 } // namespace
@@ -225,12 +298,64 @@ extern "C" int xi_local_sql(const char* path, const char* sql, int (*row)(void*,
     return result == SQLITE_OK;
 }
 
+extern "C" int xi_local_ask(const char* folder, const char* line)
+{
+    const std::lock_guard lock(ask.mutex);
+    if (state != XI_LOCAL_IDLE || ask.busy)
+    {
+        return 0;
+    }
+    if (!ask.started)
+    {
+        dir = folder;
+        if (!askSetUp())
+        {
+            return 0;
+        }
+        ask.started = true;
+    }
+    ask.line = line;
+    ask.done = false;
+    ask.busy = true;
+    ask.wake.notify_one();
+    return 1;
+}
+
+extern "C" int xi_local_answer(char* out, size_t n)
+{
+    const std::lock_guard lock(ask.mutex);
+    if (!ask.busy)
+    {
+        return -1;
+    }
+    if (!ask.done)
+    {
+        return 0;
+    }
+    std::snprintf(out, n, "%s", ask.answer.c_str());
+    ask.busy = false;
+    ask.answer.clear();
+    return 1;
+}
+
 extern "C" int xi_local_start(const char* folder)
 {
+    {
+        const std::lock_guard lock(ask.mutex);
+        if (ask.busy)
+        {
+            return 0;
+        }
+    }
     int expected = XI_LOCAL_IDLE;
     if (!state.compare_exchange_strong(expected, XI_LOCAL_STARTING))
     {
         return 0;
+    }
+    // The map server sets the logs up again, under its own names.
+    if (ask.started)
+    {
+        logging::ShutDown();
     }
 
     dir       = folder;

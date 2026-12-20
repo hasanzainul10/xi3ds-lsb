@@ -33,6 +33,9 @@
 #include <string>
 #include <vector>
 
+// Random bytes from the system (xilocal_thread.c).
+extern "C" void xi_local_random(void* buf, size_t n);
+
 namespace coop
 {
 

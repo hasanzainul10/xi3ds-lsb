@@ -42,6 +42,17 @@ int xi_local_sql(const char *path, const char *sql,
 		void *user);
 
 /*
+ * Asks the Forever Offline service one request line (squad_service.h)
+ * before the servers start, as a visit to a friend's world needs no world
+ * here. It returns at once: 1, or 0 once the servers were started or while
+ * a request is answered. The working directory becomes dir. Poll
+ * xi_local_answer() for the reply line: 1 when it is in out, 0 while it is
+ * worked on, -1 when nothing was asked.
+ */
+int xi_local_ask(const char *dir, const char *line);
+int xi_local_answer(char *out, size_t n);
+
+/*
  * Starts the servers from dir ("sdmc:/3ds/xiserver") and returns at once:
  * 1, or 0 when they were started before or no thread could be made. The
  * process's working directory becomes dir.
