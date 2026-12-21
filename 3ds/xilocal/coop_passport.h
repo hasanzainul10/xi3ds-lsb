@@ -66,6 +66,13 @@ void updateAway(unsigned charid, const nlohmann::json& host);
 // Unlocks the character as it was before it left. Returns its name.
 auto takeBack(unsigned charid) -> std::string;
 
+// pp.come_home for a visit to an open world: the passport the host sent
+// back replaces the character's rows here and unlocks it, in one
+// transaction. Returns name, already, changes, notes, summary and stamps.
+// Throws Error with code "bad" when the character cannot be taken in, and
+// nothing changes then.
+auto comeHome(const Bytes& zip) -> nlohmann::json;
+
 // The account's characters that are away.
 auto awayList(unsigned accid) -> std::vector<Away>;
 

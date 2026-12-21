@@ -50,6 +50,16 @@ public:
         }
     }
 
+#ifdef XI_LITE
+    // The lite server's co-op passports write a table's columns as the
+    // table has them, so their text is made as the server runs. The text
+    // must outlive the query.
+    [[nodiscard]] static auto runtime(const std::string_view text) -> Query
+    {
+        return Query(text, detail::validateQueryLeadingKeyword(text));
+    }
+#endif
+
     [[nodiscard]] constexpr auto view() const noexcept -> std::string_view
     {
         return text_;
@@ -66,6 +76,15 @@ public:
     }
 
 private:
+#ifdef XI_LITE
+    Query(const std::string_view text, const ResultSetType type)
+    : text_(text)
+    , placeholders_(detail::countPlaceholders(text))
+    , type_(type)
+    {
+    }
+#endif
+
     std::string_view text_;
     std::size_t      placeholders_;
     ResultSetType    type_;

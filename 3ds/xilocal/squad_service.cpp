@@ -1189,8 +1189,7 @@ void unkeep(unsigned charid)
     std::filesystem::remove(outgoing(charid), ec);
 }
 
-// visit_take_back and visit_cancel. Coming home with the host's passport is
-// not on the card yet.
+// visit_take_back and visit_cancel. Come home is visitHome.
 auto doVisit(unsigned accid, const std::string& what, const json& req) -> json
 {
     const auto away = awayChar(accid, req);
@@ -1205,10 +1204,6 @@ auto doVisit(unsigned accid, const std::string& what, const json& req) -> json
     else if (what == "visit_cancel" && away.host.value("arrived", false))
     {
         throw Refused("That character has arrived. Use Come home instead.");
-    }
-    else if (what == "visit_home")
-    {
-        throw Refused("Coming home from a visit is not on the 3DS yet. Take the character back once it may.");
     }
     try
     {
@@ -1631,7 +1626,135 @@ auto visitStartNow(const json& req) -> json
     return tripArrived(trip, got);
 }
 
-// visit_start answered, as reply() answers the rest.
+// launcher_coop.come_home: the host hands the character back, it is put
+// in place here, and the host is told so. Like a trip, the network steps run
+// off the main thread.
+struct Return
+{
+    unsigned                     charid = 0;
+    json                         host;
+    coop::Invite                 invite;
+    std::string                  guest;
+    coop::Bytes                  key;
+    bool                         force = false;
+    std::shared_ptr<coop::Bytes> zip   = std::make_shared<coop::Bytes>();
+};
+
+auto homeBegin(const json& req) -> Return
+{
+    const auto away = awayChar(account(req).id, req);
+    if (!away.host.value("arrived", false))
+    {
+        throw Refused("That character has not arrived there. Use Cancel visit instead.");
+    }
+    Return back;
+    back.charid         = away.charid;
+    back.host           = away.host;
+    back.invite.address = textIn(back.host, "address", "");
+    back.invite.port    = back.host.value("port", 0);
+    back.invite.world   = back.host.contains("world") ? textIn(back.host["world"], "name", "") : std::string();
+    back.invite.open    = back.host.value("open", false);
+    back.invite.pin     = textIn(back.host, "pin", "");
+    back.guest          = "guest:" + textIn(back.host, "guest_id", "");
+    back.key            = coop::fromHex(textIn(back.host, "gkey", ""));
+    back.force          = req.contains("force") && req["force"].is_boolean() && req["force"].get<bool>();
+    if (!back.invite.open)
+    {
+        throw Refused("Only a visit to an open world comes home from the 3DS.");
+    }
+    return back;
+}
+
+auto goHomeCall(const Return& back) -> std::function<json()>
+{
+    return [invite = back.invite, guest = back.guest, key = back.key, force = back.force, zip = back.zip]()
+    {
+        return coop::call(invite, guest, key, { { "op", "go_home" }, { "force", force } }, {}, 90000, zip.get());
+    };
+}
+
+auto homeTakeIn(Return& back) -> json
+{
+    try
+    {
+        return coop::comeHome(*back.zip);
+    }
+    catch (const coop::Error& e)
+    {
+        if (e.code != "bad")
+        {
+            throw;
+        }
+        back.host["bad_return"] = true;
+        coop::updateAway(back.charid, back.host);
+        throw coop::Error(std::string(e.what()) + " Take back brings the character home as it last was.", "bad");
+    }
+}
+
+auto confirmCall(const Return& back, const json& reply) -> std::function<json()>
+{
+    const json request = { { "op", "confirm_home" }, { "generation", reply.contains("generation") ? reply["generation"] : json() } };
+    return [invite = back.invite, guest = back.guest, key = back.key, request]()
+    {
+        return coop::call(invite, guest, key, request, {}, 30000);
+    };
+}
+
+// The host keeps its spent copy until it hears: nothing is lost either way.
+void homeUnconfirmed(json& result)
+{
+    result["notes"].push_back("Your friend's world has not been told yet that the trip home is done.");
+}
+
+void homeDone(const Return& back, const json& result)
+{
+    back.zip->clear();
+    unkeep(back.charid);
+    ShowInfoFmt("visit: {} is home from {}", result.value("name", ""), back.invite.world);
+}
+
+auto visitHome(asio::any_io_executor executor, json req) -> Task<json>
+{
+    auto       back   = homeBegin(req);
+    const auto reply  = co_await offMain(executor, goHomeCall(back));
+    auto       result = homeTakeIn(back);
+    try
+    {
+        co_await offMain(executor, confirmCall(back, reply));
+    }
+    catch (const coop::Error&)
+    {
+        homeUnconfirmed(result);
+    }
+    homeDone(back, result);
+    co_return result;
+}
+
+// The same with no server running.
+auto visitHomeNow(const json& req) -> json
+{
+    auto       back   = homeBegin(req);
+    const auto reply  = goHomeCall(back)();
+    auto       result = homeTakeIn(back);
+    try
+    {
+        confirmCall(back, reply)();
+    }
+    catch (const coop::Error&)
+    {
+        homeUnconfirmed(result);
+    }
+    homeDone(back, result);
+    return result;
+}
+
+auto isTrip(const json& req) -> bool
+{
+    const auto what = req.is_object() ? stringOf(req, "do") : std::string();
+    return what == "visit_start" || what == "visit_home";
+}
+
+// visit_start and visit_home answered, as reply() answers the rest.
 auto visitFailure(std::exception_ptr failed) -> std::string
 {
     try
@@ -1664,6 +1787,10 @@ auto startVisit(asio::any_io_executor executor, json req) -> Task<std::string>
     std::exception_ptr failed;
     try
     {
+        if (stringOf(req, "do") == "visit_home")
+        {
+            co_return visitReply(co_await visitHome(executor, std::move(req)));
+        }
         co_return visitReply(co_await visitStart(executor, std::move(req)));
     }
     catch (...)
@@ -1700,7 +1827,7 @@ auto answer(const json& req) -> json
     {
         return doVisits(acc.id);
     }
-    if (what == "visit_home" || what == "visit_take_back" || what == "visit_cancel")
+    if (what == "visit_take_back" || what == "visit_cancel")
     {
         return doVisit(acc.id, what, req);
     }
@@ -1762,7 +1889,7 @@ auto serve(Scheduler& scheduler, asio::ip::tcp::socket socket) -> Task<void>
                 pending.erase(0, end + 1);
                 auto        req = json::parse(line, nullptr, false);
                 std::string out;
-                if (req.is_object() && stringOf(req, "do") == "visit_start")
+                if (isTrip(req))
                 {
                     out = co_await startVisit(socket.get_executor(), std::move(req));
                 }
@@ -1805,13 +1932,13 @@ auto listen(Scheduler& scheduler, std::shared_ptr<asio::ip::tcp::acceptor> accep
 auto squadAsk(const std::string& line) -> std::string
 {
     const auto req = json::parse(line, nullptr, false);
-    if (!req.is_object() || stringOf(req, "do") != "visit_start")
+    if (!isTrip(req))
     {
         return reply(line);
     }
     try
     {
-        return visitReply(visitStartNow(req));
+        return visitReply(stringOf(req, "do") == "visit_home" ? visitHomeNow(req) : visitStartNow(req));
     }
     catch (...)
     {
