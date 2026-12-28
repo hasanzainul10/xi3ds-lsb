@@ -515,6 +515,7 @@ void unloadZone(const xi::ZoneId zoneId)
     g_PZoneList.erase(zoneId);
     leftZones.erase(zoneId);
     destroy(PZone);
+    luautils::UnloadInteractionZone(zoneId);
 }
 #endif
 

@@ -368,9 +368,10 @@ void applyEquipment(CTrustEntity* PTrust, const sol::table& equip)
 
 #ifdef XI_3DS
 // The server and the game share one heap, and running out of it ends the
-// server. A mate and what the game draws of it take up to about 1 MB.
+// server. It ends with about 900 KB still free, in pieces too small to use.
+// A mate and what the game draws of it take up to about 1 MB.
 constexpr long kCollectBelowKb = 3072;
-constexpr long kRefuseBelowKb  = 1280;
+constexpr long kRefuseBelowKb  = 2048;
 
 auto hasRoomForMate() -> bool
 {

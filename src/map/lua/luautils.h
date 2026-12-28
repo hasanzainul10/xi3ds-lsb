@@ -315,6 +315,7 @@ void SendEntityVisualPacket(uint32 npcId, const char* command);
 void InitInteractionGlobal();
 #ifdef XI_LITE
 void LoadInteractionZone(xi::ZoneId zoneId);
+void UnloadInteractionZone(xi::ZoneId zoneId);
 #endif
 auto GetZone(xi::ZoneId zoneId) -> CZone*;
 auto GetItemByID(uint32 itemId) -> const CItem*;

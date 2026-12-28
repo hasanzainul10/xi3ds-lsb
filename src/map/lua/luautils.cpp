@@ -2509,6 +2509,16 @@ void LoadInteractionZone(const xi::ZoneId zoneId)
         ShowError("luautils::LoadInteractionZone: %s", err.what());
     }
 }
+
+void UnloadInteractionZone(const xi::ZoneId zoneId)
+{
+    const auto result = lua["InteractionGlobal"]["unloadZone"](static_cast<uint16>(zoneId));
+    if (!result.valid())
+    {
+        const sol::error err = result;
+        ShowError("luautils::UnloadInteractionZone: %s", err.what());
+    }
+}
 #endif
 
 auto GetZone(const xi::ZoneId zoneId) -> CZone*
