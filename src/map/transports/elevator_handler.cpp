@@ -244,6 +244,18 @@ void ElevatorHandler::addElevator(const xi::ZoneId zoneId, CNpcEntity* PPlatform
                      });
 }
 
+void ElevatorHandler::removeZone(const xi::ZoneId zoneId)
+{
+    elevators_.write([&](auto& lifts)
+                     {
+                         std::erase_if(lifts,
+                                       [&](const auto& elevator)
+                                       {
+                                           return elevator.zoneID == zoneId;
+                                       });
+                     });
+}
+
 void ElevatorHandler::tick()
 {
     const auto now = earth_time::vanadiel_timestamp_ms();

@@ -24,6 +24,7 @@ function InteractionGlobal.initZones(zoneMapping)
     if ok and type(index) == 'table' then
         InteractionGlobal.index = index
         InteractionGlobal.zonesLoaded = {}
+        InteractionGlobal.fileUses = {}
         local containers = {}
         for i, path in ipairs(index.always) do
             containers[i] = utils.prequire(path)
@@ -51,10 +52,47 @@ function InteractionGlobal.loadZone(zoneId)
 
     InteractionGlobal.zonesLoaded[zoneId] = true
     InteractionGlobal.loadDefaultActionsForZone(zoneId, false)
+    local uses = InteractionGlobal.fileUses
     for _, path in ipairs(index.zones[zoneId] or {}) do
+        -- A file something else loaded first is not ours to unload.
+        if uses[path] or package.loaded[path] == nil then
+            uses[path] = (uses[path] or 0) + 1
+        end
+
         local container = utils.prequire(path)
         container.filename = path
         InteractionGlobal.lookup:addContainerForZone(container, zoneId)
+    end
+end
+
+-- Lite card: drop what loadZone loaded for a zone that is going away.
+-- Containers that a module changed stay, as a fresh copy would lose that.
+function InteractionGlobal.unloadZone(zoneId)
+    local index = InteractionGlobal.index
+    if not index or not InteractionGlobal.zonesLoaded[zoneId] then
+        return
+    end
+
+    InteractionGlobal.zonesLoaded[zoneId] = nil
+    local lookup = InteractionGlobal.lookup
+    lookup:removeZone(zoneId)
+    package.loaded[string.format('scripts/zones/%s/DefaultActions', InteractionGlobal.zones[zoneId])] = nil
+
+    local uses = InteractionGlobal.fileUses
+    for _, path in ipairs(index.zones[zoneId] or {}) do
+        if uses[path] then
+            uses[path] = uses[path] > 1 and uses[path] - 1 or nil
+            local container = package.loaded[path]
+            if
+                not uses[path] and
+                type(container) == 'table' and
+                container.id and
+                not lookup.everywhere[container.id]
+            then
+                package.loaded[path] = nil
+                lookup.containers[container.id] = nil
+            end
+        end
     end
 end
 

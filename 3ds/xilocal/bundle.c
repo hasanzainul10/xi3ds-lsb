@@ -172,11 +172,30 @@ static int bundled_absent(const char *path)
 	       strncmp(rel, "scripts/", 8) == 0;
 }
 
+/*
+ * require() opens a file only to see that it is there, and a script with
+ * kept bytecode (bytecode.cpp) is never read. So the text is copied at the
+ * first read, not at the open. Without memory for the copy, each read goes
+ * to the bundle.
+ */
 struct memfile {
 	char *data;
 	size_t size;
 	size_t at;
+	uint32_t offset; /* in the bundle */
+	int tried; /* to copy it */
 };
+
+static int bundle_read(uint32_t offset, char *buf, size_t size)
+{
+	int ok;
+
+	pthread_mutex_lock(&lock);
+	ok = fseek(bundle, (long)offset, SEEK_SET) == 0 &&
+	     fread(buf, 1, size, bundle) == size;
+	pthread_mutex_unlock(&lock);
+	return ok;
+}
 
 static ssize_t mem_read(void *cookie, char *buf, size_t size)
 {
@@ -185,7 +204,22 @@ static ssize_t mem_read(void *cookie, char *buf, size_t size)
 
 	if (size > left)
 		size = left;
-	memcpy(buf, m->data + m->at, size);
+	if (!size)
+		return 0;
+	if (!m->tried) {
+		m->tried = 1;
+		m->data = malloc(m->size);
+		if (m->data && !bundle_read(m->offset, m->data, m->size)) {
+			free(m->data);
+			m->data = NULL;
+		}
+	}
+	if (m->data) {
+		memcpy(buf, m->data + m->at, size);
+	} else if (!bundle_read(m->offset + m->at, buf, size)) {
+		errno = EIO;
+		return -1;
+	}
 	m->at += size;
 	return (ssize_t)size;
 }
@@ -227,6 +261,7 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 {
 	const struct entry *e;
 	struct memfile *m;
+	FILE *f;
 	cookie_io_functions_t io = { mem_read, NULL, mem_seek, mem_close };
 
 	if (mode[0] != 'r' || strchr(mode, '+'))
@@ -242,24 +277,15 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 	m = malloc(sizeof(*m));
 	if (!m)
 		return NULL;
-	m->data = malloc(e->size ? e->size : 1);
+	m->data = NULL;
 	m->size = e->size;
 	m->at = 0;
-	if (!m->data) {
+	m->offset = e->offset;
+	m->tried = 0;
+	f = fopencookie(m, mode, io);
+	if (!f)
 		free(m);
-		errno = ENOMEM;
-		return NULL;
-	}
-
-	pthread_mutex_lock(&lock);
-	if (fseek(bundle, (long)e->offset, SEEK_SET) != 0 ||
-	    fread(m->data, 1, e->size, bundle) != e->size) {
-		pthread_mutex_unlock(&lock);
-		mem_close(m);
-		return card_fopen(path, mode);
-	}
-	pthread_mutex_unlock(&lock);
-	return fopencookie(m, mode, io);
+	return f;
 }
 
 int __wrap_stat(const char *path, struct stat *st)

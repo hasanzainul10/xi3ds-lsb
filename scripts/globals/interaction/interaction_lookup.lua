@@ -51,6 +51,7 @@ function InteractionLookup:new(original)
     obj.data = obj.data or {}
     obj.containers = obj.containers or {}
     obj.zoneDefaults = obj.zoneDefaults or {}
+    obj.everywhere = obj.everywhere or {} -- ids of containers whose handlers are in for every zone
     return obj
 end
 
@@ -207,6 +208,7 @@ function InteractionLookup:addContainer(container, validZoneTable)
     end
 
     self.containers[container.id] = true
+    self.everywhere[container.id] = validZoneTable == nil or nil
 
     -- Add to lookup
     for _, section in ipairs(container.sections) do
@@ -221,10 +223,15 @@ function InteractionLookup:addContainer(container, validZoneTable)
     end
 end
 
--- Add a container's handlers for one zone, keeping those it has in others
+-- Add a container's handlers for one zone, keeping those it has in others.
+-- A container a module changed is in for every zone already.
 function InteractionLookup:addContainerForZone(container, zoneId)
     if container.id == nil then
         printf('The following container doesn\'t have an id, there is something wrong with the file: ' .. container.filename)
+        return
+    end
+
+    if self.everywhere[container.id] then
         return
     end
 
@@ -235,6 +242,29 @@ function InteractionLookup:addContainerForZone(container, zoneId)
         if secondLevel then
             self.data[zoneId] = self.data[zoneId] or {}
             addHandlers(secondLevel, self.data[zoneId], section.check, container)
+        end
+    end
+end
+
+-- Remove what addDefaultHandlers and addContainerForZone added for a zone
+function InteractionLookup:removeZone(zoneId)
+    self.zoneDefaults[zoneId] = nil
+
+    local zoneData = self.data[zoneId] or {}
+    for secondLevelKey, secondLevel in pairs(zoneData) do
+        for thirdLevelKey, entries in pairs(secondLevel) do
+            local kept = {}
+            for _, entry in ipairs(entries) do
+                if entry.container and self.everywhere[entry.container.id] then
+                    table.insert(kept, entry)
+                end
+            end
+
+            secondLevel[thirdLevelKey] = #kept > 0 and kept or nil
+        end
+
+        if next(secondLevel) == nil then
+            zoneData[secondLevelKey] = nil
         end
     end
 end
@@ -252,6 +282,7 @@ function InteractionLookup:removeContainer(container)
     end
 
     self.containers[container.id] = nil
+    self.everywhere[container.id] = nil
 end
 
 -----------------------------------

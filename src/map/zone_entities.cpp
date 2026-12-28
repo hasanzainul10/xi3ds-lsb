@@ -68,6 +68,7 @@
 #include "utils/moduleutils.h"
 #include "utils/petutils.h"
 #include "utils/synthutils.h"
+#include "utils/zone_unload.h"
 #include "utils/zoneutils.h"
 
 #include <map/ximesh/ximesh.h>
@@ -2177,7 +2178,11 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         }
         else if (PChar->requestedWarp != WarpRequest::None)
         {
+#ifdef XI_3DS
+            const bool ready = true; // the next zone loads once the player has left, see below
+#else
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->profile.home_point.destination);
+#endif
             if (ready)
             {
                 PChar->clearPacketList();
@@ -2191,7 +2196,11 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         }
         else if (PChar->loc.destination != ZONE_NO_DESTINATION)
         {
+#ifdef XI_3DS
+            const bool ready = true; // the next zone loads once the player has left, see below
+#else
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->loc.destination);
+#endif
             if (ready)
             {
                 PChar->clearPacketList();
@@ -2204,8 +2213,18 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
 
         if (shouldErase)
         {
+#ifdef XI_3DS
+            const bool isZoning = PChar->status != xi::Status::Shutdown && ipp != 0;
+            const auto nextZone = PChar->loc.destination;
+#endif
             charutils::removeCharFromZone(PChar);
             it = m_charsToChangeZone.erase(it); // Erase and get next iterator
+#ifdef XI_3DS
+            if (isZoning)
+            {
+                zoneutils::LoadAfterLeaving(scheduler_, config_, m_zone->GetID(), nextZone);
+            }
+#endif
         }
         else
         {

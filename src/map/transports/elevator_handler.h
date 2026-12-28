@@ -36,6 +36,7 @@ class ElevatorHandler : public Singleton<ElevatorHandler>
 public:
     void addElevator(xi::ZoneId zoneId, CNpcEntity* PPlatform, const xi::data::ElevatorData& lift); // Takes a platform once the rest of its zone is in, so the doors it names can be resolved.
     void startElevator(xi::Elevator elevatorID);                                                    // Called when a lever is pulled in the field.
+    void removeZone(xi::ZoneId zoneId);                                                             // Forgets a zone's lifts before the zone is freed.
     void tick();                                                                                    // Recurring task moving elevators
     auto elevatorState(xi::Elevator elevatorID) -> std::optional<xi::ElevatorState>;
 
