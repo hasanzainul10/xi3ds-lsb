@@ -68,6 +68,7 @@
 #include "utils/moduleutils.h"
 #include "utils/petutils.h"
 #include "utils/synthutils.h"
+#include "utils/zone_unload.h"
 #include "utils/zoneutils.h"
 
 #include <map/ximesh/ximesh.h>
@@ -2189,7 +2190,11 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         }
         else if (PChar->requestedWarp != WarpRequest::None)
         {
+#ifdef XI_3DS
+            const bool ready = true; // the next zone loads once the player has left, see below
+#else
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->profile.home_point.destination);
+#endif
             if (!m_charsToChangeZone.contains(PChar))
             {
                 continue; // left while we waited for the zone
@@ -2208,7 +2213,11 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         }
         else if (PChar->loc.destination != ZONE_NO_DESTINATION)
         {
+#ifdef XI_3DS
+            const bool ready = true; // the next zone loads once the player has left, see below
+#else
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->loc.destination);
+#endif
             if (!m_charsToChangeZone.contains(PChar))
             {
                 continue; // left while we waited for the zone
@@ -2226,8 +2235,18 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
 
         if (shouldErase)
         {
+#ifdef XI_3DS
+            const bool isZoning = PChar->status != xi::Status::Shutdown && ipp != 0;
+            const auto nextZone = PChar->loc.destination;
+#endif
             charutils::removeCharFromZone(PChar);
             m_charsToChangeZone.erase(PChar); // (DecreaseZoneCounter did this already for a char in this zone)
+#ifdef XI_3DS
+            if (isZoning)
+            {
+                zoneutils::LoadAfterLeaving(scheduler_, config_, m_zone->GetID(), nextZone);
+            }
+#endif
         }
 
         // We're going to yield to the scheduler every 16 players we process to ensure

@@ -49,6 +49,7 @@ target_sources(xi_map_battle PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/synthutils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/trustutils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/trustutils.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/zone_unload.h
     ${CMAKE_CURRENT_SOURCE_DIR}/zoneutils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/zoneutils.h
 )

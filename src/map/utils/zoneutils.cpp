@@ -54,6 +54,7 @@
 #include "spell.h"
 #include "transports/elevator_handler.h"
 #include "zone_instance.h"
+#include "zone_unload.h"
 
 #include <algorithm>
 #include <execution>
@@ -498,6 +499,68 @@ namespace
 {
 
 detail::LazyLoadState lazyLoad;
+
+#ifdef XI_LITE
+// How many of each zone's timer runs have started and not finished.
+std::map<const CZone*, int> zoneRuns;
+
+// Zones a player has left. They are freed before the next zone loads.
+std::set<xi::ZoneId> leftZones;
+
+void unloadZone(const xi::ZoneId zoneId)
+{
+    CZone* PZone = g_PZoneList[zoneId];
+    ShowInfo(fmt::format("Unloading zone {}", PZone->getName()));
+    ElevatorHandler::getInstance()->removeZone(zoneId);
+    g_PZoneList.erase(zoneId);
+    leftZones.erase(zoneId);
+    destroy(PZone);
+}
+#endif
+
+#ifdef XI_3DS
+// Frees the empty zones that players have left. A zone preloaded for a
+// player who is still signing in is empty too, so it gets ten seconds.
+auto unloadLeftZones(Scheduler& scheduler, const std::vector<xi::ZoneId>& keep) -> Task<void>
+{
+    const auto canGo = [&](const xi::ZoneId zoneId, const CZone* PZone)
+    {
+        return zoneId != xi::ZoneId::Unknown &&
+               std::ranges::find(keep, zoneId) == keep.end() &&
+               PZone->IsIdle(leftZones.contains(zoneId) ? 0s : 10s);
+    };
+
+    std::vector<xi::ZoneId> going;
+    for (const auto& [zoneId, PZone] : g_PZoneList)
+    {
+        if (canGo(zoneId, PZone))
+        {
+            PZone->StopZoneTimers();
+            going.emplace_back(zoneId);
+        }
+    }
+
+    // A zone still running after this is left for UnloadIdleZones.
+    const auto deadline = timer::now() + 2s;
+    for (const auto zoneId : going)
+    {
+        while (g_PZoneList.contains(zoneId) && IsZoneRunning(g_PZoneList[zoneId]) && timer::now() < deadline)
+        {
+            co_await scheduler.yieldFor(5ms);
+        }
+    }
+
+    // The waits above let other tasks run, so look at each zone again.
+    for (const auto zoneId : going)
+    {
+        const auto found = g_PZoneList.find(zoneId);
+        if (found != g_PZoneList.end() && !found->second->HasZoneTimers() && !IsZoneRunning(found->second) && canGo(zoneId, found->second))
+        {
+            unloadZone(zoneId);
+        }
+    }
+}
+#endif
 
 } // namespace
 
@@ -961,6 +1024,20 @@ auto CreateZone(Scheduler& scheduler, MapConfig config, const xi::ZoneId ZoneID)
 
 auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::ZoneId>& zoneIds) -> Task<void>
 {
+#ifdef XI_3DS
+    const bool allLoaded = std::ranges::all_of(zoneIds,
+                                               [](const auto zoneId)
+                                               {
+                                                   return g_PZoneList.contains(zoneId);
+                                               });
+    if (!allLoaded)
+    {
+        // This can wait, and another task may load the same zone meanwhile,
+        // so the list of zones to load is made after it.
+        co_await unloadLeftZones(scheduler, zoneIds);
+    }
+#endif
+
     std::vector<xi::ZoneId> zonesIdsToLoad;
 
     for (const auto zoneId : zoneIds)
@@ -1595,6 +1672,45 @@ auto ZoneTransports(const xi::ZoneId zoneId) -> const std::vector<xi::data::Tran
     return found == zoneTransports.end() ? nullptr : &found->second;
 }
 
+ZoneRun::ZoneRun(const CZone* PZone)
+: PZone_(PZone)
+{
+    ++zoneRuns[PZone_];
+}
+
+ZoneRun::~ZoneRun()
+{
+    const auto found = zoneRuns.find(PZone_);
+    if (found != zoneRuns.end() && --found->second == 0)
+    {
+        zoneRuns.erase(found);
+    }
+}
+
+auto IsZoneRunning(const CZone* PZone) -> bool
+{
+    return zoneRuns.contains(PZone);
+}
+
+void LoadAfterLeaving(Scheduler& scheduler, MapConfig config, const xi::ZoneId leftZone, const xi::ZoneId nextZone)
+{
+    if (leftZone != nextZone)
+    {
+        leftZones.insert(leftZone);
+    }
+
+    if (!lazyLoad.managedZones.contains(nextZone) || GetZone(nextZone))
+    {
+        return;
+    }
+
+    scheduler.postToMainThread(
+        [&scheduler, config, nextZone]() -> Task<void>
+        {
+            co_await LoadZones(scheduler, config, { nextZone });
+        });
+}
+
 void UnloadIdleZones()
 {
     TracyZoneScoped;
@@ -1614,7 +1730,7 @@ void UnloadIdleZones()
         {
             PZone->StopZoneTimers();
         }
-        else
+        else if (!IsZoneRunning(PZone))
         {
             idle.emplace_back(zoneId);
         }
@@ -1622,10 +1738,7 @@ void UnloadIdleZones()
 
     for (const auto zoneId : idle)
     {
-        CZone* PZone = g_PZoneList[zoneId];
-        ShowInfo(fmt::format("Unloading zone {}", PZone->getName()));
-        g_PZoneList.erase(zoneId);
-        destroy(PZone);
+        unloadZone(zoneId);
     }
 
     if (!idle.empty())

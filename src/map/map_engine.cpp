@@ -309,14 +309,15 @@ auto MapEngine::init() -> Task<void>
                 liteprof::note("heap " + std::to_string(xi3ds_heap_free_kb()) + " KB free");
                 // Lua waits until its heap is 1.2 times what it held before
                 // it collects again. With 20 MB held, the 3DS has no room for
-                // that once a zone is loaded, so it collects at 1 MB more.
+                // that once a zone is loaded, so it collects at 1 MB more, or
+                // at 256 KB more when little is left.
                 static size_t heldKb = 0;
                 const size_t  nowKb  = luautils::luaMemoryKb();
                 if (heldKb == 0 || nowKb < heldKb)
                 {
                     heldKb = nowKb;
                 }
-                else if (nowKb > heldKb + 1024)
+                else if (nowKb > heldKb + (xi3ds_heap_free_kb() < 3072 ? 256 : 1024))
                 {
                     const auto start = std::chrono::steady_clock::now();
                     lua.collect_garbage();

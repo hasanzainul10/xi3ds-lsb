@@ -81,6 +81,7 @@ using RegionsDataset      = xi::data::datasets::zones::regions::Dataset;
 #include "utils/charutils.h"
 #include "utils/moduleutils.h"
 #include "utils/mountutils.h"
+#include "utils/zone_unload.h"
 
 #include <map/navmesh/detour_navmesh.h>
 #include <map/navmesh/navmesh.h>
@@ -1166,6 +1167,9 @@ void CZone::createZoneTimers()
         kLogicUpdateInterval,
         [this]() -> Task<void>
         {
+#ifdef XI_LITE
+            const zoneutils::ZoneRun run(this);
+#endif
             co_await this->ZoneServer(timer::now());
         });
 
@@ -1173,6 +1177,9 @@ void CZone::createZoneTimers()
         kTriggerAreaInterval,
         [this]() -> Task<void>
         {
+#ifdef XI_LITE
+            const zoneutils::ZoneRun run(this);
+#endif
             co_await this->CheckTriggerAreas();
         });
 }

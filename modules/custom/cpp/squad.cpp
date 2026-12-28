@@ -39,6 +39,7 @@
 //
 
 #include "common/database.h"
+#include "common/lite_prof.h"
 #include <algorithm>
 #include "map/ability.h"
 #include "map/recast_container.h"
@@ -58,12 +59,14 @@
 #include "map/utils/itemutils.h"
 #include "map/map_session.h"
 #include "map/party.h"
+#include "map/enums/chat_message_type.h"
 #include "map/enums/msg_std.h"
 #include "map/packets/c2s/0x077_group_change2.h"
 #include "map/mob_spell_container.h"
 #include "map/spell.h"
 #include "map/blue_spell.h"
 #include "map/packets/basic.h"
+#include "map/packets/s2c/0x017_chat_std.h"
 #include "map/packets/entity_update.h" // MODEL_EQUIPPED (squadRefreshLook)
 #include "map/ai/controllers/trust_controller.h"
 #include "map/ai/helpers/gambits_container.h"
@@ -94,6 +97,10 @@
 #include <optional>
 #include <string>
 #include <tuple>
+
+#ifdef XI_3DS
+extern "C" long xi3ds_heap_free_kb(void);
+#endif
 
 namespace
 {
@@ -359,6 +366,24 @@ void applyEquipment(CTrustEntity* PTrust, const sol::table& equip)
     PTrust->updatemask |= UPDATE_HP;
 }
 
+#ifdef XI_3DS
+// The server and the game share one heap, and running out of it ends the
+// server. A mate and what the game draws of it take up to about 1 MB.
+constexpr long kCollectBelowKb = 3072;
+constexpr long kRefuseBelowKb  = 1280;
+
+auto hasRoomForMate() -> bool
+{
+    liteprof::note("squad call with " + std::to_string(xi3ds_heap_free_kb()) + " KB free");
+    if (xi3ds_heap_free_kb() < kCollectBelowKb)
+    {
+        ::lua.collect_garbage();
+    }
+
+    return xi3ds_heap_free_kb() >= kRefuseBelowKb;
+}
+#endif
+
 void limitWeaponSkills(CTrustEntity* PTrust, uint16 onlyWs = 0); // below: weapon skills like a player's
 
 // Every weapon skill each squad mate could use when it was called (before a chosen one narrows the list), for the menu
@@ -372,6 +397,15 @@ auto spawnSquadMate(CLuaBaseEntity* master, const sol::table& spec) -> std::opti
     }
 
     auto* PChar = static_cast<CCharEntity*>(master->GetBaseEntity());
+
+#ifdef XI_3DS
+    if (!hasRoomForMate())
+    {
+        ShowWarning("[SQUAD] SpawnSquadMate: %ld KB of memory left, not called", xi3ds_heap_free_kb());
+        PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3, "The 3DS is low on memory here. Change zones, then call your squad again.");
+        return std::nullopt;
+    }
+#endif
 
     const int mJob   = spec.get_or("mjob", 0);
     const int sJob   = spec.get_or("sjob", 0);
