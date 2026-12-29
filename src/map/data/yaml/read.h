@@ -36,6 +36,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -250,10 +251,17 @@ auto read(const std::string_view yaml) -> T
     }
 
     value = readYaml<T>(yaml);
-    bytes.clear();
-    if (!glz::write_beve(value, bytes))
+    // The value stands without its copy, which a later read can make.
+    try
     {
-        pack::add(key, bytes);
+        bytes.clear();
+        if (!glz::write_beve(value, bytes))
+        {
+            pack::add(key, bytes);
+        }
+    }
+    catch (const std::bad_alloc&)
+    {
     }
     return value;
 }

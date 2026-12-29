@@ -48,6 +48,7 @@
 #include "mob_spell_list.h"
 #include "mobutils.h"
 #include "mountutils.h"
+#include "region_pack.h"
 #include "roam_region.h"
 #include "spawn_handler.h"
 #include "spawn_slot.h"
@@ -329,6 +330,21 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
         {
             continue;
         }
+
+#ifdef XI_LITE
+        // A region is missing when the heap had no room for it. On the 3DS std::exit hangs the whole app, game
+        // included, and a spawn has no position but its region, so the zone goes on without this mob.
+        const auto missing = std::ranges::find_if(spawn.Regions,
+                                                  [&](const auto& name)
+                                                  {
+                                                      return !PZone->roamRegion(name);
+                                                  });
+        if (missing != spawn.Regions.end())
+        {
+            ShowErrorFmt("InsertMobs: spawn {} is left out, as region '{}' is not loaded", spawn.Id, *missing);
+            continue;
+        }
+#endif
 
         {
             auto* PMob = new CMobEntity;
@@ -839,6 +855,23 @@ auto LoadNPCList(Scheduler& scheduler, const std::vector<xi::ZoneId>& zoneIds, c
 
 void LoadRoamRegions(CZone* PZone)
 {
+    const auto add = [PZone](std::string name, RoamRegion region)
+    {
+        const auto* added = PZone->addRoamRegion(name, std::move(region));
+
+        if (!added->hasWalkableSurface(*PZone->navMesh()))
+        {
+            ShowWarningFmt("LoadRoamRegions: {} does not sit on the navmesh of zone {}", name, static_cast<uint16>(PZone->GetID()));
+        }
+    };
+
+#ifdef XI_LITE
+    if (regionpack::load(PZone->GetID(), add))
+    {
+        return;
+    }
+#endif
+
     const auto regions = xi::data::loadZoneFile<RegionsDataset>(PZone->GetID());
     if (!regions)
     {
@@ -868,12 +901,7 @@ void LoadRoamRegions(CZone* PZone)
             holes.push_back(std::move(hole));
         }
 
-        const auto* added = PZone->addRoamRegion(region.Name, RoamRegion(outer, holes));
-
-        if (!added->hasWalkableSurface(*PZone->navMesh()))
-        {
-            ShowWarningFmt("LoadRoamRegions: {} does not sit on the navmesh of zone {}", region.Name, static_cast<uint16>(PZone->GetID()));
-        }
+        add(region.Name, RoamRegion(outer, holes));
     }
 }
 
