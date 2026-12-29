@@ -152,17 +152,18 @@ constexpr float kKeepYalms = 100.0f;
 
 } // namespace
 
-auto DetourNavMesh::loadTiles(const std::vector<size_t>& wanted) -> void
+auto DetourNavMesh::loadTiles(const std::vector<size_t>& wanted) -> bool
 {
     if (wanted.empty())
     {
-        return;
+        return true;
     }
 
+    // The card refuses opens while the game holds its most files.
     FILE* file = std::fopen(filename_.c_str(), "rb");
     if (!file)
     {
-        return;
+        return false;
     }
 
     for (const auto i : wanted)
@@ -193,6 +194,7 @@ auto DetourNavMesh::loadTiles(const std::vector<size_t>& wanted) -> void
     }
 
     std::fclose(file);
+    return true;
 }
 
 auto DetourNavMesh::tileLoaded(const position_t& position) const -> bool
@@ -270,7 +272,10 @@ auto DetourNavMesh::keepNear(const std::vector<position_t>& positions) -> void
         }
     }
 
-    loadTiles(wanted);
+    if (!loadTiles(wanted))
+    {
+        lastCentres_.clear();
+    }
 }
 #endif
 
@@ -533,6 +538,14 @@ auto DetourNavMesh::findPath(const position_t& start, const position_t& end, con
                  zoneID_,
                  kMaxNavPolys);
 
+#ifdef XI_3DS
+    // Off the loaded tiles, answer as a zone without a mesh does.
+    if (!tileLoaded(start) || !tileLoaded(end))
+    {
+        return PathResult{ .points = { pathpoint_t{ end, 0s, false } } };
+    }
+#endif
+
     const auto filter    = makeFilter(avoidLinks);
     const auto startPoly = lookupPoly(toDetour(start), polyPickExt, filter);
     if (!startPoly)
@@ -699,6 +712,13 @@ auto DetourNavMesh::findClosestValidPoint(const position_t& position) const -> M
     TracyZoneScopedS(12);
 
     DebugNavmesh("DetourNavMesh::findClosestValidPoint (%f, %f, %f) (%u)", position.x, position.y, position.z, zoneID_);
+#ifdef XI_3DS
+    // Off the loaded tiles, answer as a zone without a mesh does.
+    if (!tileLoaded(position))
+    {
+        return position;
+    }
+#endif
 
     const auto hit = lookupPoly(toDetour(position), largePolyPickExt, makeFilter(AvoidLinks::No));
     if (!hit)
@@ -721,6 +741,14 @@ auto DetourNavMesh::findFurthestValidPoint(const position_t& startPosition, cons
                  endPosition.y,
                  endPosition.z,
                  zoneID_);
+
+#ifdef XI_3DS
+    // Off the loaded tiles, answer as a zone without a mesh does.
+    if (!tileLoaded(startPosition))
+    {
+        return endPosition;
+    }
+#endif
 
     const auto filter    = makeFilter(AvoidLinks::No);
     const auto startPoly = lookupPoly(toDetour(startPosition), largePolyPickExt, filter);
@@ -748,6 +776,15 @@ auto DetourNavMesh::findFurthestValidPoint(const position_t& startPosition, cons
 auto DetourNavMesh::moveAlongSurface(const position_t& start, const position_t& end, position_t& result) const -> bool
 {
     TracyZoneScoped;
+
+#ifdef XI_3DS
+    // Off the loaded tiles, answer as a zone without a mesh does.
+    if (!tileLoaded(start))
+    {
+        result = end;
+        return true;
+    }
+#endif
 
     // A tight start extent assumes the entity is on the mesh; report failure otherwise so the caller free-moves back on.
     const auto filter    = makeFilter(AvoidLinks::No);
@@ -785,6 +822,13 @@ auto DetourNavMesh::snapToValidPosition(position_t& position) const -> void
     TracyZoneScoped;
 
     DebugNavmesh("DetourNavMesh::snapToValidPosition (%f, %f, %f) (%u)", position.x, position.y, position.z, zoneID_);
+#ifdef XI_3DS
+    // Off the loaded tiles, answer as a zone without a mesh does.
+    if (!tileLoaded(position))
+    {
+        return;
+    }
+#endif
 
     const auto filter = makeFilter(AvoidLinks::No);
     const auto spos   = toDetour(position);
