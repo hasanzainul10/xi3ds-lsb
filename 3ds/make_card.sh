@@ -57,7 +57,10 @@ grep -n "INACTIVITY_WATCHDOG_PERIOD" "$out/settings/default/main.lua"
 python3 "$src/3ds/make_container_index.py" "$out"
 python3 "$src/3ds/make_defer_list.py" "$out"
 python3 "$src/3ds/make_bundle.py" "$out"
+"$src/3ds/make_bytecode.sh" "$out"
 python3 "$src/3ds/make_data_stamp.py" "$out"
+# Built beforehand with make_zone_bake.sh. It needs the stamp.
+"/w/3ds-deps/zone_bake-${BUILD:-build-trial}" "$out"
 grep -n "SQL_DATABASE" "$out/settings/default/network.lua"
 du -sh "$out"
 find "$out" -type f | wc -l

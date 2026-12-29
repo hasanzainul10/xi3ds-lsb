@@ -36,6 +36,7 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <stdexcept>
 
 // earcut wants 2D points
 namespace mapbox::util
@@ -116,10 +117,14 @@ RoamRegion::RoamRegion(const Ring& outer, const std::vector<Ring>& holes)
     const auto indices = triangulate(rings);
 
     // indices address the rings as one flat vertex run, in ring order
-    const auto vertices = rings | std::views::join | std::ranges::to<Ring>();
-    if (vertices.empty())
+    vertices_ = rings | std::views::join | std::ranges::to<Ring>();
+    if (vertices_.empty())
     {
         return;
+    }
+    if (vertices_.size() > std::numeric_limits<uint16>::max())
+    {
+        throw std::length_error("roam region has too many corners");
     }
 
     // keep a running area total so sampling can pick a triangle by its share of the region
@@ -128,25 +133,75 @@ RoamRegion::RoamRegion(const Ring& outer, const std::vector<Ring>& holes)
     triangles_.reserve(indices.size() / 3);
     for (size_t i = 0; i + 2 < indices.size(); i += 3)
     {
-        const auto& a = vertices[indices[i]];
-        const auto& b = vertices[indices[i + 1]];
-        const auto& c = vertices[indices[i + 2]];
+        const auto a = static_cast<uint16>(indices[i]);
+        const auto b = static_cast<uint16>(indices[i + 1]);
+        const auto c = static_cast<uint16>(indices[i + 2]);
 
-        areaSum += std::abs(signedArea(a, b, c)) * 0.5f;
-        triangles_.push_back({ .a = a, .b = b, .c = c, .areaSum = areaSum });
+        areaSum += std::abs(signedArea(vertices_[a], vertices_[b], vertices_[c])) * 0.5f;
+        triangles_.push_back({ .a = a, .b = b, .c = c, .unused = 0, .areaSum = areaSum });
     }
 
+    ringEnds_.reserve(rings.size());
+    uint32 end = 0;
     for (const auto& ring : rings)
     {
-        for (size_t i = 0; i < ring.size(); ++i)
-        {
-            edges_.push_back({ .a = ring[i], .b = ring[(i + 1) % ring.size()] });
-        }
+        end += static_cast<uint32>(ring.size());
+        ringEnds_.push_back(end);
     }
 
+    setBounds();
+}
+
+void RoamRegion::setBounds()
+{
     // the box every query checks before touching the triangles
-    boundsX_ = std::ranges::minmax(vertices | std::views::transform(&Vector3::x));
-    boundsZ_ = std::ranges::minmax(vertices | std::views::transform(&Vector3::z));
+    boundsX_ = std::ranges::minmax(vertices_ | std::views::transform(&Vector3::x));
+    boundsZ_ = std::ranges::minmax(vertices_ | std::views::transform(&Vector3::z));
+}
+
+void RoamRegion::write(std::FILE* file) const
+{
+    const uint32 counts[3] = { static_cast<uint32>(vertices_.size()), static_cast<uint32>(ringEnds_.size()), static_cast<uint32>(triangles_.size()) };
+    std::fwrite(counts, sizeof(counts), 1, file);
+    std::fwrite(vertices_.data(), sizeof(Vector3), vertices_.size(), file);
+    std::fwrite(ringEnds_.data(), sizeof(uint32), ringEnds_.size(), file);
+    std::fwrite(triangles_.data(), sizeof(Triangle), triangles_.size(), file);
+}
+
+auto RoamRegion::read(std::FILE* file) -> Maybe<RoamRegion>
+{
+    static_assert(sizeof(Vector3) == 12 && sizeof(Triangle) == 12);
+
+    constexpr uint32 kMost = std::numeric_limits<uint16>::max();
+    uint32           counts[3];
+    if (std::fread(counts, sizeof(counts), 1, file) != 1 || counts[0] == 0 || counts[0] > kMost || counts[1] == 0 || counts[1] > counts[0] || counts[2] > 2 * kMost)
+    {
+        return std::nullopt;
+    }
+
+    RoamRegion region;
+    region.vertices_.resize(counts[0]);
+    region.ringEnds_.resize(counts[1]);
+    region.triangles_.resize(counts[2]);
+    if (std::fread(region.vertices_.data(), sizeof(Vector3), counts[0], file) != counts[0] ||
+        std::fread(region.ringEnds_.data(), sizeof(uint32), counts[1], file) != counts[1] ||
+        std::fread(region.triangles_.data(), sizeof(Triangle), counts[2], file) != counts[2])
+    {
+        return std::nullopt;
+    }
+
+    // a damaged file must not index past the corners
+    const auto past = [&](const Triangle& triangle)
+    {
+        return std::max({ triangle.a, triangle.b, triangle.c }) >= counts[0];
+    };
+    if (std::ranges::any_of(region.triangles_, past) || !std::ranges::is_sorted(region.ringEnds_) || region.ringEnds_.back() != counts[0])
+    {
+        return std::nullopt;
+    }
+
+    region.setBounds();
+    return region;
 }
 
 auto RoamRegion::contains(const float x, const float z) const -> bool
@@ -165,9 +220,13 @@ auto RoamRegion::contains(const float x, const float z) const -> bool
     return std::ranges::any_of(triangles_,
                                [&](const Triangle& triangle)
                                {
-                                   const auto ab = signedArea(triangle.a, triangle.b, point);
-                                   const auto bc = signedArea(triangle.b, triangle.c, point);
-                                   const auto ca = signedArea(triangle.c, triangle.a, point);
+                                   const auto& a = vertices_[triangle.a];
+                                   const auto& b = vertices_[triangle.b];
+                                   const auto& c = vertices_[triangle.c];
+
+                                   const auto ab = signedArea(a, b, point);
+                                   const auto bc = signedArea(b, c, point);
+                                   const auto ca = signedArea(c, a, point);
 
                                    // winding is whatever the ring was authored with, so accept either sign as long as it agrees
                                    return (ab >= 0.0f && bc >= 0.0f && ca >= 0.0f) || (ab <= 0.0f && bc <= 0.0f && ca <= 0.0f);
@@ -206,9 +265,9 @@ auto RoamRegion::closestPoint(const position_t& position) const -> position_t
     // three edges per triangle, nearest one wins
     for (const auto& triangle : triangles_)
     {
-        consider(triangle.a, triangle.b);
-        consider(triangle.b, triangle.c);
-        consider(triangle.c, triangle.a);
+        consider(vertices_[triangle.a], vertices_[triangle.b]);
+        consider(vertices_[triangle.b], vertices_[triangle.c]);
+        consider(vertices_[triangle.c], vertices_[triangle.a]);
     }
 
     return closest;
@@ -231,19 +290,23 @@ auto RoamRegion::isOffRegionSurface(const position_t& position) const -> bool
     const Vector3 point{ .x = position.x, .y = 0.0f, .z = position.z };
     for (const auto& triangle : triangles_)
     {
-        const auto area = signedArea(triangle.a, triangle.b, triangle.c);
+        const auto& a = vertices_[triangle.a];
+        const auto& b = vertices_[triangle.b];
+        const auto& c = vertices_[triangle.c];
+
+        const auto area = signedArea(a, b, c);
         if (area == 0.0f)
         {
             continue;
         }
 
         // barycentric weights of the point, which blend the corner heights into the surface height under it
-        const auto weightA = signedArea(triangle.b, triangle.c, point) / area;
-        const auto weightB = signedArea(triangle.c, triangle.a, point) / area;
-        const auto weightC = signedArea(triangle.a, triangle.b, point) / area;
+        const auto weightA = signedArea(b, c, point) / area;
+        const auto weightB = signedArea(c, a, point) / area;
+        const auto weightC = signedArea(a, b, point) / area;
         if (weightA >= 0.0f && weightB >= 0.0f && weightC >= 0.0f)
         {
-            const auto surfaceY = weightA * triangle.a.y + weightB * triangle.b.y + weightC * triangle.c.y;
+            const auto surfaceY = weightA * a.y + weightB * b.y + weightC * c.y;
             return std::abs(position.y - surfaceY) > kSurfaceGap;
         }
     }
@@ -268,19 +331,30 @@ auto RoamRegion::clampToRegion(const position_t& from, const Vector3& direction,
     }
 
     // first crossing of a ring edge; the ray may leave and come back
-    float nearest = distance;
-    for (const auto& edge : edges_)
+    float  nearest = distance;
+    size_t ring    = 0;
+    size_t start   = 0;
+    for (size_t i = 0; i < vertices_.size(); ++i)
     {
-        const float ex    = edge.b.x - edge.a.x;
-        const float ez    = edge.b.z - edge.a.z;
+        while (i >= ringEnds_[ring])
+        {
+            start = ringEnds_[ring++];
+        }
+
+        // each ring closes back onto its first corner
+        const auto& a = vertices_[i];
+        const auto& b = vertices_[i + 1 < ringEnds_[ring] ? i + 1 : start];
+
+        const float ex    = b.x - a.x;
+        const float ez    = b.z - a.z;
         const float denom = direction.x * ez - direction.z * ex;
         if (std::abs(denom) < 1e-6f)
         {
             continue;
         }
 
-        const float dx = edge.a.x - from.x;
-        const float dz = edge.a.z - from.z;
+        const float dx = a.x - from.x;
+        const float dz = a.z - from.z;
         const float t  = (dx * ez - dz * ex) / denom;
         const float u  = (dx * direction.z - dz * direction.x) / denom;
         if (t > 1e-4f && t < nearest && u >= 0.0f && u <= 1.0f)
@@ -313,9 +387,9 @@ auto RoamRegion::samplePoint() const -> position_t
     }
 
     // mix the corners by those weights, y included
-    const auto& a = triangle.a;
-    const auto& b = triangle.b;
-    const auto& c = triangle.c;
+    const auto& a = vertices_[triangle.a];
+    const auto& b = vertices_[triangle.b];
+    const auto& c = vertices_[triangle.c];
 
     position_t point;
     point.x = a.x + u * (b.x - a.x) + v * (c.x - a.x);

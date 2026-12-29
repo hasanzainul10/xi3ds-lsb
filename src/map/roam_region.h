@@ -27,6 +27,7 @@
 #include <map/ximesh/vector3.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <vector>
 
 class NavMesh;
@@ -40,6 +41,10 @@ public:
     using Ring = std::vector<Vector3>;
 
     RoamRegion(const Ring& outer, const std::vector<Ring>& holes);
+
+    // A triangulated region as 3ds/tools/zone_bake.cpp stores it. Reading one back takes no triangulation and no spare memory.
+    void        write(std::FILE* file) const;
+    static auto read(std::FILE* file) -> Maybe<RoamRegion>;
 
     auto contains(float x, float z) const -> bool;
 
@@ -65,27 +70,28 @@ public:
     auto isOffRegionSurface(const position_t& position) const -> bool;
 
 private:
+    // corners are indices into vertices_, as a large zone has tens of thousands of them
     struct Triangle
     {
-        Vector3 a;
-        Vector3 b;
-        Vector3 c;
-        float   areaSum; // running total of triangle areas, for the weighted pick
+        uint16 a;
+        uint16 b;
+        uint16 c;
+        uint16 unused;
+        float  areaSum; // running total of triangle areas, for the weighted pick
     };
+
+    RoamRegion() = default;
+
+    void setBounds();
 
     auto samplePoint() const -> position_t;
     auto acceptPoint(const position_t& point, const NavMesh* navMesh) const -> Maybe<position_t>;
 
-    struct Edge
-    {
-        Vector3 a;
-        Vector3 b;
-    };
-
     std::vector<Triangle> triangles_;
 
-    // ring edges, outer and holes
-    std::vector<Edge> edges_;
+    // every ring's corners in order, outer ring first, and where each ring ends
+    std::vector<Vector3> vertices_;
+    std::vector<uint32>  ringEnds_;
 
     // rejects a position before it walks the triangles
     std::ranges::minmax_result<float> boundsX_{};

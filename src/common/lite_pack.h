@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <iterator>
 #include <mutex>
+#include <new>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -247,7 +248,17 @@ inline void add(Store& s, const uint64_t key, const std::string_view bytes)
     {
         load(s);
     }
-    s.pending[key] = bytes;
+    // A copy only saves time later, so one with no room in memory is left out. The string is made first: a failure
+    // must not leave an empty copy under the key.
+    try
+    {
+        std::string copy(bytes);
+        s.pending.insert_or_assign(key, std::move(copy));
+    }
+    catch (const std::bad_alloc&)
+    {
+        return;
+    }
     s.pendingBytes += bytes.size();
     if (s.pending.size() >= kPendingCount || s.pendingBytes >= kPendingBytes)
     {

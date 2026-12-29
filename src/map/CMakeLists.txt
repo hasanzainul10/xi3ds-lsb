@@ -127,6 +127,8 @@ set(MAP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/recast_container.h
     ${CMAKE_CURRENT_SOURCE_DIR}/roe.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/roe.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/region_pack.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/region_pack.h
     ${CMAKE_CURRENT_SOURCE_DIR}/roam_region.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/roam_region.h
     ${CMAKE_CURRENT_SOURCE_DIR}/socket.h
