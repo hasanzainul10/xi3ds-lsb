@@ -1,0 +1,830 @@
+# Hand entries for the travel route table (realistic travel). Read by gen_travel_mesh.py.
+# Every entry was checked against the maps, the wikis or the client's collision; the comment above it says what is there.
+# ("R:", "R2:", "R3:" and "D:" name the reviewer's own notes, which are not in this repository: nothing here depends on
+# them.) Only confirmed findings are here; the uncertain ones are listed at the end, left out.
+#
+# Before any entry the generator applies the wall rule: every jump link whose horizontal leg,
+# 1.0 yalm above its upper end, first hits a steep or barrier triangle of the collision mesh is closed. It seals the
+# West Ronfaure watchtower walkway, separates the Metalworks floors (the lifts below are the only way) and closes the
+# Jugner Forest KRT enclave link that an entry here used to close.
+# Coordinates are FFXI x y z (y down).
+#
+#   <zone key> block  ax ay az  bx by bz   close the mesh jump link with these two ends, both ways
+#   <zone key> open   ax ay az  bx by bz   walk the jump link with these ends both ways, bots too (stairs the mesh
+#                                          turned into a link)
+#   <zone key> bridge ax ay az  bx by bz   link the ground polys near a with those near b, both ways (a mesh defect;
+#                                          a = b: a corner touch). A gap of about 0.5 yalm at equal height is one mesh
+#                                          cell, a thin wall or fence: the generator refuses such a bridge
+#   <zone key> oneway ax ay az  bx by bz   the same, from a to b only (a drop the mesh missed)
+#   <zone key> snap   radius  x y z  [vx vy vz]
+#                                          the route point at x y z (its data coordinates, rounded to 0.1) stands on the
+#                                          largest group of ground polys within radius of it (or of the walk-out point
+#                                          v: a door, at the group's point nearest v), not on the nearest poly. For
+#                                          points that snapped onto an arch, a roof or a fragment of a few polys
+#   <zone key> mechanism oneway|twoway seconds  ax ay az  bx by bz  name
+#                                          a lift, geyser or warp pad: the member is placed from a to b (and back for
+#                                          twoway) after `seconds`, no walking. a and b become route points.
+#                                          seconds/needs (10/access=giant_scale): only when `needs` is granted
+#   <zone key> door twoway|oneway|closed needs seconds  cx cy cz r  [ax ay az  bx by bz]  name
+#                                          a door, gate or lever door: the ground polys whose centre is within r (3D)
+#                                          of c are cut out of the mesh. a and b, a spot on each side, become route
+#                                          points joined by the door's own edge (oneway: a to b only; closed: no edge,
+#                                          no a and b), which the finder passes after `seconds` when the player's
+#                                          access grants `needs` (a member in the party shares it)
+#   <zone key> gate <to zone key> needs [@x,y,z] name
+#                                          the zone lines from this area to that one pass only when `needs` is granted
+#                                          (a door in front of them, or the event that moves you, checks it). With
+#                                          @x,y,z only the line whose exit is there (within 1 yalm): where two areas
+#                                          share several lines, each is gated on its own
+#   <zone key> scene needs seconds  ax ay az  <to zone key>  bx by bz  name
+#                                          a zone change made by an event (a trigger area, a door that moves you), one
+#                                          way, with no zone line in the data: a and b become route points
+#   <zone key> point x y z name            a route point of its own: a part of the area that no line,
+#                                          warp or mechanism stands in (a loose end there joins it; a bridge or door
+#                                          into that part then has a route point whose path it changes)
+#   <zone key> trap  x y z name            the ground here is a real dead end: one falls in and leaves only by
+#                                          warp (a player too). The finder gives a member there no way on foot, instead
+#                                          of joining it to the nearest route point. Only for traps proven by a walk
+#   needs: - (nothing) | key=NAME[+NAME...] (xi.keyItem names, all of them) | mission=LOG.ID (completed:
+#          xi.mission.log_id[LOG], xi.mission.id[log][ID]) | access=NAME (a scripted check, see travel_route.lua ctx)
+
+# ---------------------------------------------------------------------------------------------------- links to close
+# R: "104 Jugner Forest": main to the KRT enclave, a 1.09 link (exit only from KRT). The wall rule now closes it (it
+# goes through a wall), so it has no entry here. The enclave's way out (1.50) stays a drop.
+# R2: "61 Mount Zhayolm": the east and Vozold (west) halves are separate (JP 3712, 6792); the mesh joins them across a
+# flat y = 0 plane (the sea). Tested: Vozold separates. Validated.
+mount_zhayolm   block   639.2 -0.0 -16.2   640.7 3.2 -16.3
+mount_zhayolm   block   -514.4 -5.3 340.2   -513.6 -0.1 340.8
+
+# ------------------------------------------------------------------------------------------------ links to walk both ways
+# R: "248 Selbina": the pier is cut from the town at two stair links (rises 2.46 and 2.42). Tested: with both open the
+# boat point joins the town at climb 0.
+selbina         open    -19.0 0.9 -23.5   -18.9 -1.5 -24.5
+selbina         open    11.8 -0.1 -35.3   12.4 -2.5 -38.8
+
+# ----------------------------------------------------------------------------------------------- bridges (mesh defects)
+# R: "104 Jugner Forest": the Carpenters' Landing line #9 sits in a 10-poly pocket touching main at one corner; no source
+# marks it as special. Bridge validated.
+jugner_forest   bridge  -531.0 3.4 333.5   -531.0 3.4 333.5
+# R: "113 Cape Teriggan": the Valley of Sorrows coast line touches the cape at one corner, no ledge in any source.
+# Bridge validated.
+cape_teriggan   bridge  286.0 -1.6 -55.5   286.0 -1.6 -55.5
+# R: "142 Yughott Grotto": a corner touch inside Map 1 (Ghelsba Outpost and Fort Ghelsba). Bridge validated.
+yughott_grotto  bridge  334.0 -42.6 107.8   334.0 -42.6 107.8
+# R2: "102 La Theine Plateau and 193 Ordelle's Caves": La Theine's H-10 ravine reaches the plateau only through
+# Ordelle's Caves (Allakhazam, JP 2054). Inside, the F-7 side (O1) and the H-7 side (O2) join at a corner
+# seam, clear both ways in the collision; the guides walk from both entrances to the I-5 room. Validated.
+ordelles_caves  bridge  -21.8 31.3 435.7   -22.4 31.9 438.6
+# R2: "198 Maze of Shakhrami": the P69 part and the Buburimu line's part join at a 0.3 to 0.8 yalm seam. Validated.
+maze_of_shakhrami bridge 420.4 -8.1 -145.6   418.5 -7.3 -148.0
+# R2: "204 Fei'Yin": the climbs beside the Cermet Gates are a staircase (0.5 yalm steps and one 1.74 yalm riser,
+# collision profile; BG Trial by Ice "go down the stairs"). Bridged, instead of opening the odd 3.4 to 4.4 links.
+# Tested: the whole zone becomes one group. Validated.
+feiyin          bridge  198.0 -24.5 -40.0   200.0 -24.7 -40.0
+feiyin          bridge  203.5 -25.3 -40.0   205.5 -27.0 -40.0
+feiyin          bridge  203.5 -25.3 160.0   205.5 -27.0 160.0
+
+# --------------------------------------------------------------------------------------------------- one-way links
+# R: "205 Ifrit's Cauldron": the Cloister of Flames part is reached only by dropping from the crater ledges (JP, BG).
+# Here the walking map has a gap of one cell in a tunnel: the game's own floor goes on through it (12.3, 12.0, 12.7 from
+# x 20 to 24, no ledge), so both ways.
+ifrits_cauldron bridge  21.5 11.6 141.0   20.5 12.4 140.5
+# R2: "102 La Theine Plateau and 193 Ordelle's Caves": a 26 yalm hole drop from the upper map (O1) to the Morbolger
+# section (O3), clear in the collision; the sources describe holes on the upper map dropping there (which hole is not
+# certain; the drop is real). With the O1-O2 seam it joins the cave: plateau to ravine works both ways (O3 climbs back
+# to O1 by the mesh's own 4 to 5 yalm drop the other way).
+ordelles_caves  oneway  -43.8 1.7 -75.5   -44.5 27.7 -75.0
+# R2: "198 Maze of Shakhrami": one way west to east because of ledges (JP 2055); P0 drops 5.2 yalms into P69, clear in
+# the collision. Validated.
+maze_of_shakhrami oneway 309.3 -6.7 -137.0   309.6 -1.5 -137.0
+# R2: "5 Uleguerand Range": you enter each underground cave by a hole in the surface (JP 1184, BG). Pitfalls of 30 to 32
+# yalms, clear in the collision, each above its cave's Fissure: Home Points 77, 78 and 79. Validated.
+uleguerand_range oneway 381.4 2.3 -179.0   380.3 34.2 -181.8
+uleguerand_range oneway 459.4 -61.7 221.5   459.4 -29.9 218.5
+uleguerand_range oneway 177.9 -109.9 501.0   178.2 -77.9 501.2
+# R2: "51 Wajaom Woodlands": the Aydeewa line pocket is exit only from Aydeewa (BG "exit only"); the mesh needs a 1.58
+# yalm climb out. One way, pocket to main. Validated by the source.
+wajaom_woodlands oneway -307.1 -28.4 -146.9   -307.7 -30.0 -145.5
+# R2: "105 Batallia Downs": the NW pocket's one-way drop to the plain is right in the mesh (35 of 35 links clear of the
+# collision; ffxionline, Horizon, Allakhazam): no entry needed.
+
+# --------------------------------------------------------------------------------------------------------- re-snaps
+# R: "101 East Ronfaure": the KRT line #6 snapped onto the tunnel arch, 7.8 y above the floor; its arrival #10 and the
+# walk-in entrance (H-11) are on the main floor.
+east_ronfaure      snap 4   200.0 -8.5 -544.6
+# R: "104 Jugner Forest": the Davoi line #7 snapped onto a 1-poly fragment; the floor is beside its arrival
+# (-239.6,-8.1,-591.3).
+jugner_forest      snap 4   -240.4 -16.7 -597.5
+# R: "111 Beaucedine Glacier": the six Pso'Xja lines each snapped behind a wall or the tower door (a 1-probe island);
+# each tower is walk-in (Horizon, JP), the arrivals are on the main floor.
+beaucedine_glacier snap 4   238.8 5.2 -20.0
+beaucedine_glacier snap 4   60.0 5.6 -361.1
+beaucedine_glacier snap 4   100.0 -14.6 161.2
+beaucedine_glacier snap 4   -201.2 -34.9 -220.0
+beaucedine_glacier snap 4   -20.0 -55.1 -38.8
+beaucedine_glacier snap 4   -340.0 -95.1 161.2
+# R: "33 Al'Taieu": the Grand Palace line snapped onto a 4-poly fragment, 1.1 y from the main floor.
+altaieu            snap 4   0.1 -13.3 -439.2
+# R: "245 Lower Jeuno and 246 Port Jeuno": the chocobo renter points stand inside the stables, behind the door NPC
+# "Door:Chocobo Stables" (LSB npcs.yaml); not a real island: stand at the floor outside that door.
+lower_jeuno        snap 3   -86.7 -0.1 -196.4   -90.226 -1.650 -182.706
+lower_jeuno        snap 3   -89.3 -0.1 -200.2   -90.226 -1.650 -182.706
+port_jeuno         snap 3   -4.5 8.0 1.7        -16.566 6.451 4.000
+port_jeuno         snap 3   0.1 8.0 1.3         -16.566 6.451 4.000
+
+# ------------------------------------------------------------------------------------------------------ mechanisms
+# Bodies with no client are not moved by these (R: "Decisions first"): the travel code places the member across.
+# Seconds are GUESSES unless said otherwise.
+
+# R: "191 Dangruf Wadi": from the South Gustaberg side up to the North Gustaberg line you ride the geysers at I-8, H-8
+# and J-3, up only, by cutscene (BG Drachenfall, JP). At the mesh's links, low end to high end.
+dangruf_wadi       mechanism oneway 20   -134.9 2.6 134.0   -135.8 -0.1 135.1   geyser (I-8)
+dangruf_wadi       mechanism oneway 20   -66.0 2.6 534.9    -64.9 -0.1 535.8    geyser (H-8)
+dangruf_wadi       mechanism oneway 20   4.2 -1.1 623.3     6.2 -4.0 623.3      geyser (J-3)
+
+# R: "149 Davoi": the central island (two Monastic Cavern lines) is reached only by the winch elevator at the 4.10 link
+# (25,-142), beside the lever NPCs _450-_456. Placed at that link, ground to island. LSB's lift (npcs.yaml '@450',
+# lever davoi_lift: travel 4 s, door delay 3.4 s) plus a lever pull and a wait: 20 s.
+davoi              mechanism twoway 20   24.3 2.2 -141.7    25.2 -1.9 -142.2    winch elevator
+
+# R: "162 Castle Zvahl Keep": from the Baileys to the Throne Room side, a one-way chain of four warp pads (LSB Zone.lua:
+# the central pad to the NE corner, NE to SE, SE to SW, SW to the top of the stairs on map 4). From the central pad
+# (-300,-20) to the top of the stairs, the mesh's 3.64 link top. Each pad opens every 15-60 s (randomInt): about 20 s
+# of wait and cutscene per pad, plus the short walks: 90 s for the chain.
+castle_zvahl_keep  mechanism oneway 90   -300.0 -49.3 -20.0   -308.2 -52.0 23.3   warp pads (four in a chain)
+
+# R: "11 Oldton and 12 Newton Movalpolos": Newton's middle section (Home Point 83) is reached only over Oldton's K-10
+# drawbridge, raised by three Rusty Levers at once (LSB _0b0/_0b1/_0b2, 30 s each). At the mesh's 3.93 link by the
+# levers. One member pulls the three in turn: 30 s.
+# R3 (travel zones, group A: notes travel-zones/oldton_movalpolos): moved from 172.1 11.7 -84.5 / 171.9 7.8 -83.5, which
+# joined region 3's pocket: the drop floors _0b3-_0b5 (x 175-187, z -60) span region 1 and region 4
+oldton_movalpolos  mechanism twoway 30   171.8 11.8 -60.0   190.2 11.8 -60.0     drawbridge (three levers)
+
+# R2: "237 Metalworks": two timed lifts are the only way between the ground floor and the upper floor (owner; Allakhazam,
+# Horizon; the round-1 "stairs" are withdrawn, the wall rule closes their links). LSB npcs.yaml '@6l0' at z 12 and
+# '@6l1' at z -12, transports/elevator_handler.cpp: travel 8 s, period 18.25 s, opposite phase. From a lobby, wait for
+# the next departure (0 to 18.25 s, mean 9.1) and ride 8 s: mean 17.1 s (worst 26.25 s). Lobby points tested on the
+# right mesh group. Validated (server data).
+metalworks         mechanism twoway 17.1   -61.0 2.0 12.0    -51.0 -10.0 12.0    lift @6l0
+metalworks         mechanism twoway 17.1   -61.0 2.0 -12.0   -51.0 -10.0 -12.0   lift @6l1
+
+# R: "130 Ru'Aun Gardens": the floating islands are joined by warps (LSB Zone.lua trigger areas). A warp lands beside its
+# partner on the far island (the pad that leads back); the landing spot is a GUESS. Pincerstones (blue) open and close:
+# 25 s. Red portals: 15 s.
+# Blue pincerstones, island to island (trigger areas 4-13).
+ruaun_gardens      mechanism oneway 25   165.880 -30.8 -350.782    267.662 -24.8 -274.356   pincerstone, main island to SE island
+ruaun_gardens      mechanism oneway 25   267.662 -24.8 -274.356    165.880 -30.8 -350.782   pincerstone, SE island to main island
+ruaun_gardens      mechanism oneway 25   377.808 -24.9 64.638      343.641 -24.8 169.781    pincerstone, SE island to NE island
+ruaun_gardens      mechanism oneway 25   343.641 -24.8 169.781     377.808 -24.9 64.638     pincerstone, NE island to SE island
+ruaun_gardens      mechanism oneway 25   55.273 -24.9 379.291      -55.280 -24.8 379.287    pincerstone, NE island to NW island
+ruaun_gardens      mechanism oneway 25   -55.280 -24.8 379.287     55.273 -24.9 379.291     pincerstone, NW island to NE island
+ruaun_gardens      mechanism oneway 25   -343.647 -24.8 169.776    -377.806 -24.8 64.631    pincerstone, NW island to SW island
+ruaun_gardens      mechanism oneway 25   -377.806 -24.8 64.631     -343.647 -24.8 169.776   pincerstone, SW island to NW island
+ruaun_gardens      mechanism oneway 25   -267.659 -24.8 -274.364   -165.880 -30.8 -350.782  pincerstone, SW island to main island
+ruaun_gardens      mechanism oneway 25   -165.880 -30.8 -350.782   -267.659 -24.8 -274.364  pincerstone, main island to SW island
+# Blue portals between the entrance island (the Hall of the Gods line) and the main island (trigger areas 1-3, no
+# check). Without them the finder had no way into the rest of the area. The landing on the main island is a GUESS (the
+# east pad; a warp lands beside its partner).
+ruaun_gardens      mechanism twoway 15   1.1 -53.0 -581.3      149.9 -24.5 -447.3   blue portal, entrance island to main island
+ruaun_gardens      mechanism oneway 15   -149.9 -24.5 -447.3   1.1 -53.0 -581.3     blue portal, main island to entrance island
+
+# Red portals to the La'Loff islands (trigger areas 14-23), landing by that island's red portal back (24-28).
+ruaun_gardens      mechanism oneway 15   188.0 -41.2 -403.0   274.0 -40.8 -377.0   red portal, main island to the SE La'Loff island
+ruaun_gardens      mechanism oneway 15   308.0 -37.2 -315.0   274.0 -40.8 -377.0   red portal, SE island to the SE La'Loff island
+ruaun_gardens      mechanism oneway 15   434.0 -37.2 73.0     443.0 -40.8 144.0   red portal, SE island to the NE La'Loff island
+ruaun_gardens      mechanism oneway 15   395.0 -37.2 195.0    443.0 -40.8 144.0   red portal, NE island to the NE La'Loff island
+ruaun_gardens      mechanism oneway 15   64.0 -37.2 436.0     0.0 -40.8 466.0     red portal, NE island to the north La'Loff island
+ruaun_gardens      mechanism oneway 15   -63.0 -37.2 436.0    0.0 -40.8 466.0     red portal, NW island to the north La'Loff island
+ruaun_gardens      mechanism oneway 15   -395.0 -37.2 195.0   -443.0 -40.8 144.0  red portal, NW island to the NW La'Loff island
+ruaun_gardens      mechanism oneway 15   -434.0 -37.2 73.0    -443.0 -40.8 144.0  red portal, SW island to the NW La'Loff island
+ruaun_gardens      mechanism oneway 15   -308.0 -37.2 -315.0  -274.0 -41.0 -377.0 red portal, SW island to the SW La'Loff island
+ruaun_gardens      mechanism oneway 15   -189.0 -41.3 -403.0  -274.0 -41.0 -377.0 red portal, main island to the SW La'Loff island
+# Red portals back (trigger areas 24-28): each sends you at random to one of the two islands that lead there (LSB:
+# event 4 + randomInt(0, 1)). Both are listed, so the finder may count on the better one (a little optimistic).
+ruaun_gardens      mechanism oneway 15   274.0 -40.8 -377.0   188.0 -41.2 -403.0   red portal back, SE La'Loff island to the main island (random)
+ruaun_gardens      mechanism oneway 15   274.0 -40.8 -377.0   308.0 -37.2 -315.0   red portal back, SE La'Loff island to the SE island (random)
+ruaun_gardens      mechanism oneway 15   443.0 -40.8 144.0    434.0 -37.2 73.0     red portal back, NE La'Loff island to the SE island (random)
+ruaun_gardens      mechanism oneway 15   443.0 -40.8 144.0    395.0 -37.2 195.0    red portal back, NE La'Loff island to the NE island (random)
+ruaun_gardens      mechanism oneway 15   0.0 -40.8 466.0      64.0 -37.2 436.0     red portal back, north La'Loff island to the NE island (random)
+ruaun_gardens      mechanism oneway 15   0.0 -40.8 466.0      -63.0 -37.2 436.0    red portal back, north La'Loff island to the NW island (random)
+ruaun_gardens      mechanism oneway 15   -443.0 -40.8 144.0   -395.0 -37.2 195.0   red portal back, NW La'Loff island to the NW island (random)
+ruaun_gardens      mechanism oneway 15   -443.0 -40.8 144.0   -434.0 -37.2 73.0    red portal back, NW La'Loff island to the SW island (random)
+ruaun_gardens      mechanism oneway 15   -274.0 -41.0 -377.0  -308.0 -37.2 -315.0  red portal back, SW La'Loff island to the SW island (random)
+ruaun_gardens      mechanism oneway 15   -274.0 -41.0 -377.0  -189.0 -41.3 -403.0  red portal back, SW La'Loff island to the main island (random)
+
+# ---------------------------------------------------------------------------------------------------------- doors
+# Owner rules: a member in the party shares the player's access (key items, missions); doors needing one
+# pass only when ctx grants it; one-way doors pass only their way; doors that never open are closed. Doors that open on
+# a click, or move you with no check, stay open. Spots a and b found by cutting the door and probing both axes (the cut
+# separates them, the mesh joined them). Seconds: 2 a click, 5 a key check or a lever, 10 an event that moves you.
+
+# D: "50 Aht Urhgan Whitegate, ?" _1ee is not a closed door: it and _1ef stand at z +2.349 and -2.349 either side of the
+# Victory Gate _1e0 (-150.3,-0.4,0.0), the gate's two leaves (its script's "Kokba Hostel" label is wrong). The Victory
+# Gate has no script: it opens on a click. Cutting _1ee leaves the Al Zahbi line with no way into the city: no entry.
+# D: "54 Arrapago Reef, Iron Gate" _1ie (R2 "54 Arrapago"): opens on a click from z >= 120; from z < 120 only with a
+# Lamian Fang Key (used up) or as THF with tools. One way, north side to the Caedarva I-6 line and Survival Guide 75.
+arrapago_reef   door oneway - 2   580.0 -17.4 119.9 5   580.0 -16.1 126.4   580.0 -16.1 113.4   Iron Gate _1ie
+# D: "61 Mount Zhayolm, Gates of Halvung" _1p1, _1p2 (R2 "61 Mount Zhayolm"): key item Cast Metal Plate (kept), both
+# sides; opens 10 s.
+mount_zhayolm   door twoway key=CAST_METAL_PLATE 5   491.0 -28.9 140.0 6   499.5 -27.2 137.5   483.5 -28.3 140.0   Gates of Halvung _1p1
+mount_zhayolm   door twoway key=CAST_METAL_PLATE 5   189.0 -19.0 -20.0 6   196.5 -18.1 -20.0   180.5 -17.2 -22.5   Gates of Halvung _1p2
+# R2: "62 Halvung": the lever doors open (30 s) only with the key item Bracelet of Verve on this server.
+halvung         door twoway key=BRACELET_OF_VERVE 5   -120.0 17.5 -180.0 5   -113.5 19.6 -180.0   -126.5 19.1 -180.0   lever door _1qf
+halvung         door twoway key=BRACELET_OF_VERVE 5   -240.0 17.5 -140.0 5   -233.5 19.8 -140.0   -246.5 18.4 -140.0   lever door _1qh
+halvung         door twoway key=BRACELET_OF_VERVE 5   -240.0 17.5 -20.0 5    -233.5 19.4 -20.0    -246.5 19.7 -20.0    lever door _1qj
+halvung         door twoway key=BRACELET_OF_VERVE 5   -120.0 -12.5 220.0 5   -113.5 -10.2 220.0   -128.4 -10.2 220.8   lever door _1ql
+halvung         door twoway key=BRACELET_OF_VERVE 5   -380.0 -2.5 240.0 5    -380.0 -0.4 246.5    -380.0 -0.4 233.5    lever door _1qn
+# D: "125 Western Altepa Desert, Altepa Gate" _3h0: opens on a click only from z > 137 (the north side, the Quicksand
+# Caves line at (-20,22,205)); from the south it needs the four columns. One way, north to south.
+western_altepa_desert door oneway - 2   -20.0 9.3 137.4 5   -20.0 13.6 144.0   -20.0 11.9 130.9   Altepa Gate _3h0
+# D: "148 Qulun Dome, Door" _441: from z < 46 with the key items Silver Bell, Coruscant Rosary and Black Matinee Necklace
+# together; from z >= 46 it cannot be opened. One way.
+qulun_dome      door oneway key=SILVER_BELL+CORUSCANT_ROSARY+BLACK_MATINEE_NECKLACE 5   300.0 37.9 47.1 4   300.0 39.9 41.5   300.0 39.5 52.6   Door _441
+# D: "149 Davoi, Wall of Dark Arts" _459: key item Crest of Davoi; event 54 takes you through. Both sides.
+davoi           door twoway key=CREST_OF_DAVOI 10   -22.9 -1.3 -69.9 4   -22.9 0.9 -64.4   -22.9 3.2 -75.4   Wall of Dark Arts _459
+# D: "149 Davoi, Wall of Banishing" _45d: key item Crimson Orb; event 42, then open 20 s. Both sides.
+davoi           door twoway key=CRIMSON_ORB 5   180.9 -2.0 -222.3 6   180.9 0.5 -214.8   180.9 0.2 -229.8   Wall of Banishing _45d
+# D: "159 Temple of Uggalepih, Granite Door" _mf6: opens on a click from x < -208; from x >= -208 an Uggalepih Key, used
+# up. One way.
+temple_of_uggalepih door oneway - 2   -208.0 -1.9 -20.0 4   -213.5 -0.2 -20.0   -202.5 -0.2 -20.0   Granite Door _mf6
+# D: "192 Inner Horutoto Ruins, Sealed Portal" _5c8: key item Portal Charm from z < -15 (or a WHM, a BLM and an RDM on
+# the circles: a party, not a lone member); from z >= -15 it does not open. One way.
+inner_horutoto_ruins door oneway key=PORTAL_CHARM 5   -260.1 -2.3 -15.6 4   -260.1 0.2 -21.1   -260.1 -0.4 -10.1   Sealed Portal _5c8
+# D: "200 Garlaige Citadel, Banishing Gate #1" _5k0: key item Pouch of Weighted Stones, either side (or four levers held
+# at once: a party). Both sides.
+garlaige_citadel door twoway key=POUCH_OF_WEIGHTED_STONES 5   -201.0 -3.0 220.0 4   -195.5 -0.2 220.0   -206.5 -0.2 220.0   Banishing Gate _5k0
+# D: "208 Quicksand Caves, Ornate Door" _5s9, _5sa: free from the west side (within 3 yalms of the plate's free spot);
+# otherwise weight 3 on the plate (a Galka, the Loadstone, or two people). One way, west to east.
+quicksand_caves door oneway - 2   -350.0 -2.5 820.0 4   -355.5 -0.2 820.0   -344.5 -0.5 820.0   Ornate Door _5s9
+quicksand_caves door oneway - 2   -422.0 -2.5 790.0 4   -427.5 -0.3 790.0   -416.5 -0.2 790.0   Ornate Door _5sa
+
+# ---------------------------------------------------------------------------------------------------- gated lines
+# D: "25 Misareaux Coast, Iron Gate" _0p8: CoP 4-3 The Secrets of Worship done; its cutscene moves you into Sacrarium.
+misareaux_coast gate sacrarium access=sacrarium Iron Gate _0p8
+# D: "26 Tavnazian Safehold, Sewer Entrance" _0q1: CoP 2-2 The Lost City done; event 502 moves you into the Aqueducts.
+tavnazian_safehold gate phomiuna_aqueducts mission=COP.THE_LOST_CITY Sewer Entrance _0q1
+# D: "34 Grand Palace of Hu'Xzoi, Gate of the Gods" _iya: works once CoP 8-2 A Fate Decided is done (missions/cop 8_1,
+# 8_2 hold it shut during them); event 52 moves you into the Garden of Ru'Hmet.
+grand_palace_of_huxzoi gate the_garden_of_ruhmet mission=COP.A_FATE_DECIDED Gate of the Gods _iya
+# The locks that were travel_data's hand list, now gates the player's access opens (the member shares it). E: the Cermet
+# Grate passes only with Cerulean Crystal (Hall_of_the_Gods/npcs/_6z0.lua). E: the Moongates _3e0/_3e1 open only with
+# the Moongate Pass (RoMaeve/npcs/_3e0.lua:8-10); the bridges to the Hall line are on the far side of them (on full-moon
+# nights they open for all, not modelled).
+hall_of_the_gods gate ruaun_gardens key=CERULEAN_CRYSTAL Cermet Gate _6z0
+romaeve         gate hall_of_the_gods key=MOONGATE_PASS Moongate _3e0
+# E: the Temple of Uggalepih's ways into the Den of Rancor: the Rancor door _mfb opens after painting the Stone Picture
+# Frame with the Paintbrush of Souls (npcs/Stone_Picture_Frame.lua:35, :66). Which of the four lines sits behind it, and
+# which behind the Granite Door _4fz (the Uggalepih Key, an item used up), was not mapped: all four are gated on the
+# paintbrush, as the old lock closed all four. Medium certainty. Dropped as refuted (E): Ru'Aun Gardens to Ve'Lugannon
+# and Ru'Avitau (plain lines, the Ru'Avitau Gate opens on a click), Beaucedine to Pso'Xja (the Iron Grates check
+# nothing), Yhoator to the Den (no door at either end), Castle Zvahl Keep to the Throne Room (an ordinary area; the
+# battlefield is behind a door inside it).
+# R3 (travel zones, group C: notes travel-zones/den_of_rancor): the line at 430.5 5.3 213.3 is not gated: it leads from
+# the Temple's [3] to the Den's free Yhoator side (JP 1403, 1405: no door there); its gate entry was removed
+temple_of_uggalepih gate den_of_rancor key=PAINTBRUSH_OF_SOULS @9.384,5.085,13.077 Rancor door _mfb
+temple_of_uggalepih gate den_of_rancor key=PAINTBRUSH_OF_SOULS @-230.897,5.026,-106.535 Rancor door _mfb
+temple_of_uggalepih gate den_of_rancor key=PAINTBRUSH_OF_SOULS @-13.745,5.181,30.688 Rancor door _mfb
+
+# ---------------------------------------------------------------------------------------------------------- scenes
+# Chateau d'Oraguille has no zone line from Northern San d'Oria: the castle gate is a trigger area (Northern_San_dOria/
+# Zone.lua, area 1: x -7 to 7, z 110 to 155) whose event 569 moves you to (0, 0, -13) in the Chateau, when San d'Oria
+# rank 2 (natives), the nation's mission 2-3 done (others) or rank 3 allows it (access=chateau).
+northern_san_doria scene access=chateau 10   0.0 -2.0 112.0   chateau_doraguille   0.0 0.0 -13.0   Chateau gate (trigger area)
+# E: the way back out, the guard Faurie (Chateau_dOraguille/npcs/Faurie.lua:10-15): event 506, option 0.
+chateau_doraguille scene - 10   1.373 0.0 -15.324   northern_san_doria   0.0 0.0 100.0   Faurie (the castle gate out)
+
+# E: Heaven's Tower has no zone line: a trigger area in Windurst Walls (Zone.lua:8, :23, :36) and one in the tower
+# (Heavens_Tower/Zone.lua:8, :34, :51) move you in and out, no check. The Toraimarai Canal Transporter
+# (npcs/Transporter.lua:11-16) moves you into the tower, one way, no check.
+windurst_walls     scene - 10   0.0 -16.5 141.0     heavens_tower        0.0 0.0 -22.4     Heaven's Tower door (trigger area)
+heavens_tower      scene - 10   0.0 0.0 -34.0       windurst_walls       0.0 -17.0 135.0   Heaven's Tower exit (trigger area)
+toraimarai_canal   scene - 10   183.0 11.5 -60.0    heavens_tower        0.0 0.0 -22.0     Transporter
+
+# E: Delkfutt's Tower: the floors are joined by porters (trigger areas, an optional cutscene, no check). Lower to Middle
+# (Lower_Delkfutts_Tower/Zone.lua:8-9, :62-67), Middle to Lower (Middle_Delkfutts_Tower/Zone.lua:8-10, :59-68; the J-6
+# one is one way), Middle 9F to Upper 10F (:18, :68) and back (Upper_Delkfutts_Tower/Zone.lua:8, :61). The DELKFUTT_KEY
+# doors and the Upper lift are a shortcut, not entered.
+lower_delkfutts_tower  scene - 10   406.0 -33.5 86.0     middle_delkfutts_tower  -28.0 -48.0 80.0    porter (3F G-6)
+lower_delkfutts_tower  scene - 10   393.5 -33.5 -46.0    middle_delkfutts_tower  -51.0 -48.0 -40.0   porter (3F F-10)
+middle_delkfutts_tower scene - 10   -33.0 -49.5 86.0     lower_delkfutts_tower   412.0 -32.0 80.0    porter down (4F)
+middle_delkfutts_tower scene - 10   -46.0 -49.5 -46.5    lower_delkfutts_tower   388.0 -32.0 -40.0   porter down (4F)
+middle_delkfutts_tower scene - 10   106.0 -49.5 13.0     lower_delkfutts_tower   540.0 -32.0 20.0    porter down (4F J-6)
+middle_delkfutts_tower scene - 10   -486.5 -129.5 86.0   upper_delkfutts_tower   -355.0 -144.0 91.0  porter up (9F)
+upper_delkfutts_tower  scene - 10   -367.0 -145.5 86.0   middle_delkfutts_tower  -490.0 -130.0 81.0  porter down (10F)
+# E: inside Middle Delkfutt's Tower, 6F and 7F are joined only by porters (Zone.lua:11-17, client-moved, no check);
+# floors 7-9 sit 440 yalms west of 4-6 and each porter lands by its partner (the landing spot is a GUESS: the partner's
+# trigger area). Porter I (a third pair, the same floors) and the one-way J porter (7F to 6F) add no way: left out.
+middle_delkfutts_tower mechanism twoway 10   -46.0 -81.5 -45.5   -486.0 -97.5 -45.5   porter G (6F, 7F)
+middle_delkfutts_tower mechanism twoway 10   86.0 -81.5 -45.5    -353.5 -97.5 -45.5   porter H (6F, 7F)
+
+# E: Hall of Transference and Promyvion (CoP). The crags' Shattered Telepoints move you into the Hall from CoP 1-2
+# Below the Arks on, by the memory you hold (travel_ctx.lua telepointOpen); each Hall room leads back to its crag (Zone
+# lua:8-10, :113-117, no check). The Cermet Gates move you to the first floor of each Promyvion when CoP is at Below the
+# Arks or later, that is The Rites of Life done (npcs/_0e0.lua, _0e1, _0e2: getCurrentMission >= BELOW_THE_ARKS); the
+# first floor's exit leads back (Promyvion Zone.lua :184, no check). Floors 2 to 4 open only for a few minutes after a
+# Memory Receptacle dies: not entered (the finder says to call the party before crossing a memory stream).
+la_theine_plateau    scene access=telepoint_holla 10   340.0 19.104 -60.0   hall_of_transference   -266.76 -0.635 280.058    Shattered Telepoint
+konschtat_highlands  scene access=telepoint_dem 10   140.0 19.104 220.0   hall_of_transference   -267.194 -40.634 -280.019 Shattered Telepoint
+tahrongi_canyon      scene access=telepoint_mea 10   180.0 35.15 260.0    hall_of_transference   280.066 -80.635 -67.096   Shattered Telepoint
+hall_of_transference scene - 10   -278.5 -2.5 280.5    la_theine_plateau     340.082 19.103 -59.979   way out to La Theine (trigger area)
+hall_of_transference scene - 10   279.5 -82.0 -78.5    tahrongi_canyon       179.92 35.15 260.137     way out to Tahrongi (trigger area)
+hall_of_transference scene - 10   -279.5 -42.5 -279.5  konschtat_highlands   139.974 19.103 219.989   way out to Konschtat (trigger area)
+hall_of_transference scene mission=COP.THE_RITES_OF_LIFE 10   -216.449 -8.635 280.0    promyvion_holla   92.033 0.0 80.38      Cermet Gate _0e0
+hall_of_transference scene mission=COP.THE_RITES_OF_LIFE 10   -216.449 -48.635 -280.0  promyvion_dem     185.891 0.0 -52.331   Cermet Gate _0e1
+hall_of_transference scene mission=COP.THE_RITES_OF_LIFE 10   280.0 -88.659 -16.45     promyvion_mea     -93.268 0.0 170.749   Cermet Gate _0e2
+promyvion_holla      scene - 10   80.0 0.0 80.0       hall_of_transference  -225.682 -6.459 280.002   first floor exit
+promyvion_dem        scene - 10   160.0 0.0 -80.0     hall_of_transference  -226.193 -46.459 -280.046  first floor exit
+promyvion_mea        scene - 10   -120.0 0.0 200.0    hall_of_transference  279.988 -86.459 -25.994   first floor exit
+
+# E: Promyvion-Vahzl through Pso'Xja's F-7 tower: the Stone Door _i99 (npcs.yaml:1140-1143) moves you to its first floor
+# from CoP 5-2 Desires of Emptiness on, under way or done (missions/cop/5_2_Desires_of_Emptiness.lua); the first floor's exit
+# leads back (Promyvion-Vahzl/Zone.lua:11, :131). The way up to the door: two timed lifts (npcs.yaml '@096' and '@095':
+# travel 12 s, period 23.197 s; mean wait and ride 23.6 s; @095 is its twin and adds no way). The Stone Gate _i98
+# needs CoP The Enduring Tumult of War, which comes before 5-2: not entered, the door's need covers it.
+psoxja           mechanism twoway 23.6   -340.0 -2.2 335.5   -344.5 46.0 340.0   tower lift @096
+psoxja           scene access=vahzl 10   -380.0 46.074 330.5   promyvion_vahzl   -14.744 0.036 -119.736   Stone Door _i99
+promyvion_vahzl  scene - 10   0.0 0.0 -120.0   psoxja   -379.947 48.045 334.059   first floor exit
+
+# E: Al'Taieu from the crags: the Dimensional Portals (npcs/Dimensional_Portal.lua in each crag: CoP past The Warrior's
+# Path) and back (AlTaieu/npcs/Dimensional_Portal.lua:19-23, no check).
+la_theine_plateau   scene mission=COP.THE_WARRIORS_PATH 10   420.0 19.104 -140.0   altaieu   25.299 -2.799 579.0     Dimensional Portal
+konschtat_highlands scene mission=COP.THE_WARRIORS_PATH 10   220.0 19.104 140.0    altaieu   -635.599 -2.799 163.8   Dimensional Portal
+tahrongi_canyon     scene mission=COP.THE_WARRIORS_PATH 10   260.0 35.15 340.0     altaieu   654.2 -2.799 100.7      Dimensional Portal
+altaieu             scene - 10   25.299 -2.799 579.0     la_theine_plateau     420.0 19.0 -140.0   Dimensional Portal
+altaieu             scene - 10   -635.599 -2.799 163.8   konschtat_highlands   220.0 19.0 140.0    Dimensional Portal
+altaieu             scene - 10   654.2 -2.799 100.7      tahrongi_canyon       260.0 35.0 340.0    Dimensional Portal
+# E: the Garden of Ru'Hmet back to the Grand Palace: _0zs (The_Garden_of_RuHmet/npcs/_0zs.lua:10-19), CoP When Angels
+# Fall done.
+the_garden_of_ruhmet scene access=ruhmet_back 10   420.0 -2.45 440.0   grand_palace_of_huxzoi   -20.0 0.0 -355.0   _0zs
+
+# E: Aht Urhgan Whitegate's only ways out besides Al Zahbi: the Ironbound Gates (npcs/Ironbound_Gate.lua:13-23) and the
+# Posterns back (Wajaom_Woodlands/npcs/_1f0.lua:15, Bhaflau_Thickets/npcs/_1g0.lua:15), no check.
+aht_urhgan_whitegate scene - 10   -43.2 0.0 -56.0     wajaom_woodlands       690.0 -18.5 220.0   Ironbound Gate
+aht_urhgan_whitegate scene - 10   -43.2 0.0 56.0      bhaflau_thickets       570.5 -10.5 140.0   Ironbound Gate
+wajaom_woodlands     scene - 10   693.46 -20.5 220.0  aht_urhgan_whitegate   -37.0 1.0 -56.0     Postern _1f0
+bhaflau_thickets     scene - 10   573.625 -12.5 140.0 aht_urhgan_whitegate   -37.0 1.0 56.0      Postern _1g0
+
+# E: Misareaux Coast's Spatial Displacement to Riverne (npcs/Spatial_Displacement.lua:11-22: Site A01 always, Site B01
+# once CoP Sheltering Doubt is done) and back (Riverne-Site_A01/npcs/Spatial_Displacement.lua:20-23, B01 :24-25).
+misareaux_coast  scene - 10   -544.31 -33.3 358.0   riverne_site_a01   732.55 -32.5 -506.544   Spatial Displacement
+misareaux_coast  scene mission=COP.SHELTERING_DOUBT 10   -544.31 -33.3 358.0   riverne_site_b01   729.749 -20.319 407.153   Spatial Displacement
+riverne_site_a01 scene - 10   736.21 -35.18 -501.4   misareaux_coast   -538.526 -29.5 359.219   Spatial Displacement
+riverne_site_b01 scene - 10   732.75 -22.18 411.96   misareaux_coast   -538.526 -29.5 359.219   Spatial Displacement
+
+# E: one-way shortcuts with no check: Komulili in Windurst Walls to Port Windurst (npcs/Komulili.lua:10-15), the Dock
+# Lever in Palborough Mines to Zeruhn Mines (npcs/_3z2.lua:10-15), Sleakachiq in Newton Movalpolos to North Gustaberg
+# (npcs/Sleakachiq.lua:15-40: a trade of 800 gil, free here as the design's Q12 counts no fees).
+windurst_walls     scene - 10   66.758 -7.436 -43.916    port_windurst    -111.919 -8.75 92.093    Komulili
+palborough_mines   scene - 10   129.681 -30.37 16.208    zeruhn_mines     -73.0 0.0 60.0           Dock Lever _3z2
+newton_movalpolos  scene - 10   162.504 16.0 136.901     north_gustaberg  447.99 -4.092 729.791    Sleakachiq
+
+# ------------------------------------------------------------------------------- travel zones research (R3)
+# Third round ("R3:" below). Each
+# entry's ends were placed with the region tool (testkit travel-zones zone_regions.py --probe). Pso'Xja's portal maze,
+# the Garden of Ru'Hmet's and the Grand Palace's warp lines and Upper Delkfutt's Tower's are zone lines into their own
+# area, counted by travel_route.lua countsLine (no entries here).
+
+# R3 (travel zones, group A: notes travel-zones/valkurm_dunes, lufaise_meadows): the Swirling Vortex, the way into Tavnazia.
+# Valkurm_Dunes/npcs/Swirling_Vortex.lua (CoP 1-3 done), teleports.lua LUFAISE_VORTEX
+valkurm_dunes   scene mission=COP.THE_MOTHERCRYSTALS 10   420.057 0.0 -199.905   lufaise_meadows   458.847 7.999 5.519   Swirling Vortex
+
+# R3: Lufaise_Meadows/npcs/Swirling_Vortex.lua (no check), teleports.lua VALKURM_VORTEX
+lufaise_meadows scene - 10   458.829 7.999 5.418   valkurm_dunes   420.062 0.0 -199.904   Swirling Vortex
+
+# R3: Qufim_Island/npcs/Swirling_Vortex.lua (CoP 1-3 done), teleports.lua MISAREAUX_VORTEX
+qufim_island    scene mission=COP.THE_MOTHERCRYSTALS 10   -436.0 -13.499 340.117   misareaux_coast   -118.0 -32.0 219.0   Swirling Vortex
+
+# R3: Misareaux_Coast/npcs/Swirling_Vortex.lua (no check), teleports.lua QUFIM_VORTEX
+misareaux_coast scene - 10   -118.968 -32.075 219.996   qufim_island   -436.0 -13.499 340.117   Swirling Vortex
+
+# R3: Misareaux_Coast/npcs/_0p2.lua: event 552 moves you onto Cape Riverne once CoP 2-4 An Eternal Melody is done (a
+# scene inside the area: the door's own edge would join nothing the mesh measures)
+misareaux_coast scene mission=COP.AN_ETERNAL_MELODY 10   -255.0 -30.8 270.0   misareaux_coast   -404.0 -31.4 340.0   Dilapidated Gate _0p2
+
+# R3: DefaultActions.lua _0p3: event 553 back to the coast, no check (landing by _0p2: GUESS)
+misareaux_coast mechanism oneway 10   -395.0 -31.4 340.0   -255.0 -30.8 270.0   Dilapidated Gate _0p3
+
+# R3 (notes travel-zones/psoxja): npcs.yaml '@094' (travel 8 s, period 19.129 s: mean wait and ride 17.6 s): the H-8 lift down to Home Point 82
+psoxja mechanism twoway 17.6   -30.0 -0.3 20.0   -20.0 32.0 30.0   tower lift @094
+
+# R3: npcs/_i97.lua: Stone Gate, PSOXJA_PASS from the lift side (z >= 25), free from the Home Point side (twoway: stricter)
+psoxja door twoway key=PSOXJA_PASS 5   -60.0 38.4 25.0 4   -60.0 39.8 35.0   -60.0 39.8 19.0   Stone Gate _i97
+
+# R3: Zone.lua trigger areas 1-6 (event 19 + id): the tower exits, one way to Beaucedine by each tower's entrance
+psoxja scene - 10   -20.1 29.2 -22.1    beaucedine_glacier   -20.0 -60.3 -60.0    tower exit H-8
+psoxja scene - 10   339.9 29.3 -17.9    beaucedine_glacier   260.0 -0.3 -20.0     tower exit J-8
+psoxja scene - 10   97.8 45.2 -300.1    beaucedine_glacier   60.0 -0.3 -340.0     tower exit H-10
+psoxja scene - 10   -382.2 29.2 260.3   beaucedine_glacier   -340.0 -100.3 140.0  tower exit F-7
+psoxja scene - 10   -299.9 45.3 -178.0  beaucedine_glacier   -180.0 -40.3 -220.0  tower exit G-9
+psoxja scene - 10   301.8 45.2 260.0    beaucedine_glacier   100.0 -20.3 140.0    tower exit I-7
+
+# R3 (notes travel-zones/oldton_movalpolos): the line to Newton's middle snapped onto the tunnel roof (y 6.2); the floor and its arrival are at y 10.6-12.1
+oldton_movalpolos snap 4   247.6 8.7 -60.0   244.542 9.962 -60.040
+
+# R3 (notes travel-zones/newton_movalpolos): the lines to Oldton snapped onto the roof; floor and arrival below
+newton_movalpolos snap 4   -144.6 9.1 -19.5   -141.883 10.737 -19.373
+newton_movalpolos snap 4   -198.9 4.8 -60.0   -196.066 6.088 -59.949
+
+# R3 (notes travel-zones/bostaunieux_oubliette): the Sewer Lid trap door: a hole in the jail floor (collision) straight
+# above Survival Guide 8, drop clear; BG/Horizon "guarded trap door", "ceiling hatch"; one way (the lid "seems locked" from below)
+bostaunieux_oubliette oneway   -17.8 -18.1 19.5   -18.0 0.8 19.6
+
+# R3 (notes travel-zones/quicksand_caves): line snap faults (region 170 / 343 above or under the floor)
+quicksand_caves snap 4   -344.1 -3.2 488.6   -341.118 -1.337 484.062
+quicksand_caves snap 4   -900.1 13.6 -240.9   -900.3 16.5 -245.4
+
+# R3 (travel zones, group C: notes travel-zones/den_of_rancor): the J-7 hole from B1 ([1]) down to B2 east ([6]: Home
+# Point 93, the Cloister of Tides). JP 1403 "reached only by dropping through the hole at J-7 on [1]"; collision: an open
+# shaft x 110-126, z -94..-66, B1 floor y 15 to y 36. A 20 yalm fall: placed across.
+den_of_rancor   mechanism oneway 3   118.0 15.6 -99.0   118.0 36.0 -88.0   hole J-7 (B1 to B2 east)
+
+# R3: the Drop Gate _4g0 before Home Point 57 and the Sacrificial Chamber: from outside (z < 35) four lit lanterns (Rancor
+# Flames, a timed puzzle a party solves); from inside the Switch opens it (npcs/Switch.lua: z > 35). Both ways, no check
+# (timed or party crossings: a member passes), 30 s for the lanterns
+den_of_rancor   door twoway - 30   -60.0 45.9 35.0 3   -60.0 45.8 42.0   -60.0 45.9 28.0   Drop Gate _4g0
+
+# R3 (travel zones, group E: notes travel-zones/alzadaal_undersea_ruins): the walk-on porters (Zone.lua trigger areas; one
+# event id = one destination; BG composite map). Boarding points 10 y in front of each pad.
+alzadaal_undersea_ruins mechanism oneway 10   -60.0 -9.0 49.0    -579.5 -1.0 -74.0    porter hub NW to Arrapago Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   20.0 -5.0 49.0     579.5 -1.0 525.0     porter hub NE to Silver Sea Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   -60.0 -9.0 -10.0   -579.5 -1.0 -486.0   porter hub SW to Zhayolm Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   20.0 -5.0 -10.0    619.5 -1.0 -286.0    porter hub SE to Bhaflau Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   -553.0 -1.0 -64.0  -100.0 -8.0 20.0     porter TA15 white to hub
+alzadaal_undersea_ruins mechanism oneway 10   593.0 -1.0 -276.0  -100.0 -8.0 20.0     porter TA18 white to hub
+alzadaal_undersea_ruins mechanism oneway 10   553.0 -1.0 515.0   -100.0 -8.0 20.0     porter TA20 white to hub
+alzadaal_undersea_ruins mechanism oneway 10   -553.0 -1.0 -476.0 -100.0 -8.0 20.0     porter TA21 white to hub
+alzadaal_undersea_ruins mechanism oneway 10   -606.0 -1.0 -64.0  -316.0 -1.0 160.0    porter TA16 blue to the Dvucca map
+alzadaal_undersea_ruins mechanism oneway 10   646.0 -1.0 -276.0  436.0 -1.0 -560.0    porter TA17 blue to the Bhaflau F-6 map
+alzadaal_undersea_ruins mechanism oneway 10   606.0 -1.0 515.0   299.5 -1.0 594.0     porter TA19 blue to the Hediva map
+alzadaal_undersea_ruins mechanism oneway 10   -606.0 -1.0 -476.0 -195.0 -1.0 -560.0   porter TA22 blue to the Tandjana map
+alzadaal_undersea_ruins mechanism oneway 10   -326.0 -1.0 163.0  -579.5 -1.0 -74.0    porter TA6 to Arrapago Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   446.0 -1.0 -543.0  619.5 -1.0 -286.0    porter TA26 to Bhaflau Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   -205.0 -1.0 -543.0 -579.5 -1.0 -486.0   porter TA7 to Zhayolm Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   326.0 -1.0 604.0   579.5 -1.0 525.0     porter TA8 white to Silver Sea Remnants map
+alzadaal_undersea_ruins mechanism oneway 10   273.0 -1.0 604.0   59.5 -1.0 753.0      porter TA9 blue to the Deadmist map
+alzadaal_undersea_ruins mechanism oneway 10   86.0 -1.0 743.0    299.5 -1.0 594.0     porter TA5 white to the Hediva map
+alzadaal_undersea_ruins mechanism oneway 10   33.0 -1.0 743.0    113.0 -1.0 -563.0    porter TA4 blue to the Zhayolm map
+alzadaal_undersea_ruins mechanism oneway 10   113.0 -1.0 -543.0  59.5 -1.0 753.0      porter TA3 to the Deadmist map
+alzadaal_undersea_ruins mechanism oneway 10   -326.0 -1.0 476.0  -484.0 -1.0 640.0    porter TA1
+alzadaal_undersea_ruins mechanism oneway 10   -474.0 -1.0 623.0  -316.0 -1.0 480.0    porter TA2
+
+# R3: the Immortals in front of the field lines into Alzadaal (Remnants Permit or Captain Wildcat Badge; access alzadaal)
+bhaflau_thickets gate alzadaal_undersea_ruins access=alzadaal Immortals Kamih Mapokhalam and Hamta-Iramta
+mount_zhayolm    gate alzadaal_undersea_ruins access=alzadaal Immortal Bapokk
+caedarva_mire    gate alzadaal_undersea_ruins access=alzadaal @340.005,1.423,-724.025 Immortal Tyamah
+caedarva_mire    gate alzadaal_undersea_ruins access=alzadaal @-460.012,0.816,-764.002 Immortal Nasheefa
+caedarva_mire    gate alzadaal_undersea_ruins access=alzadaal @-357.507,-2.670,-300.011 Immortal Nuimahn
+caedarva_mire    gate alzadaal_undersea_ruins access=alzadaal @-597.492,21.284,-259.977 Immortal Kwadaaf
+
+# R3 (notes travel-zones/aht_urhgan_whitegate): the Runic Portal to each staging point the player has registered (fees not counted, Q12)
+aht_urhgan_whitegate scene access=runic_azouph  10   125.0 -4.2 64.4   caedarva_mire           522.7 -28.0 -502.6   Runic Portal (Azouph)
+aht_urhgan_whitegate scene access=runic_dvucca  10   125.0 -4.2 64.4   caedarva_mire           -265.6 -6.0 -29.5    Runic Portal (Dvucca)
+aht_urhgan_whitegate scene access=runic_mamool  10   125.0 -4.2 64.4   bhaflau_thickets        -210.3 -11.5 -818.1  Runic Portal (Mamool Ja)
+aht_urhgan_whitegate scene access=runic_halvung 10   125.0 -4.2 64.4   mount_zhayolm           689.0 -24.0 351.5    Runic Portal (Halvung)
+aht_urhgan_whitegate scene access=runic_ilrusi  10   125.0 -4.2 64.4   arrapago_reef           17.5 -7.25 628.0     Runic Portal (Ilrusi)
+aht_urhgan_whitegate scene access=runic_nyzul   10   125.0 -4.2 64.4   alzadaal_undersea_ruins 222.8 -0.5 19.9      Runic Portal (Nyzul)
+
+# R3: the staging points' portals back to the Chamber of Passage (TOAU current >= IMMORTAL_SENTRIES)
+caedarva_mire           scene mission=TOAU.LAND_OF_SACRED_SERPENTS 10   523.8 -29.1 -503.6   aht_urhgan_whitegate   133.4 1.5 47.4   Runic Portal (Azouph)
+caedarva_mire           scene mission=TOAU.LAND_OF_SACRED_SERPENTS 10   -264.5 -7.2 -28.3    aht_urhgan_whitegate   133.4 1.5 47.4   Runic Portal (Dvucca)
+bhaflau_thickets        scene mission=TOAU.LAND_OF_SACRED_SERPENTS 10   -211.8 -12.7 -818.0  aht_urhgan_whitegate   133.4 1.5 47.4   Runic Portal (Mamool Ja)
+mount_zhayolm           scene mission=TOAU.LAND_OF_SACRED_SERPENTS 10   689.0 -25.2 350.0    aht_urhgan_whitegate   133.4 1.5 47.4   Runic Portal (Halvung)
+arrapago_reef           scene mission=TOAU.LAND_OF_SACRED_SERPENTS 10   16.0 -8.7 628.0      aht_urhgan_whitegate   133.4 1.5 47.4   Runic Portal (Ilrusi)
+alzadaal_undersea_ruins scene mission=TOAU.LAND_OF_SACRED_SERPENTS 10   206.5 -1.2 33.5      aht_urhgan_whitegate   133.4 1.5 47.4   Runic Portal (Nyzul)
+
+# R3 (notes travel-zones/caedarva_mire): the Hediva step (BG map: a bridge), the Dvucca north-west drop (BG map 2's red
+# arrow) and step
+caedarva_mire bridge 616.5 -12.8 379.7   617.0 -14.0 380.2
+caedarva_mire oneway -724.0 -19.4 350.7   -724.5 -17.2 350.2
+caedarva_mire bridge -747.0 -9.8 256.2    -746.5 -8.8 255.7
+
+# R3 (notes travel-zones/halvung): zone-line ramp seams
+halvung open 61.2 -9.5 110.3     60.4 -10.2 113.7
+halvung open -539.3 -9.8 71.8    -539.6 -10.3 73.7
+halvung open -219.7 9.6 73.7     -218.9 10.2 71.9
+
+# A railing 1.2 yalms high, walked onto and jumped off to the street 3.2 yalms below; the client's collision stops it over
+# its whole length, the stairs beside it are the way
+aht_urhgan_whitegate block  -3.4 -1.3 101.4   -4.4 1.9 101.4
+
+# R3 (notes travel-zones/aydeewa_subterrane): four exit lines (data coordinates) snapped onto 2-4 sq y fragments 9 y above the floor
+aydeewa_subterrane snap 4   101.1 6.4 155.0
+aydeewa_subterrane snap 4   242.5 -37.6 500.1
+aydeewa_subterrane snap 4   -219.9 0.4 -153.0
+aydeewa_subterrane snap 4   -405.1 0.3 -140.0
+
+# R3 (travel zones, group B: notes travel-zones/altaieu): four separate areas (JP wiki); a 1.84 y link leaks the north
+# area into the northwest one: closed
+altaieu            block   -303.4 -1.9 519.9   -304.1 -0.1 520.6
+
+# R3: the Auroral Updrafts, one way to the palace front; the palace-front updraft to the Sea Lion's Den dock (a scene)
+altaieu            mechanism oneway 10   197.9 -1.4 441.0     -25.0 -0.1 -620.0   Auroral Updraft (north area)
+altaieu            mechanism oneway 10   -640.9 -1.5 284.7    -25.0 -0.1 -620.0   Auroral Updraft (northwest area)
+altaieu            mechanism oneway 10   400.0 -1.4 232.5     -25.0 -0.1 -620.0   Auroral Updraft (northeast area)
+
+# The sunken floor in the middle: one falls in from the walkways, no slope or updraft leads out (two bots
+# walked its edge until they gave up; the collision mesh has no way either)
+altaieu            trap   -413.3 -0.1 -101.0   sunken floor
+
+# R3: the palace-front updraft to the Sea Lion's Den dock
+altaieu            scene - 10   -31.8 -0.1 -618.7   sealions_den   611.9 132.4 773.4   Auroral Updraft (palace front)
+
+# R3: the Crystalline Field _0x0 in front of the palace line (CoP 8-1)
+altaieu            gate grand_palace_of_huxzoi access=huxzoi Crystalline Field _0x0
+
+# R3 (notes travel-zones/grand_palace_of_huxzoi): the Map 1 / Map 2 towers, joined only by trigger-area teleporters
+# (cutscenes 150-159, no check). The lobby's way in (behind the east Particle Gate _iyb) is a line into the area itself
+grand_palace_of_huxzoi mechanism twoway 10   -497.0 -2.1 699.5    342.0 -2.0 699.0    teleporter (Hume tower)
+grand_palace_of_huxzoi mechanism twoway 10   -182.5 -1.9 100.0    650.0 -0.4 95.4     teleporter (Galka tower)
+grand_palace_of_huxzoi mechanism twoway 10   -501.5 -2.0 99.5     336.5 -2.0 99.5     teleporter (Tarutaru tower)
+grand_palace_of_huxzoi mechanism twoway 10   -739.0 -2.3 382.5    100.0 -2.4 382.0    teleporter (Mithra tower)
+grand_palace_of_huxzoi mechanism twoway 10   -99.5 -2.0 536.5     739.5 -2.0 536.5    teleporter (Elvaan tower)
+
+# R3 (notes travel-zones/the_garden_of_ruhmet): each tower floor is a sealed region joined by trigger-area pads (areas
+# 4-33, no check), and the central lift
+the_garden_of_ruhmet mechanism twoway 15   -419.0 -1.1 372.0    -420.0 -1.3 -427.0   central lift (ground floor to the Brand floor)
+the_garden_of_ruhmet mechanism twoway 10   -496.0 -1.8 700.0    -497.0 -2.1 -100.0   Hume tower, floor 1 to 2
+the_garden_of_ruhmet mechanism twoway 10   -342.5 -2.3 -100.0   497.0 -2.2 699.5     Hume tower, floor 2 to 3
+the_garden_of_ruhmet mechanism twoway 10   342.5 -2.2 699.0     342.0 -2.4 -99.5     Hume tower, floor 3 to 4
+the_garden_of_ruhmet mechanism twoway 10   -99.0 -1.9 536.5     -99.5 -2.2 -262.5    Elvaan tower, floor 1 to 2
+the_garden_of_ruhmet mechanism twoway 10   -100.0 -2.0 -416.5   739.0 -2.4 382.5     Elvaan tower, floor 2 to 3
+the_garden_of_ruhmet mechanism twoway 10   739.5 -1.7 536.0     740.0 -2.2 -262.5    Elvaan tower, floor 3 to 4
+the_garden_of_ruhmet mechanism twoway 10   -182.5 -2.3 100.0    -182.5 -2.3 -700.0   Galka tower, floor 1 to 2
+the_garden_of_ruhmet mechanism twoway 10   -336.5 -1.9 -699.5   502.5 -2.2 99.5      Galka tower, floor 2 to 3
+the_garden_of_ruhmet mechanism twoway 10   656.5 -2.0 99.0      656.5 -2.0 -699.5    Galka tower, floor 3 to 4
+the_garden_of_ruhmet mechanism twoway 10   -502.0 -2.5 99.5     -502.5 -2.3 -700.0   Tarutaru tower, floor 1 to 2
+the_garden_of_ruhmet mechanism twoway 10   -657.0 -2.1 -699.5   182.0 -2.4 99.0      Tarutaru tower, floor 2 to 3
+the_garden_of_ruhmet mechanism twoway 10   336.5 -2.0 99.5      336.5 -2.0 -700.0    Tarutaru tower, floor 3 to 4
+the_garden_of_ruhmet mechanism twoway 10   -739.0 -2.2 383.0    -739.5 -2.2 -417.0   Mithra tower, floor 1 to 2
+the_garden_of_ruhmet mechanism twoway 10   -739.5 -2.2 -262.5   99.5 -2.1 537.0      Mithra tower, floor 2 to 3
+the_garden_of_ruhmet mechanism twoway 10   99.5 -2.3 382.5      99.0 -2.2 -417.0     Mithra tower, floor 3 to 4
+
+# R3 (notes travel-zones/the_shrine_of_ruavitau): the 20 one-way teleporters (trigger areas 1-20; destinations from LSB's
+# letter comments and the ffxi-atlas maps)
+the_shrine_of_ruavitau mechanism oneway 10   -18.5 30.2 -59.0     79.0 -0.7 -110.0    teleporter 1 (Kirin's west room) to F
+the_shrine_of_ruavitau mechanism oneway 10   -86.0 -18.2 86.0     -117.0 32.2 9.0     teleporter 3 to L (Kirin's west room)
+the_shrine_of_ruavitau mechanism oneway 10   -140.0 -17.8 -19.0   -117.0 32.2 9.0     teleporter 4 to L (Kirin's west room)
+the_shrine_of_ruavitau mechanism oneway 10   -140.0 -17.8 58.5    72.0 -16.1 32.0     teleporter 5 to G
+the_shrine_of_ruavitau mechanism oneway 10   86.0 -18.2 -86.0     72.0 -16.1 32.0     teleporter 6 to G
+the_shrine_of_ruavitau mechanism oneway 10   -86.0 -18.0 -86.0    795.0 99.9 637.0    teleporter 7 to J
+the_shrine_of_ruavitau mechanism oneway 10   140.0 -17.8 -19.0    0.0 -15.8 -1.0      teleporter 8 to H
+the_shrine_of_ruavitau mechanism oneway 10   139.0 -17.8 59.0     -80.0 -15.9 -35.0   teleporter 9 to I
+the_shrine_of_ruavitau mechanism oneway 10   86.0 -18.2 86.0      795.0 100.1 555.0   teleporter 10 to K
+the_shrine_of_ruavitau mechanism oneway 10   726.0 97.8 726.0     123.0 31.8 9.0      teleporter 11 to L' (Kirin's east room)
+the_shrine_of_ruavitau mechanism oneway 10   873.0 97.8 726.0     745.0 0.0 -110.0    teleporter 12 to O
+the_shrine_of_ruavitau mechanism oneway 10   873.0 97.9 473.0     0.0 -15.8 -1.0      teleporter 13 to H
+the_shrine_of_ruavitau mechanism oneway 10   726.0 97.8 473.0     745.0 0.0 110.0     teleporter 14 to N
+the_shrine_of_ruavitau mechanism oneway 10   820.0 -1.8 60.0      151.3 -0.2 7.8      teleporter 15 to D
+the_shrine_of_ruavitau mechanism oneway 10   739.0 -1.8 19.0      855.0 -100.0 -655.0 teleporter 16 to P
+the_shrine_of_ruavitau mechanism oneway 10   860.0 -1.8 -20.0     745.0 -100.0 -655.0 teleporter 17 to M
+
+# R3 (notes travel-zones/heavens_tower): the 3F stairs to the north and south platforms are one 2.0 y riser in the mesh;
+# the Starway Stairway _6q1 (STARWAY_STAIRWAY_BAUBLE; Windurst citizenship not modelled)
+heavens_tower      point   -0.0 -61.5 44.9   Star Sibyl's room
+heavens_tower      bridge  4.5 -45.2 -13.1   4.0 -47.2 -12.1
+heavens_tower      bridge  3.5 -45.2 13.4    3.0 -47.2 12.4
+
+# R3: the Starway Stairway door
+heavens_tower      door twoway key=STARWAY_STAIRWAY_BAUBLE 5   -13.7 -1.5 28.9 2.5   -10.0 -0.3 29.0   -18.5 -1.2 22.7   Starway Stairway _6q1
+
+# R3 (notes travel-zones/hall_of_the_gods): the Shimmering Circles (the Cerulean Crystal gate on the Ru'Aun line stays)
+hall_of_the_gods   mechanism twoway 10   0.0 -20.8 145.0   0.0 -0.5 256.0   Shimmering Circle
+
+# R3 (notes travel-zones/ruaun_gardens): the yellow portals to the sky gods' islands (the NW island's end: GUESS)
+ruaun_gardens      mechanism twoway 25   433.0 -36.0 -140.3    552.0 -71.0 -17.0    yellow portal, SE island to Seiryu's island
+ruaun_gardens      mechanism twoway 25   267.4 -36.0 368.5     191.0 -70.8 513.0    yellow portal, NE island to Genbu's island
+ruaun_gardens      mechanism twoway 25   -300.0 -36.0 340.0    -437.0 -70.9 334.0   yellow portal, NW island to Byakko's island
+ruaun_gardens      mechanism twoway 25   -432.8 -36.0 -140.4   -458.0 -71.0 -306.0  yellow portal, SW island to Suzaku's island
+
+# R3 (travel zones, group D2: notes travel-zones/<area>): cracks on flat ground that split the bot map (no link, or only a
+# 0.13 to 0.31 y jump link a body's plan refuses); the body is placed across
+palborough_mines mechanism twoway 1   10.5 -8.7 182.4   5.5 -8.4 182.3   Mythril Seam tunnel crack (body placed across)
+giddeus          mechanism twoway 1   -132.2 15.2 93.4   -131.7 15.5 94.0   temple cave inner crack
+zeruhn_mines     mechanism twoway 1   -62.3 2.5 -14.0   -62.1 2.7 -18.0   south mine tunnel crack
+
+# R3 (notes travel-zones/maze_of_shakhrami): R2's P0 to P25 ledge drop (reaches Ichorous Ire)
+maze_of_shakhrami mechanism oneway 2   188.6 -6.8 98.3   189.5 -0.8 98.8   ledge drop P0 to P25
+
+# R3 (travel zones, group D1: notes travel-zones/garlaige_citadel): Banishing Gate #2 _5k9: key item Pouch of Weighted
+# Stones, both sides (npcs/_5k9.lua), as Gate #1. North (switch room) region 2, south region 3.
+garlaige_citadel door twoway key=POUCH_OF_WEIGHTED_STONES 5   -100.0 -2.9 81.0 4   -100.0 -0.2 86.5   -100.0 -0.2 75.5   Banishing Gate #2 _5k9
+
+# R3: Banishing Gate #3 _5ki: the same key item, both sides (npcs/_5ki.lua). South region 2, north region 4 (the east
+# line to the Sauromugue J-10 pocket; JP 1178 map list)
+garlaige_citadel door twoway key=POUCH_OF_WEIGHTED_STONES 5   -100.0 -3.0 359.0 4   -100.0 -0.3 353.5   -100.0 -0.3 364.5   Banishing Gate #3 _5ki
+
+# R3: the 2.3-3 y ledge by the Lycopodium sparkle (collision; JP 1178): down only, south (region 3) to north (region 2);
+# the mesh had it two-way (a one-way door cut is the only entry kind that makes a slope one way)
+garlaige_citadel door oneway - 1   -180.0 -1.5 67.0 3   -180.0 -3.2 61.0   -180.0 -0.1 72.0   ledge by the Lycopodium sparkle (down only)
+
+# R3: the 2 y ledge east of Gate #3 (collision): down only, west (region 4) to east (region 2)
+garlaige_citadel door oneway - 1   -11.5 -1.0 300.0 2.5   -14.0 -2.5 300.0   -8.0 -0.1 300.0   ledge east of Banishing Gate #3 (down only)
+
+# R3: Crematory Hatch _5kr: opens from inside with no check; from outside only with a Garlaige Key that breaks
+# (npcs/_5kr.lua). Inside region 5, outside region 3.
+garlaige_citadel door oneway - 2   140.0 -8.0 128.4 3   140.0 -6.0 133.0   140.0 -6.0 123.5   Crematory Hatch _5kr
+
+# R3 (notes travel-zones/king_ranperres_tomb): the Map 1 to Map 2 stairs (BG: "stairs on Map 1"); the collision is
+# continuous, the mesh breaks where the Map 1 slab overlaps the top steps. a region 1, b region 2.
+king_ranperres_tomb point  33.0 -0.6 -287.0   Map 2 (a spawn spot of region 2)
+king_ranperres_tomb bridge  -81.0 -1.2 -96.5   -81.0 1.3 -100.0
+
+# R3 (notes travel-zones/ordelles_caves): a tunnel seam at z 116 (collision floor continuous, no wall)
+ordelles_caves  point  -204.6 32.0 1.5   region 2 (a spawn spot)
+ordelles_caves  bridge  -180.0 32.1 114.0   -180.0 32.1 118.0
+
+# R3 (notes travel-zones/castle_oztroja): Brass Door _475: the torch stands _m70/_m71 on the north side need the Yagudo
+# Torch; no way to open it from the south. North region 1, south region 3 (Altar Room line #3).
+castle_oztroja  door oneway key=YAGUDO_TORCH 10   -100.0 23.9 -110.5 4   -100.0 23.9 -105.0   -100.0 23.9 -116.0   Brass Door _475
+
+# R3: the password trap door _478 (Brass_Statue.lua: the right password opens it, the player falls 16.7 y); the words
+# are read in the three Yagudo Torch alcoves. a region 1 (statue room), b region 2. A scene inside the area: a gated
+# crossing with no floor of its own to cut
+castle_oztroja  scene key=YAGUDO_TORCH 20   -100.0 -72.2 -24.0   castle_oztroja   -100.0 -56.1 -20.0   Trap door _478 (password)
+
+# R3 (notes travel-zones/the_eldieme_necropolis): the Batallia line #9 snapped onto a 1-poly fragment 7 y above its
+# arrival; walk-out point = arrival #8 (region 11)
+the_eldieme_necropolis snap 4   -555.0 -20.9 100.0   -558.9 -16.4 100.0
+
+# --------------------------------------------------------------------------------------------------- left out
+# Uncertain in the research, or not needed by any route point; not entered (the third round is
+# "E:" in the entries above; its sources are the zone and NPC scripts named there):
+#   Yhoator Temple lines (two links of 2.17 and 2.36): no source; to confirm in game.
+#   Zi'Tah, the Dragon's Aery exit pocket to the field (two links one way): the shape on the ground is unknown.
+#   Metalworks "stair" links (4.0, 4.1, 5.9 y): not stairs (R2), the lifts above.
+#   Uleguerand Range: the five cave leaks to block (sources only, the collision is clear there); the Fissures out of the
+#     caves (Mystic Ice, used up; the landing spot uncertain); Home Point 80's ledge drop (-260.7,-30.0,-227.6) to
+#     (-260.9,-23.7,-227.9) (how you get onto the ledge is not found).
+#   Ordelle's Caves O3-O2 seam (-118.3,-12.8,141.5)-(-121.3,-12.1,141.5): which stairs is not certain (R2).
+#   La Theine plateau-to-ravine drops (48,25,-329.5), (54,25.5,-331.5), (-150.4,24.8,-488.4): no source knows them.
+#   Bhaflau Thickets, Tandjana top to bottom (-452.7,-18.3,-94.8) to (-450.9,-22.0,-93.1): in-game look.
+#   Caedarva Mire (f) to (e) drop: no candidate in the mesh. Arrapago Talacca Cove: left as the mesh has it.
+#   Fort Karugo-Narugo [S] West Sarutabaruta exit (3.75 y) and the three Meriphataud [S] cave mouths: probably defects,
+#     in-game look. The extra Aydeewa splits: left.
+#   Doors (D): the airship Arrivals doors (one way, dock to town) and Departures doors (the Airship Pass): the ship leg
+#     already needs the pass, so only path lengths change; not cut. Temple of Uggalepih Granite Door _mf1 (opens 5 min
+#     after the level 65 Temple Guardian dies): to decide. Castle Oztroja Brass Door, handles and Torch Stand (lever
+#     days, the Yagudo Torch): to decide. The Garden of Ru'Hmet Cermet Portal _0zy: no script opens it, check in game.
+#     Den of Rancor lanterns (Rancor Flame trades): the Den's lines are locked anyway. Ve'Lugannon and Ru'Avitau Cermet
+#     Doors (Monoliths, a shared zone state): open.
+#   Pso'Xja Stone Gates and tower exits, the Newton fences (Firesand, day change): not modelled.
+#   Ru'Aun Gardens: the blue portals between the entrance and the main island (trigger areas 1-3, Zone.lua:30-32,
+#     :128-138, no check; E): the landing spots are client-moved and not in the data; the yellow portals to the sky
+#     gods' islands and the green portals: no route point needs them.
+#   E: the Pso'Xja Stone Gate _i98 (see above), the Abdhaljs Isle-Purgonorgo NPCs (Seekers of Adoulin), the Caedarva Mire staging NPCs (Assault
+#     permits), the Imperial and random warps of Aht Urhgan, the Al'Taieu Auroral Updrafts.
+#   Ifrit's Cauldron, the way back up from the Cloister of Flames part; Toraimarai's Full Moon Fountain link.
+#   Fei'Yin Cermet Gates _5o1/_5o2: no script, open on touch (R2): nothing to enter.
+#   R3: the Beaucedine ice crack (95.6 -39.6 -1.0), the Giddeus cave mouth crack (-167.4 -0.5 19.6) and the Shakhrami
+#     Buburimu-part crack (447.2 -13.4 -182.3): joined by a 0.13 to 0.31 y jump link, so only the bot column changes;
+#     the route takes them as drop stretches (the drop move takes a step that small).
+#   R3: Al'Taieu, the south half's two Auroral Updrafts (-521 -0.1 4.5, 601.8 -0.1 36.7): the palace front lies in
+#     the south half, walked to.
+#   R3: Den of Rancor F-7 hole (B1 to B2, -5 15.8 -98 to -5 35.7 -88): a shortcut only, the mesh's ramp joins them.
+#   R3: Castle Oztroja Brass Door _479 (a Judgment Key, used up): closed in fact, but no route point stands behind it.
+#   R3: Ordelle's Caves pitfall at -114 1 -75 (26.6 y down): its landing lies in the main region already, so it changes
+#     no route point's path (notes travel-zones/ordelles_caves).
+
+# The Boyahda Tree: the slide from the upper branch down to the west level with the Dragon's Aery line. The real ground
+# (collision) is a tunnel of about 50 degrees; the walking map leaves both steep parts out, so nothing led to the Aery.
+# One way, down: whether a player can climb it is not known, and the ledge at -138 8 -185 leads back out.
+the_boyahda_tree oneway -68.2 -15.1 -59.2   -73.7 -7.8 -59.2
+the_boyahda_tree oneway -84.2 -3.1 -59.2    -88.4 2.4 -60.0
+
+# Quicksand Caves: the holes in the sand (a funnel, then a fall of 6 to 21 yalms) to the lower sections, found on the
+# collision mesh; the walking map ends at the rim. The first leads to Home Point 56 and the Chamber of Oracles.
+quicksand_caves oneway -892.5 -0.2 -379.2   -896.2 19.9 -381.2
+quicksand_caves oneway -506.5 -0.2 -421.4   -503.2 20.0 -419.8
+quicksand_caves oneway 824.7 -5.5 -456.9   824.0 -3.4 -456.7
+quicksand_caves oneway 656.0 -0.2 -572.4   655.2 5.8 -574.7
+quicksand_caves oneway 498.3 -9.6 -817.6   497.4 4.3 -817.4
+quicksand_caves oneway -139.0 6.4 -176.9   -141.0 21.0 -173.0
+quicksand_caves oneway 215.0 6.4 -17.0   213.8 19.6 -17.0
+
+# Den of Rancor: the ledge from B1 south down to the throne (JP map 4 to 5, one way).
+den_of_rancor oneway -147.7 7.0 -135.8   -148.7 13.2 -134.3
+
+# Uleguerand Range: a walkable slope (about 40 degrees on the collision) to the terrace with a zone line, cut in two.
+uleguerand_range bridge -269.6 -26.3 -223.0   -262.6 -30.9 -224.0
+
+# Halvung: the ledge south of the lever door _1qn down to the section of lever door _1ql.
+halvung oneway -379.5 0.6 229.5   -377.0 6.0 224.0
+
+# The Eldieme Necropolis: open floors players drop through (one way). The pit in the middle of the gate hub (G-8) to the Hume Bones
+# (Horizon wiki, Blue Ribbon Blues), the middle and west graves at G-9 (BG wiki, The Eldieme Necropolis: "two drops in G-9").
+the_eldieme_necropolis oneway 180.0 -30.9 18.3   180.0 -8.0 18.8
+the_eldieme_necropolis oneway 180.0 -27.4 -102.2   180.0 -0.4 -100.0
+the_eldieme_necropolis oneway 166.3 -27.4 -100.0   168.0 -0.6 -100.0
+# Three more open graves of the same kind: in the map data only, no guide names them.
+the_eldieme_necropolis oneway 180.0 -27.4 -85.8   180.0 -0.5 -88.0
+the_eldieme_necropolis oneway 168.0 -27.4 137.8   168.0 -0.4 140.0
+the_eldieme_necropolis oneway 60.0 -27.4 5.8   60.0 -0.6 8.0
+
+# Altepa: the hollows the Quicksand Caves' exits lead to. A steep ramp (not in the navmesh) goes up to the rim, and one
+# steps off into the desert: the barrier on the rim is one-sided, it only stops who comes from the desert. Emerald (C-11) and ruby (J-7)
+# are in guides (BG wiki, The Mithra and the Crystal: "take the ramp out of the crevasse"; Altepa Gate), topaz (G-9), sapphire (F-6) and
+# the eastern one (H-9) have the same shape on the collision mesh.
+# Each has the same ramp on the client's collision: 44 degrees, up along the rim, not straight at it
+western_altepa_desert oneway -856.0 -2.0 -498.0   -851.0 -7.7 -488.5
+western_altepa_desert oneway 87.5 -1.1 -15.5   84.0 0.3 -15.5
+western_altepa_desert oneway -296.0 6.0 -298.0   -291.0 0.3 -288.5
+western_altepa_desert oneway -536.0 5.8 183.0   -529.0 0.0 194.5
+eastern_altepa_desert oneway 95.0 -2.0 -63.0   91.6 -7.4 -70.7
+
+# Riverne Sites A01 and B01: floating islands joined by displacements. The client moves the player, so the server has no landing: these
+# are the landings in the client's own event files (ROM3/0/96.DAT and ROM3/0/95.DAT), by the event each displacement starts
+# (scripts/zones/Riverne-Site_?01/npcs). Each lands beside its partner. The unstable ones open for a Giant Scale (used up).
+# Not here: two pairs with no script (the islands of the Ouryu and Bahamut fights; Home Point 84 stands on one).
+riverne_site_a01 mechanism oneway 10   654.9 -3.2 583.1   665.2 -32.5 -466.4   Spatial Displacement (event 2)
+riverne_site_a01 mechanism oneway 10   572.5 1.7 307.5   553.2 19.4 -751.1   Spatial Displacement (event 3)
+riverne_site_a01 mechanism oneway 10   371.7 1.8 267.9   311.9 32.0 -790.2   Spatial Displacement (event 4)
+riverne_site_a01 mechanism oneway 10/access=giant_scale   -12.6 0.6 308.0   -226.3 19.5 -706.3   Unstable Displacement _0u1
+riverne_site_a01 mechanism oneway 10   -132.3 1.8 429.4   -269.6 4.1 -591.7   Spatial Displacement (event 7)
+riverne_site_a01 mechanism oneway 10   -213.3 1.8 548.3   -390.4 -16.1 -511.9   Spatial Displacement (event 8)
+riverne_site_a01 mechanism oneway 10   660.7 -35.2 -463.0   652.9 -0.4 588.6   Spatial Displacement (event 9)
+riverne_site_a01 mechanism oneway 10   737.1 -35.2 -575.6   733.5 -4.5 -665.2   Spatial Displacement (event 11)
+riverne_site_a01 mechanism oneway 10   737.0 -7.2 -660.1   732.6 -32.5 -572.7   Spatial Displacement (event 12)
+riverne_site_a01 mechanism oneway 10   706.6 49.8 -827.4   607.8 20.0 -810.7   Spatial Displacement (event 13)
+riverne_site_a01 mechanism oneway 10   612.5 17.8 -813.5   711.4 51.9 -830.8   Spatial Displacement (event 14)
+riverne_site_a01 mechanism oneway 10   546.8 17.8 -812.4   493.2 39.5 -866.0   Spatial Displacement (event 15)
+riverne_site_a01 mechanism oneway 10   547.8 17.8 -747.4   567.7 3.8 310.3   Spatial Displacement (event 16)
+riverne_site_a01 mechanism oneway 10/access=giant_scale   496.9 35.7 -860.2   550.2 20.0 -808.2   Unstable Displacement _0u2
+riverne_site_a01 mechanism oneway 10   383.1 36.7 -819.6   329.5 32.3 -811.7   Spatial Displacement (event 18)
+riverne_site_a01 mechanism oneway 10/access=giant_scale   333.2 28.6 -814.4   386.8 39.5 -826.7   Unstable Displacement _0u3
+riverne_site_a01 mechanism oneway 10   381.2 36.8 -895.7   294.4 75.5 -904.4   Spatial Displacement (event 20)
+riverne_site_a01 mechanism oneway 10   297.2 72.8 -899.8   385.9 39.5 -893.7   Spatial Displacement (event 21)
+riverne_site_a01 mechanism oneway 10   259.5 72.8 -902.9   214.8 95.5 -893.9   Spatial Displacement (event 22)
+riverne_site_a01 mechanism oneway 10   306.9 29.8 -786.9   366.4 3.3 270.8   Spatial Displacement (event 23)
+riverne_site_a01 mechanism oneway 10   -218.6 44.8 -824.0   -265.6 19.5 -773.5   Spatial Displacement (event 25)
+riverne_site_a01 mechanism oneway 10   219.6 92.8 -896.7   265.4 75.5 -906.5   Spatial Displacement (event 26)
+riverne_site_a01 mechanism oneway 10   -386.8 -18.2 -507.4   -209.6 3.3 553.8   Spatial Displacement (event 27)
+riverne_site_a01 mechanism oneway 10   -423.6 -23.2 -578.4   -373.7 19.5 -626.5   Spatial Displacement (event 28)
+riverne_site_a01 mechanism oneway 10   -266.6 1.8 -586.9   -128.9 3.2 433.8   Spatial Displacement (event 29)
+riverne_site_a01 mechanism oneway 10   -221.0 16.8 -703.3   -10.0 3.9 312.3   Spatial Displacement (event 30)
+riverne_site_a01 mechanism oneway 10   -261.1 16.8 -776.5   -213.6 47.5 -826.7   Spatial Displacement (event 31)
+riverne_site_a01 mechanism oneway 10/access=giant_scale   -458.9 15.6 -703.5   -552.7 23.8 -610.4   Unstable Displacement _0u4
+riverne_site_a01 mechanism oneway 10   -376.9 16.8 -619.5   -426.6 -20.5 -573.4   Spatial Displacement (event 33)
+riverne_site_a01 mechanism oneway 10   -587.2 21.8 -507.6   -530.6 -4.1 -407.5   Spatial Displacement (event 34)
+riverne_site_a01 mechanism oneway 10   -533.6 -6.3 -412.4   -590.4 23.7 -512.6   Spatial Displacement (event 36)
+riverne_site_a01 mechanism oneway 10   -706.8 -42.3 -373.2   -647.6 23.7 -511.0   Spatial Displacement (event 37)
+riverne_site_a01 mechanism oneway 10   -652.8 21.8 -506.2   -711.8 -39.9 -370.1   Spatial Displacement (event 38)
+riverne_site_a01 mechanism oneway 10   -547.6 21.7 -613.4   -454.3 19.5 -706.6   Spatial Displacement (event 39)
+riverne_site_b01 mechanism oneway 10   734.6 -3.2 -703.6   666.0 -24.5 345.5   Spatial Displacement (event 2)
+riverne_site_b01 mechanism oneway 10   698.4 -3.2 -503.8   665.6 19.5 546.6   Spatial Displacement (event 3)
+riverne_site_b01 mechanism oneway 10   539.0 -3.2 -422.4   416.9 47.5 665.4   Spatial Displacement (event 4)
+riverne_site_b01 mechanism oneway 10   423.0 -3.2 -379.7   255.0 15.5 665.8   Spatial Displacement (event 5)
+riverne_site_b01 mechanism oneway 10   260.0 -3.2 -423.4   54.5 27.5 626.2   Spatial Displacement (event 6)
+riverne_site_b01 mechanism oneway 10/access=giant_scale   -56.4 -4.4 -420.4   -190.7 35.6 672.9   Unstable Displacement _0t1
+riverne_site_b01 mechanism oneway 10   -132.0 1.6 -587.7   -350.4 -27.7 468.5   Spatial Displacement (event 8)
+riverne_site_b01 mechanism oneway 10   663.4 -27.2 340.1   731.1 -0.3 -708.1   Spatial Displacement (event 9)
+riverne_site_b01 mechanism oneway 10   661.0 16.8 543.7   693.8 -0.5 -506.4   Spatial Displacement (event 11)
+riverne_site_b01 mechanism oneway 10   620.3 16.8 697.3   494.6 39.5 744.6   Spatial Displacement (event 12)
+riverne_site_b01 mechanism oneway 10   497.1 36.8 740.1   624.5 19.5 693.9   Spatial Displacement (event 13)
+riverne_site_b01 mechanism oneway 10   292.8 89.8 826.5   390.4 52.2 690.9   Spatial Displacement (event 14)
+riverne_site_b01 mechanism oneway 10   422.9 36.8 784.9   253.0 15.5 732.9   Spatial Displacement (event 15)
+riverne_site_b01 mechanism oneway 10   421.2 44.8 662.6   544.8 -0.5 -426.3   Spatial Displacement (event 16)
+riverne_site_b01 mechanism oneway 10   385.7 49.8 693.7   288.0 92.1 829.0   Spatial Displacement (event 17)
+riverne_site_b01 mechanism oneway 10   255.5 12.8 738.3   427.8 39.4 787.6   Spatial Displacement (event 18)
+riverne_site_b01 mechanism oneway 10   259.6 12.8 663.3   425.7 -0.5 -385.2   Spatial Displacement (event 19)
+riverne_site_b01 mechanism oneway 10   183.3 12.8 738.9   54.8 51.5 745.8   Spatial Displacement (event 20)
+riverne_site_b01 mechanism oneway 10   59.5 48.8 743.4   186.5 15.5 733.3   Spatial Displacement (event 21)
+riverne_site_b01 mechanism oneway 10/access=giant_scale   -18.0 47.6 776.3   -193.2 35.6 730.0   Unstable Displacement _0t2
+riverne_site_b01 mechanism oneway 10   18.7 48.8 704.0   52.8 27.5 653.5   Spatial Displacement (event 23)
+riverne_site_b01 mechanism oneway 10   55.4 24.8 657.9   15.1 51.5 706.1   Spatial Displacement (event 24)
+riverne_site_b01 mechanism oneway 10   59.2 24.8 623.4   265.2 -0.5 -426.7   Spatial Displacement (event 25)
+riverne_site_b01 mechanism oneway 10   -189.3 33.8 732.2   -13.5 51.5 773.5   Spatial Displacement (event 26)
+riverne_site_b01 mechanism oneway 10   -333.7 33.8 773.0   -468.4 4.3 770.0   Spatial Displacement (event 27)
+riverne_site_b01 mechanism oneway 10   -188.0 33.8 667.3   -54.0 -0.5 -425.0   Spatial Displacement (event 28)
+riverne_site_b01 mechanism oneway 10   -347.0 -30.5 466.6   -127.9 3.9 -590.3   Spatial Displacement (event 29)
+riverne_site_b01 mechanism oneway 10   -466.3 1.8 775.2   -329.7 36.2 771.2   Spatial Displacement (event 30)
+riverne_site_b01 mechanism oneway 10   -500.0 -3.2 663.1   -505.2 -20.5 575.8   Spatial Displacement (event 31)
+riverne_site_b01 mechanism oneway 10   -502.9 -23.2 581.0   -505.4 -0.5 666.6   Spatial Displacement (event 32)
+riverne_site_b01 mechanism oneway 10   -613.6 1.7 625.8   -709.1 4.2 569.4   Spatial Displacement (event 36)
+riverne_site_b01 mechanism oneway 10   -706.4 1.7 573.5   -611.4 4.3 630.6   Spatial Displacement (event 37)
+riverne_site_b01 mechanism oneway 10/access=giant_scale   -773.0 0.6 507.9   -829.1 -27.8 369.1   Unstable Displacement _0t3
+riverne_site_b01 mechanism oneway 10   -827.0 -30.4 373.1   -770.8 4.2 511.5   Spatial Displacement (event 39)
+riverne_site_b01 mechanism oneway 10   -826.6 -30.3 307.0   -789.3 -39.9 168.0   Spatial Displacement (event 40)
+riverne_site_b01 mechanism oneway 10   -787.4 -42.3 172.1   -830.4 -27.8 309.1   Spatial Displacement (event 41)
+
+# Phomiuna Aqueducts: the wooden ladders. The client moves the player; the landings are in its own event file (ROM3/0/93.DAT)
+#, by the event scripts/zones/Phomiuna_Aqueducts/npcs/Wooden_Ladder.lua starts. 21 to 27 only go up, to a walkway: one comes down
+# by stepping off its edge beside the ladder (6 yalms, open on the client's collision; guides: BG wiki and Allakhazam, Distant Beliefs, "take
+# the wooden ladder up at I-6, then drop at K-5"). 28 and 29, 30 and 31 are the two ends of the ladders to the upper floor.
+phomiuna_aqueducts mechanism oneway 10   102.7 0.0 -102.8   101.0 -6.0 -100.9   Wooden Ladder (event 21)
+phomiuna_aqueducts oneway 101.0 -6.0 -100.9   102.6 0.0 -102.7
+phomiuna_aqueducts mechanism oneway 10   102.8 0.0 -17.1   100.8 -6.0 -19.1   Wooden Ladder (event 22)
+phomiuna_aqueducts oneway 100.8 -6.0 -19.1   102.5 0.0 -17.4
+phomiuna_aqueducts mechanism oneway 10   -62.8 0.0 -17.3   -60.9 -6.0 -19.1   Wooden Ladder (event 23)
+phomiuna_aqueducts oneway -60.9 -6.0 -19.1   -62.6 0.0 -17.4
+phomiuna_aqueducts mechanism oneway 10   -217.3 0.0 17.2   -219.1 -6.0 19.2   Wooden Ladder (event 24)
+phomiuna_aqueducts oneway -219.1 -6.0 19.2   -217.4 0.0 17.4
+phomiuna_aqueducts mechanism oneway 10   -62.8 0.0 137.3   -60.9 -6.0 139.1   Wooden Ladder (event 25)
+phomiuna_aqueducts oneway -60.9 -6.0 139.1   -62.6 0.0 137.4
+phomiuna_aqueducts mechanism oneway 10   22.7 0.0 137.2   20.9 -6.0 139.1   Wooden Ladder (event 26)
+phomiuna_aqueducts oneway 20.9 -6.0 139.1   22.6 0.0 137.4
+phomiuna_aqueducts mechanism oneway 10   102.8 0.0 182.7   100.9 -6.0 180.9   Wooden Ladder (event 27)
+phomiuna_aqueducts oneway 100.9 -6.0 180.9   102.6 0.0 182.6
+phomiuna_aqueducts mechanism oneway 10   -158.0 -1.0 60.0   -160.9 -23.0 60.0   Wooden Ladder (event 28)
+phomiuna_aqueducts mechanism oneway 10   -160.9 -23.0 60.0   -157.6 -1.0 60.0   Wooden Ladder (event 29)
+phomiuna_aqueducts mechanism oneway 10   198.0 -1.0 60.0   200.9 -23.0 60.0   Wooden Ladder (event 30)
+phomiuna_aqueducts mechanism oneway 10   200.9 -23.0 60.0   197.5 -1.0 60.0   Wooden Ladder (event 31)

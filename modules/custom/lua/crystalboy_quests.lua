@@ -9,14 +9,28 @@
 --     the Crystal Boy is a goblin-found mechanism that plays them, and each cartridge is a Recollection of one adventure,
 --   * the reward is a Crystal Boy item instead of 5 more slots.
 -- Parts without a reward yet stay closed, as they were.
---   Part I  -> Crystal Boy (8100)
---   Part II -> Jueno Recollection I   (8101, plays Legend of Jueno)
---   Part III -> Jueno Recollection II  (8102, Legend of Jueno 2)
---   Part IV  -> Jueno Recollection III (8103, Legend of Jueno 3)
---   Part V   -> Jueno Recollection IV  (8104, Legend of Jueno 4)
+--   Part I   -> Crystal Boy (8100)
+--   Part II  -> Duel Recollection   (8110, plays Forever XI Duel)
+--   Part III -> Moogle Recollection (8111, plays Flappy Moogle)
+--   Part IV  -> Seasons Recollection (8112, plays Seasons of Vana'diel: Echoes of the Crystal; 2026-12-17, Hurami:
+--               "replace foreverfolk with this one". The same tablet as the Folk Recollection, renamed; Forever Folk
+--               no longer ships. See SEASONS below.)
+--   Part V   -> Spire Recollection  (8113, plays Hex Pop! / Shantotto's Spire; 2026-12-15, see HEXPOP below)
+-- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest; part 1 is Forever Duel, part 2 is Flappy Moogle, part 3
+-- is Forever Folk"; his parts count the games, so they are Gobbiebag Parts II-IV.) Legend of Jueno and Dragonland no
+-- longer ship: Parts V and VI went back to the game's own bag quests, and the Jueno and Dragonland bonuses a character
+-- already earned stay. (2026-12-14, Hurami: "the player will get their reward automatically on play, they don't have to
+-- turn it in") a finished game pays at the next log in (deliverFinished, below): gil at once, the page and ring in the
+-- delivery box. Every character that exists also gets the new tablets once (duel_recollection_gift.lua).
+-- (2026-12-12, the user: "replace bluffnix's first recollection with this one and bump every other one up one";
+-- before, Parts II-V gave Jueno I-IV and Part VI was closed.) Every character that existed then also got a Duel
+-- Recollection in its delivery box (duel_recollection_gift.lua), and older characters hold the Jueno tablets their old
+-- parts gave. So a part whose item the character already has costs nothing: Bluffnix sees it and moves on to the next
+-- part (see owns and 'skip' below). Nobody trades materials for a tablet they have, and nobody is left a part behind.
 -- After each: finish the game in the Crystal Boy (play time, see the addon's rewards.lua), then bring the Recollection
 -- back to Bluffnix: a Memory key item (+1% monster exp under Signet, they add up), Page from the Dragon Chronicles,
--- Anniversary Ring, and 10,000 / 15,000 / 20,000 / 25,000 gil. Once per character.
+-- Anniversary Ring, and 10,000 / 15,000 / 20,000 / 25,000 gil. Once per character. The Duel pays 10,000 gil and its +1%
+-- is kept on the character (the key item file has no free ids, as for the Dragonland parts).
 --
 -- GM test helper: !cbfame <1-9> sets San d'Oria, Bastok and Windurst fame (Jeuno fame follows them).
 -- It needs GM level 1 or more, so normal characters cannot use it.
@@ -86,71 +100,169 @@ local function invOf(name)
     return xi.inv[name] or xi.inv[INV_NAMES[name] or '']
 end
 
+-- (2026-12-15, Discord datadecay: "the subjob quest said Mog Wardrobe +5, but no wardrobe opened") a Steel or Silver
+-- character's bags go back to what it has earned at every log in, and Phoenix's wardrobe rewards for missions, quests and
+-- key items (modules/phoenix/lua/custom/wardrobe_unlocks.lua) weren't counted as earned, so they were taken away again.
+-- -> { [bag] = slots earned that way }, read from the rewards this character got ([Wardrobe]... character variables)
+bags.phoenixRewards = nil
+bags.wardrobeEarned = function(player)
+    if bags.phoenixRewards == nil then
+        bags.phoenixRewards = {}
+        local f = io.open('modules/phoenix/lua/custom/wardrobe_unlocks.lua', 'r')
+        if f then
+            local seen = {}
+            for var, bag, amount in f:read('*a'):gmatch("var%s*=%s*'(%[Wardrobe%][^']+)'%s*,%s*bag%s*=%s*xi%.inv%.([%u_%d]+)%s*,%s*amount%s*=%s*(%d+)") do
+                if not seen[var] then
+                    seen[var] = true
+                    bags.phoenixRewards[#bags.phoenixRewards + 1] = { var = var, bag = bag, amount = tonumber(amount) }
+                end
+            end
+
+            f:close()
+        end
+    end
+
+    local out = {}
+    for _, r in ipairs(bags.phoenixRewards) do
+        local loc = xi.inv[r.bag]
+        if loc and player:getCharVar(r.var) ~= 0 then
+            out[loc] = (out[loc] or 0) + r.amount
+        end
+    end
+
+    return out
+end
+
 local CRYSTAL_BOY = 8100
 
 -- Rewards for finishing a Recollection (a Game Boy game) in the Crystal Boy, handed over by Bluffnix once per character.
 -- titles = the ROM's internal title(s), as the addon records them in its claims file (DX and original versions)
 -- memory = key item: +1% exp from monsters while Signet is active (one per finished Recollection, they add up)
-local RECOLLECTIONS =
+local RECOLLECTIONS = {}
+
+-- The Legend of Jueno memories (key items 1634, 2605, 2841, 2716) that characters earned before 2026-12-14 keep their +1%.
+local MEMORY_KEY_ITEMS = { 1634, 2605, 2841, 2716 }
+
+-- Forever XI Duel (2026-12-12): our own fighting game. No Memory key item (none are free): [CB]Done8110 carries its +1%.
+local DUEL = 8110
+RECOLLECTIONS[DUEL] =
 {
-    [8101] =
-    {
-        titles  = { 'SEIKEN DENSETSU', 'FINAL FANTASY ADV', 'FF ADVENTURE', 'MYSTIC QUEST', 'JUENO LEG 1JUNO' },
-        game    = 'Legend of Jueno',
-        memory  = 1634, -- "Memory of Jueno I" (key item text written by install_crystalboy_items.py)
-        items   = { 4198, 15793 }, -- Page from the Dragon Chronicles, Anniversary Ring (no longer Rare: they stack)
-        gil     = 10000,
-        var     = '[CB]Done8101',
-        story   = 'You saw how it ends? Tell Bluffnix everything! ...The road, the city, the people... hmm, hmm... Bluffnix has goosebumps.',
-    },
-    [8102] =
-    {
-        titles  = { 'SAGA', 'JUENO LEG 2JUNO' },
-        game    = 'Legend of Jueno 2',
-        memory  = 2605, -- "Memory of Jueno II"
-        items   = { 4198, 15793 },
-        gil     = 15000,
-        var     = '[CB]Done8102',
-        story   = 'The second part, all the way to the end? Hmm! Bluffnix will think about that one for a long time.',
-    },
-    [8103] =
-    {
-        titles  = { 'SAGA2 DX', 'SAGA2', 'JUENO LEG 3JUNO' },
-        game    = 'Legend of Jueno 3',
-        memory  = 2841, -- "Memory of Jueno III"
-        items   = { 4198, 15793 },
-        gil     = 20000,
-        var     = '[CB]Done8103',
-        story   = 'So that is how the whole legend ends! Bluffnix knew it! ...Bluffnix hoped it, anyway.',
-    },
-    [8104] =
-    {
-        titles  = { 'SAGA3 DX', 'SAGA3', 'JUENO LEG 4JUNO' },
-        game    = 'Legend of Jueno 4',
-        memory  = 2716, -- "Memory of Jueno IV"
-        items   = { 4198, 15793 },
-        gil     = 25000,
-        var     = '[CB]Done8104',
-        story   = 'All four parts, right to the very end? Bluffnix has to sit down. What a story!',
-    },
+    titles  = { 'FOREVER XI DUEL' },
+    game    = 'Forever XI Duel',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 10000,
+    var     = '[CB]Done8110',
+    story   = 'You fought all the way up the tower? Tell Bluffnix everything! ...The storm, the rivals, the last duel... hmm, hmm... Bluffnix has goosebumps.',
 }
 
-local MEMORY_KEY_ITEMS = {}
-for _, r in pairs(RECOLLECTIONS) do table.insert(MEMORY_KEY_ITEMS, r.memory) end
+-- (2026-12-14) Flappy Moogle and Part IV's game: like the Duel, no key item; [CB]Done8111 / 8112 carry their +1%.
+-- (2026-12-17, Hurami: "replace foreverfolk with this one, remove foreverfolk") Part IV's tablet (8112) plays Seasons
+-- of Vana'diel: Echoes of the Crystal now. Forever Folk's title still counts as finished, so a character that had
+-- earned Part IV's reward by playing it and not logged in since is still paid; nobody is paid twice ([CB]Done8112).
+local FLAPPY, SEASONS = 8111, 8112
+RECOLLECTIONS[FLAPPY] =
+{
+    titles  = { 'FLAPPY MOOGLE' },
+    game    = 'Flappy Moogle',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 15000,
+    var     = '[CB]Done8111',
+    story   = 'Across Ronfaure, Gustaberg and Sarutabaruta without touching one crystal? Bluffnix\'s pom is standing straight up!',
+}
+RECOLLECTIONS[SEASONS] =
+{
+    titles  = { 'VANA SEASONS', 'FOREVERFOLKN GB' },
+    game    = 'Seasons of Vana\'diel',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 20000,
+    var     = '[CB]Done8112',
+    story   = 'Season after season in that garden, and every road to the three nations walked? Bluffnix can almost smell the harvest.',
+}
+
+-- (2026-12-15, Hurami: "add this as the 4th crystalboy game from the gobbiebag, dont send it to everyone but if theyve
+-- done it make sure they get it retroactively") Hex Pop! / Shantotto's Spire is Part V's reward. Characters that had
+-- finished Part V already (when it was still a plain bag quest) get one by delivery box (duel_recollection_gift.lua);
+-- nobody else is sent one.
+local HEXPOP = 8113
+RECOLLECTIONS[HEXPOP] =
+{
+    titles  = { 'SHANTOTTO POP' },
+    game    = 'Hex Pop',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 25000,
+    var     = '[CB]Done8113',
+    story   = 'All twelve rooms, right up to the Behemoth on the roof? Shantotto will be furious... Bluffnix loves it!',
+}
+
+-- the tablets every character got once by delivery box (duel_recollection_gift.lua), by marker
+-- (2026-12-17) 8112 was sent as the Folk Recollection first ([CB]FolkGift) and, to whoever had none, as the Seasons
+-- Recollection ([CB]SeasonsGift): either one sent means the character has the tablet.
+local GIFT_MARKER = { [DUEL] = { '[CB]DuelGift' }, [FLAPPY] = { '[CB]FlappyGift' }, [SEASONS] = { '[CB]FolkGift', '[CB]SeasonsGift' },
+                      [HEXPOP] = { '[CB]HexPopGift' } }
+
+-- (2026-12-15, Hurami: "make it so the crystalboy and its games can go in and out of the trove") XITrove stores them
+-- (they have no script and no item data, so nothing in xitrove.cpp refuses them), but the game's own hasItem cannot see
+-- the trove. One there counts as had where Bluffnix would otherwise hand out a new copy: a second Rare copy on the
+-- character would stop the stored one from ever coming out ("rare", apiTake). The trove is shared by the account's
+-- characters (a hardcore character has its own), so any of them may take it out. Best effort: no trove, no answer.
+local TROVE_PAGES = 40 -- 50 rows a page: 2,000 stacks looked at, at most
+
+local function inTrove(player, id)
+    if XiTrovePage == nil or id == nil then return false end
+    local after = 0
+    for _ = 1, TROVE_PAGES do
+        local ok, page = pcall(XiTrovePage, player, after, 50)
+        if not ok or type(page) ~= 'table' or not page.ok or type(page.rows) ~= 'table' then return false end
+        for _, row in ipairs(page.rows) do
+            if row.itemId == id then return true end
+            after = row.id or after
+        end
+        if not page.more then return false end
+    end
+    return false
+end
+
+-- had anywhere at all, the trove included: only for "lost it, here is a new one"
+local function hasAnywhere(player, id)
+    return player:hasItem(id) or inTrove(player, id)
+end
+
+-- Does the character have this part's item already? Anywhere counts (bags, Mog House, wardrobes). The Duel also counts
+-- once the thank-you copy was sent ([CB]DuelGift, duel_recollection_gift.lua): one waiting in the delivery box is not
+-- seen by hasItem, and a second one could never be taken out (they are Rare).
+local function owns(player, id)
+    if id == nil then return false end
+    if player:hasItem(id) then return true end
+    for _, marker in ipairs(GIFT_MARKER[id] or {}) do
+        if player:getCharVar(marker) == 1 then return true end
+    end
+
+    return false
+end
+
+-- (2026-12-15) the same, the trove included: a tablet stored there is not "lost"
+local function ownsAnywhere(player, id)
+    return owns(player, id) or inTrove(player, id)
+end
 
 -- reward = item id, or nil while that part has no reward yet (the part then stays closed)
 local parts =
 {
     { file = 'The_Gobbiebag_Part_I',    quest = 'THE_GOBBIEBAG_PART_I',    prev = nil,                       size = 30, fame = 3, reward = CRYSTAL_BOY,
       items = { 'SQUARE_OF_DHALMEL_LEATHER', 'STEEL_INGOT', 'SQUARE_OF_LINEN_CLOTH', 'PERIDOT' } },
-    { file = 'The_Gobbiebag_Part_II',   quest = 'THE_GOBBIEBAG_PART_II',   prev = 'THE_GOBBIEBAG_PART_I',    size = 35, fame = 4, reward = 8101,
-      items = { 'SQUARE_OF_RAM_LEATHER', 'MYTHRIL_INGOT', 'SQUARE_OF_WOOL_CLOTH', 'TURQUOISE' }, recollection = 8101 },
-    { file = 'The_Gobbiebag_Part_III',  quest = 'THE_GOBBIEBAG_PART_III',  prev = 'THE_GOBBIEBAG_PART_II',   size = 40, fame = 5, reward = 8102,
-      items = { 'SQUARE_OF_BLACK_TIGER_LEATHER', 'GOLD_INGOT', 'SQUARE_OF_VELVET_CLOTH', 'PAINITE' }, recollection = 8102 },
-    { file = 'The_Gobbiebag_Part_IV',   quest = 'THE_GOBBIEBAG_PART_IV',   prev = 'THE_GOBBIEBAG_PART_III',  size = 45, fame = 5, reward = 8103,
-      items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = 8103 },
-    { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = 8104,
-      items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = 8104 },
+    { file = 'The_Gobbiebag_Part_II',   quest = 'THE_GOBBIEBAG_PART_II',   prev = 'THE_GOBBIEBAG_PART_I',    size = 35, fame = 4, reward = DUEL,
+      items = { 'SQUARE_OF_RAM_LEATHER', 'MYTHRIL_INGOT', 'SQUARE_OF_WOOL_CLOTH', 'TURQUOISE' }, recollection = DUEL },
+    { file = 'The_Gobbiebag_Part_III',  quest = 'THE_GOBBIEBAG_PART_III',  prev = 'THE_GOBBIEBAG_PART_II',   size = 40, fame = 5, reward = FLAPPY,
+      items = { 'SQUARE_OF_BLACK_TIGER_LEATHER', 'GOLD_INGOT', 'SQUARE_OF_VELVET_CLOTH', 'PAINITE' }, recollection = FLAPPY },
+    { file = 'The_Gobbiebag_Part_IV',   quest = 'THE_GOBBIEBAG_PART_IV',   prev = 'THE_GOBBIEBAG_PART_III',  size = 45, fame = 5,
+      reward = SEASONS,
+      items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = SEASONS },
+    { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = HEXPOP,
+      items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = HEXPOP },
     { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = nil,
       items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' } },
     { file = 'The_Gobbiebag_Part_VII',  quest = 'THE_GOBBIEBAG_PART_VII',  prev = 'THE_GOBBIEBAG_PART_VI',   size = 60, fame = 7, reward = nil,
@@ -218,26 +330,6 @@ local talk =
             'Recollections? Little crystal tablets that remember one great adventure each. Bluffnix has none yet... but Bluffnix keeps digging. Come back later!',
         },
     },
-    [2] =
-    {
-        start =
-        {
-            'Crystal Boy friend! Bluffnix found something in a cracked crate from an old Mithra caravan.',
-            'A Recollection! A crystal tablet with a memory inside: a city of stone and lanterns, a young traveler, and a long road that starts at its gates.',
-            'But the crystal is cloudy and the frame is broken. Bluffnix needs a square of ram leather, a mythril ingot, a square of wool cloth and a turquoise to make it clear again.',
-            '...A bowl of Goblin Stew also helps. Thinking is hungry work.',
-        },
-        remind =
-        {
-            'The Recollection is still cloudy! Ram leather, a mythril ingot, wool cloth and a turquoise. Or Goblin Stew, hehe.',
-        },
-        finish =
-        {
-            'Look! Clear as morning water. Bluffnix can almost hear the street cries of that city.',
-            'This is the Recollection of Jueno I. Use it with your Crystal Boy and walk the road yourself.',
-            'People say whoever sees the whole story to its end keeps a little of that city\'s wisdom. Bluffnix wonders what you will find there...',
-        },
-    },
 }
 
 -- A chat line holds at most 150 characters: longer lines are split between words.
@@ -255,56 +347,135 @@ local function chunks(line, max)
     return out
 end
 
-talk[3] =
+-- (2026-12-12) Parts II-VI: what Bluffnix says is put together from two things, because the tablet a part gives changed
+-- (the Duel came first and the Jueno tablets moved up a part): the tablet's own story, and the part's materials.
+talk.story =
 {
-    start =
+    [DUEL] =
     {
-        'Psst! Bluffnix found another Recollection. Do not ask where. ...Fine: at the bottom of a well, under a very angry crab.',
-        'This one is the second part of the legend. Same city behind you, a longer road ahead, and more people who want something from you.',
-        'The tablet is chipped. Bluffnix needs a square of black tiger leather, a gold ingot, a square of velvet cloth and a painite to mend it.',
-        '...Goblin Stew also works. Bluffnix always says so.',
+        found =
+        {
+            'Crystal Boy friend! Bluffnix found something wedged in the wall of an old tower cellar.',
+            'A Recollection! Not a journey, this one: a storm over a sealed tower, and eighteen fighters who each mean to be the last one standing.',
+        },
+        mended =
+        {
+            'Look! Clear as morning water. Bluffnix can hear steel ringing inside it.',
+            'This is the Recollection of the Duel. Use it with your Crystal Boy, pick your fighter, and come and tell Bluffnix who wins!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Duel for you... but you carry one already! All of Jeuno got one, Bluffnix hears.',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
     },
-    remind = { 'The second tablet waits! Black tiger leather, a gold ingot, velvet cloth and a painite. Or Goblin Stew, hehe.' },
-    finish =
+    [FLAPPY] =
     {
-        'Leather to hold it, gold to seal the chip, velvet to polish... and the painite makes it shine again. Look!',
-        'The Recollection of Jueno II. Carry on with your Crystal Boy, and tell Bluffnix where the road goes.',
+        found =
+        {
+            'Crystal Boy friend! Bluffnix found a tablet stuck in a moogle\'s nest on the Ru\'Lude rooftops. The moogle was not happy.',
+            'A Recollection! Inside: a moogle flapping between floating crystals, from Ronfaure to Gustaberg to Sarutabaruta, kupo all the way.',
+        },
+        mended =
+        {
+            'There! Not a scratch. Bluffnix can hear little wings in it.',
+            'This is the Recollection of the Moogle. Use it with your Crystal Boy and fly as far as you can!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Moogle for you... but you carry one already!',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
+    },
+    [HEXPOP] =
+    {
+        found =
+        {
+            'Psst! Bluffnix found a tablet in the rubble under Heavens Tower. It crackles, and it giggles. Ohohoho...',
+            'A Recollection of a certain Tarutaru\'s spire: twelve rooms of bubbles, and a Behemoth on the roof.',
+        },
+        mended =
+        {
+            'There! Mended and shining. Bluffnix only got singed a little.',
+            'This is the Recollection of the Spire. Use it with your Crystal Boy and pop your way to the top!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Spire for you... but you carry one already!',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
+    },
+    [SEASONS] =
+    {
+        found =
+        {
+            'Psst! Bluffnix found a tablet in a fishing net at Selbina. It smells of hay, rain and first snow.',
+            'A Recollection of a farm that sees every season of Vana\'diel: fields, animals, festivals, and roads to all three nations.',
+        },
+        mended =
+        {
+            'There! Mended and shining. Bluffnix can almost hear the rooster.',
+            'This is the Recollection of the Seasons. Use it with your Crystal Boy and grow something good!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Seasons for you... but you carry one already!',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
     },
 }
 
-talk[4] =
+-- the usual line when a part's tablet is already on the character (an older character's Jueno tablet)
+talk.have =
 {
-    start =
+    'Hmm? Bluffnix was going to mend a Recollection for you... but you carry that very one already! Bluffnix remembers mending it.',
+    'Then there is nothing to pay. Come and talk again: Bluffnix has dug up more.',
+}
+
+talk.needs =
+{
+    [2] =
     {
-        'Crystal Boy friend! This one Bluffnix traded from a Galka who traded it from a Mithra who found it in a Quadav nest. Very old.',
-        'Inside: the last part of the legend. Everything the first two parts promised, and a few things nobody promised at all.',
-        'The tablet is cracked in three places. Bring a cermet chunk, a darksteel ingot, a square of silk cloth and a goshenite.',
-        '...Or Goblin Stew. Bluffnix is very consistent about stew.',
+        ask    = 'But the crystal is cloudy and the frame is broken. Bluffnix needs a square of ram leather, a mythril ingot, a square of wool cloth and a turquoise to make it clear again.',
+        stew   = '...A bowl of Goblin Stew also helps. Thinking is hungry work.',
+        remind = 'The Recollection is still cloudy! Ram leather, a mythril ingot, wool cloth and a turquoise. Or Goblin Stew, hehe.',
     },
-    remind = { 'The last tablet is still cracked! A cermet chunk, a darksteel ingot, silk cloth and a goshenite. Or Goblin Stew.' },
-    finish =
+    [3] =
     {
-        'Cermet for the frame, darksteel for the corners, silk to wipe it, goshenite to wake it. Listen to it hum!',
-        'The Recollection of Jueno III. See the legend to its end, and tell Bluffnix how it finishes!',
+        ask    = 'The tablet is chipped. Bluffnix needs a square of black tiger leather, a gold ingot, a square of velvet cloth and a painite to mend it.',
+        stew   = '...Goblin Stew also works. Bluffnix always says so.',
+        remind = 'The tablet is still chipped! Black tiger leather, a gold ingot, velvet cloth and a painite. Or Goblin Stew, hehe.',
+    },
+    [4] =
+    {
+        ask    = 'The tablet is cracked in three places. Bring a cermet chunk, a darksteel ingot, a square of silk cloth and a goshenite.',
+        stew   = '...Or Goblin Stew. Bluffnix is very consistent about stew.',
+        remind = 'The tablet is still cracked! A cermet chunk, a darksteel ingot, silk cloth and a goshenite. Or Goblin Stew.',
+    },
+    [5] =
+    {
+        ask    = 'It flickers too much to play. Bluffnix needs a rhodonite, a paktong ingot, a square of moblinweave and a square of bugard leather.',
+        stew   = '...Goblin Stew helps Bluffnix think. Everything is easier with stew.',
+        remind = 'The tablet still flickers! Rhodonite, a paktong ingot, moblinweave and bugard leather. Or Goblin Stew, hehe.',
+    },
+    [6] =
+    {
+        ask    = 'Its edges are worn smooth and the memory slips. Bluffnix needs a shakudo ingot, a square of ballon cloth, an iolite and a high-quality eft skin to dress it again.',
+        stew   = '...Or Goblin Stew. Bluffnix never changes his mind about stew.',
+        remind = 'The tablet is still worn! A shakudo ingot, ballon cloth, an iolite and a high-quality eft skin. Or Goblin Stew, hehe.',
     },
 }
 
-talk[5] =
-{
-    start =
-    {
-        'Bluffnix found one more Recollection. Do not ask how. ...Fine: a Galka owed Bluffnix a favour.',
-        'The fourth and last part of the legend. Everything the first three parts set up, and one long road to finish it.',
-        'It flickers too much to play. Bluffnix needs a rhodonite, a paktong ingot, a square of moblinweave and a square of bugard leather.',
-        '...Goblin Stew helps Bluffnix think. Everything is easier with stew.',
-    },
-    remind = { 'The last tablet still flickers! Rhodonite, a paktong ingot, moblinweave and bugard leather. Or Goblin Stew, hehe.' },
-    finish =
-    {
-        'There! It stopped flickering. Now the memory holds still... mostly. Four parts of a legend are tricky.',
-        'The Recollection of Jueno IV. Walk the last road with your Crystal Boy, and come back and tell Bluffnix how it ends.',
-    },
-}
+for partNo, need in pairs(talk.needs) do
+    local story = talk.story[parts[partNo].recollection or 0]
+    if story ~= nil then -- (2026-12-14) a part without a tablet now is the game's own bag quest
+        local start = {}
+        for _, line in ipairs(story.found) do table.insert(start, line) end
+        table.insert(start, need.ask)
+        table.insert(start, need.stew)
+        talk[partNo] = { start = start, remind = { need.remind }, finish = story.mended, have = story.have or talk.have }
+    end
+end
 
 -- (2026-11-27, Hasuko) a part that is finished, and its Crystal Boy or Recollection is nowhere on the character: one
 -- that came from another server (character transfer: the quest log comes, the item does not), or one thrown away
@@ -404,10 +575,43 @@ local function rewardRecollection(player, r)
     player:addGil(r.gil)
     local ID = zones[player:getZoneID()]
     if ID and ID.text and ID.text.GIL_OBTAINED then player:messageSpecial(ID.text.GIL_OBTAINED, r.gil) end
-    npcUtil.giveKeyItem(player, r.memory)
+    if r.memory then npcUtil.giveKeyItem(player, r.memory) end
     local lines = { r.story }
     for _, l in ipairs(talk.recollection.finish) do table.insert(lines, l) end
     speak(player, lines)
+end
+
+-- (2026-12-14, Hurami: "the player will get their reward automatically on play, they don't have to turn it in to the
+-- goblin") a finished game pays by itself: gil at once, the page and the ring in the delivery box (nothing can be lost to
+-- a full bag), and its +1% from then on. Checked at log in, and when zoning at most every five minutes, so a game
+-- finished during a session pays soon after too. Marked first, so it never pays twice.
+local AUTO_CHECK = {} -- [player id] = os.time() of the last check while zoning
+
+local function deliverFinished(player)
+    for id, r in pairs(RECOLLECTIONS) do
+        if player:getCharVar(r.var) == 0 and finished(player, r) then
+            local sent = SendItemToDeliveryBox ~= nil
+            if not sent and not npcUtil.giveItem(player, r.items) then
+                player:printToPlayer(string.format('%s finished! Make room for two items and log in again for your reward.', r.game),
+                    xi.msg.channel.SYSTEM_3)
+                return
+            end
+
+            player:setCharVar(r.var, 1)
+            if sent then
+                for _, item in ipairs(r.items) do
+                    SendItemToDeliveryBox(player:getName(), item, 1, 'Bluffnix')
+                end
+            end
+
+            player:addGil(r.gil)
+            if r.memory then npcUtil.giveKeyItem(player, r.memory) end
+            player:printToPlayer(string.format('%s finished! Bluffnix sent your reward: %d gil%s, and +1%% experience while Signet is active from now on.',
+                r.game, r.gil, sent and ', and a Page from the Dragon Chronicles and an Anniversary Ring in your delivery box' or
+                ', a Page from the Dragon Chronicles and an Anniversary Ring'), xi.msg.channel.SYSTEM_3)
+            speak(player, { r.story })
+        end
+    end
 end
 
 -- Bluffnix talks about one thing at a time. Every Gobbiebag part asks this plan what he should do now, and only the
@@ -422,12 +626,18 @@ end
 
 local function bluffnixPlan(player)
     for k, p in ipairs(parts) do
-        if p.reward and statusOf(player, p) == xi.questStatus.QUEST_ACCEPTED then return k, 'accepted' end
+        if p.reward and statusOf(player, p) == xi.questStatus.QUEST_ACCEPTED then
+            -- (2026-12-12) in progress, and its item is already on the character (the Duel came by delivery box, or an
+            -- older character's Jueno tablet now belongs to this part): no trade, the part is simply done
+            return k, (k > 1 and owns(player, p.reward)) and 'skip' or 'accepted'
+        end
     end
 
+    -- (2026-12-12) a finished game is handed in whatever its part's state: the tablet may have come from the part it
+    -- used to belong to, or from the delivery box, before Bluffnix has caught up
     for k, p in ipairs(parts) do
         local r = p.recollection and RECOLLECTIONS[p.recollection]
-        if r and statusOf(player, p) == xi.questStatus.QUEST_COMPLETED and player:getCharVar(r.var) == 0 and
+        if r and statusOf(player, parts[1]) == xi.questStatus.QUEST_COMPLETED and player:getCharVar(r.var) == 0 and
             player:hasItem(p.recollection, xi.inv.INVENTORY) and finished(player, r)
         then
             return k, 'claim'
@@ -436,13 +646,18 @@ local function bluffnixPlan(player)
 
     -- (2026-11-27, Hasuko) Part I is finished and its Crystal Boy is nowhere on the character (transferred from another
     -- server, or thrown away): a new one, before anything else. (A lost Recollection: below, where he would ask for it.)
-    if statusOf(player, parts[1]) == xi.questStatus.QUEST_COMPLETED and not player:hasItem(CRYSTAL_BOY) then
+    -- (2026-12-15) one in the trove is not lost
+    if statusOf(player, parts[1]) == xi.questStatus.QUEST_COMPLETED and not hasAnywhere(player, CRYSTAL_BOY) then
         return 1, 'lost'
     end
 
     for k, p in ipairs(parts) do
         local prevDone = p.prev == nil or player:hasCompletedQuest(xi.questLog.JEUNO, questId(p.prev))
         if p.reward and statusOf(player, p) == xi.questStatus.QUEST_AVAILABLE and prevDone then
+            if k > 1 and owns(player, p.reward) then
+                return k, 'skip' -- (whatever the fame: the tablet was earned or given already)
+            end
+
             return k, (player:getFameLevel(xi.fameArea.JEUNO) >= p.fame) and 'start' or 'lowFame'
         end
     end
@@ -476,7 +691,9 @@ local function bluffnixPlan(player)
         end
 
         -- (2026-11-27) not in the bag, and not anywhere else either: a new one instead of "bring it"
-        return pending, player:hasItem(tablet) and 'noTablet' or 'lost'
+        -- (2026-12-14) one waiting in the delivery box (the thank-you copy) counts as had: never a second Rare tablet
+        -- (2026-12-15) one in the trove counts too: "bring it in your bag"
+        return pending, ownsAnywhere(player, tablet) and 'noTablet' or 'lost'
     end
 
     if done then return done, 'thanks' end
@@ -527,6 +744,15 @@ local function buildSections(quest, p, partNo)
         onSection({ 'lowFame' }, {
             onTrigger = function(player, npc)
                 speak(player, talk.lowFame)
+                return quest:noAction()
+            end,
+        }),
+
+        onSection({ 'skip' }, {
+            onTrigger = function(player, npc)
+                quest:complete(player)
+                speak(player, words.have or talk.have)
+                bags.grow(player) -- (classic bags: the part's +5, as when it is traded for)
                 return quest:noAction()
             end,
         }),
@@ -608,7 +834,18 @@ end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
-    if zoning or (BotIsBot and BotIsBot(player:getID())) then
+    if BotIsBot and BotIsBot(player:getID()) then
+        return result
+    end
+
+    -- (2026-12-14) finished games pay by themselves: at every log in, and when zoning at most every five minutes
+    if not zoning or os.time() - (AUTO_CHECK[player:getID()] or 0) >= 300 then
+        AUTO_CHECK[player:getID()] = os.time()
+        local okD, errD = pcall(deliverFinished, player)
+        if not okD then print('[crystalboy_quests] reward check failed: ' .. tostring(errD)) end
+    end
+
+    if zoning then
         return result
     end
 
@@ -665,11 +902,18 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             end)
 
             local sack = player:getContainerSize(xi.inv.MOG_SACK) > 0 and want or 0
+            local fromPhoenix = {}
+            pcall(function()
+                fromPhoenix = bags.wardrobeEarned(player)
+            end)
+            local function wr(name, base)
+                return math.min(80, base + (fromPhoenix[invOf(name)] or 0))
+            end
             local earned = { { 'INVENTORY', want, 'inventory' }, { 'MOGSATCHEL', want, 'Mog Satchel' },
                              { 'MOGSAFE', math.min(80, safe), 'Mog Safe' }, { 'MOGSACK', sack, 'Mog Sack' },
                              { 'MOGCASE', 0, 'Mog Case' },
-                             { 'WARDROBE', 0, 'Mog Wardrobe' }, { 'WARDROBE2', 0, 'Mog Wardrobe 2' },
-                             { 'WARDROBE3', wardrobe3, 'Mog Wardrobe 3' }, { 'WARDROBE4', 0, 'Mog Wardrobe 4' },
+                             { 'WARDROBE', wr('WARDROBE', 0), 'Mog Wardrobe' }, { 'WARDROBE2', wr('WARDROBE2', 0), 'Mog Wardrobe 2' },
+                             { 'WARDROBE3', wr('WARDROBE3', wardrobe3), 'Mog Wardrobe 3' }, { 'WARDROBE4', wr('WARDROBE4', 0), 'Mog Wardrobe 4' },
                              { 'WARDROBE5', 0, 'Mog Wardrobe 5' }, { 'WARDROBE6', 0, 'Mog Wardrobe 6' },
                              { 'WARDROBE7', 0, 'Mog Wardrobe 7' } }
             for _, b in ipairs(earned) do
@@ -836,16 +1080,8 @@ local function refreshDragonland(player, force)
         return
     end
 
+    -- (2026-12-14) Dragonland no longer ships: the parts a character finished keep their bonus, nothing new is read
     DL_CHECK[player:getID()] = now
-    local claims = readClaims(player)
-    for _, g in ipairs(DRAGONLAND) do
-        if player:getCharVar(g.var) == 0 and type(claims[g.title]) == 'table' then
-            player:setCharVar(g.var, 1)
-            player:printToPlayer(string.format('%s finished! %s while Signet is active from now on.', g.name,
-                g.kind == 'exp' and '+1% experience' or '+1% combat and magic skill gain'), xi.msg.channel.SYSTEM_3)
-        end
-    end
-
     applySkillGain(player)
 end
 
@@ -871,6 +1107,10 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
 
     for _, g in ipairs(DRAGONLAND) do
         if g.kind == 'exp' and member:getCharVar(g.var) == 1 then percent = percent + 1 end
+    end
+
+    for _, id in ipairs({ DUEL, FLAPPY, SEASONS, HEXPOP }) do -- (no key items: see DUEL)
+        if member:getCharVar(RECOLLECTIONS[id].var) == 1 then percent = percent + 1 end
     end
 
     if percent > 0 then
@@ -908,7 +1148,7 @@ end
 xi.module.registerCommand('cbfame', fameCommand)
 
 -- GM helper: count a Recollection as finished without playing it (to test Bluffnix's rewards).
--- !cbfinish [8101-8104] counts that Recollection as finished;  !cbfinish [id] reset undoes it and allows the rewards again
+-- !cbfinish [8110-8113] counts that Recollection as finished (paid at the next log in);  !cbfinish [id] reset undoes it
 local finishCommand = {}
 
 finishCommand.cmdprops =
@@ -918,25 +1158,25 @@ finishCommand.cmdprops =
 }
 
 finishCommand.onTrigger = function(player, arg)
-    local id, mode = 8101, nil
+    local id, mode = DUEL, nil
     for word in tostring(arg or ''):gmatch('%S+') do
         if word == 'reset' then mode = 'reset' elseif tonumber(word) then id = tonumber(word) end
     end
 
     local r = RECOLLECTIONS[id]
     if not r then
-        player:printToPlayer('!cbfinish [8101-8104] [reset]')
+        player:printToPlayer('!cbfinish [8110 Duel, 8111 Flappy Moogle, 8112 Seasons of Vana\'diel, 8113 Hex Pop] [reset]')
         return
     end
 
     if mode == 'reset' then
         player:setCharVar(r.var .. 'GM', 0)
         player:setCharVar(r.var, 0)
-        player:delKeyItem(r.memory)
+        if r.memory then player:delKeyItem(r.memory) end
         player:printToPlayer(r.game .. ': test finish and reward record cleared (key item removed).')
     else
         player:setCharVar(r.var .. 'GM', 1)
-        player:printToPlayer(r.game .. ' counts as finished for this character. Talk to Bluffnix with its Recollection in your bag.')
+        player:printToPlayer(r.game .. ' counts as finished for this character. Its reward comes at the next log in (or zone).')
     end
 end
 

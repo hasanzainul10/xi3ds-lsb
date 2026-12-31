@@ -1,0 +1,38 @@
+-----------------------------------
+-- Exercise the actual character recast table against an unrelated cooldown.
+-----------------------------------
+describe('Managed squad thief cooldowns', function()
+    it('ignores Cover but respects Trick Attack recast on a character', function()
+        local thief = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE, job = xi.job.THF, level = 75 })
+        local tank = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE, job = xi.job.PLD, level = 75 })
+        local mob = thief.entities:moveTo('Forest_Hare')
+        mob:respawn()
+        xi.test.world:skipTime(5)
+        tank.actions:move(mob:getXPos() + 1, mob:getYPos(), mob:getZPos())
+        thief.actions:move(mob:getXPos() + 2, mob:getYPos(), mob:getZPos())
+        mob:updateClaim(tank)
+        mob:addEnmity(tank, 500, 1000)
+        xi.test.world:skipTime(2)
+        local jobs = require('modules/custom/lua/squad_jobs')
+        local ta = xi.jobAbility.TRICK_ATTACK
+        local cover = GetAbility(xi.jobAbility.COVER):getRecastID()
+        local recast = GetAbility(ta):getRecastID()
+        assert(cover == ta and recast ~= cover, 'expected the Cover / Trick Attack ID collision')
+        local function request()
+            thief:setLocalVar('SQUAD_SATA_REQ', ta)
+            thief:setLocalVar('SQUAD_SATA_REQ_AT', os.time())
+            jobs.thiefManaged(thief, 75, mob, os.time(), tank)
+        end
+
+        thief:addRecast(xi.recast.ABILITY, cover, 120)
+        assert(thief:hasRecast(xi.recast.ABILITY, cover))
+        request()
+        assert(thief:getLocalVar('SQUAD_SATA_READY') == ta, 'Cover vetoed Trick Attack')
+        thief:resetRecast(xi.recast.ABILITY, cover)
+        thief:addRecast(xi.recast.ABILITY, recast, 60)
+        request()
+        assert(thief:getLocalVar('SQUAD_SATA_REQ') == 0, 'ignored Trick Attack cooldown')
+        assert(thief:getLocalVar('SQUAD_SATA_READY') == 0, 'stale readiness')
+        mob:respawn()
+    end)
+end)

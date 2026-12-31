@@ -33,6 +33,14 @@ set(MAP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/char_recast_container.h
     ${CMAKE_CURRENT_SOURCE_DIR}/command_handler.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/command_handler.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_entry.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_entry.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_instance.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_instance.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_team.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_team.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_timeline.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/conflict_timeline.h
     ${CMAKE_CURRENT_SOURCE_DIR}/conquest_data.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/conquest_data.h
     ${CMAKE_CURRENT_SOURCE_DIR}/conquest_system.cpp
@@ -50,8 +58,6 @@ set(MAP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/grades.h
     ${CMAKE_CURRENT_SOURCE_DIR}/guild.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/guild.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/instance_loader.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/instance_loader.h
     ${CMAKE_CURRENT_SOURCE_DIR}/instance.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/instance.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ipc_client.cpp
@@ -77,6 +83,7 @@ set(MAP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/map_engine.h
     ${CMAKE_CURRENT_SOURCE_DIR}/map_networking.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/map_networking.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/map_progress.h
     ${CMAKE_CURRENT_SOURCE_DIR}/map_session_container.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/map_session_container.h
     ${CMAKE_CURRENT_SOURCE_DIR}/map_session.cpp
@@ -162,8 +169,12 @@ set(MAP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/universal_container.h
     ${CMAKE_CURRENT_SOURCE_DIR}/weapon_skill.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/weapon_skill.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/weather_container.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/weather_container.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/weather/container.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/weather/container.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/weather/schedule.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/weather/schedule.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/weather/stream.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/weather/stream.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ximesh/transformation_matrix.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ximesh/vector3.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ximesh/null_ximesh.cpp
@@ -194,6 +205,7 @@ target_link_libraries(xi_map_deps
         xi_common
         xi_data_core
         xi_ext_map
+        xi_compatibility
 )
 
 # Puts the objects of every group library below on its consumers' link lines, through
@@ -219,12 +231,14 @@ foreach(group
     xi_map_entities     # entities/
     xi_map_packets_c2s  # packets/c2s/
     xi_map_packets_s2c  # packets/ packets/s2c/
+    xi_map_compatibility # compatibility/ (older clients: the PS2 and 2009-2010 PC builds)
 )
     xi_add_map_group_library(${group})
 endforeach()
 
 add_subdirectory(action)
 add_subdirectory(ai)
+add_subdirectory(compatibility)
 add_subdirectory(data)
 add_subdirectory(entities)
 add_subdirectory(enums)
@@ -240,7 +254,7 @@ if(XI_3DS)
     list(REMOVE_ITEM xi_map_lib_sources ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
     add_library(xi_map_lib STATIC ${xi_map_lib_sources})
     foreach(group xi_map_core_objects xi_map_lua xi_map_battle xi_map_entities
-            xi_map_packets_c2s xi_map_packets_s2c)
+            xi_map_packets_c2s xi_map_packets_s2c xi_map_compatibility)
         target_sources(xi_map_lib PRIVATE $<TARGET_OBJECTS:${group}>)
     endforeach()
     target_link_libraries(xi_map_lib PUBLIC xi_map_deps)

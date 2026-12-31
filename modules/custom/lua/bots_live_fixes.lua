@@ -195,7 +195,24 @@ function L.jobTools(bot)
 end
 
 -- the real player in a bot's party (the party leader when that is a real player, else the first one), or nil
+-- (alliances, 2026-12-13) across the alliance too: the player a member of party 2 or 3 follows (alliance.lua)
 function L.realLeader(bot)
+    if xi.alliance and type(xi.alliance.controllerOf) == 'function' then
+        local okC, controller = pcall(xi.alliance.controllerOf, bot)
+        if okC then
+            -- as bots.lua realLeader: only a player it shares a party or an alliance with. A squadmate on its way to its
+            -- owner, or at home after a fall, has none yet (it is on its own, and buys its supplies)
+            local okA, alliance = pcall(bot.getAlliance, bot)
+            for _, member in pairs(controller ~= nil and okA and alliance or {}) do
+                if member:getID() == controller:getID() then
+                    return controller
+                end
+            end
+
+            return nil
+        end
+    end
+
     local function real(m)
         local okI, mid = pcall(function()
             return m:getID()
@@ -290,8 +307,22 @@ local function restockItem(bot, s, free)
         s.label, free and 0 or n * s.price, s.have, s.note or ''))
 end
 
+-- (Squadmates V2, 2026-12-12, the owner) a squad mate's body whose supplies are never used up (squad_recruit_kit.lua
+-- K.freeSupplies, battleutils.cpp HasFreeSupplies): it needs no tools or cards in its bag, and one stack of ammunition
+function L.neverSpends(bot)
+    local ok, v = pcall(function()
+        return bot:getLocalVar('SQUAD_FREE_SUPPLIES')
+    end)
+
+    return ok and (tonumber(v) or 0) ~= 0
+end
+
 -- Shihei, then the other tools of its job (restockItem each)
 local function restockTools(bot, free)
+    if L.neverSpends(bot) then
+        return
+    end
+
     local nin = ninLevel(bot)
     if L.mode('ninjatools') ~= 'off' and nin >= 12 then
         pcall(restockItem, bot, { feature = 'ninjatools', id = SHIHEI, label = 'Shihei', have = L.carriedCount(bot, SHIHEI), low = KEEP_STACK,
@@ -448,12 +479,16 @@ end
 L.playsOrFavors = playsOrFavors
 
 function L.keepsSupply(bot, id)
+    if id == SHIHEI and L.neverSpends(bot) then
+        return false -- (2026-12-12) what is left from before may go
+    end
+
     if id == SHIHEI then
         return L.mode('ninjatools') == 'on' and (ninLevel(bot) >= 12 or playsOrFavors(bot, xi.job.NIN))
     end
 
     -- (2026-12-05) the other tools of its job (L.jobTools), while it plays the job
-    if L.mode('jobtools') == 'on' then
+    if L.mode('jobtools') == 'on' and not L.neverSpends(bot) then
         for _, t in ipairs(L.jobTools(bot)) do
             if t.id == id then
                 return true
@@ -535,7 +570,8 @@ function L.supplyNeed(bot, which)
         end
     end
 
-    if which ~= 'shihei' and L.mode('ammo') == 'on' then
+    -- (2026-12-15) not for its outfit's ammunition (L.kitAmmo): the kit issues it
+    if which ~= 'shihei' and L.mode('ammo') == 'on' and L.kitAmmo(bot) == 0 then
         local have, skill, sub = L.ammoCount(bot)
         if have and have < AMMO_LOW then
             local id, price = L.bestAmmo(bot, skill, sub)
@@ -566,14 +602,58 @@ function L.bestAmmo(bot, skill, sub)
     return best, bestPrice
 end
 
+-- (2026-12-15, Discord Jaymz: a Thief with Acid Bolt chosen and locked wore Rusty Bolt) a squad mate's body whose outfit names
+-- its ammunition: squad_recruit_kit.lua issues that stack and puts it on (local var SQUAD_AMMO_KIT = its item id). -> that id,
+-- or 0: a free bot or a mate whose outfit has none, restocked as before
+function L.kitAmmo(bot)
+    local ok, v = pcall(function()
+        return bot:getLocalVar('SQUAD_AMMO_KIT')
+    end)
+
+    return ok and (tonumber(v) or 0) or 0
+end
+
 -- ammo for its ranged weapon (restockItem): the best an NPC sells that fits, worn if its ammo slot is empty
 local function restockAmmo(bot, free)
     if L.mode('ammo') == 'off' then
         return
     end
 
+    -- (2026-12-15, Discord Jaymz) its outfit's ammunition (L.kitAmmo): nothing bought or given here; an empty slot gets only
+    -- that one, from what it carries
+    local kit = L.kitAmmo(bot)
+    if kit ~= 0 then
+        if L.mode('ammo') == 'on' and bot:getEquipID(xi.slot.AMMO) == 0 then
+            for _, c in ipairs(CARRY_AMMO) do
+                for _, it in ipairs(bot:getItems(c) or {}) do
+                    if bot:getEquipID(xi.slot.AMMO) == 0 and it:getID() == kit then
+                        bot:equipItem(kit, c, xi.slot.AMMO)
+                    end
+                end
+            end
+        end
+
+        return
+    end
+
     local have, skill, sub = L.ammoCount(bot)
     if not have then
+        return
+    end
+
+    -- (2026-12-12) never used up: what it has is enough (its outfit's, as a rule); a second kind only filled its bag
+    if have > 0 and L.neverSpends(bot) then
+        if L.mode('ammo') == 'on' and bot:getEquipID(xi.slot.AMMO) == 0 then
+            for _, c in ipairs(CARRY_AMMO) do
+                for _, it in ipairs(bot:getItems(c) or {}) do
+                    local id = it:getID()
+                    if bot:getEquipID(xi.slot.AMMO) == 0 and L.ammoFits(id, skill, sub) and bot:canEquipItem(id, true) then
+                        bot:equipItem(id, c, xi.slot.AMMO)
+                    end
+                end
+            end
+        end
+
         return
     end
 
@@ -597,6 +677,18 @@ end
 -- Looked at every FIELD_SCAN seconds over the online bots, each bot at most every L.SUPPLY_FIELD_EVERY seconds.
 local FIELD_SCAN = 15
 local lastScan, nextTopUp = 0, {}
+
+-- (2026-12-15) asks the recruit kit (squad_recruit_kit.lua) about a squad mate's body: false without it
+local function kitSays(bot, what)
+    local R = rawget(xi, 'recruits')
+    local K = type(R) == 'table' and rawget(R, 'kit') or nil
+    if type(K) ~= 'table' or type(K[what]) ~= 'function' then
+        return false
+    end
+
+    local ok, yes = pcall(K[what], bot)
+    return ok and yes == true
+end
 function L.fieldTopUp()
     if type(BotList) ~= 'function' or os.time() - lastScan < FIELD_SCAN then
         return
@@ -608,7 +700,11 @@ function L.fieldTopUp()
             nextTopUp[id] = os.time() + L.SUPPLY_FIELD_EVERY
             pcall(function()
                 local bot = GetPlayerByID(id)
-                if bot and L.supplyMode(bot) == 'free' then
+                -- (2026-12-15, the owner: mate inventory) not a squad mate's body with the "Supplies" perk off at world levels
+                -- 1 and 2 (squad_recruit_kit.lua K.buysSupplies): nothing is free for it, whatever "!bots supplies" says. With
+                -- the perk on, a map server whose supplies are not used up adds nothing here (L.neverSpends) and only puts
+                -- its ammunition back on; an older one tops up its tools as before (they are used up)
+                if bot and L.supplyMode(bot) == 'free' and not kitSays(bot, 'buysSupplies') then
                     pcall(restockTools, bot, true)
                     pcall(restockAmmo, bot, true)
                 end
@@ -650,13 +746,14 @@ then
     local check = GR.check
     -- the supplies restock (Shihei, a ranged piece, ammo) on its own (2026-12-03 review): the gear check runs it first,
     -- and bots_live_inventory.lua runs it alone for party bots in town when only the supplies features are on
-    local function restockSupplies(bot)
+    -- opts.noRanged (2026-12-15): no ranged weapon is bought (a squad mate's body: bots_live_inventory.lua)
+    local function restockSupplies(bot, opts)
         -- (2026-12-05) Shihei and the other job tools through one table (restockTools); free in a player's party when
         -- that player chose it (L.supplyMode)
         local free = L.supplyMode(bot) == 'free'
         pcall(restockTools, bot, free)
 
-        local amode = L.mode('ammo')
+        local amode = (type(opts) == 'table' and opts.noRanged) and 'off' or L.mode('ammo')
         -- (2026-12-03, the user: will bards shop for instruments, rangers for bows?) upstream's shopping lists have no
         -- ranged slot (bots_gear_data.lua), so no bot ever bought a bow, gun or instrument. A Ranger, Corsair or Bard (the
         -- jobs the ranged slot is the tool of) buys the best ranged piece an NPC sells for its job and level when its slot

@@ -93,14 +93,14 @@ local function eraCap(level)
 end
 
 -- (2026-12-09) "Retail page EXP": the page's own reward (regimes.lua gave reward x BOOK_EXP_RATE), times the rate
--- only when that is above 1, and no cap. Off, or for a hardcore character, the era cap above.
+-- only when that is above 1, and no cap. Off, or for a hardcore or Era character, the era cap above.
 local function retailOn(player)
     if (tonumber(xi.settings.main.FOV_RETAIL_EXP) or 0) ~= 1 then
         return false
     end
 
     local mode = player and player.getCharVar and player:getCharVar('[HC]Mode') or 0
-    return not (mode >= 1 and mode <= 3)
+    return not ((mode >= 1 and mode <= 3) or (xi.hardcore and mode == xi.hardcore.ERA))
 end
 
 local function pageGain(player, pageExp, level)
@@ -242,6 +242,18 @@ m:addOverride('xi.regime.checkRegime', function(player, mob, regimeId, index, re
                 local done = pcall(xi.squad.grantExp, player, entry.mate, entry.squadId, gain)
                 if done then
                     table.insert(names, string.format('%s %d', entry.mate:getPacketName(), gain))
+                end
+            end
+
+            -- (2026-12-12, Discord blitz) and the mates who are out as characters (modules/custom/v2/body.lua)
+            local page = xi.v2 and xi.v2.body and xi.v2.body.page
+            for _, b in ipairs(page and xi.squad.bodies and xi.squad.bodies(player) or {}) do
+                local gain = pageGain(player, pageExp, b.entity:getMainLvl())
+                local okP, paid = pcall(page, player, b.entity, b.mateId, gain)
+                if okP and paid then
+                    table.insert(names, string.format('%s %d', b.entity:getName(), gain))
+                elseif not okP then
+                    print('[fov] page exp for a squad mate: ' .. tostring(paid))
                 end
             end
 

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS `warehouse_account` (
   `owner_login`   varchar(16)          NOT NULL,                      -- accounts.login when the row was made
   `owner_created` datetime             NOT NULL,                      -- accounts.timecreate when the row was made
   `capacity`      smallint(5) unsigned NOT NULL DEFAULT 0,            -- 0 = the server default (main.XITROVE_CAPACITY)
+  `rank_reached`  tinyint(3) unsigned  NOT NULL DEFAULT 0,            -- the highest nation rank the account reached (sizes by rank)
   `rev`           bigint(20) unsigned  NOT NULL DEFAULT 0,            -- +1 on every transfer
   `lock_state`    varchar(16)          NOT NULL DEFAULT '',           -- '' = usable; otherwise transfers are refused
   `lock_detail`   varchar(255)         NOT NULL DEFAULT '',
@@ -138,4 +139,18 @@ CREATE TABLE IF NOT EXISTS `warehouse_squad_item` (
   PRIMARY KEY (`id`),
   KEY `bag` (`accid`, `mate_id`, `id`),
   KEY `mate` (`mate_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- Craft storage (2026-12-18): the crafting materials and crystals of an account, as one number per item instead of
+-- stacks, with no limit. Only plain items are kept here (not signed, no data of their own), so nothing but the quantity
+-- is worth a column. Shown as the Craft tab of the Trove window. Every change is written to warehouse_log in the same
+-- transaction (op 'bput', 'btake', 'bmove', 'badd', with "bag=craft" in params). The server also makes this table itself
+-- when a world from before it is used.
+CREATE TABLE IF NOT EXISTS `warehouse_craft` (
+  `accid`     int(10) unsigned     NOT NULL,
+  `owner`     varchar(24)          NOT NULL DEFAULT '',              -- as warehouse_item.owner
+  `itemid`    smallint(5) unsigned NOT NULL,
+  `quantity`  int(10) unsigned     NOT NULL,
+  `stored_at` datetime             NOT NULL DEFAULT CURRENT_TIMESTAMP, -- when this material was first stored
+  PRIMARY KEY (`accid`, `owner`, `itemid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

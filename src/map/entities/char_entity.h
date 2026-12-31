@@ -59,6 +59,8 @@
 
 #include "ai/states/death_state.h"
 #include "battle_entity.h"
+#include "data/enums/pet_id.h"
+#include "data/enums/pet_type.h"
 #include "linkshell.h"
 #include "maze.h"
 #include "packets/c2s/rate_limiter.h"
@@ -76,7 +78,6 @@ class CTrustEntity;
 class PlayerTradeTransaction;
 struct fishresponse_t;
 class CTreasurePool;
-enum class PET_TYPE : uint8;
 
 struct jobs_t
 {
@@ -178,9 +179,9 @@ struct PetInfo_t
     bool              respawnPet{};  // Used for spawning pet on zone
     timer::time_point jugSpawnTime;  // Keeps track of original spawn time
     timer::duration   jugDuration{}; // Duration a jug pet should last after its original spawn time
-    uint8             petID{};       // ID as in wyvern(48) , carbuncle(8) ect..
-    PET_TYPE          petType{};     // Type of pet being transferred
-    uint8             petLevel{};    // Level the pet was spawned with
+    xi::PetId         petID{};
+    xi::PetType       petType{};  // Type of pet being transferred
+    uint8             petLevel{}; // Level the pet was spawned with
     int16             petHP{};
     int16             petMP{};
     float             petTP{};
@@ -296,6 +297,27 @@ struct PendingTrade
     }
 };
 
+// Cutscene actors (NPCs) sent to the client ahead of an event, so it needn't request each one before the event
+// starts (compatibility/cutscene.h). An ordinary event's actors go out with it and need nothing kept; this holds a
+// zone-in event's, which are worked out when the 0x00A goes out (its SendCount is their number), sent with the
+// client's 0x00C, and flagged in their 0x00E until the event ends, when this is cleaned. The zone's idle event
+// actors go along, unflagged.
+struct CutscenePreload
+{
+    uint16              zone{};
+    uint16              event{};
+    size_t              listed{};     // in the event's list, including actors the server has no entity for
+    std::vector<uint16> actors{};     // actor indexes, flagged
+    size_t              idleListed{}; // the same for the zone's idle event
+    std::vector<uint16> idle{};       // its actors that aren't in actors, not flagged
+    bool                pending{};    // not sent yet
+
+    void clean()
+    {
+        *this = {};
+    }
+};
+
 enum class WarpRequest : uint8
 {
     None      = 0,
@@ -350,6 +372,7 @@ class CMeritPoints;
 class CCharRecastContainer;
 class CLatentEffectContainer;
 class CTradeContainer;
+class ConflictEntry;
 class CItemContainer;
 class CUContainer;
 class CItemEquipment;
@@ -382,6 +405,7 @@ public:
     EventPrep*            eventPreparation = nullptr; // Information about a potential upcoming event
     EventInfo*            currentEvent     = nullptr; // The currently ongoing event playing for the player
     std::list<EventInfo*> eventQueue;                 // The queued events to play for the player
+    CutscenePreload       cutscenePreload{};          // Cutscene actors sent ahead of the zone-in event
     bool                  inSequence{};               // True if the player is locked in a NPC sequence
     bool                  gotMessage{};               // Used to let the interaction framework know that a message outside of it was triggered.
 
@@ -404,6 +428,7 @@ public:
     auto hasAutoTargetEnabled() const -> bool; // has autotarget enabled
     auto isCrafting() const -> bool;           // is currently synthesizing
     auto isFishing() const -> bool;            // is currently fishing
+    auto isJailed() const -> bool;             // non-GM in Mordion Gaol
 
     profile_t       profile{};
     capacityChain_t capacityChain{};
@@ -570,6 +595,8 @@ public:
     CTradeContainer* TradeContainer; // Container used specifically for trading.
     CTradeContainer* Container;      // Universal container for exchange, synthesis, store, etc.
     CUContainer*     UContainer;     // Container used for universal actions -- used for trading at least despite the dedicated trading container above
+
+    ConflictEntry* conflictEntry = nullptr; // This player's entry in a Conflict (Ballista) match, owned by the match
 
     auto craftState() -> CCraftState&
     {

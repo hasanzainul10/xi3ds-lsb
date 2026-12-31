@@ -19,6 +19,8 @@
 --     says nothing (answers excepted: they reuse the line used longest ago).
 -----------------------------------
 local D = {}
+local context = require('modules/custom/lua/crowds_context')
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 
 local DATA_PATH  = 'modules/custom/lua/bots_dialogue_data'
 local STATE_FILE = 'modules/custom/lua/bots_dialogue_state.txt'
@@ -38,8 +40,8 @@ local SCENE_SHARE  = 0.25 -- share of linkshell chatter that is a short scene be
 local SAVE_EVERY   = 300
 local KEEP         = 72 * 3600
 
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
-local MAGE = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+local MAGE = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true, SCH = true, GEO = true }
 
 local data, byTag, scenesByTag
 local env = {}             -- from bots.lua: facts(bot)
@@ -242,6 +244,10 @@ function D.persona(bot)
     end
 
     local name = type(bot) == 'string' and bot or bot:getName()
+    if okBorn then
+        name = type(bot) == 'string' and BORN.ofName(bot) or BORN.of(bot)
+    end
+
     return data.personas[hash(name) % #data.personas + 1]
 end
 
@@ -462,12 +468,37 @@ end
 -----------------------------------
 -- sending (linkshell: bots wear their pearl as linkshell 2, so kinds 5 and 27 are both sent, as bots_ls.lua does)
 -----------------------------------
+-- (2026-12-19, given pearls) 'ls' = the bot's own bot linkshell; 'ls:<id>' = the linkshell with that id (one a player gave
+-- it a pearl of, bots_given_ls.lua). xi.bots.lsSay sends it on the right one of its two linkshell slots.
+local shellKind = nil -- (D.inShell: the kind every linkshell line below is queued under while it runs)
+
+local function LSK()
+    return shellKind or 'ls'
+end
+
+-- run fn(...) with its linkshell lines going to the linkshell kind given ('ls:<id>'); -> what fn returns
+function D.inShell(kind, fn, ...)
+    local before = shellKind
+    shellKind = kind
+    local ok, a, b = pcall(fn, ...)
+    shellKind = before
+    if not ok then
+        print('[bots] dialogue in a linkshell: ' .. tostring(a))
+        return false
+    end
+
+    return a, b
+end
+
 local function send(botId, kind, text)
     if not BotChat or not (BotIsOnline and BotIsOnline(botId)) then
         return
     end
 
-    if kind == 'ls' then
+    local shellId = type(kind) == 'string' and tonumber(kind:match('^ls:(%d+)$')) or nil
+    if (kind == 'ls' or shellId) and xi and xi.bots and type(xi.bots.lsSay) == 'function' then
+        xi.bots.lsSay(botId, shellId, text)
+    elseif kind == 'ls' then
         BotChat(botId, 5, text)
         BotChat(botId, 27, text)
     elseif kind == 'party' then
@@ -571,7 +602,7 @@ local function playScene(tag, members, ctx, kind, delay)
         local p = D.persona(who)
         local text = (p and p.reg == 'polite') and line[3] or line[2]
         text = voiced(text, who)
-        local done = D.queue(who, kind or 'ls', text, at)
+        local done = D.queue(who, kind or LSK(), text, at)
         at = done - now() + rnd(3, 8)
     end
 
@@ -623,7 +654,7 @@ function D.lsAmbient(members, player)
 
     local quiet = #members <= 3
     local ctx = { player = player and player:getName(), conds = { busy = #members >= 5 or nil, quiet = quiet or nil } }
-    if #members >= 2 and math.random() < SCENE_SHARE and playScene('ls', members, ctx, 'ls', rnd(0, 5)) then
+    if #members >= 2 and math.random() < SCENE_SHARE and playScene('ls', members, ctx, LSK(), rnd(0, 5)) then
         return true
     end
 
@@ -631,7 +662,7 @@ function D.lsAmbient(members, player)
     if aiOn() and math.random() < AI_LS_SHARE then
         local pool = aiLines()
         local raw = pool and pick(pool)
-        if raw then
+        if raw and context.fits(raw, b:getZoneID()) then
             local f = {}
             if env.facts then
                 local ok, got = pcall(env.facts, b)
@@ -640,7 +671,7 @@ function D.lsAmbient(members, player)
 
             local text = fill(raw, b, f, ctx)
             if text then
-                D.queue(b, 'ls', text, rnd(0, 5))
+                D.queue(b, LSK(), text, rnd(0, 5))
                 return true
             end
         end
@@ -660,7 +691,7 @@ function D.lsAmbient(members, player)
 
     text = text or D.pick(b, 'ls', ctx)
     if text then
-        D.queue(b, 'ls', text, rnd(0, 5))
+        D.queue(b, LSK(), text, rnd(0, 5))
         return true
     end
 
@@ -676,7 +707,7 @@ function D.onPlayerLogin(player, members, gapDays)
     local tag = (gapDays or 0) >= 3 and 'e.wb_long' or 'e.wb'
     local ctx = { player = player:getName() }
     local delay = rnd(6, 15)
-    if #members >= 2 and math.random() < 0.4 and playScene(tag, members, ctx, 'ls', delay) then
+    if #members >= 2 and math.random() < 0.4 and playScene(tag, members, ctx, LSK(), delay) then
         return true
     end
 
@@ -691,7 +722,7 @@ function D.onPlayerLogin(player, members, gapDays)
         local b = table.remove(pool, rnd(1, #pool))
         local text = D.pick(b, tag, ctx) or (tag == 'e.wb_long' and D.pick(b, 'e.wb', ctx)) or nil
         if text then
-            delay = D.queue(b, 'ls', text, delay) - now() + rnd(2, 6)
+            delay = D.queue(b, LSK(), text, delay) - now() + rnd(2, 6)
             said = true
         end
     end
@@ -706,14 +737,14 @@ function D.onPlayerJoined(player, members)
     end
 
     local ctx = { player = player:getName() }
-    if #members >= 2 and math.random() < 0.5 and playScene('e.join', members, ctx, 'ls', rnd(8, 15)) then
+    if #members >= 2 and math.random() < 0.5 and playScene('e.join', members, ctx, LSK(), rnd(8, 15)) then
         return true
     end
 
     local b = pick(members)
     local text = D.pick(b, 'e.join', ctx)
     if text then
-        D.queue(b, 'ls', text, rnd(8, 15))
+        D.queue(b, LSK(), text, rnd(8, 15))
         return true
     end
 
@@ -728,7 +759,7 @@ function D.onBotLogin(bot, members, player)
 
     local text = D.pick(bot, 'e.login', { player = player and player:getName(), conds = { busy = #members >= 5 or nil } })
     if text then
-        D.queue(bot, 'ls', text, rnd(5, 20))
+        D.queue(bot, LSK(), text, rnd(5, 20))
         return true
     end
 
@@ -742,14 +773,14 @@ function D.onBotLogout(bot, members, player)
 
     local text = D.pick(bot, 'e.logout', { player = player and player:getName() })
     if text then
-        D.sendNow(bot, 'ls', text)
+        D.sendNow(bot, LSK(), text)
         -- someone says bye back
         local other = others(members, bot)
         if #other > 0 and math.random() < 0.5 then
             local b = pick(other)
             local back = D.pick(b, 'r.bye', {})
             if back then
-                D.queue(b, 'ls', back, rnd(1, 4))
+                D.queue(b, LSK(), back, rnd(1, 4))
             end
         end
 
@@ -804,7 +835,7 @@ function D.onBotEvent(bot, text, members, shellKey)
             cast[#cast + 1] = m
         end
 
-        if playScene(ev.scene, cast, {}, 'ls', rnd(4, 10)) then
+        if playScene(ev.scene, cast, {}, LSK(), rnd(4, 10)) then
             eventAt[shellKey or 'any'] = t
             return true
         end
@@ -816,7 +847,7 @@ function D.onBotEvent(bot, text, members, shellKey)
     end
 
     eventAt[shellKey or 'any'] = t
-    local at = D.queue(bot, 'ls', own, rnd(3, 10))
+    local at = D.queue(bot, LSK(), own, rnd(3, 10))
     if ev.react and #other > 0 then
         local n = math.min(#other, math.random() < 0.4 and 2 or 1)
         local delay = at - now() + rnd(2, 5)
@@ -824,7 +855,7 @@ function D.onBotEvent(bot, text, members, shellKey)
             local b = table.remove(other, rnd(1, #other))
             local r = D.pick(b, ev.react, { member = bot:getName() })
             if r then
-                delay = D.queue(b, 'ls', r, delay) - now() + rnd(1, 4)
+                delay = D.queue(b, LSK(), r, delay) - now() + rnd(1, 4)
             end
         end
     end

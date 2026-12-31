@@ -46,7 +46,9 @@ local GOO_SECONDS         = 3600
 -- (2026-11-30, the user: "the xp from the slime event is a lot") a caught slime gives this share of the exp the game would
 -- give (you are level 1 and the slimes 1-3, so every catch was a full low-level kill); squad mates get the same share
 local EXP_SHARE_PCT       = 25
-local MOB_GROUP           = { id = 90, zone = 73 } -- Slime_Mold (a slime-family pool) used as the base for event slimes
+-- Slime_Mold (a slime-family pool) used as the base for event slimes
+-- (2026-12-27) by its template in Zhayolm Remnants' mobs.yaml (mob group 90 of zone 73 before)
+local MOB_TEMPLATE        = { name = 'Slime_Mold', zone = xi.zone.ZHAYOLM_REMNANTS }
 
 local LOOK = { slime = 2881, she = 2907, metal = 2908, horro = 2430 }
 
@@ -80,14 +82,9 @@ local ITEM =
 -- Horro brought his games along. The first part comes free with the Crystal Boy, the rest are prizes.
 local CRYSTAL_BOY = itemId('CRYSTAL_BOY', 8100)
 
-local DRAGONLAND =
-{
-    { id = 8105, name = 'Dragonland I'   },
-    { id = 8106, name = 'Dragonland II'  },
-    { id = 8107, name = 'Dragonland III' },
-    { id = 8108, name = 'Dragonland IV'  },
-    { id = 8109, name = 'Dragonland V'   },
-}
+-- (2026-12-14, Hurami: "keep Forever XI Duel, take out the rest") Dragonland no longer ships with the Crystal Boy:
+-- no Dragonland part as a gift or a prize any more (the welcome gift is the Crystal Boy alone).
+local DRAGONLAND = {}
 
 -- Retail 2026 tiers: earring 5, shield 10, cap 15, she/metal earrings 15. The she/metal hats and shields (20/30)
 -- are our split of retail's unnamed 20 and 30 coin tiers.
@@ -221,6 +218,57 @@ local function unGoo(player)
     end
 end
 
+-- (2026-12-14, Hurami: "my party members don't get gooed, can we make it so they do?") the bot players in your party
+-- (bots, recruits, New squad mates) are gooed up with you, so their hits count and they catch with you. Classic squad
+-- mates were never stopped: only player characters are checked.
+local function isBot(player)
+    if player:getCharVar('[Bot]Started') ~= 0 then
+        return true
+    end
+
+    return BotIsBot ~= nil and BotIsBot(player:getID()) and true or false
+end
+
+local function goo(p)
+    if p:hasStatusEffect(xi.effect.LEVEL_RESTRICTION) then
+        p:delStatusEffect(xi.effect.LEVEL_RESTRICTION)
+    end
+
+    p:addStatusEffect(xi.effect.LEVEL_RESTRICTION, { origin = p, power = 1, duration = GOO_SECONDS })
+    p:setCharVar('Horro_Goo', 1)
+end
+
+-- every bot player in this player's party, in the same area (fn(bot))
+local function partyBots(player, fn)
+    local ok, party = pcall(function() return player:getParty() end)
+    if not ok or type(party) ~= 'table' then
+        return
+    end
+
+    for _, member in ipairs(party) do
+        if member ~= nil and member:getID() ~= player:getID() and member:getObjType() == xi.objType.PC and
+            member:getZoneID() == player:getZoneID() and isBot(member) then
+            fn(member)
+        end
+    end
+end
+
+-- a gooed-up real player in this bot's party, or nil
+local function gooedLeaderOf(bot)
+    local found = nil
+    local ok, party = pcall(function() return bot:getParty() end)
+    if ok and type(party) == 'table' then
+        for _, member in ipairs(party) do
+            if found == nil and member ~= nil and member:getObjType() == xi.objType.PC and not isBot(member) and
+                member:getZoneID() == bot:getZoneID() and isGooed(member) then
+                found = member
+            end
+        end
+    end
+
+    return found
+end
+
 local function wearsFullSet(player)
     local head = player:getEquipID(xi.slot.HEAD)
     local sub  = player:getEquipID(xi.slot.SUB)
@@ -346,15 +394,19 @@ local function welcomeGift(player, who)
         return
     end
 
-    if player:getFreeSlotsCount() < 2 then
-        say(player, who, 'Splish! I have a present for you, but your bags are full. Make room for two things and ask me again.')
+    if player:hasItem(CRYSTAL_BOY) then
+        player:setCharVar('Horro_CB', 1) -- (a Crystal Boy already: nothing to give, it is Rare)
         return
     end
 
-    if npcUtil.giveItem(player, { CRYSTAL_BOY, DRAGONLAND[1].id }) then
+    if player:getFreeSlotsCount() < 1 then
+        say(player, who, 'Splish! I have a present for you, but your bags are full. Make room and ask me again.')
+        return
+    end
+
+    if npcUtil.giveItem(player, CRYSTAL_BOY) then
         player:setCharVar('Horro_CB', 1)
-        say(player, who, 'Splish! Take these: a Crystal Boy, and a Recollection that came all the way from Dragonland.')
-        sys(player, 'The other four parts of Dragonland are prizes: 15 slime coins each, from this slime.')
+        say(player, who, 'Splish! Take this: a Crystal Boy! Bluffnix in Lower Jeuno mends the Recollections that play in it.')
     end
 end
 
@@ -407,12 +459,21 @@ local function onCampSlime(player, npc)
             -- (2026-11-19) this server's addStatusEffect takes a table; the old positional call failed, so nobody was gooed
             p:addStatusEffect(xi.effect.LEVEL_RESTRICTION, { origin = p, power = 1, duration = GOO_SECONDS })
             p:setCharVar('Horro_Goo', 1)
+            local n = 0
+            partyBots(p, function(bot)
+                goo(bot)
+                n = n + 1
+            end)
             say(p, who, 'Splish! Now you can catch slimes. Come back to me when you want to go home.')
+            if n > 0 then
+                say(p, who, string.format('Splish, splish! Your %d party member%s too!', n, n == 1 and '' or 's'))
+            end
         end })
     end
 
     table.insert(options, { 'Take me back to town', function(p)
         unGoo(p)
+        partyBots(p, unGoo)
         local pos = city.back or city.pos
         p:setPos(pos[1], pos[2], pos[3], pos[4], camp.home)
     end })
@@ -546,7 +607,7 @@ local function onCaught(mob, rec)
 
     local kind = KIND[rec.kind]
     nearbyPlayers(mob, function(p)
-        if isGooed(p) then
+        if isGooed(p) and not isBot(p) then
             local n = kind.coins + (wearsFullSet(p) and 1 or 0)
             p:setCharVar('Horro_Coins', coins(p) + n)
             sys(p, string.format('You caught a %s! +%d slime coin%s (%d total).', kind.label, n, n == 1 and '' or 's', coins(p)))
@@ -603,8 +664,8 @@ spawnSlime = function(zoneId, kind, at)
         z                    = at.z,
         rotation             = math.random(0, 255),
         look                 = LOOK[kind],
-        groupId              = MOB_GROUP.id,
-        groupZoneId          = MOB_GROUP.zone,
+        template             = MOB_TEMPLATE.name,
+        templateZone         = MOB_TEMPLATE.zone,
         minLevel             = info.level,
         maxLevel             = info.level,
         releaseIdOnDisappear = true,
@@ -642,6 +703,12 @@ spawnSlime = function(zoneId, kind, at)
             return
         end
 
+        -- (2026-12-14) a bot player of a gooed-up player's party that came later (or whose goo ran out) is gooed now
+        if attacker and attacker:getObjType() == xi.objType.PC and not isGooed(attacker) and isBot(attacker) and
+            gooedLeaderOf(attacker) ~= nil then
+            goo(attacker)
+        end
+
         if attacker and attacker:getObjType() == xi.objType.PC and not isGooed(attacker) then
             local campSlime = CAMPS[zoneId].name
             sys(attacker, 'Slimes only play with gooed-up adventurers! Talk to ' .. campSlime .. ' first.')
@@ -665,8 +732,15 @@ spawnSlime = function(zoneId, kind, at)
                     flee(mb, rec)
                 end
             end
-        elseif mb:getHPP() < 35 and math.random() < FLEE_LOW_HP_CHANCE then
-            flee(mb, rec)
+        elseif mb:getHPP() < 35 and not rec.lowHpRolled then
+            -- (2026-12-19, the user: "she slime kills arent counting") one escape attempt per slime, not one per
+            -- damaging hit: a She-Slime (+30% HP) stayed in the sub-35% band for two or three hits from a level 1
+            -- player and squad, compounding this chance into about a one-in-three escape. Metal Slimes keep their
+            -- own per-hit roll (METAL_FLEE_CHANCE), which their 4-hit catch counter already bounds.
+            rec.lowHpRolled = true
+            if math.random() < FLEE_LOW_HP_CHANCE then
+                flee(mb, rec)
+            end
         end
     end)
 

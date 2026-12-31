@@ -1,0 +1,6 @@
+# A solo workaround: Trusts may be called here, so that they can help in Besieged
+misc: [mazurka, tractor, pet, auction_house, yell, los_player_block, trust]
+
+# Without this the walking map lets monsters and soldiers leap over stalls, crates and roof edges
+navmesh:
+  off_mesh_links: false

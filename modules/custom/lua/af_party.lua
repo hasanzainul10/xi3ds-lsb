@@ -171,6 +171,9 @@ local EXTRA_QUESTS =
     { 'scripts/quests/jeuno/The_Circle_of_Time',             J.BRD }, -- BRD AF3
     { 'scripts/quests/outlands/Ill_Take_the_Big_Box',        J.NIN }, -- NIN AF2
     { 'scripts/quests/sandoria/Chasing_Quotas',              J.DRG }, -- DRG AF2
+    -- (2026-12-12, tealeah_: Oggbi would not start Ghosts of the Past with a MNK mate out) the only listed quest whose
+    -- job rule sits in the NPC's trigger and not in a section check, so the check alone never passed for a mate's job
+    { 'scripts/quests/bastok/MNK_AF1_Ghosts_of_the_Past',    J.MNK }, -- MNK AF1
     -- (2026-11-21, Tasou: Guslam would not give Borghertz's Healing Hands with a WHM mate out) the Borghertz hands quests
     -- ask for the job inside Guslam's trigger, and his cutscene's finish asks again, so their event finishes are wrapped too
     { 'scripts/quests/jeuno/Borghertzs_Warring_Hands', J.WAR, true },
@@ -225,7 +228,7 @@ local function mateOnJob(player, job)
     return nil
 end
 
-local function withMateJob(original, job, label)
+local function withMateJob(original, job, label, guslamStart)
     return function(player, ...)
         local mate = mateOnJob(player, job)
         if mate == nil then
@@ -234,6 +237,11 @@ local function withMateJob(original, job, label)
 
         local results = { pcall(original, standIn(player, mate), ...) }
         if results[1] then
+            -- Give the player's own eligible hands quest first choice of Guslam's shared event.
+            if guslamStart and results[2] then
+                results[2]:setPriority(Action.Priority.Progress - 1)
+            end
+
             return (unpack or table.unpack)(results, 2)
         end
 
@@ -269,7 +277,8 @@ local function wrapTriggers(quest, job, label, events)
                     elseif type(npcName) == 'string' and type(entry) == 'table' then
                         for _, handler in ipairs({ 'onTrigger', 'onTrade' }) do
                             if type(rawget(entry, handler)) == 'function' and not WRAPPED[entry[handler]] then
-                                entry[handler] = withMateJob(entry[handler], job, label)
+                                local guslamStart = events and npcName == 'Guslam' and handler == 'onTrigger'
+                                entry[handler] = withMateJob(entry[handler], job, label, guslamStart)
                                 WRAPPED[entry[handler]] = true
                             end
                         end
@@ -291,16 +300,58 @@ for _, row in ipairs(LEGACY_NPCS) do
     end
 end
 
+-- The Root of the Problem. Chumimi accepts a mate's job, but the second canal marker
+-- needs that Black Mage's actual Manafont. Let the marker decide the event and progress.
+m:addOverride('xi.zones.Toraimarai_Canal.npcs.qm10.onTrigger', function(player, npc)
+    local v2 = rawget(xi, 'v2')
+    if
+        player:getMainJob() == J.BLM or
+        player:getQuestStatus(xi.questLog.WINDURST, xi.quest.id.windurst.THE_ROOT_OF_THE_PROBLEM) ~= xi.questStatus.QUEST_ACCEPTED or
+        not v2 or not v2.member or type(v2.member.heldBy) ~= 'function'
+    then
+        return super(player, npc)
+    end
+
+    local owner = player:getID()
+    for _, mate in ipairs(player:getPartyWithTrusts() or {}) do
+        if
+            mate:getID() ~= owner and
+            mate:getObjType() == xi.objType.PC and
+            mate:getZoneID() == player:getZoneID() and
+            mate:isAlive() and
+            mate:getMainJob() == J.BLM and
+            mate:hasStatusEffect(xi.effect.MANAFONT)
+        then
+            local ok, holder = pcall(v2.member.heldBy, mate)
+            if ok and holder == owner then
+                local proxy = standIn(player, mate)
+                proxy.hasStatusEffect = function(_, effect, ...)
+                    return effect == xi.effect.MANAFONT or player:hasStatusEffect(effect, ...)
+                end
+
+                return super(proxy, npc)
+            end
+        end
+    end
+
+    return super(player, npc)
+end)
+
 -- (2026-12-08, mir1000: RNG AF1 and RDM AF2 did not start with the mate's job) every artifact quest gets the mate's job.
 -- Run at server start, and again by late/zz_af_party_again.lua after the late modules: a late module that loads a
 -- fresh copy of a quest (quest_waits.lua: Enveloped in Darkness, Yomi Okuri, A Thief in Norg ...) and drops the older
 -- copies would otherwise leave a copy without it. Checks already done here are left as they are.
+local bladeStart
 xi.afParty = xi.afParty or {}
 function xi.afParty.wrapAll(tag)
     local wrapped, failed = 0, 0
     for _, path in ipairs(questList) do
         local ok = pcall(function()
             modifyQuest(path, function(quest)
+                if path == 'scripts/quests/bastok/DRK_AF3_Blade_of_Evil' then
+                    bladeStart = quest.sections[1]
+                end
+
                 for _, section in ipairs(quest.sections) do
                     if type(section.check) == 'function' then
                         section.check = wrapCheck(section.check)
@@ -340,6 +391,44 @@ function xi.afParty.wrapAll(tag)
 
     print(string.format('[af_party] %sa party mate\'s job now counts for %d artifact quests and %d quest NPCs (%d could not be changed)', tag or '', wrapped, #LEGACY_NPCS, failed))
 end
+
+-- The party is restored after Beadeaux's first eligibility check. Wait until
+-- the character is in the zone before checking the actual quest a second time.
+m:addOverride('xi.zones.Beadeaux.Zone.afterZoneIn', function(player)
+    super(player)
+
+    local log = xi.questLog.BASTOK
+    local quests = xi.quest.id.bastok
+    if
+        player:getPreviousZone() ~= xi.zone.PASHHOW_MARSHLANDS or
+        player:getMainJob() == xi.job.DRK or
+        player:getQuestStatus(log, quests.BLADE_OF_EVIL) ~= xi.questStatus.QUEST_AVAILABLE or
+        not player:hasCompletedQuest(log, quests.DARK_PUPPET) or
+        player:isInEvent()
+    then
+        return
+    end
+
+    player:timer(1000, function(arrival)
+        if
+            arrival:getZoneID() ~= xi.zone.BEADEAUX or
+            arrival:getPreviousZone() ~= xi.zone.PASHHOW_MARSHLANDS or
+            arrival:isInEvent() or
+            arrival:isDead()
+        then
+            return
+        end
+
+        -- Check the current party and ownership. The event finish starts the quest.
+        local status = arrival:getQuestStatus(log, quests.BLADE_OF_EVIL)
+        if bladeStart and bladeStart.check(arrival, status) then
+            local cs = bladeStart[xi.zone.BEADEAUX].onZoneIn(arrival, arrival:getPreviousZone())
+            if cs then
+                arrival:startEvent(cs)
+            end
+        end
+    end)
+end)
 
 m:addOverride('xi.server.onServerStart', function()
     super()

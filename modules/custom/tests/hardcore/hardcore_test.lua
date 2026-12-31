@@ -63,7 +63,35 @@ check(kicked[3], 'locked Silver cannot log in')
 local deaths = 0; for _, t in ipairs(area) do if t:find('has fallen') then deaths = deaths + 1 end end
 check(deaths == 1, 'one fall announcement')
 
--- Iron death: nothing special
+-- (2026-12-14, Hurami) a job that reached 75 is safe: Steel keeps it, Silver lives on; another job is not safe below 75
+steel.jobs[1] = 75; xi.player.onPlayerLevelUp(steel)
+check(steel:getCharVar('[HC]Safe1') == 1, 'Steel WAR at 75 is marked safe')
+steel.dead = true; xi.player.onPlayerDeath(steel); steel.dead = false; runTimers()
+check(steel.jobs[1] == 75 and steel:getCharVar('[HC]Reset') == 0, 'Steel: a knock-out on a safe job keeps its levels')
+steel.jobs[1] = 40; steel.dead = true; xi.player.onPlayerDeath(steel); steel.dead = false; runTimers()
+check(steel.jobs[1] == 40, 'safe stays safe below 75 (level sync, capped areas)')
+steel.mjob = 2; steel.jobs[2] = 30; steel.dead = true; xi.player.onPlayerDeath(steel)
+check(steel:getCharVar('[HC]Reset') == 102, 'Steel: another job under 75 still goes back to 1')
+steel.dead = false; runTimers(); steel.mjob = 1
+local safeSilver = newPlayer(31, 'Silvane'); safeSilver.vars['[HC]Mode'] = 3; safeSilver.jobs[1] = 75
+safeSilver.dead = true; xi.player.onPlayerDeath(safeSilver); safeSilver.dead = false
+check(safeSilver:getCharVar('[HC]Dead') == 0, 'Silver: knocked out on a job at 75, the character lives on')
+safeSilver.mjob = 3; safeSilver.jobs[3] = 20; safeSilver.dead = true; xi.player.onPlayerDeath(safeSilver)
+check(safeSilver:getCharVar('[HC]Dead') > 0, 'Silver: on a job under 75 it still falls for good')
+
+-- (2026-12-21) a knock-out in a Ballista match is no death, for Steel or for Silver
+steel.mjob = 2; steel.jobs[2] = 30; steel.vars['[HC]Reset'] = 0
+local steelDeaths = steel:getCharVar('[HC]Deaths')
+steel.inMatch = true; steel.dead = true; xi.player.onPlayerDeath(steel); steel.dead, steel.inMatch = false, nil; runTimers()
+check(steel:getCharVar('[HC]Reset') == 0 and steel.jobs[2] == 30, 'Steel: a knock-out in a Ballista match keeps the level')
+check(steel:getCharVar('[HC]Deaths') == steelDeaths, 'Steel: a knock-out in a Ballista match is not counted')
+steel.mjob = 1
+local matchSilver = newPlayer(32, 'Silmatch'); matchSilver.vars['[HC]Mode'] = 3; matchSilver.jobs[1] = 20
+matchSilver.inMatch = true; matchSilver.dead = true; xi.player.onPlayerDeath(matchSilver)
+check(matchSilver:getCharVar('[HC]Dead') == 0, 'Silver: knocked out in a Ballista match, the character lives on')
+matchSilver.inMatch = false; xi.player.onPlayerDeath(matchSilver)
+check(matchSilver:getCharVar('[HC]Dead') > 0, 'Silver: a fall before the match begins still counts')
+
 xi.player.onPlayerDeath(iron); check(iron:getCharVar('[HC]Deaths') == 1 and iron:getCharVar('[HC]Reset') == 0, 'Iron death counted only')
 
 -- out file
@@ -75,7 +103,9 @@ check(text:find('|death|Silvia|Silver|WAR|30|') ~= nil, 'death line written')
 BotJoinParty = function(bot, playerId) return true end
 squadAllGear = function() return true end
 xi.server.onServerStart()
-check(BotJoinParty(99, 2) == false, 'bots refused for Steel')
+check(BotJoinParty(99, 2) == true, 'Steel can party with bots')
+check(table.concat(iron.msgs, '\n'):find('receiving a free linkpearl from a bot', 1, true),
+    'Iron receives the linkpearl exception in its introduction')
 check(BotJoinParty(99, 1) == true, 'bots fine for Iron')
 check(squadAllGear() == false, 'all gear off while hardcore online')
 
@@ -99,7 +129,7 @@ for _, p in ipairs(zoneList) do p.lv = {}; function p:getZone() return { getPlay
 normal.msgs = {}
 xi.module.commands.hcicons.onTrigger(normal)
 local got = normal.msgs[#normal.msgs]
-check(got:find('%[HC%-ICONS%] !') and got:find('Ironhide=1') and got:find('Steely=2') and not got:find('Normal'), 'icons list for the area: ' .. got)
+check(got:find('%[HC%-ICONS%] !~own~', 1) == 1 and got:find('Ironhide=1') and got:find('Steely=2') and not got:find('Normal'), 'icons list for the area: ' .. got)
 iron.msgs = {}; H.tellIcons(steel)
 check(#iron.msgs == 0, 'no icon line to a player without the add-on')
 check(normal.msgs[#normal.msgs] == '[HC-ICONS] Steely=2', 'icon line to a player whose add-on asked')

@@ -39,7 +39,9 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "packets/auction_history.h"
 #include "packets/auction_list.h"
@@ -69,6 +71,20 @@ auto randomizedViewer(const std::string& ip) -> bool
 
     return false;
 }
+
+// The client behind this connection, known by the version string its lobby login stored on the session of its
+// address (the same lookup the map server makes): which search layout it reads and which items it has
+// (compatibility/search_layout.h).
+auto searchClientFor(const std::string& ipAddress) -> compatibility::SearchClient
+{
+    const auto rset = db::preparedStmt("SELECT client_version FROM accounts_sessions WHERE client_addr = ? AND client_version <> '' LIMIT 1", str2ip(ipAddress));
+    if (rset && rset->rowsCount() != 0 && rset->next())
+    {
+        return compatibility::searchClient(rset->get<std::string>("client_version"));
+    }
+    return {};
+}
+
 } // namespace
 
 SearchHandler::SearchHandler(Scheduler& scheduler, asio::ip::tcp::socket socket, SynchronizedShared<std::map<std::string, uint16_t>>& IPAddressesInUseList, SynchronizedShared<std::unordered_set<std::string>>& IPAddressWhitelist)
@@ -313,9 +329,13 @@ void SearchHandler::read_func(const uint16_t length)
             case TCP_AH_REQUEST_MORE:
             {
                 // Every page was already sent for the first request and this one carries no query.
-                CAHItemsListPacket PAHPacket(0);
-                PAHPacket.SetItemCount(0);
-                searchPackets_.emplace_back(PAHPacket.GetData(), PAHPacket.GetSize());
+                // An older client reads an empty page here as the list itself, so it is sent nothing.
+                if (searchClientFor(ipAddress_).release == nullptr)
+                {
+                    CAHItemsListPacket PAHPacket(0);
+                    PAHPacket.SetItemCount(0);
+                    searchPackets_.emplace_back(PAHPacket.GetData(), PAHPacket.GetSize());
+                }
             }
             break;
             case TCP_AH_HISTORY_SINGLE:
@@ -375,7 +395,10 @@ void SearchHandler::HandleGroupListRequest()
     uint32       partyid      = ref<uint32>(buffer_.data(), 0x10);
     const uint32 allianceid   = ref<uint32>(buffer_.data(), 0x14);
     uint32       linkshellid1 = ref<uint32>(buffer_.data(), 0x18);
-    uint32       linkshellid2 = ref<uint32>(buffer_.data(), 0x1C);
+
+    // A client with one linkshell sends 12 bytes here. What follows is padding, so there is no second id to read.
+    const auto& layout       = *searchClientFor(ipAddress_).layout;
+    uint32      linkshellid2 = layout.linkshells < 2 ? 0 : ref<uint32>(buffer_.data(), 0x1C);
 
     ShowInfoFmt("SEARCH::PartyID = {}", partyid);
     ShowInfoFmt("SEARCH::LinkshellIDs = {}, {}", linkshellid1, linkshellid2);
@@ -386,7 +409,7 @@ void SearchHandler::HandleGroupListRequest()
     {
         const auto PartyList = PDataLoader.GetPartyList(partyid, allianceid);
 
-        CPartyListPacket PPartyPacket(partyid, static_cast<uint32>(PartyList.size()));
+        CPartyListPacket PPartyPacket(partyid, static_cast<uint32>(PartyList.size()), layout);
 
         std::size_t membersSent = 0;
         for (const auto& player : PartyList)
@@ -419,7 +442,7 @@ void SearchHandler::HandleGroupListRequest()
 
         do
         {
-            CLinkshellListPacket PLinkshellPacket(linkshellid, totalResults);
+            CLinkshellListPacket PLinkshellPacket(linkshellid, totalResults, layout);
 
             while (currentResult < totalResults)
             {
@@ -468,7 +491,8 @@ void SearchHandler::HandleSearchComment()
 
 void SearchHandler::HandleSearchRequest(const uint16_t length)
 {
-    SendPlayersList(ParseSearchRequest(length));
+    const auto& layout = *searchClientFor(ipAddress_).layout;
+    SendPlayersList(ParseSearchRequest(length, layout), layout);
 }
 
 // Friend list refreshes 20 character IDs at a time. uint16 count at 0x10, uint32 IDs from 0x12
@@ -497,10 +521,10 @@ void SearchHandler::HandleIdListRequest(const uint16_t length)
         return;
     }
 
-    SendPlayersList(sr);
+    SendPlayersList(sr, *searchClientFor(ipAddress_).layout);
 }
 
-void SearchHandler::SendPlayersList(const SearchRequest& sr)
+void SearchHandler::SendPlayersList(const SearchRequest& sr, const compatibility::SearchLayout& layout)
 {
     const CDataLoader PDataLoader;
     int               totalCount = 0;
@@ -516,7 +540,7 @@ void SearchHandler::SendPlayersList(const SearchRequest& sr)
 
     do
     {
-        CSearchListPacket PSearchPacket(totalCount);
+        CSearchListPacket PSearchPacket(totalCount, layout);
 
         while (currentResult < totalResults)
         {
@@ -584,6 +608,13 @@ void SearchHandler::HandleAuctionHouseRequest()
         }
     }
 
+    // Keep items an older client has no record of out of its list (compatibility/search_layout.h)
+    const auto client = searchClientFor(ipAddress_);
+    std::erase_if(ItemList, [&client](const AuctionHouseItem& item)
+                  {
+                      return !client.hasItem(item.ItemID);
+                  });
+
     const std::size_t itemListSize = ItemList.size();
     const std::size_t PacketsCount = (itemListSize / 20) + (itemListSize % 20 != 0) + (itemListSize == 0);
 
@@ -635,7 +666,7 @@ void SearchHandler::HandleAuctionHouseHistory()
         }
     }
 
-    CAHHistoryPacket PAHPacket = CAHHistoryPacket(item, stack);
+    CAHHistoryPacket PAHPacket = CAHHistoryPacket(item, stack, *searchClientFor(ipAddress_).layout);
 
     for (const auto& i : HistoryList)
     {
@@ -648,7 +679,7 @@ void SearchHandler::HandleAuctionHouseHistory()
     searchPackets_.emplace_back(PAHPacket.GetData(), length);
 }
 
-auto SearchHandler::ParseSearchRequest(const uint16_t length) -> SearchRequest
+auto SearchHandler::ParseSearchRequest(const uint16_t length, const compatibility::SearchLayout& layout) -> SearchRequest
 {
     // This function constructs a `search_req` based on which query should be sent to the database.
     // The results from the database will eventually be sent to the client.
@@ -691,7 +722,8 @@ auto SearchHandler::ParseSearchRequest(const uint16_t length) -> SearchRequest
             break;
         }
 
-        const auto EntryType = static_cast<SearchType>(unpackBitsLE(&buffer_[0x11], bitOffset, 5));
+        const auto rawType   = static_cast<uint8>(unpackBitsLE(&buffer_[0x11], bitOffset, 5));
+        const auto EntryType = rawType == layout.flags2Tag ? SearchType::Flags2 : static_cast<SearchType>(rawType);
         bitOffset += 5;
 
         if ((EntryType != SearchType::Friend) && (EntryType != SearchType::RequestList) && (EntryType != SearchType::Linkshell) && (EntryType != SearchType::Linkshell2) && (EntryType != SearchType::Linkshell3) && (EntryType != SearchType::Comment) && (EntryType != SearchType::Flags2))
@@ -725,9 +757,16 @@ auto SearchHandler::ParseSearchRequest(const uint16_t length) -> SearchRequest
                         bitOffset = workloadBits;
                         break;
                     }
-                    // 5-bit field (0-31) clamped to name's 15 chars; still consume every char
-                    const uint8 rawNameLen = static_cast<uint8>(unpackBitsLE(&buffer_[0x11], bitOffset, 5));
-                    bitOffset += 5;
+                    // Names are matched by prefix either way, so an exact-match bit is skipped
+                    if (layout.nameExactMatchBit)
+                    {
+                        bitOffset += 1;
+                    }
+
+                    // Length clamped to the name's 15 chars; still consume every char
+                    const auto  lengthBits = layout.nameLengthBits;
+                    const uint8 rawNameLen = static_cast<uint8>(unpackBitsLE(&buffer_[0x11], bitOffset, lengthBits));
+                    bitOffset += lengthBits;
 
                     nameLen       = std::min<uint8>(rawNameLen, sizeof(name) - 1);
                     name[nameLen] = '\0';
@@ -753,8 +792,9 @@ auto SearchHandler::ParseSearchRequest(const uint16_t length) -> SearchRequest
                 }
                 else // 8 Bit = 1 Byte per Area Code
                 {
-                    const auto area = static_cast<uint16>(unpackBitsLE(&buffer_[0x11], bitOffset, 10));
-                    bitOffset += 10;
+                    const auto areaBits = layout.areaBits;
+                    const auto area     = static_cast<uint16>(unpackBitsLE(&buffer_[0x11], bitOffset, areaBits));
+                    bitOffset += areaBits;
 
                     // client controls entry count; only store while areas[] has room
                     if (areaCount < std::size(areas))

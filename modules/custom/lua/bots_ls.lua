@@ -67,8 +67,10 @@ local function setSv(k, i, v)
     SetServerVariable('[Bots]' .. k .. i, v)
 end
 
-function LS.setup(chatModule)
+local tele
+function LS.setup(chatModule, teleModule)
     talk = chatModule
+    tele = teleModule
 end
 
 local WORDS1 = { 'Crimson', 'Silver', 'Azure', 'Starlight', 'Moonlit', 'Iron', 'Golden', 'Lucky', 'Wandering', 'Black', 'Hidden', 'Northern' }
@@ -216,6 +218,12 @@ function LS.slotOf(bot)
     return (slotOf(bot))
 end
 
+-- (2026-12-19, given pearls) the id of its bot linkshell, or nil
+function LS.idOf(bot)
+    local _, s = slotOf(bot)
+    return s and s.id or nil
+end
+
 local function addCount(i, n)
     local s = load()[i]
     if s then
@@ -254,10 +262,10 @@ local function wearPearl(bot, s)
     return false
 end
 
--- its old pearls off and away (it left)
+-- its old pearls off and away (it left). (2026-12-19) The pearl a player gave it stays (bots_given_ls.lua: [Bot]GivenLS).
 local function dropPearls(bot)
     if BotDropPearls then
-        pcall(BotDropPearls, bot:getID())
+        pcall(BotDropPearls, bot:getID(), bot:getCharVar('[Bot]GivenLS'))
     end
 end
 
@@ -529,7 +537,154 @@ local function playerLs(player)
     return player:getCharVar('[Bots]LS')
 end
 
--- you asked a member for a pearl (in a tell): true when it sent one
+-- Delivery lives across a bot's zone transition. Keep character ids and positions, never entity handles.
+local deliveries = {}
+
+local function available(bot)
+    local id = bot:getID()
+    local party = rawget(xi, 'v2') and xi.v2.party
+    local shell = party and party.shell
+    local st = xi.bots and type(xi.bots.state) == 'function' and xi.bots.state(id)
+    return not (tele and tele.busy and tele.busy(id)) and
+        not (shell and type(shell.takesPearl) == 'function' and shell.takesPearl(id)) and
+        not (st and (st.bf or st.task or st.quest or st.trip or st.hunt or st.errand or st.attacking)) and
+        bot:getCharVar('[Bot]BackAt') <= now() and not bot:isDead() and not bot:isEngaged() and
+        not bot:getPartyLeader() and not bot:hasPreventActionEffect()
+end
+
+function LS.delivering(id)
+    local request = deliveries[id]
+    return request ~= nil and now() < request.untilTime
+end
+
+local function matches(request, bot, player)
+    local slot, shell = slotOf(bot)
+    return request and not request.done and now() < request.untilTime and player:getID() == request.player and
+        player:getZoneID() == request.zone and slot == request.slot and shell and shell.gen == request.gen and
+        shell.id == request.shell and (shell.type ~= 'endgame' or player:getMainLvl() >= 55) and available(bot)
+end
+
+-- Called by bots.cpp on a validated trade response. Only a completed exchange can set membership.
+function BotRequestedPearl(bot, player, delivered)
+    local request = deliveries[bot:getID()]
+    if not request or not request.invited or request.done or request.player ~= player:getID() or bot:getZoneID() ~= request.zone then
+        return 0
+    end
+
+    -- A confirmed delivery follows the final check synchronously, even if the clock just rolled over.
+    if not delivered and not matches(request, bot, player) then
+        return 0
+    end
+
+    if delivered then
+        local i = request.slot
+        local s = load()[i]
+        request.done = true
+        player:setCharVar('[Bots]LS', i)
+        player:setCharVar('[Bots]LSGen', s.gen)
+        player:setCharVar('[Bots]LSNew', 1)
+        setSv('LSPlayer', i, 1)
+        s.player = true
+        pcall(LS.fill, i, 8)
+        nextFill[i] = now() + 300
+        BotTell(bot:getID(), player:getName(), string.format('welcome to %s! put on the pearl and say hi :)', s.name))
+    end
+
+    return request.shell
+end
+
+local function finishDelivery(id, request, message)
+    deliveries[id] = nil
+    if request.invited then
+        BotTradePearl(id, request.player, request.shell, 'cancel')
+    end
+
+    local bot = BotIsOnline(id) and GetPlayerByID(id)
+    if message and bot and GetPlayerByID(request.player) then
+        BotTell(id, request.name, message)
+    end
+
+    if request.home and bot and available(bot) and BotTradePearl(id, request.player, request.shell, 'return') == 'ready' then
+        local home = request.home
+        if bot:getZoneID() == home.zone then
+            bot:setPos(home.x, home.y, home.z, home.rot)
+        elseif bot:getZoneID() == request.zone then
+            bot:setPos(home.x, home.y, home.z, home.rot, home.zone)
+        end
+    end
+end
+
+local function advanceDelivery(id, request)
+    local player = GetPlayerByID(request.player)
+    if request.done then
+        finishDelivery(id, request)
+        return
+    end
+
+    local bot = BotIsOnline(id) and GetPlayerByID(id)
+    if not bot and now() < request.untilTime then
+        return -- Wait for the new entity, even if the requester left while the bot was zoning.
+    end
+
+    if not bot or now() >= request.untilTime or not player or player:getZoneID() ~= request.zone then
+        finishDelivery(id, request, 'missed you! ask again when you are ready.')
+        return
+    end
+
+    if not matches(request, bot, player) then
+        finishDelivery(id, request, 'sorry, i cannot trade a pearl right now.')
+        return
+    end
+
+    if not request.moved then
+        if BotTradePearl(id, request.player, request.shell, 'check') ~= 'ready' then
+            finishDelivery(id, request, 'sorry, i cannot trade a pearl right now.')
+            return
+        end
+
+        request.moved = true
+        BotStop(id)
+        if bot:getZoneID() ~= request.zone or bot:checkDistance(player) > 3 then
+            request.home = bot:getPos()
+            request.home.zone = bot:getZoneID()
+            local pos = player:getPos()
+            local zone = request.home.zone ~= request.zone and request.zone or nil
+            if xi.navguard and xi.navguard.setPos then
+                xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, zone, pos)
+            elseif zone then
+                bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, zone)
+            else
+                bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot)
+            end
+        end
+
+        return
+    end
+
+    if bot:getZoneID() ~= request.zone and not request.invited then
+        return
+    end
+
+    local status = BotTradePearl(id, request.player, request.shell, request.invited and 'wait' or 'invite')
+    if status ~= 'open' then
+        finishDelivery(id, request, 'trade cancelled. ask again if you still need a pearl.')
+    elseif not request.invited then
+        request.invited = true
+        request.untilTime = now() + 60
+    end
+end
+
+function LS.deliveriesTick()
+    for id, request in pairs(deliveries) do
+        local ok, err = pcall(advanceDelivery, id, request)
+        if not ok then
+            pcall(finishDelivery, id, request, 'sorry, i could not bring the pearl. please try again.')
+            note(string.format('pearl delivery for %d failed: %s', id, tostring(err)))
+        end
+    end
+end
+
+-- A tell requests one free pearl of the bot's own linkshell. Player gifts go through bots_given_ls.lua.
 function LS.askedPearl(bot, playerName, text)
     local lower = string.lower(text or '')
     if not (lower:find('%f[%a]ls%f[%A]') or lower:find('linkshell') or lower:find('pearl')) then
@@ -551,23 +706,44 @@ function LS.askedPearl(bot, playerName, text)
         return true
     end
 
-    local ok, got = pcall(function()
-        return player:addLinkpearl(s.name, false) -- (into your bag: equip it from the Linkshell menu)
-    end)
-    if ok and got then
-        player:setCharVar('[Bots]LS', i)
-        player:setCharVar('[Bots]LSGen', s.gen)
-        player:setCharVar('[Bots]LSNew', 1) -- (your first words in the shell get a welcome)
-        setSv('LSPlayer', i, 1)
-        s.player = true
-        print(string.format('[bots] %s gave %s a pearl of %s', bot:getName(), playerName, s.name))
-        pcall(LS.fill, i, 8) -- (never an empty linkshell)
-        nextFill[i] = now() + 300
-        BotTell(bot:getID(), playerName, pick({ 'sure! sending you a pearl, welcome to ' .. s.name .. ' :)', 'of course, here you go! welcome', 'np, pearl sent, put it on and say hi in ls!' }))
+    local id = bot:getID()
+    if not BotTradePearl then
+        BotTell(id, playerName, 'sorry, pearl trades need an updated map server.')
         return true
     end
 
-    return false
+    for other, request in pairs(deliveries) do
+        if other == id or request.player == player:getID() then
+            BotTell(id, playerName, 'one pearl trade at a time, please.')
+            return true
+        end
+    end
+
+    local status = available(bot) and BotTradePearl(id, player:getID(), s.id, 'check')
+    if status ~= 'ready' then
+        local replies =
+        {
+            owned = 'you already have our pearl! check your inventory.',
+            full = 'make room in your bag and ask again.',
+        }
+
+        BotTell(id, playerName, replies[status] or 'sorry, i cannot come right now. try an idle member outside of combat.')
+        return true
+    end
+
+    deliveries[id] =
+    {
+        player = player:getID(),
+        name = player:getName(),
+        zone = player:getZoneID(),
+        slot = i,
+        gen = s.gen,
+        shell = s.id,
+        untilTime = now() + 30,
+    }
+
+    BotTell(id, playerName, string.format('bringing you a %s pearl! accept my trade with your side empty.', s.name))
+    return true
 end
 
 -- your shell's slot, if it is still that shell
@@ -589,6 +765,13 @@ local function yourSlot(player)
     end
 
     return i
+end
+
+-- (2026-12-19, given pearls) the id of the bot linkshell you are in, or 0
+function LS.playerShellId(player)
+    local i = yourSlot(player)
+    local s = i > 0 and load()[i] or nil
+    return s and s.id or 0
 end
 
 -- you said something in linkshell chat: a member may answer (AI)
@@ -717,6 +900,7 @@ local RECRUIT = {
 
 -- now and then (called every second from bots.lua): founding, a recruiting shout, and a line in a shell you are in
 function LS.tick(players)
+    LS.deliveriesTick()
     local t = now()
     pcall(LS.daily)
     lastPlayers = players or {}
@@ -795,13 +979,17 @@ function LS.tick(players)
 
                 if not said and #members > 0 and xi.crowds and xi.crowds.sayLine then
                     local b = pick(members)
-                    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+                    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
                     local ok, line = pcall(xi.crowds.sayLine, { name = b:getName(), job = JOBS[b:getMainJob()] or 'WAR', lvl = b:getMainLvl() }, b:getZoneID())
                     if ok and type(line) == 'string' and line ~= '' and not (b:getMainLvl() < 70 and (line:lower():find('meri') or line:find('75'))) then
                         -- (bots wear their pearl as linkshell 2, and kind 5 is linkshell 1: every line they said in
                         --  the shell was dropped by the server. Both are sent; the one it does not wear is ignored.)
-                        BotChat(b:getID(), 5, line)
-                        BotChat(b:getID(), 27, line)
+                        if xi.bots and type(xi.bots.lsSay) == 'function' then
+                            xi.bots.lsSay(b:getID(), nil, line) -- (2026-12-19: on the slot that holds its bot linkshell)
+                        else
+                            BotChat(b:getID(), 5, line)
+                            BotChat(b:getID(), 27, line)
+                        end
                     end
                 end
             end
@@ -812,7 +1000,7 @@ end
 -- for the tests
 LS._reset = function()
     cache, nextFound, nextRecruit, nextTalk, nextFill = nil, 0, 0, {}, {}
-    lastPlayers, hello = {}, {}
+    lastPlayers, hello, deliveries = {}, {}, {}
 end
 
 return LS

@@ -14,8 +14,8 @@
 --
 -- Stage 2 (2026-12-10), the record: a squad mate can be ENLISTED. A character is made from its squad row (name, race,
 -- face, nation, jobs, levels, exp) and the row stays the record: what the row says is put on the character when it logs
--- in, and the levels the character gains are written back to squad_job. Still a trial, so it is switched on per world:
---   !recruit enlistment on|off    (GM) allow !recruit enlist in this world; off by default
+-- in, and the levels the character gains are written back to squad_job.
+-- First call enlists the mate automatically. Its card remains the record.
 --   !recruit enlist <slot|Name>   that squad mate becomes a recruit (it must be dismissed, and not on a venture)
 -- While it is enlisted, the squad's Call for that mate calls the recruit (squad.lua callMate asks xi.recruits.callMate).
 -- Release undoes it: the mate is a squad mate again with the levels it gained; its character is kept for the next time.
@@ -29,16 +29,10 @@
 --   !recruit allowance on|off     (GM, 2026-12-11) world level 3: an owner pays for a recruit's job supplies when it is
 --                                 short (squad_recruit_kit.lua K.allowance); off by default (it uses what is in its bags)
 -- Mob gil (2026-12-10): the gil a recruit gains while it is in your party is handed to you at the next pass (handGil).
--- The conversion (2026-12-10): a world switch (!recruit conversion on | off, GM; check; undo). While it is on, every
--- squad mate is enlisted the first time it is called. The squad's own Call, Dismiss and "dismiss all" reach an enlisted
--- mate's recruit (squad.lua asks R.callMate, R.dismissMate, R.dismissAllMates, R.mateOut).
+-- !recruit conversion check previews first calls. Legacy switches and bulk undo cannot change a roster.
 -- The kit of an enlisted mate (2026-12-10): its settings, outfit, ammunition and automaton, squad_recruit_kit.lua.
 -- Merits (2026-12-10): squad_recruit_merits.lua (!recruit merits <Name>, !recruit merit <Name> <merit> [down] [n]).
 --
--- NOT yet: the big conversion, a recruit's squad settings and gear (an enlisted mate starts on its job's stock rules and
--- the gear a new character gets), skills and merits in the record, co-op travel. (Exp inside a level, and since
--- 2026-12-11 a lost level, are read only on a map server that has BotJobExp.) A recruited bot player has
--- no squad row yet. (Hardcore: bot players party with every mode on a map server built with the recruits batch.)
 -- Who is whose is kept in the database, table squad_body (Squadmates V2, 2026-12-11, squad_body.cpp), so a backup or a
 -- restore takes it along. The old file squad_recruits_state.lua is read once into the table and renamed *.imported; a
 -- map server without SquadBodyEngine still uses the file.
@@ -55,6 +49,8 @@ xi = xi or {}
 xi.recruits = xi.recruits or {}
 local R = xi.recruits
 local okMember, MEMBER = pcall(require, 'modules/custom/v2/member')
+-- (2026-12-19, the owner's travel-time decisions) the call/death timer is travel time: a call is accepted at once (xi.callTimer)
+local T = require('modules/custom/lua/call_timer')
 
 -- xi.v2.member, or nil on a server without the V2 folder
 local function member()
@@ -97,20 +93,23 @@ R.TICK_BUSY    = 1   -- ... while a recruit is on its way in or out (2 until ste
 R.OWNER_GONE_S = 60  -- its owner is not in the world this long: it logs out (a zone change is much shorter)
 R.JOIN_TRIES   = 12  -- passes a called recruit keeps trying to join before it gives up and goes home
 R.LOGIN_EVERY  = 20  -- seconds between two tries to log a called recruit in
+R.APART_S      = 5   -- (realistic travel) seconds in another area and not in its owner's party before it makes the way
 R.MOVE_EVERY   = 15  -- seconds between two tries to bring a called recruit to its owner's area
 R.SYNC_EVERY   = 60  -- seconds between two looks at the owner's level cap and weapon skills, and at the record
+-- (2026-12-18, Discord tealeah "Apply Not Working for Squad Mate") seconds before a job change that waits for the end of a
+-- fight is looked at again (else up to R.SYNC_EVERY after the fight)
+R.JOB_AFTER_FIGHT = 5
 R.SETTLE_S     = 2   -- seconds a character is in the world before its row is put on it (its log in is finished first;
                      -- 4 until step 5b. BotLogin logs it in at once, so this waits only for what the log in sets off.
                      -- Every call writes its times to the log: "[recruits] <name> called: ...")
 R.STRIP_TRIES  = 10  -- (2026-12-11) failed log ins to give back issued gear before it is tried only every R.STRIP_SLOW_S
 R.STRIP_SLOW_S = 600
 R.RAISED_NEAR  = 10  -- (2026-12-11) yalms: up again this near where it fell is a Raise (no wait), not its Home Point
-R.HOLD_STEP_S  = 30  -- (2026-12-11) a fallen recruit's [Bot]BackAt is put this far ahead at each pass while it waits
 R.GIVE_EVERY   = 600 -- (2026-12-11, recruits' bags) seconds between two tries to give a released recruit's things back
-R.ENLIST_VAR   = '[Recruit]Enlistment' -- server variable: 1 = !recruit enlist is allowed in this world
+R.ENLIST_VAR   = '[Recruit]Enlistment' -- legacy flag, ignored by V2
 R.SKILLS_VAR   = '[Recruit]MaxSkills'  -- server variable: 1 = recruits' skills are kept at their caps
 R.ALLOW_VAR    = '[Recruit]Allowance'  -- (2026-12-11) server variable: 1 = owners pay for recruits' supplies at level 3
-R.CONVERT_VAR  = '[Recruit]Converted'  -- server variable: 1 = the conversion: every squad mate is a recruit in this world
+R.CONVERT_VAR  = '[Recruit]Converted'  -- legacy flag, ignored by V2
 R.GIL_MAX      = 999999999 -- the most gil a character carries (a recruit keeps its share while its owner is there)
 R.NAME_LETTERS = { 'a', 'o', 'e', 'i', 'u' } -- a taken name gets "a", then "o" ... (the plan's name rule)
 R.GUEST_KEEP_S = 100 * 86400 -- a visitor's recruit character is kept this long after its owner was last seen here
@@ -328,12 +327,17 @@ local function importDone(count)
     print(string.format('[recruits] %d recruit(s) moved from %s into the table squad_body', count, tostring(R.STATE_PATH)))
 end
 
-local function load()
+-- A preview may read the old file but must not mark it imported, rename it or write the table.
+local function load(preview)
     if state then
         return state
     end
 
     if not dbReady() then
+        if preview then
+            return loadFile()
+        end
+
         state = loadFile()
         return state
     end
@@ -346,16 +350,26 @@ local function load()
             print('[recruits] the table squad_body could not be read: recruits are left as they are until it can')
         end
 
+        if preview then
+            return nil
+        end
+
         return {}
     end
 
     readFailedSaid = false
-    state = {}
+    local entries = {}
     for id, row in pairs(rows) do
-        state[tonumber(id)] = entryOf(row)
+        entries[tonumber(id)] = entryOf(row)
     end
 
-    if next(state) == nil and GetServerVariable(R.IMPORTED_VAR) ~= 1 then
+    local needsImport = next(entries) == nil and GetServerVariable(R.IMPORTED_VAR) ~= 1
+    if preview then
+        return needsImport and loadFile() or entries
+    end
+
+    state = entries
+    if needsImport then
         local old = loadFile()
         local count = 0
         for _ in pairs(old) do
@@ -416,7 +430,21 @@ local function ready()
         type(BotLogin) == 'function' and type(BotLogout) == 'function'
 end
 
+-- (2026-12-21, owner: "if everything works as it should, the messages are not needed") what happens every time a
+-- squad mate is called (enlisted, its bag unpacked, on the way, ready, in the party) goes to the map server's log only.
+-- The player is told what needs them: a refusal, something left behind, a name that had to change.
+local function routine(player, text)
+    print(string.format('[recruits] %s: %s', player and tostring(player:getName()) or '-', text))
+end
+
+R.routine = routine
+
 local function tell(player, text)
+    local record = rawget(xi, 'record')
+    if record ~= nil and next(record.sessions) ~= nil then
+        record.answer(player, string.format('[Recruit] %s', text))
+    end
+
     pcall(function()
         local channel = xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3
         if channel ~= nil then
@@ -426,6 +454,19 @@ local function tell(player, text)
         end
     end)
 end
+
+-- (2026-12-16) the plans menu's path: the switch "Alliances and plans" on and this player's squadmates New (squad.lua
+-- xi.squad.plansOn; on a server without it yet, the switch alone). There a recruited bot player is called a squadmate:
+-- "recruit" is what the player does
+local function plansOn(player)
+    if type(rawget(xi.squad, 'plansOn')) == 'function' then
+        return xi.squad.plansOn(player)
+    end
+
+    return xi.squad.alliancesOn()
+end
+
+R.plansOn = plansOn
 
 local jobNames = nil
 local function jobName(id)
@@ -441,9 +482,11 @@ local function jobName(id)
     return jobNames[id or 0] or '-'
 end
 
+-- (alliances, 2026-12-13) with its owner: in the owner's party, or in another party of the owner's alliance (outside an
+-- alliance getAlliance is the party). Which party it stands in is kept by alliance_form.lua.
 local function inParty(bot, owner)
     local ok, party = pcall(function()
-        return owner:getParty()
+        return xi.squad.alliancesOn() and owner:getAlliance() or owner:getParty() -- (the party alone with alliances switched off)
     end)
 
     for _, member in pairs((ok and type(party) == 'table') and party or {}) do
@@ -457,11 +500,27 @@ end
 
 -- a recruit never arrives inside a Mog House
 local function canArrive(owner)
+    if T.realistic() ~= nil then
+        return true -- (it comes to the door)
+    end
+
     local ok, inside = pcall(function()
         return owner:isInMogHouse()
     end)
 
     return not (ok and inside)
+end
+
+-- (2026-12-12, Discord blitz) its owner is in a battlefield nobody can enter any more (begun, or full). -> why, or nil
+-- (id: for this member)
+local function arenaClosed(owner, id)
+    local arena = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'arena') or nil
+    if type(arena) ~= 'table' then
+        return nil
+    end
+
+    local ok, why = pcall(arena.closed, owner, id)
+    return ok and why and (arena.WHY[why] or why) or nil
 end
 
 local function remember(bot, e)
@@ -506,116 +565,106 @@ local function logout(id)
     BotLogout(id)
 end
 
--- a spot beside its owner
-local function spotBy(owner)
-    local pos, zone = owner:getPos(), owner:getZoneID()
-    local x, y, z = pos.x + 1, pos.y, pos.z + 1
-    if xi.navguard and xi.navguard.spot then
-        local ok, nx, ny, nz = pcall(xi.navguard.spot, zone, x, y, z, pos) -- (beside the owner, never in a wall)
-        if ok and nx and ny and nz then
-            x, y, z = nx, ny, nz
-        end
+-- beside its owner, on a free place of its own (custom/v2/pace.lua: never in a wall, never on another member), for a
+-- recruit that is offline
+local function place(id, owner)
+    local zone, rot = owner:getZoneID(), owner:getPos().rot or 0
+    local x, y, z = xi.v2.pace.beside(id, owner)
+    -- (alliances) its owner is in Dynamis: it logs in at the entrance and walks in from there (alliance_entry.lua)
+    local entry = xi.alliance and xi.alliance.entry
+    if entry and entry.loginSpot then
+        zone, x, y, z, rot = entry.loginSpot(zone, x, y, z, rot)
     end
 
-    return zone, x, y, z, pos.rot or 0
-end
-
--- beside its owner, for a recruit that is offline
-local function place(id, owner)
-    local zone, x, y, z, rot = spotBy(owner)
     return BotPlace(id, zone, x, y, z, rot)
 end
 
 -- to its owner's area, for a recruit that is online somewhere else (as !bots come does)
 local function bring(bot, owner)
-    local pos, zone = owner:getPos(), owner:getZoneID()
-    if xi.navguard and xi.navguard.setPos then
-        xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, zone, pos)
-    else
-        bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, zone)
-    end
-end
+    -- (2026-12-15) with alliances switched off, the release's move
+    if not xi.squad.alliancesOn() then
+        local pos, zone = owner:getPos(), owner:getZoneID()
+        if xi.navguard and xi.navguard.setPos then
+            xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, zone, pos)
+        else
+            bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot, zone)
+        end
 
--- (2026-12-11, the owner) an enlisted mate that fell waits as a squad mate that fell (squad.lua xi.squad.fallenWait:
--- not while the fight goes on, not before main.SQUAD_FALLEN_WAIT_MIN minutes; a Raise ends the wait). Its fall is
--- kept in the same char var on the owner, SQUAD_FELL_<mate id>. -> the line to say while it must wait, or nil
-local function fallWait(owner, e)
-    if (e.mate or 0) == 0 or type(xi.squad) ~= 'table' or type(xi.squad.fallenWait) ~= 'function' then
-        return nil
+        return
     end
 
-    local ok, line = pcall(xi.squad.fallenWait, owner, { id = e.mate, name = e.name })
-    return ok and line or nil
+    local x, y, z = xi.v2.pace.beside(bot, owner)
+    bot:setPos(x, y, z, owner:getPos().rot, owner:getZoneID())
 end
 
--- its fall noted on the owner; up again where it fell (a Raise, its Reraise): no wait, as for a squad mate
+-- whose call and fall a recruit's are (call_timer.lua): its squad row's (on the owner), or a recruited bot player's own
+local function timerOf(id, e)
+    return (e.mate or 0) ~= 0 and { mate = e.mate } or { bot = id }
+end
+
+R.timerOf = timerOf
+
+-- (2026-12-19, the owner's travel-time decisions) on its way: its trip ([Bot]BackAt, call_timer.lua: a call in the field,
+-- its Home Point after a fall) runs, or is due and waits out its owner's fight (T.left). It is not put beside its owner: it
+-- logs in where it is, joins the party there, and bots.lua's zone follow brings it once its trip is over
+-- (xi.bots.backReady). A trip that is due with no fight: brought as before. id: its character (online or not)
+local function onItsWay(id, owner)
+    local back = T.botVar(id, T.BOT_BACK)
+    if back > os.time() then
+        return true
+    end
+
+    if T.realistic() ~= nil and xi.botTravel.travelling(id) then
+        return true
+    end
+
+    return back > 0 and owner ~= nil and select(2, T.left(owner, id)) == 'fight'
+end
+
+R.onItsWay = onItsWay
+
+-- its fall: what it costs and gives back (Squadmates V2 step 3); up again where it fell (a Raise, its Reraise): no trip home
+-- (2026-12-19, the owner's travel-time decisions) the trip home starts when it heads to its Home Point (call_timer.lua
+-- T.homeTrip), not here
 local function noteFall(bot, owner, e, r)
     if (e.mate or 0) == 0 then
         return
     end
 
-    local dead = bot:isDead()
+    -- at 0 HP only: isDead() is also true while it changes areas (status Disappear), and a change of area taken for a
+    -- fall kept a recruit in the other area for as long as its owner fought
+    local dead = bot:isDead() and bot:getHP() == 0
     if dead and not r.fell then
         local pos = bot:getPos()
-        r.fell = { zone = bot:getZoneID(), x = pos.x, z = pos.z }
-        owner:setCharVar('SQUAD_FELL_' .. e.mate, os.time())
+        r.fell = { zone = bot:getZoneID(), x = pos.x, y = pos.y, z = pos.z }
         pcall(R.chargeFall, bot, e, r) -- (Squadmates V2 step 3: its fall's exp is taken from its row)
+        -- (2026-12-23) its "knocked out" line, beside its player (one that logged in dead lies with the fall it logged out with)
+        if bot:getZoneID() == owner:getZoneID() and bot:getLocalVar(T.DEAD_IN) ~= 1 then
+            pcall(R.speaks, owner, e, 'death')
+        end
     elseif not dead and r.fell then
         local pos, at = bot:getPos(), r.fell
         r.fell = nil
-        if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
-            owner:setCharVar('SQUAD_FELL_' .. e.mate, 0)
+        -- A Home Point on another floor can share the fall site's map coordinates.
+        local dy = at.y and pos.y and (pos.y - at.y) or 0
+        if bot:getZoneID() == at.zone and (pos.x - at.x) ^ 2 + dy ^ 2 + (pos.z - at.z) ^ 2 <= R.RAISED_NEAR ^ 2 then
+            T.raised(owner, { mate = e.mate })
             pcall(R.returnFall, bot, e, at.charge) -- (raised: what the Raise gave back goes back to the row)
         end
     end
 end
 
--- after a fall it went to its Home Point: it stays there while it must wait (the bots' own way back, [Bot]BackAt,
--- included), and comes back once the wait is over. -> true while it waits
-local function heldAfterFall(bot, owner, e, t)
-    if (e.mate or 0) == 0 or bot:isDead() or bot:getZoneID() == owner:getZoneID() then
-        return false
-    end
+R.noteFall = noteFall
 
-    -- (Squadmates V2 step 5) "Back after a fall" off: no squad wait and no call. It comes back as any bot player does,
-    -- once the bots' own wait at its Home Point is over ([Bot]BackAt, bots.lua: set when it homepoints), or with a Raise
-    -- where it fell.
-    if not perkOn(bot, 'callBack') then
-        return (tonumber(bot:getCharVar('[Bot]BackAt')) or 0) > t
-    end
-
-    if fallWait(owner, e) ~= nil then
-        bot:setCharVar('[Bot]BackAt', t + R.HOLD_STEP_S)
-        return true
-    end
-
-    if bot:getCharVar('[Bot]BackAt') > t then
-        bot:setCharVar('[Bot]BackAt', 0) -- (the squad's wait is over: the bots' own longer one is not kept)
-    end
-
-    return false
-end
-
-R.heldAfterFall = heldAfterFall
-
--- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over, or the comfort "Call fallen
--- mates anytime" is on: xi.squad.fallenWait says nothing) comes back up, as a Classic mate is called back fresh: its body
--- goes to its Home Point now (the game's own way up, as for any character) and the call brings it to its owner. While the
--- wait is on (the default) it stays down; a Raise brings it back at once. "Back after a fall" off: the bots' own way, as
--- any bot player. -> true when it was sent up
+-- (2026-12-11, Discord bug report) a fallen mate that is called comes back up, as a Classic mate is called back fresh: its
+-- body goes to its Home Point now (the game's own way up, as for any character). (2026-12-19, the owner's travel-time
+-- decisions) the call releases it, its trip back starts now (call_timer.lua T.homeTrip) and it arrives after the
+-- call/death timer, never in a fight. A Raise brings it back at once. (2026-12-20, the owner) for every member, as a bot
+-- player: the perk "Call back after a fall" is retired. Not in a battlefield or an instance its player is in, nor while it
+-- holds a Raise for "get up" (call_timer.lua T.releaseOnCall). -> true when it was sent up, and T.releaseOnCall's answer
 R.riseOnCall = function(bot, owner, e)
-    if
-        not bot:isDead() or
-        not perkOn(bot, 'callBack') or
-        type(BotHomepoint) ~= 'function' or
-        fallWait(owner, e) ~= nil
-    then
-        return false
-    end
-
-    bot:setCharVar('[Bot]BackAt', 0) -- (no wait at its Home Point: the call brings it)
-    BotHomepoint(bot:getID())
-    return true
+    local how = T.releaseOnCall(bot, owner)
+    return how == 'sent', how
 end
 
 -----------------------------------
@@ -647,6 +696,11 @@ R.fillBag = function(owner, id, e)
         return 0
     end
 
+    -- Old level 1/2 and Hub stock must enter the squad bag before it goes to the character.
+    if type(xi.squad) == 'table' and type(xi.squad.convertSupplyCounters) == 'function' then
+        xi.squad.convertSupplyCounters(owner, { id = e.mate, name = e.mn or e.name })
+    end
+
     local okF, r = pcall(fn, owner, id, e.mate)
     if not okF or type(r) ~= 'table' or r.ok ~= true then
         print(string.format('[recruits] %s: its squad bag could not go into its bags (%s)', tostring(e.name),
@@ -660,7 +714,7 @@ R.fillBag = function(owner, id, e)
 
     local moved, left = tonumber(r.moved) or 0, tonumber(r.left) or 0
     if moved > 0 then
-        tell(owner, string.format('%s put %d %s from its squad bag into its own bags.', e.name, moved, plural(moved, 'stack', 'stacks')))
+        routine(owner, string.format('%s put %d %s from its squad bag into its own bags.', e.name, moved, plural(moved, 'stack', 'stacks')))
     end
 
     if left > 0 then
@@ -705,7 +759,12 @@ local function giveBack(owner, id, e, r)
             where[#where + 1] = string.format('%d into your trove', trove)
         end
 
-        tell(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+        -- (only what went to the trove is told: its squad bag is where its things belong anyway)
+        if trove > 0 then
+            tell(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+        else
+            routine(owner, string.format('%s gave its things back: %s.', e.name, table.concat(where, ', ')))
+        end
     end
 
     if left > 0 then
@@ -737,8 +796,8 @@ R.ownerOf = function(id)
 end
 
 -- a character's recruits: bot character ids, oldest first (not the kept characters of discharged mates)
-R.of = function(ownerId)
-    local st, ids = load(), {}
+R.of = function(ownerId, entries)
+    local st, ids = entries or load(), {}
     for id, e in pairs(st) do
         if e.owner == ownerId and ownerId ~= 0 and e.off ~= 1 then
             ids[#ids + 1] = id
@@ -756,10 +815,10 @@ R.of = function(ownerId)
     return ids
 end
 
-local function findMine(player, word)
+local function findMine(player, word, ids)
     local key = string.lower(tostring(word or ''))
     local st = load()
-    for _, id in ipairs(R.of(player:getID())) do
+    for _, id in ipairs(ids or R.of(player:getID())) do
         if string.lower(st[id].name) == key or tostring(id) == key then
             return id, st[id]
         end
@@ -769,8 +828,8 @@ local function findMine(player, word)
 end
 
 -- the recruit an owner's squad mate was enlisted as: its bot id and entry (a kept character too when `kept`)
-local function ofMate(ownerId, mateId, kept)
-    for id, e in pairs(load()) do
+local function ofMate(ownerId, mateId, kept, entries)
+    for id, e in pairs(entries or load()) do
         if e.owner == ownerId and e.mate == mateId and mateId ~= 0 and (kept or e.off ~= 1) then
             return id, e
         end
@@ -781,6 +840,11 @@ end
 
 -- for squad_recruit_merits.lua and squad_recruit_kit.lua
 R.tell, R.jobName, R.find = tell, jobName, findMine
+
+-- (2026-12-19) the character of this player's squad row, or nil (call_timer.lua T.bodyOf: a squadmate's trip is its body's)
+R.bodyOf = function(ownerId, mateId)
+    return (ofMate(ownerId, tonumber(mateId) or 0, false))
+end
 
 R.mateOf = function(id)
     local e = load()[id]
@@ -883,8 +947,11 @@ end
 -- Is this entry still about THIS mate? A squad that comes back from a visit is put in place slot by slot, so a
 -- mate's number can come back as another mate. Renamed (!squad rename: same race and face): the same mate, its new
 -- name is noted (the character keeps the name it has). Another name AND another look: another mate.
-local function sameMate(e, mate)
+local function sameMate(e, mate, preview)
     local name, look = plainName(mate.name), lookOf(mate)
+    if preview then
+        return (e.mn or '') == '' or (e.lk or 0) == 0 or e.mn == name or e.lk == look
+    end
     if (e.mn or '') == '' or (e.lk or 0) == 0 then
         if e.mn ~= name or e.lk ~= look then
             e.mn, e.lk, noted = name, look, true -- (an entry from before these were kept)
@@ -903,21 +970,6 @@ local function sameMate(e, mate)
     end
 
     return false
-end
-
--- A character nobody will call again: set aside (unlink), or a visitor's whose owner was last seen here longer ago
--- than R.GUEST_KEEP_S. BotCreate removes an offline bot player that has the name it is asked for, so such a
--- character does not keep its name from a new one.
-local function spare(e, now)
-    if e.owner == 0 or e.give == 1 then
-        return false -- (2026-12-11: never while its owner's things are still on it)
-    end
-
-    if e.off == 1 and (e.mate or 0) == 0 then
-        return true
-    end
-
-    return e.g == 1 and GetPlayerByID(e.owner) == nil and now - math.max(e.seen or 0, e.at or 0) > R.GUEST_KEEP_S
 end
 
 -- ofMate, checked: the entry is still about this mate. -> id, entry | nil
@@ -956,6 +1008,54 @@ end
 -- was still the global mateRow (nil), so an enlisted Puppetmaster never got the mate's automaton.
 R.mateRow = mateRow
 
+-- (2026-12-24, Discord Hasuko: "Reloading a squadmate from backup creates a duplicate squadmate") A squad put back from a
+-- backup (launcher_squad_backup.py restore) numbers every mate anew, as a visit does. The character made for a mate then
+-- had no card, and the card got a second character at its next call: the first one gave up its name (Rodiona) and stayed
+-- in the world for good, one more with every restore. The two below let the character serve its mate's card again.
+
+-- a character whose own card is gone: the card of its owner's squad that has its mate's name and look and that no
+-- character serves. Never for a recruited bot player (its card was made from it) or a visitor's. -> the row | nil
+local function cardAgain(e, cache, entries)
+    if (e.rec or 0) == 1 or (e.g or 0) == 1 or (e.mn or '') == '' or (e.mate or 0) == 0 or (e.owner or 0) == 0 then
+        return nil
+    end
+
+    for _, mate in pairs(squadOf(e.owner, cache) or {}) do
+        if type(mate) == 'table' and mate.id ~= e.mate and plainName(mate.name) == e.mn and
+            ((e.lk or 0) == 0 or e.lk == lookOf(mate)) and not ofMate(e.owner, mate.id, true, entries)
+        then
+            return mate
+        end
+    end
+
+    return nil
+end
+
+-- the other way round, for a card that no character serves: the character of this owner that was made for a mate of
+-- this card's name and look and whose own card is gone (the newest, should there be several). -> bot id, entry | nil
+R.servedBefore = function(ownerId, mate, entries, list, cache)
+    local name, look = plainName(mate.name), lookOf(mate)
+    if name == '' or (ownerId or 0) == 0 then
+        return nil
+    end
+
+    local foundId, found = nil, nil
+    for id, e in pairs(entries or load()) do
+        if e.owner == ownerId and (e.rec or 0) ~= 1 and (e.g or 0) ~= 1 and (e.mate or 0) ~= 0 and e.mate ~= mate.id and
+            e.mn == name and ((e.lk or 0) == 0 or e.lk == look) and (list == nil or list[id] ~= nil)
+        then
+            local row, read = mateRow(ownerId, e.mate, cache)
+            if read and row == nil and (found == nil or (e.at or 0) > (found.at or 0) or
+                ((e.at or 0) == (found.at or 0) and id > foundId))
+            then
+                foundId, found = id, e
+            end
+        end
+    end
+
+    return foundId, found
+end
+
 local function rowLevel(mate, job)
     local info = mate.jobs and mate.jobs[job]
     return info and tonumber(info.level) or 0, info and tonumber(info.exp) or 0
@@ -987,6 +1087,24 @@ local function snapshot(mate)
     return table.concat(parts, ';')
 end
 
+-- (2026-12-23, Discord Hasuko: squadmates that levelled up under Level Sync had the HP and MP of their own level) a level
+-- limit laid over a character, and its Max HP and Max MP with it. levelRestriction lowers the level and the stats, but the
+-- maximum is set by updateHealth alone (the Level Sync effect calls it after its script, a script has to do it itself).
+-- Without it the maximum of setLevel's full level stayed, and R.refill filled HP and MP to that
+local function limitLevel(bot, level)
+    bot:levelRestriction(level)
+    bot:updateHealth()
+end
+
+-- a job change builds the character at the job's own level: the limit it had (Level Sync) is laid over again
+local function playJob(bot, job)
+    local cap = tonumber(bot:levelRestriction()) or 0
+    bot:changeJob(job)
+    if cap > 0 then
+        limitLevel(bot, cap)
+    end
+end
+
 -- one job on the character as its row says: unlocked, at that level, with that exp
 local function putJob(bot, job, level, exp)
     bot:unlockJob(job)
@@ -1000,7 +1118,7 @@ local function putJob(bot, job, level, exp)
     local cap = tonumber(bot:levelRestriction()) or 0
     bot:setLevel(level)
     if cap > 0 then
-        bot:levelRestriction(cap)
+        limitLevel(bot, cap)
     end
 
     -- setLevel leaves the exp one point under the next level (it is the GM command's): back down to the row's
@@ -1033,6 +1151,12 @@ local function applyJobs(bot, mate, all)
         return false
     end
 
+    -- This body stays in the party. Release the old job's pet before putJob can change its main job.
+    -- A support job change or a level refresh alone must keep the pet.
+    if bot:getMainJob() ~= main and bot:getPet() ~= nil then
+        bot:despawnPet()
+    end
+
     local todo, mainTodo = {}, false
     for job in pairs(mate.jobs or {}) do
         local level = rowLevel(mate, job)
@@ -1056,20 +1180,29 @@ local function applyJobs(bot, mate, all)
         putJob(bot, main, rowLevel(mate, main))
     elseif bot:getMainJob() ~= main then
         bot:unlockJob(main)
-        bot:changeJob(main)
+        playJob(bot, main)
     end
 
     local sub = tonumber(mate.sjob) or 0
     if bot:getSubJob() ~= sub then
         if sub ~= 0 then
             bot:unlockJob(0) -- (job 0: the support job itself)
+            bot:unlockJob(sub) -- (a job the row has no level in is level 1 on the character, as a squad mate's is)
         end
 
         bot:changesJob(sub)
+        -- changesJob sets the support job but not its level (lua_base_entity.cpp CLuaBaseEntity::changesJob has no
+        -- SetSLevel): a body came out PLD75/WAR0 without Provoke until it logged in again (charutils LoadChar sets it).
+        -- changeJob of its main job sets it by the game's rule (SetSLevel: half the main level, never above the support
+        -- job's own level) and builds its abilities and traits again, as bot_job_request.lua does. A level limit it had
+        -- (Level Sync) is laid over again, as in putJob.
+        playJob(bot, main)
     end
 
     return #todo > 0 or mainTodo
 end
+
+R.applyJobs = applyJobs -- (test_v2_body_subjob.lua: the build, as applyRecord does it)
 
 -- combat and magic skills at the cap of its jobs and levels (decided: a converted mate starts capped, then skills up)
 local function capSkills(bot, mate)
@@ -1126,7 +1259,60 @@ local function learnSpells(bot, owner)
             end
         end
     end)
+
+    -- (2026-12-15, Discord Zerikferil: on Hardcore a mate still cast Kurayami: Ichi and Gravity it had no scroll for, while
+    -- its spell list said the scroll was needed) a mate whose player learns from scrolls had been taught every spell of its
+    -- level before v0.4.27 (P.learn then went by the world's switch). Once per character, what it should not know goes:
+    -- a spell on a scroll, of level 18 or more for its jobs, that the squad has not learned.
+    pcall(function()
+        if bot:getCharVar(R.PRUNE_VAR) >= 1 then
+            return
+        end
+
+        local P = require('modules/custom/lua/bots_party')
+        if type(P) ~= 'table' or type(P.scrollsOn) ~= 'function' or type(GetSpell) ~= 'function' or
+            type(SquadScrollSpell) ~= 'function' then
+            return
+        end
+
+        if not P.scrollsOn(bot) then
+            bot:setCharVar(R.PRUNE_VAR, 1) -- (its player's rule gives every spell of its level: nothing to take away)
+            return
+        end
+
+        local key = tonumber(rawget(_G, 'SQUAD_SPELL_KEY')) or 60000
+        local unlocks = (type(GetSquadUnlocks) == 'function' and perkOn(bot, 'spells')) and (GetSquadUnlocks(owner:getID()) or {}) or {}
+        local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
+        local function at(sp, job)
+            local l = job ~= 0 and tonumber(sp:getLevel(job)) or 0
+            return (l and l > 0 and l < 255) and l or nil
+        end
+
+        local gone = 0
+        for id = 1, 511 do
+            if (id < 288 or id > 310) and bot:hasSpell(id) and not unlocks[key + id] then
+                local sp = GetSpell(id)
+                local okS, scroll = pcall(SquadScrollSpell, 4608 + id)
+                if sp and okS and scroll ~= nil then
+                    local a, b = at(sp, main), at(sp, sub)
+                    -- (2026-12-27) a spell only an optional job casts has no scroll in this world: it stays (bots_party.lua ownSpell)
+                    local own = type(P.ownSpell) == 'function' and ((a and a <= mlvl and P.ownSpell(main, id)) or (b and b <= slvl and P.ownSpell(sub, id)))
+                    if not own and not ((a and a <= mlvl and a < R.SCROLL_LEVEL) or (b and b <= slvl and b < R.SCROLL_LEVEL)) then
+                        bot:delSpell(id)
+                        gone = gone + 1
+                    end
+                end
+            end
+        end
+
+        bot:setCharVar(R.PRUNE_VAR, 1)
+        if gone > 0 then
+            print(string.format('[v2] %s: %d spell(s) it had no scroll for were taken away (Hardcore scroll rule)', bot:getName(), gone))
+        end
+    end)
 end
+R.PRUNE_VAR = '[V2]SpellPrune'
+R.SCROLL_LEVEL = 18 -- (bots_party.lua SCROLL_LEVEL)
 
 -- [bot id] = true while it is in the world (kept for the places that forget a stay: retire, the strip pass)
 local seenJobs = {}
@@ -1136,9 +1322,12 @@ R.HOME_VAR = '[V2]Home' -- (on the character: 1 once its row is the one home of 
 -- character -> row once a minute, is gone: design 5.1, one home for each fact). The game takes its fall's exp from the
 -- character (charutils DelExperiencePoints, char var expLost); the same exp is taken from the row's main job when the
 -- fall is noticed (noteFall). With the "keep its level" perk (xi.v2.member, design 3.3; on for every squad mate in
--- step 3) never below the start of its level, as Classic: the character, put down a level by the game, is put back to
--- the row's level once it is up (syncRecord). A Raise gives back part of it (char_entity.cpp: 50% or 90% of expLost):
--- what came back on the character is given back to the row, never more than was taken. Needs jobExp for the Raise part.
+-- step 3) never below the start of its level, as Classic. (2026-12-19, Discord Euthice) The character keeps its level
+-- too: the game asks xi.v2.member.keepsLevel before it puts a body down a level (charutils DelExperiencePoints). It
+-- used to put it down ("falls to level N", gear above it taken off) and this put it back to the row's level only once
+-- it was up and out of the fight (syncRecord); that stays for a map server from before the question. A Raise gives
+-- back part of it (char_entity.cpp: 50% or 90% of expLost): what came back on the character is given back to the row,
+-- never more than was taken. Needs jobExp for the Raise part.
 R.chargeFall = function(bot, e, r)
     local mate, read = mateRow(e.owner, e.mate, nil)
     if not read or not mate or type(SetSquadJob) ~= 'function' then
@@ -1230,6 +1419,15 @@ end
 -- The row and the character, brought together (at its log in, and when the row's jobs changed while it is out).
 -- First time: the build, checked before `built` is set. True when the saved entry changed.
 local function applyRecord(bot, owner, e, mate)
+    -- (2026-12-15, Discord Mechachu: every New mate was a citizen of San d'Oria) a squad mate is of its player's nation: no
+    -- squad row ever chose one, and the 0 they all carry is San d'Oria
+    pcall(function()
+        local nation = owner and tonumber(owner:getNation())
+        if nation and tonumber(bot:getNation()) ~= nation then
+            bot:setNation(nation)
+        end
+    end)
+
     if e.built ~= 1 then
         applyJobs(bot, mate, true)
         if perkOn(bot, 'maxSkills') then
@@ -1242,7 +1440,7 @@ local function applyRecord(bot, owner, e, mate)
             e.built = 1
             pcall(bot.setCharVar, bot, R.HOME_VAR, 1) -- (built from its row: the row is its one home from the start)
             remember(bot, e)
-            tell(owner, string.format('%s is ready: %s%d.', e.name, jobName(mate.mjob), wantLevel))
+            routine(owner, string.format('%s is ready: %s%d.', e.name, jobName(mate.mjob), wantLevel))
         else
             print(string.format('[recruits] %s could not be built from squad mate %d: it is %s%d, the row says %s%d',
                 tostring(e.name), mate.id, jobName(bot:getMainJob()), bot:getMainLvl(), jobName(mate.mjob), wantLevel))
@@ -1273,13 +1471,34 @@ local function applyRecord(bot, owner, e, mate)
 
     local changed = applyJobs(bot, mate, false)
     if changed then
-        learnSpells(bot, owner)
         if perkOn(bot, 'maxSkills') then
             pcall(R.maxSkills, bot) -- (the caps of its new level, laid over in memory: R.maxSkills)
         end
+
+        -- (2026-12-15, the owner: Level Sync, player and New mates) a party synced to it follows its new level, as it follows a
+        -- player who levels (party.cpp SquadMateLevelled; nothing happens when the party is synced to someone else)
+        if type(SquadSyncLevelled) == 'function' then
+            pcall(SquadSyncLevelled, bot, bot:getName(), tonumber(bot:getJobLevel(bot:getMainJob())) or 0)
+            bot:updateHealth() -- (2026-12-23) (the sync's new level raises its level and stats, not its Max HP and Max MP)
+        end
     end
 
+    -- The party can be synced to this character. Check shared scrolls
+    -- against its effective level after the sync follows the new job level.
+    learnSpells(bot, owner)
     return remember(bot, e)
+end
+
+-- (2026-12-14) the squad just learned a scroll (squad.lua squadLearnScroll): the mates out as characters know it at once
+R.learnScrolls = function(owner)
+    for id, e in pairs(load()) do
+        if type(e) == 'table' and e.owner == owner:getID() and (e.mate or 0) ~= 0 and e.built == 1 and e.out == 1 then
+            local bot = GetPlayerByID(id)
+            if bot then
+                learnSpells(bot, owner)
+            end
+        end
+    end
 end
 
 -- a town: a city zone (the capitals, Jeuno) or one with a Mog House menu (as bots_inventory.lua inTown)
@@ -1332,6 +1551,33 @@ local function jobsWait(bot, owner, e, mate)
     return true, moved
 end
 
+local function validModel(race, face)
+    race, face = tonumber(race) or 0, tonumber(face) or -1
+    if race >= 1 and race <= 8 and face >= 0 and face <= 15 and race % 1 == 0 and face % 1 == 0 then
+        return race * 256 + face
+    end
+
+    return nil
+end
+
+-- Follow the menu's valid Randomized roll. A missing or unusable roll can
+-- still show a confirmed manual choice. Neither changes the character's stats.
+local function cardModel(bot, owner, mate)
+    local model
+    if owner and type(xi.hardcore) == 'table' and type(xi.hardcore.randomSquadLook) == 'function' then
+        local ok, fateRace, fateFace = pcall(xi.hardcore.randomSquadLook, owner, mate)
+        if ok then
+            model = validModel(fateRace, fateFace)
+        end
+    end
+
+    if owner and not model and owner:getCharVar(string.format('SQUAD_LOOK_%d', mate.id)) == 1 then
+        model = validModel(mate.race, mate.face)
+    end
+
+    bot:setLocalVar('SQUAD_CARD_MODEL', model or 0)
+end
+
 -- the record of an enlisted recruit that is online: nil when it is not one, else true when the saved entry changed
 local function syncRecord(bot, owner, e, cache, why)
     if (e.mate or 0) == 0 or e.off == 1 then
@@ -1344,10 +1590,50 @@ local function syncRecord(bot, owner, e, cache, why)
     end
 
     if not mate then
-        -- its squad mate was deleted: there is no record any more, so it is a plain recruit from here on
-        e.mate, e.snap = 0, ''
-        if owner and (e.rec or 0) ~= 1 then -- (a recruited bot player is freed at the next pass: step)
-            tell(owner, string.format('%s has no squad mate any more (it was deleted): it stays your recruit.', e.name))
+        -- (2026-12-24, Discord Hasuko) its card is gone, but its owner's squad has a card of its mate's name and look
+        -- that no character serves: not deleted, the squad was put back from a backup, which gave the mate a new
+        -- number. It serves that card from now on, and that row goes onto it now (its jobs and levels, its outfit), as
+        -- at a log in.
+        local again = cardAgain(e, cache)
+        if again then
+            print(string.format('[recruits] %s serves squad mate %d now: its own card %d is gone and the squad has a card of its name again (a restored backup)',
+                tostring(e.name), again.id, e.mate))
+            e.mate, e.snap, e.lk, noted = again.id, snapshot(again), lookOf(again), true
+            mate = again
+            if why == 'sync' then
+                why = 'apply'
+            end
+        end
+    end
+
+    if not mate then
+        if (e.rec or 0) == 1 then
+            -- a recruited bot player whose card was deleted: freed at the next pass (step)
+            e.mate, e.snap = 0, ''
+            return true
+        end
+
+        -- (2026-12-21, Discord redhairss "Squadmates deleted in the launcher come back in game"; Hurami: fix it) its squad
+        -- mate was deleted (the launcher's Delete, !squad delete): the character is set aside as !recruit release does,
+        -- never called again and given no new card. Before, it stayed a recruit and the next pass gave it a card again,
+        -- so the deleted mate came back. e.mate stays: R.leftOver sees the missing row and frees the name (#185).
+        e.off, e.out = 1, 0
+        if bot and why ~= 'leave' then
+            pcall(unborrow, bot, e)
+            local okL, leader = pcall(function() return bot:getPartyLeader() end)
+            local okE, engaged = pcall(function() return bot:isEngaged() end)
+            if okL and leader ~= nil and not (okE and engaged) and type(BotLeaveParty) == 'function' then
+                run[bot:getID()] = { leftAt = os.time() }
+                pcall(BotLeaveParty, bot:getID())
+            end
+        end
+
+        if bot and R.kit and R.kit.leave then
+            pcall(R.kit.leave, bot:getID(), bot, nil, e) -- (issued gear and supplies back; no owner: there is no card for its settings)
+        end
+
+        if owner then
+            tell(owner, string.format('%s\'s card was deleted, so it has left your squad for good.', e.name))
         end
 
         return true
@@ -1363,9 +1649,18 @@ local function syncRecord(bot, owner, e, cache, why)
     end
 
     if why == 'leave' then
-        -- (Squadmates V2 step 3) nothing to write back: the row is the home of its levels and exp, and its settings
+        -- The host body does not travel. On dismissal return only a visitor's unused, marked
+        -- juice and medicine to the matched card's counters while its owner is still online.
+        if owner and owner:getID() == e.owner and owner:getCharVar('COOP_GUEST') == 1 and
+            R.kit and R.kit.supplyMoveBack and not R.kit.levelThree()
+        then
+            R.kit.supplyMoveBack(bot, owner, mate.id)
+        end
+
         return false
     end
+
+    cardModel(bot, owner, mate)
 
     -- at its log in (the build, the first time); later when the row's main or support job was changed, or a job's level
     -- on the character is not the row's (a payment, a venture, the launcher, a fall). A build that failed is tried again
@@ -1386,6 +1681,12 @@ local function syncRecord(bot, owner, e, cache, why)
     then
         local okD, fallen = pcall(bot.isDead, bot)
         if bot:isEngaged() or (okD and fallen) then
+            -- (2026-12-18, Discord tealeah) a job change waits for the end of the fight: looked at again in a few seconds
+            local r = run[bot:getID()]
+            if newJobs and not (okD and fallen) and r ~= nil then
+                r.syncAt = math.min(r.syncAt or 0, os.time() + R.JOB_AFTER_FIGHT)
+            end
+
             return false
         end
 
@@ -1396,7 +1697,7 @@ local function syncRecord(bot, owner, e, cache, why)
     -- a venture began while it is out: it heads off, as a squad mate does (squad_ventures.lua V.look)
     if owner and e.out == 1 and onVenture(owner, mate) then
         tell(owner, string.format('%s heads off on a venture.', e.name))
-        R.dismiss(owner, tostring(bot:getID()))
+        R.dismiss(owner, tostring(bot:getID()), nil, 'venture')
         return true
     end
 
@@ -1415,10 +1716,15 @@ end
 -- the row is no longer the character's, the character is built from the row now. Not while it fights or lies fallen
 -- (as a Classic mate that levelled comes back at its new level once the fight is over): then at its next pass.
 -- -> true when it was built
+-- (2026-12-18, Discord Tetsu: level-up HP/MP) "X reaches level N!" was said at once, but a body that levelled in a
+-- fight (nearly always: the exp comes at the kill) got its level and refill up to a minute later (R.SYNC_EVERY). While it
+-- fights, a level that only its MAIN job gained (nothing else to change) is put on now, as the game levels a player
+-- mid-fight (setLevel: no job change, no gear taken off); anything more (another job's level, new jobs) still waits for
+-- the end of the fight, as before, so no job is switched under it mid-fight. A level up fills its HP and MP.
 R.rebuild = function(bot)
     local id = bot:getID()
     local e = load()[id]
-    if not e or (e.mate or 0) == 0 or e.off == 1 or e.built ~= 1 or bot:isEngaged() or bot:isDead() then
+    if not e or (e.mate or 0) == 0 or e.off == 1 or e.built ~= 1 or bot:isDead() then
         return false
     end
 
@@ -1428,8 +1734,15 @@ R.rebuild = function(bot)
         return false
     end
 
+    cardModel(bot, owner, mate)
+
     -- (step 5) a job change that waits for a town: only the level of the job it is on
     local newJobs = bot:getMainJob() ~= mate.mjob or bot:getSubJob() ~= (tonumber(mate.sjob) or 0)
+    local engaged = bot:isEngaged()
+    if newJobs and engaged then
+        return false
+    end
+
     if newJobs then
         local waits, moved = jobsWait(bot, owner, e, mate)
         if waits then
@@ -1437,12 +1750,53 @@ R.rebuild = function(bot)
         end
     end
 
-    if not newJobs and rowLevel(mate, mate.mjob) == (tonumber(bot:getJobLevel(mate.mjob)) or 0) then
+    local before = tonumber(bot:getJobLevel(mate.mjob)) or 0
+    if not newJobs and rowLevel(mate, mate.mjob) == before then
+        return false
+    end
+
+    -- (review) not mid-fight after a Raise (Weakness): a level the fall took back ("keep its level") is put back after the
+    -- fight, as before, so a Raise is not turned into full HP and MP in the middle of the fight
+    if engaged and (not R.onlyMainLevel(bot, mate) or R.weak(bot)) then
         return false
     end
 
     applyRecord(bot, owner, e, mate)
+    if not newJobs and (tonumber(bot:getJobLevel(mate.mjob)) or 0) > before then
+        R.refill(bot)
+    end
+
     return true
+end
+
+-- (2026-12-18) true when the row and the character differ only in the main job's level (what an exp payment changes)
+R.onlyMainLevel = function(bot, mate)
+    local main = tonumber(mate.mjob) or 0
+    for job in pairs(mate.jobs or {}) do
+        local level = rowLevel(mate, job)
+        if job ~= main and level > 0 and level ~= (tonumber(bot:getJobLevel(job)) or 0) then
+            return false
+        end
+    end
+
+    return main ~= 0
+end
+
+-- true while it has Weakness (raised a short while ago)
+R.weak = function(bot)
+    local ok, weak = pcall(function()
+        return xi.effect ~= nil and xi.effect.WEAKNESS ~= nil and bot:hasStatusEffect(xi.effect.WEAKNESS)
+    end)
+    return ok and weak == true
+end
+
+-- (2026-12-18, Discord Tetsu) a level up fills HP and MP, as a player's: after the build (its gear, skills and any
+-- Level Sync limit laid over again), so the new maximum is what it is filled to
+R.refill = function(bot)
+    pcall(function()
+        bot:setHP(bot:getMaxHP())
+        bot:setMP(bot:getMaxMP())
+    end)
 end
 
 -- before any log out (the row is the home of what it gained: nothing is written back)
@@ -1559,7 +1913,17 @@ local function copyVars(owner, from, to)
     return n
 end
 
--- The row for a recruited bot player. owner: the owner (in the world). -> the row's id | nil, why
+-- (2026-12-17) may this owner have a card of this name (squad.lua xi.squad.nameFree)? -> true | false, the name on the other card
+local function cardNameFree(ownerId, name, cache)
+    if type(xi.squad) ~= 'table' or type(xi.squad.nameFree) ~= 'function' then
+        return true
+    end
+
+    return xi.squad.nameFree(squadOf(ownerId, cache), name, nil)
+end
+
+-- The row for a recruited bot player. owner: the owner (in the world). -> the row's id | nil, why ('full', 'name': a squad
+-- mate has that name already)
 local function giveRow(owner, id, e, bot, cache)
     if type(SaveSquadMate) ~= 'function' or type(SetSquadJob) ~= 'function' then
         return nil, 'this server cannot make squad rows'
@@ -1576,6 +1940,10 @@ local function giveRow(owner, id, e, bot, cache)
     end
 
     local name = plainName(e.name)
+    if not cardNameFree(owner:getID(), name, cache) then
+        return nil, 'name'
+    end
+
     local okS, mateId = pcall(SaveSquadMate, owner:getID(), slot, { name = name, race = c.race, face = c.face,
         nation = tonumber(c.nation) or 0, mjob = tonumber(c.mjob) or 1, sjob = tonumber(c.sjob) or 0, template = 0 })
     mateId = okS and tonumber(mateId) or 0
@@ -1612,9 +1980,29 @@ local function giveRow(owner, id, e, bot, cache)
 end
 
 -- A recruited bot player is free again (a release, or its row was deleted): as a release of one did before rows.
+-- (2026-12-15, code review of r175) a recruit that is forgotten here (its run entry gone) has no next step to clear its
+-- "Gil and drops" switch in the map server (V2BodyNoShare): cleared here, or a free bot player would never get a drop again
+-- until the map server restarts
+local function noShareOff(id)
+    if type(V2BodyNoShare) == 'function' then
+        pcall(V2BodyNoShare, id, false)
+    end
+
+    -- The aggro exemption is also keyed by character id. A released bot
+    -- need not be online and may never have another recruit tick.
+    if type(V2BodyUnseen) == 'function' then
+        pcall(V2BodyUnseen, id, false)
+    end
+end
+
 local function freeBot(id, e, bot)
     if bot then
         unborrow(bot, e)
+        -- (2026-12-15) what it put in its Mog Case for its owner goes to the owner (squad_recruit_kit.lua K.bagOut)
+        if R.kit and R.kit.bagOut then
+            pcall(R.kit.bagOut, bot, (e.owner or 0) ~= 0 and GetPlayerByID(e.owner) or nil, true) -- (true: a release)
+        end
+
         load()[id] = nil
     elseif BotList()[id] and #(e.ws or {}) > 0 then
         e.owner, e.out, e.mate = 0, 0, 0 -- (what it borrowed goes back the next time it is on: step)
@@ -1622,10 +2010,20 @@ local function freeBot(id, e, bot)
         load()[id] = nil
     end
 
+    noShareOff(id)
     run[id] = nil
     noted = true
     if R.merits and R.merits.forget then
         pcall(R.merits.forget, id)
+    end
+
+    -- (2026-12-27) free again while on an optional job whose switch is off: onto its best job of the era (bots_jobs.lua;
+    -- one that is offline gets the same at its next log in, bots.lua)
+    if bot then
+        local okJ, botJobs = pcall(require, 'modules/custom/lua/bots_jobs')
+        if okJ and type(botJobs) == 'table' and type(botJobs.leaveClosedJob) == 'function' then
+            pcall(botJobs.leaveClosedJob, bot)
+        end
     end
 end
 
@@ -1680,6 +2078,16 @@ R.giveRow, R.freeSlot, R.dropRow = giveRow, freeSlot, dropRow -- (tests)
 -- Classic mate (a Trust, not a pool member) left it to the player at once. Once everyone else in the pool has passed,
 -- the owner lots on it (bots.cpp BotOwnerTakes; never over its own choice, a full bag or a Rare it holds) and wins it
 -- now. A bot of the party that lotted keeps its fair roll. Asked again at each pass, so a bot that passes later counts.
+-- (2026-12-18, Discord Jaymz) is itemId a Rare item the owner already holds (the pool never gives it to the owner then)?
+R.ownerHoldsRare = function(owner, itemId)
+    local ok, yes = pcall(function()
+        local flags = tonumber(GetReadOnlyItem(itemId):getFlag()) or 0
+        return bit.band(flags, xi.itemFlag.RARE) ~= 0 and owner:hasItem(itemId) == true
+    end)
+
+    return ok and yes == true
+end
+
 local function passLoot(id, bot, owner)
     if type(BotPass) ~= 'function' then
         return
@@ -1693,7 +2101,20 @@ local function passLoot(id, bot, owner)
     local okI, items = pcall(pool.getItems, pool)
     for _, it in ipairs((okI and type(items) == 'table') and items or {}) do
         if it.id and it.id ~= 0 and it.slotId ~= nil then
-            pcall(BotPass, id, it.slotId)
+            -- (2026-12-18, Discord Jaymz "auto loot passes rares you have") a Rare its owner already holds can never go to
+            -- the owner (BotOwnerTakes and the pool refuse it), so it was lost: the body lots on it itself (bots.cpp BotLot:
+            -- never with a full bag or a Rare it holds; then it passes as before). NOTE: needs treasure_pool.cpp to let a
+            -- "Gil and drops" (noshare) body lot and win in this case; without that its lot counts as a pass, as before.
+            local lotted = false
+            if owner ~= nil and type(BotLot) == 'function' and R.ownerHoldsRare(owner, it.id) then
+                -- ("already acted": its lot, or its pass, from an earlier look stands; a pass now would take a lot back)
+                local okL, done, why = pcall(BotLot, id, it.slotId)
+                lotted = okL and (done == true or why == 'already acted')
+            end
+
+            if not lotted then
+                pcall(BotPass, id, it.slotId)
+            end
             if owner ~= nil and type(BotOwnerTakes) == 'function' then
                 pcall(BotOwnerTakes, owner:getID(), it.slotId)
             end
@@ -1725,11 +2146,43 @@ local function handGil(bot, owner, r)
     return gained
 end
 
+-- (2026-12-15, Discord Syfin: "my inventory filled up while exping and items started going to squadmates") a drop a mate won
+-- while the owner's bag was full (it had not passed yet: between areas, before its first look) is handed over by the kit's
+-- bag keeping (squad_recruit_kit.lua K.bagKeep, step below), with everything else in its bag that is not the kit's.
 -- in its owner's party, at each pass: what it found and gained goes to its owner. (Squadmates V2 step 5) "Gil and
 -- drops" off: it keeps its share and takes part in the loot as any bot player (the world's loot option,
 -- bots_live_loot.lua). -> true when something was handed over
+-- (2026-12-24, Discord Shadow73: "Squads body size always at small") the body size picked for a squad mate in the squad
+-- menu (!squad size: its player's SQUAD_SIZE_<mate id>, 1-3 = small / medium / large, 0 = not picked) goes onto its
+-- character just before it logs in (bots.cpp BotSetSize: char_look.size 0-2), where the game reads it. Until now only a
+-- Classic mate (a Trust) was given it, so a New squadmate stayed small, as every bot character is made. Not picked: its
+-- character keeps the size it has. An older map server has no BotSetSize: nothing happens. -> true when it was set
+R.bodySize = function(id, e, owner)
+    if type(BotSetSize) ~= 'function' or owner == nil or type(e) ~= 'table' or (tonumber(e.mate) or 0) == 0 then
+        return false
+    end
+
+    local picked = tonumber(owner:getCharVar('SQUAD_SIZE_' .. e.mate)) or 0
+    if picked < 1 or picked > 3 then
+        return false
+    end
+
+    local ok, done = pcall(BotSetSize, id, picked - 1)
+    if not ok then
+        print(string.format('[recruits] %s: its body size could not be set: %s', tostring(e.name), tostring(done)))
+    end
+
+    return ok and done == true
+end
+
 R.handOver = function(id, bot, owner, r, gilSeen)
     if not perkOn(bot, 'noShare') then
+        return false
+    end
+
+    -- (2026-12-14, Era mode step P1) bot players hand an Era character nothing: its squad mate keeps its share of the
+    -- gil and takes part in the loot as any bot player, as with "Gil and drops" off. Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(owner) == xi.hardcore.ERA then
         return false
     end
 
@@ -1737,6 +2190,55 @@ R.handOver = function(id, bot, owner, r, gilSeen)
     r.gil = gilSeen
     local ok, gave = pcall(handGil, bot, owner, r)
     return ok and (tonumber(gave) or 0) > 0
+end
+
+-- (2026-12-15, Discord Syfin / the owner: mate inventory) at levels 1 and 2 its bag is kept by the kit (squad_recruit_kit.lua
+-- K.bagKeep: what is not the kit's to its owner, else sold or put in its Mog Case). A recruited bot player's old bag is
+-- cleaned out once, at its first pass as a mate (K.cleanOut). -> what was done, or nil
+R.bagKeep = function(bot, owner, e, r)
+    local K = R.kit
+    if type(K) ~= 'table' or type(K.bagKeep) ~= 'function' or (e.mate or 0) == 0 or not r.applied then
+        return nil
+    end
+
+    if (e.rec or 0) == 1 and type(K.cleanOut) == 'function' then
+        local okC, whyC = pcall(K.cleanOut, bot, owner)
+        if not okC then
+            print('[recruits] clean-out: ' .. tostring(whyC))
+        elseif whyC then
+            return nil
+        end
+    end
+
+    local ok, done = pcall(K.bagKeep, bot, owner)
+    if not ok then
+        print('[recruits] bag: ' .. tostring(done))
+        return nil
+    end
+
+    return done
+end
+
+-- (2026-12-13, Discord Altair: a Quadav Stew stolen by a New mate stayed in its own bag) who gets what this character steals or
+-- despoils (scripts/globals/job_utils/thief.lua): its owner, with "Gil and drops" on and the two in one party and area, as a
+-- Classic mate's. -> the owner, or nil: it keeps it.
+R.lootOwner = function(bot)
+    local ownerId = R.ownerOf(bot:getID())
+    if ownerId == nil or not perkOn(bot, 'noShare') then
+        return nil
+    end
+
+    local owner = GetPlayerByID(ownerId)
+    if owner == nil or owner:getZoneID() ~= bot:getZoneID() or not inParty(bot, owner) then
+        return nil
+    end
+
+    -- (2026-12-14, Era mode step P1) what it steals is its own when its owner is an Era character
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(owner) == xi.hardcore.ERA then
+        return nil
+    end
+
+    return owner
 end
 
 R.allowanceOn = function()
@@ -1762,6 +2264,7 @@ local function maxSkills(bot)
     local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     local last = (type(xi.skill) == 'table' and tonumber(xi.skill.HANDBELL)) or 45
     local memory, id = inMemory(), bot:getID()
+    local raised = false
     for skill = 1, last do
         pcall(function()
             local want = tonumber(bot:getMaxSkillLevel(mlvl, main, skill)) or 0
@@ -1775,7 +2278,20 @@ local function maxSkills(bot)
                 else
                     bot:setSkillLevel(skill, want * 10)
                 end
+
+                raised = true
             end
+        end)
+    end
+
+    -- (2026-12-13, Discord blitz: Penta Thrust "cannot use it now" with a polearm on) a raise teaches only a weapon skill whose
+    -- level it lands on exactly (charutils CheckWeaponSkill): a Warrior's polearm goes from 147 to 151 at level 51, past Penta
+    -- Thrust's 150. The whole list is built again, as a change of weapon does. SQUAD_WSP_REV: its Gambits read the list now,
+    -- not up to 30 s later (gambit_char_controller.cpp RefreshEvery).
+    if raised then
+        pcall(function()
+            bot:recalculateSkillsTable()
+            bot:setLocalVar('SQUAD_WSP_REV', bot:getLocalVar('SQUAD_WSP_REV') + 1)
         end)
     end
 end
@@ -1896,7 +2412,7 @@ end
 -- again, and the next pass lays the limit over again). A level the game restricts itself (a battlefield's cap, Level
 -- Sync: the effects LEVEL_RESTRICTION and LEVEL_SYNC) is the game's: never touched.
 -- -> true when its level was changed
-R.levelLimit = function(bot, owner, r)
+R.levelLimit = function(bot, owner, r, entry, cache)
     if type(bot.levelRestriction) ~= 'function' or type(bot.getJobLevel) ~= 'function' then
         return false
     end
@@ -1925,9 +2441,36 @@ R.levelLimit = function(bot, owner, r)
         return false -- (nothing of ours to take off)
     end
 
-    bot:levelRestriction(want)
-    if want > 0 and r.lvlCap == nil then
-        tell(owner, string.format('%s plays at your level (%d) while it is with you.', bot:getName(), want))
+    limitLevel(bot, want)
+    -- The owner can level up while the recruit's own job stays unchanged.
+    -- A raised or removed cap then unlocks spells without a record rebuild.
+    if entry and (entry.mate or 0) ~= 0 and entry.built == 1 and bot:getMainLvl() > now then
+        learnSpells(bot, owner)
+    end
+
+    -- A returning body can still have its old job level before syncRecord
+    -- applies the card. Enforce the cap immediately, but only announce a
+    -- reduction that is true for this recruit's own job and actual level.
+    local announce = want > 0 and r.lvlCap == nil and bot:getMainLvl() == want
+    if announce and entry and (entry.mate or 0) ~= 0 then
+        local card = mateRow(entry.owner, entry.mate, cache)
+        local job = card and card.mjob == bot:getMainJob() and card.jobs and card.jobs[card.mjob]
+        announce = job and (tonumber(job.level) or 0) > want
+    end
+
+    if announce then
+        -- (alliances, fix 5) many capped at one moment (a battlefield with a level cap) are said in one line, a second
+        -- later (alliance.lua A.notice); one alone reads as before
+        local alliance = rawget(xi, 'alliance')
+        if
+            type(alliance) == 'table' and
+            type(alliance.notice) == 'function'
+        then
+            alliance.notice(owner, string.format('lvlcap:%d', want), string.format('[Recruit] %%s plays at your level (%d) while it is with you.', want), bot:getName(),
+                { many = string.format('[Recruit] %%s play at your level (%d) while they are with you.', want) })
+        else
+            tell(owner, string.format('%s plays at your level (%d) while it is with you.', bot:getName(), want))
+        end
     end
 
     r.lvlCap = (want > 0) and want or nil
@@ -1954,6 +2497,31 @@ R.ownerMerits = function(id, bot, owner, r)
     return ok and changed == true
 end
 
+local function bodyFlags(id, e, r, bot, online)
+    -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
+    -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
+    -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
+    -- BotList includes zoning in online. Keep an existing flag across that gap
+    -- and recheck the perk by character ID so a changed setting still wins.
+    local called = e.owner ~= 0 and e.out == 1 and e.off ~= 1
+    local inTransit = online == true and bot == nil and r.unseen == true
+    local unseen = called and (bot ~= nil or inTransit) and perkOn(bot or id, 'unseen')
+    if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
+        pcall(V2BodyUnseen, id, unseen)
+        r.unseen = unseen
+    end
+    -- (2026-12-15, Discord Syfin) "Gil and drops": while it is called, a treasure pool never gives it a drop (V2BodyNoShare,
+    -- v2_body.cpp; treasure_pool.cpp), so a drop its owner has no room for is lost, as with a Classic mate. Kept while it
+    -- is away between areas or logging in (no body at hand); dismissed, released or the perk off: cleared
+    -- A change to the loot perk still applies during zoning. Only carry
+    -- forward an existing flag until the character becomes available.
+    local noShare = called and (bot ~= nil or r.noShare == true) and perkOn(bot or id, 'noShare')
+    if r.noShare ~= noShare and type(V2BodyNoShare) == 'function' then
+        pcall(V2BodyNoShare, id, noShare)
+        r.noShare = noShare
+    end
+end
+
 local function step(id, e, list, t, cache)
     local row = list[id]
     if not row then
@@ -1962,6 +2530,16 @@ local function step(id, e, list, t, cache)
 
     local r = run[id] or {}
     run[id] = r
+    -- (2026-12-24, Discord Hasuko: the characters his restores left behind "show up in the merit list in the launcher")
+    -- a character that is set aside has no sheet for the launcher's and the app's Merits list. unlink and a release drop
+    -- it; one set aside because its card was deleted (syncRecord) kept its lines. Looked at once per run of the server.
+    if e.off == 1 and not r.noSheet then
+        r.noSheet = true
+        if R.merits and R.merits.forget then
+            pcall(R.merits.forget, id)
+        end
+    end
+
     -- (step 5b) its owner's merits count for it only while it is called and online: otherwise its own again
     if r.meritsOf ~= nil and (e.owner == 0 or e.off == 1 or e.out ~= 1 or not row.online) then
         R.ownerMerits(id, nil, nil, r)
@@ -1969,14 +2547,7 @@ local function step(id, e, list, t, cache)
     local gilSeen = r.gil
     r.gil = nil -- (kept only while it is in its owner's party, below)
     local bot = row.online and GetPlayerByID(id) or nil
-    -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
-    -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
-    -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
-    local unseen = bot ~= nil and e.owner ~= 0 and e.out == 1 and e.off ~= 1 and perkOn(bot, 'unseen')
-    if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
-        pcall(V2BodyUnseen, id, unseen)
-        r.unseen = unseen
-    end
+    bodyFlags(id, e, r, bot, row.online)
 
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
@@ -2037,6 +2608,12 @@ local function step(id, e, list, t, cache)
             end
         end
 
+        -- (2026-12-15) and what it put in its Mog Case for its owner, when the owner is in the world (else it waits for its
+        -- next enlistment: squad_recruit_kit.lua K.bagKeep)
+        if R.kit and R.kit.bagOut then
+            pcall(R.kit.bagOut, bot, GetPlayerByID(e.owner))
+        end
+
         e.strip, r.onlineSince, r.loginAt, r.stripTries = 0, nil, nil, nil
         seenJobs[id] = nil
         logout(id)
@@ -2075,7 +2652,10 @@ local function step(id, e, list, t, cache)
                 if slot == 'full' and not r.rowTold then
                     r.rowTold = true
                     tell(owner, string.format('%s needs a place in your squad for its card: free one (%d at most).', e.name, maxSlots()))
-                elseif slot ~= 'full' then
+                elseif slot == 'name' and not r.rowTold then
+                    r.rowTold = true
+                    tell(owner, string.format('%s cannot have a card yet: you already have a squadmate named %s. Rename that one (!squad rename <slot> <name>).', e.name, e.name))
+                elseif slot ~= 'full' and slot ~= 'name' then
                     print(string.format('[recruits] no squad row for %s yet: %s', tostring(e.name), tostring(slot)))
                 end
             end
@@ -2087,6 +2667,7 @@ local function step(id, e, list, t, cache)
         if bot then
             unborrow(bot, e)
             load()[id] = nil
+            noShareOff(id)
             run[id] = nil
             return true
         end
@@ -2103,10 +2684,23 @@ local function step(id, e, list, t, cache)
                 pcall(syncRecord, bot, nil, e, cache, 'leave')
             end
 
+            -- (alliances, co-op, 2026-12-14) in an alliance that goes on without its owner (another player is online):
+            -- it keeps its owner's place there as long as a bot the owner invited waits (xi.alliance.AWAY_FREE). The
+            -- owner comes back into that party (charutils keepPartySeat). Alone in the world nobody ticks this.
+            local keep = R.OWNER_GONE_S
+            if
+                bot and
+                bot:checkSoloPartyAlliance() == 2 and
+                type(xi.alliance) == 'table' and
+                xi.alliance.AWAY_FREE
+            then
+                keep = xi.alliance.AWAY_FREE
+            end
+
             r.gone = r.gone or t
-            if t - r.gone >= R.OWNER_GONE_S and not (bot and bot:isEngaged()) then
+            if t - r.gone >= keep and not (bot and bot:isEngaged()) then
                 retire(id, e, bot, cache)
-                r.gone = nil
+                r.gone, r.byHand = nil, nil
             end
         end
 
@@ -2119,11 +2713,29 @@ local function step(id, e, list, t, cache)
         e.seen, e.on, noted = t, plainName(owner:getName()), true
     end
 
+    -- (2026-12-15, Discord Jaymz) dismissed while it lay dead, it logged out dead, and a call after the wait logged it in
+    -- dead: that counted as a new fall and started the wait again. Called back now, it rises as R.riseOnCall raises one
+    -- that stayed: its Home Point, then its trip back (2026-12-19: a full trip, call_timer.lua T.homeTrip).
+    -- (Only at its first look after the call: one that falls later in the fight is a fall, noted below. 2026-12-20, review:
+    -- only after the player's own call, timed: the game bringing it back is no call)
+    if bot and not r.looked then
+        r.looked = true
+        if r.calledAt and r.timed and not r.rose and not r.fell and bot:isDead() then
+            local okR, rose = pcall(R.riseOnCall, bot, owner, e)
+            if okR and rose then
+                r.rose = true
+                busy = true
+                return false
+            end
+        end
+    end
+
     if bot then
-        pcall(noteFall, bot, owner, e, r) -- (2026-12-11: a fall waits as a squad mate's)
+        pcall(noteFall, bot, owner, e, r) -- (2026-12-11: its fall, and a Raise)
     end
 
     -- dismissed: out of the party first, then off
+    local real = T.realistic()
     if e.out ~= 1 then
         if not row.online then
             r.leftAt = nil
@@ -2139,7 +2751,7 @@ local function step(id, e, list, t, cache)
             r.leftAt = t
             pcall(syncRecord, bot, owner, e, cache, 'leave')
             BotLeaveParty(id) -- (a packet: the log out waits a pass for it)
-        else
+        elseif real == nil or not real.logsOff(id, bot, owner, r, t) then
             retire(id, e, bot, cache)
             r.leftAt = nil
         end
@@ -2148,9 +2760,25 @@ local function step(id, e, list, t, cache)
     end
 
     -- called
+    if real ~= nil then
+        real.staysOn(id, r)
+    end
+
+    -- (2026-12-24) on its way: its "when called" line (R.greets) counts from the end of its trip, not from the call
+    if r.hello and onItsWay(id, owner) then
+        r.hello = t
+    end
+
     if not row.online then
         busy = true
-        if t >= (r.loginAt or 0) and canArrive(owner) then
+        -- (2026-12-22, review) a new squad mate's character is saved beside you: its first log in waits out your fight
+        local waits = (e.mate or 0) ~= 0 and (e.built or 0) == 0 and select(2, T.left(owner, id)) == 'fight'
+        -- (realistic travel, its owner in a Mog House) with no trip and saved in another area it would be put into the room
+        if T.realistic() ~= nil and owner:inMogHouse() then
+            waits = waits or not onItsWay(id, owner) and tonumber(row.zone) ~= owner:getZoneID()
+        end
+
+        if t >= (r.loginAt or 0) and not waits and canArrive(owner) and not arenaClosed(owner, id) then
             r.loginAt = t + R.LOGIN_EVERY
             -- (2026-12-11, recruits' bags) world level 3: its squad bag into its own bags first (once per log in)
             if not r.filled then
@@ -2161,13 +2789,56 @@ local function step(id, e, list, t, cache)
                 end
             end
 
-            place(id, owner)
+            pcall(R.followRename, id, e, list)
+            pcall(R.bodySize, id, e, owner) -- (its size from the squad menu, before it appears)
+            -- (2026-12-16) a character that got a letter takes its squad mate's own name back (Squadmates on New)
+            local okN, whyN = pcall(R.nameBack, id, e, owner, r, cache)
+            if not okN then
+                print(string.format('[recruits] %s: its own name: %s', tostring(e.name), tostring(whyN)))
+            end
+
+            -- (2026-12-19, the owner's travel-time decisions) a log in never starts a trip, nor ends one: one on its way logs
+            -- in where it is and comes once its trip is over (onItsWay, the zone follow)
+            -- (review) one whose saved place is in your area logs in there and walks over (not into a fight: T.walkInWait).
+            -- (review 2) In the open field only: in Dynamis, an instance or a battlefield it comes in as before (place: the
+            -- entrance rule)
+            local okW, way = pcall(onItsWay, id, owner)
+            local here = tonumber(row.zone) == owner:getZoneID()
+            local shutIn = false -- (saved in that same Dynamis or instance: through its entrance, on a trip or not)
+            if here then
+                local okM, mask = pcall(function()
+                    return owner:getZone():getTypeMask()
+                end)
+
+                local zoneType = type(xi.zoneType) == 'table' and xi.zoneType or {}
+                local shut = bit.bor(tonumber(zoneType.DYNAMIS) or 0x80, tonumber(zoneType.INSTANCED) or 0x100)
+                local okB, inside = pcall(function()
+                    return owner:getBattlefield() ~= nil or owner:getInstance() ~= nil
+                end)
+
+                shutIn = (okM and type(mask) == 'number' and bit.band(mask, shut) ~= 0) or (okB and inside == true)
+                here = not shutIn
+            end
+
+            if shutIn or (not (okW and way) and not here) then
+                place(id, owner)
+            end
+
             local ok, why = BotLogin(id)
             if not ok then
                 print(string.format('[recruits] %s could not log in: %s', tostring(e.name), tostring(why)))
-            elseif r.calledAt then
-                r.loginT = t
-                lastTick = 0 -- (step 5b: the next pass is at the next second, not after a whole wait)
+            else
+                -- BotLogin zones the character in synchronously. Apply perks
+                -- before the first aggro check or drop, not a tick later.
+                local joined = GetPlayerByID(id)
+                if joined then
+                    bodyFlags(id, e, r, joined, true)
+                end
+
+                if r.calledAt then
+                    r.loginT = t
+                    lastTick = 0 -- (step 5b: the next pass is at the next second)
+                end
             end
         end
 
@@ -2204,18 +2875,30 @@ local function step(id, e, list, t, cache)
         local okM, whyM = pcall(R.merits.pass, id, bot, owner, e, t, together)
         if not okM then
             print('[recruits] merits: ' .. tostring(whyM))
+        elseif R.merits.busy and R.merits.busy(id) then
+            busy = true -- (its merits are brought to its record a little at a time)
         end
     end
 
     if together then
+        r.loginRank, r.apartAt = nil, nil
         if (e.mate or 0) ~= 0 and e.built == 1 then
             chatOwners[e.owner] = true
         end
 
+        -- (2026-12-23) a squadmate's own lines: "when called" for one that arrived without a join (still in the party), and
+        -- its weapon skill line now and then (R.greets, R.wsVoice)
+        if (e.mate or 0) ~= 0 then
+            pcall(R.greets, bot, owner, e, r, t, cache)
+            pcall(R.wsVoice, bot)
+        end
+
         r.tries = 0
         R.handOver(id, bot, owner, r, gilSeen)
+        r.poolZone = tonumber(bot:getZoneID()) -- (2026-12-15: the area whose pool it passed on; zoneWatch)
+        R.bagKeep(bot, owner, e, r) -- (2026-12-15) its bag, levels 1 and 2 (squad_recruit_kit.lua K.bagKeep)
         -- (step 5b) never above your level; your merits (both laid over in memory, design 3.3)
-        local okL, whyL = pcall(R.levelLimit, bot, owner, r)
+        local okL, whyL = pcall(R.levelLimit, bot, owner, r, e, cache)
         if not okL then
             print('[recruits] level limit: ' .. tostring(whyL))
         end
@@ -2234,9 +2917,25 @@ local function step(id, e, list, t, cache)
             end
         end
 
-        -- (2026-12-11) at its Home Point after a fall (still in the party): it waits there as a squad mate that fell
-        if select(2, pcall(heldAfterFall, bot, owner, e, t)) == true then
+        -- (2026-12-12) its ammunition slot is empty: the next stack it carries goes on, in a fight too (K.reload)
+        if R.kit and R.kit.reload then
+            local okR, whyR = pcall(R.kit.reload, bot)
+            if not okR then
+                print('[recruits] reload: ' .. tostring(whyR))
+            end
+        end
+
+        -- (2026-12-19) on its way in another area (still in the party): bots.lua's zone follow brings it
+        if bot:getZoneID() ~= owner:getZoneID() and select(2, pcall(onItsWay, id, owner)) == true then
             busy = true
+        end
+
+        -- (2026-12-12, the owner's DEV test) a new area: the look runs now, not up to a minute later (its free supplies,
+        -- a Rare one only in a town: squad_recruit_kit.lua K.supplyIssue; a short stop in a town is enough)
+        local zoneNow = tonumber(bot:getZoneID()) or 0
+        if r.zoneSeen ~= zoneNow then
+            r.zoneSeen = zoneNow
+            r.syncAt = 0
         end
 
         if t >= (r.syncAt or 0) then
@@ -2254,18 +2953,44 @@ local function step(id, e, list, t, cache)
     end
 
     busy = true
-    -- (2026-12-11) out of the party after a fall: not brought back while it must wait
-    local okH, held = pcall(heldAfterFall, bot, owner, e, t)
-    if okH and held then
-        return changed
-    end
-
-    if bot:getZoneID() ~= owner:getZoneID() then
-        if canArrive(owner) and t >= (r.moveAt or 0) then
-            r.moveAt = t + R.MOVE_EVERY
-            bring(bot, owner)
+    -- (2026-12-19, the owner's travel-time decisions) on its way (a call in the field, its Home Point after a fall): it joins
+    -- the party where it is, as an invited bot player does, and bots.lua's zone follow brings it once its trip is over
+    local okW, way = pcall(onItsWay, id, owner)
+    way = okW and way == true
+    if bot:getZoneID() ~= owner:getZoneID() and not way then
+        -- (alliances) not into a running Dynamis that would remove it: it stays, its owner is told why (alliance_entry.lua)
+        local entry = xi.alliance and xi.alliance.entry
+        if entry and entry.mayFollow and not entry.mayFollow(bot) then
+            return changed
         end
 
+        if T.realistic() == nil then
+            if canArrive(owner) and t >= (r.moveAt or 0) and not arenaClosed(owner, id) then
+                r.moveAt = t + R.MOVE_EVERY
+                bring(bot, owner)
+            end
+
+            return changed
+        end
+
+        -- realistic travel: never put beside its owner, it makes the way and joins the party where it is, as above. (While its
+        -- owner loads another area the two seem to be apart: a few seconds later it is known)
+        r.apartAt = r.apartAt or t
+        if t - r.apartAt < R.APART_S or arenaClosed(owner, id) then
+            return changed
+        end
+
+        T.arrive(owner, id, bot:getZoneID(), true)
+    end
+
+    -- (alliances, 2026-12-13) lined up in its owner's alliance: alliance_form.lua joins it to its own party there. It is
+    -- neither taken out of the party it stands in nor pulled into the owner's own party, and it does not go home when
+    -- that one is full.
+    if
+        xi.alliance ~= nil and
+        type(xi.alliance.form) == 'table' and
+        xi.alliance.form.places(bot, owner)
+    then
         return changed
     end
 
@@ -2289,8 +3014,11 @@ local function step(id, e, list, t, cache)
     if BotJoinParty(id, head:getID()) then
         r.tries = 0
         r.syncAt = t + R.SYNC_EVERY
-        tell(owner, string.format('%s joined your party.', e.name))
+        -- (one on its way was told so when it was called; 2026-12-20, the #170 soak: and one called a moment ago in your
+        -- area or a town was told "is on the way.": one line per call. 2026-12-21, #180: a routine line, the log only)
+        routine(owner, string.format('%s joined your party.', e.name))
         R.sync(bot, owner, e)
+        pcall(R.greets, bot, owner, e, r, t, cache) -- (2026-12-23) called by its player: its "when called" line
         R.callDone(e.name, r, t)
         return true
     end
@@ -2299,13 +3027,104 @@ local function step(id, e, list, t, cache)
     if r.tries >= R.JOIN_TRIES then
         e.out = 0
         r.tries = 0
-        tell(owner, string.format(
-            '%s could not join your party (it is full) and went home. !recruit call %s tries again.',
-            e.name, e.name))
+        -- (2026-12-15, Discord Yumainai: "could not join your party (it is full)" in a party that was not full) BotJoinParty
+        -- says no without a reason, so "it is full" is said only when the party has six now; the server log gets a line
+        local okS, size = pcall(function() -- (Trusts count, as in CParty::IsFull)
+            return #head:getPartyWithTrusts()
+        end)
+        local full = okS and size >= 6
+        -- (2026-12-18, Discord Yumainai: still on HC Silver in v0.5.0, and the line above said nothing of why) the reason,
+        -- as bots.cpp BotJoinPartyWhy reads it now: which of the join's ways out it would take
+        local why = ''
+        if type(BotJoinPartyWhy) == 'function' then
+            local okW, said = pcall(BotJoinPartyWhy, id, head:getID())
+            why = (okW and type(said) == 'string' and said ~= '') and (': ' .. said) or ''
+        end
+
+        print(string.format('[recruits] %s could not join the party of %s after %d tries (party size %s)%s', e.name,
+            head:getName(), R.JOIN_TRIES, okS and tostring(size) or '?', why))
+        -- (alliances, fix 5) several at one moment (after a restart with a line-up of 17) in one line (alliance.lua A.notice);
+        -- one alone reads as before
+        local alliance = rawget(xi, 'alliance')
+        if
+            type(alliance) == 'table' and
+            type(alliance.notice) == 'function'
+        then
+            local text = '[Recruit] %%s could not join your party and went home. !recruit call %s tries again.'
+            local many = '[Recruit] These could not join your party and went home: %s.'
+            if full then
+                text = '[Recruit] %%s could not join your party (it is full) and went home. !recruit call %s tries again.'
+                many = '[Recruit] Your party is full, so these went home: %s.'
+            end
+
+            alliance.notice(owner, full and 'full' or 'nojoin', string.format(text, e.name), e.name, { many = many })
+        else
+            tell(owner, string.format(
+                full and '%s could not join your party (it is full) and went home. !recruit call %s tries again.'
+                    or '%s could not join your party and went home. !recruit call %s tries again.',
+                e.name, e.name))
+        end
+
         return true
     end
 
     return changed
+end
+
+-- (2026-12-15, Discord Syfin: drops went to squad mates) a map server without V2BodyNoShare (an older xi_map) still lets the
+-- treasure pool give a drop to a mate that has not passed on it yet; one that just came into a new area has not. So, every
+-- second, a mate in its owner's party that is in another area than at its last pass brings the next pass forward (within a
+-- second), and it passes on the new area's pool at once (R.handOver). -> true when it did
+local function zoneWatch()
+    if type(V2BodyNoShare) == 'function' then
+        return false
+    end
+
+    local moved = false
+    for id, r in pairs(run) do
+        if r.poolZone ~= nil then
+            local bot = GetPlayerByID(id)
+            local okZ, zone = false, nil
+            if bot then
+                okZ, zone = pcall(bot.getZoneID, bot)
+            end
+
+            if okZ and tonumber(zone) ~= nil and tonumber(zone) ~= r.poolZone then
+                r.poolZone = nil -- (once: the pass sets it again while it is in the party)
+                lastTick, moved = 0, true
+            end
+        end
+    end
+
+    return moved
+end
+R.zoneWatch = zoneWatch -- (tests)
+
+-- A login can bring several mates back on the same pass. Keep each owner's returning cards in
+-- Call All order, leaving everyone else's place alone. A late arrival never holds up another mate.
+R.passIds = function(st, active)
+    local ids, groups = {}, {}
+    for id, e in pairs(st) do
+        ids[#ids + 1] = id
+        local r = active[id]
+        if r and r.loginRank and e.out == 1 and e.off ~= 1 and (e.mate or 0) ~= 0 then
+            local group = groups[e.owner] or { positions = {}, members = {} }
+            groups[e.owner] = group
+            group.positions[#group.positions + 1] = #ids
+            group.members[#group.members + 1] = id
+        end
+    end
+
+    for _, group in pairs(groups) do
+        table.sort(group.members, function(a, b)
+            return active[a].loginRank < active[b].loginRank
+        end)
+        for i, id in ipairs(group.members) do
+            ids[group.positions[i]] = id
+        end
+    end
+
+    return ids
 end
 
 -- once a second from bots_life.lua (L.tick); it does something every R.TICK_EVERY seconds
@@ -2327,6 +3146,7 @@ R.tick = function(t)
         end
     end
 
+    zoneWatch()
     if t - lastTick < (busy and R.TICK_BUSY or R.TICK_EVERY) or not ready() then
         return
     end
@@ -2338,11 +3158,7 @@ R.tick = function(t)
     local c0 = perf and os.clock() or 0
     local list, dirty, cache = BotList(), false, {}
     local c1 = perf and os.clock() or 0
-    local ids = {}
-    for id in pairs(st) do
-        ids[#ids + 1] = id
-    end
-
+    local ids = R.passIds(st, run)
     for _, id in ipairs(ids) do
         local e = st[id]
         if e ~= nil then
@@ -2393,25 +3209,47 @@ R.add = function(player, name)
         end
     end
 
-    if key == '' or not found then
-        tell(player, 'Usage: !recruit add <Name>  (a bot player in your party; invite one with /tell <Name> join my party)')
+    -- (2026-12-16) with the plans menu: one of your bot friends that is not in your party comes to you first, then it is
+    -- recruited (the Friends tab's Recruit). Out in the world or resting: it comes as a called squadmate does (step)
+    local plans = plansOn(player)
+    local id, name, bot = nil, nil, found
+    if found then
+        id, name = found:getID(), found:getName()
+    elseif key ~= '' and plans and ready() then
+        id, name, bot = R.friendNamed(player, key)
+        if id ~= nil and bot ~= nil then
+            local okB, field = pcall(bot.getBattlefield, bot)
+            local alliance = rawget(xi, 'alliance')
+            local with = type(alliance) == 'table' and type(alliance.playsWith) == 'function' and alliance.playsWith(player, bot) or nil
+            if okB and field ~= nil then
+                tell(player, string.format('%s is inside a battlefield: recruit it when it is out.', name))
+                return false
+            elseif with ~= nil then
+                tell(player, string.format('%s is playing with %s.', name, with))
+                return false
+            end
+        end
+    end
+
+    if key == '' or not id then
+        tell(player, plans and 'Usage: !recruit add <Name>  (a bot player in your party, or one of your bot friends)' or 'Usage: !recruit add <Name>  (a bot player in your party; invite one with /tell <Name> join my party)')
         return false
     end
 
-    local st, id, pid = load(), found:getID(), player:getID()
+    local st, pid = load(), player:getID()
     local e = st[id]
     if e and e.owner == pid then
-        tell(player, string.format('%s is your recruit already.', found:getName()))
+        tell(player, string.format(plans and '%s is your squadmate already.' or '%s is your recruit already.', name))
         return false
     end
 
     if e and e.owner ~= 0 then
-        tell(player, string.format('%s is the recruit of another adventurer.', found:getName()))
+        tell(player, string.format(plans and '%s is another adventurer\'s squadmate.' or '%s is the recruit of another adventurer.', name))
         return false
     end
 
-    if #R.of(pid) >= R.MAX_OWNED then
-        tell(player, string.format('You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
+    if #R.of(pid) >= R.MAX_OWNED and #R.currentRoster(pid) >= R.MAX_OWNED then
+        tell(player, string.format(plans and 'You have %d recruited squadmates, which is the most one adventurer may have. Release one first.' or 'You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
         return false
     end
 
@@ -2420,39 +3258,109 @@ R.add = function(player, name)
     if rows then
         local slot, read = freeSlot(pid)
         if not slot then
-            tell(player, read and string.format('Your squad is full (%d): free a place first, %s gets a card there.', maxSlots(), found:getName())
+            tell(player, read and string.format('Your squad is full (%d): free a place first, %s gets a card there.', maxSlots(), name)
                 or 'Your squad could not be read just now. Try again.')
+            return false
+        end
+
+        -- (2026-12-17) ... under its own name, so no squad mate may have that name
+        local free, other = cardNameFree(pid, plainName(name))
+        if not free then
+            tell(player, string.format('You already have a squadmate named %s. Rename that one first (!squad rename <slot> <name>), then recruit %s.', other, name))
             return false
         end
     end
 
-    if e then
-        unborrow(found, e) -- (released a moment ago by someone: what it borrowed there goes back first)
+    local kept = {}
+    if e and bot then
+        unborrow(bot, e) -- (released a moment ago by someone: what it borrowed there goes back first)
+    elseif e then
+        kept = e.ws or {} -- (resting: it gives that back at a later release, with what it borrows from you)
     end
 
-    e = { owner = pid, at = os.time(), out = 1, name = found:getName(), mj = 0, ml = 0, sj = 0, sl = 0, ws = {},
+    e = { owner = pid, at = os.time(), out = 1, name = name, mj = 0, ml = 0, sj = 0, sl = 0, ws = kept,
         mate = 0, built = 0, off = 0, snap = '', rec = 0 }
     st[id] = e
-    run[id] = { tries = 0, syncAt = os.time() + R.SYNC_EVERY }
-    R.sync(found, player, e)
+    run[id] = { tries = 0, syncAt = os.time() + R.SYNC_EVERY, byHand = true }
+    if bot then
+        R.sync(bot, player, e)
+    end
+
+    -- a friend away from you: its own plans end (a hunt, a battlefield it gathered for), as when it joins you by tell
+    local away = not found
+    local brain = away and type(xi.bots) == 'table' and type(xi.bots.state) == 'function' and xi.bots.state(id) or nil
+    if type(brain) == 'table' then
+        brain.mode, brain.awaySince, brain.attacking = 'follow', nil, nil
+        brain.hunt, brain.bf, brain.task, brain.errand, brain.trip, brain.seek = nil, nil, nil, nil, nil, nil
+    end
+
     local mateId, slot = nil, nil
     if rows then
-        mateId, slot = giveRow(player, id, e, found)
+        mateId, slot = giveRow(player, id, e, bot)
         if not mateId then
             print(string.format('[recruits] no squad row for %s at !recruit add: %s', e.name, tostring(slot)))
         end
     end
 
+    if away then
+        busy, lastTick = true, 0 -- (the next pass brings it: a log in beside you, or the way over)
+    end
+
     save()
-    if mateId then
-        tell(player, string.format('%s is your recruit now, with a card in your Squads menu (slot %d): Call and Dismiss there, or !recruit call | dismiss %s.',
-            e.name, slot, e.name))
+    if away and mateId then
+        tell(player, string.format('%s is your squadmate now and comes to you, with a card in your Squads menu (slot %d).', e.name, slot))
+    elseif away then
+        tell(player, string.format('%s is your squadmate now and comes to you: !recruit dismiss %s sends it home.', e.name, e.name))
+    elseif mateId then
+        local text = plans and '%s is your squadmate now, with a card in your Squads menu (slot %d): Call and Dismiss there, or !recruit call | dismiss %s.' or '%s is your recruit now, with a card in your Squads menu (slot %d): Call and Dismiss there, or !recruit call | dismiss %s.'
+        tell(player, string.format(text, e.name, slot, e.name))
     else
-        tell(player, string.format('%s is your recruit now: !recruit dismiss %s sends it home, !recruit call %s brings it back.',
-            e.name, e.name, e.name))
+        local text = plans and '%s is your squadmate now: !recruit dismiss %s sends it home, !recruit call %s brings it back.' or '%s is your recruit now: !recruit dismiss %s sends it home, !recruit call %s brings it back.'
+        tell(player, string.format(text, e.name, e.name, e.name))
     end
 
     return true
+end
+
+-- (2026-12-16) one of the player's bot friends (both on the game's Friend List: bots_friends.lua), by name, that is not in
+-- this world as anyone's recruit -> id, name, character (nil while it rests) | nil
+R.friendNamed = function(player, key)
+    local friends = type(xi.bots) == 'table' and xi.bots.isFriend or nil
+    if type(friends) ~= 'function' then
+        return nil
+    end
+
+    for id, row in pairs(BotList()) do
+        if
+            row.name and
+            string.lower(row.name) == key and
+            friends(id, player:getName())
+        then
+            return id, row.name, (row.online and GetPlayerByID(id) or nil)
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-16) a released squadmate that was not the player's friend asks to be one as it leaves (bots_friends.lua: a
+-- real game friend request, the player accepts it in the game's Friend List) -> what to add to the answer
+local function askFriendOnRelease(player, id)
+    local ask = type(xi.bots) == 'table' and xi.bots.askToBeFriends or nil
+    if not plansOn(player) or type(ask) ~= 'function' then
+        return ''
+    end
+
+    local okA, sent = pcall(ask, id, player:getName())
+    if not okA or sent == 'friend' then
+        return ''
+    elseif sent == 'sent' then
+        return ' It sent you a friend request: accept it in the game\'s Friend List.'
+    elseif sent == 'later' then
+        return ' It sends you a friend request when it is next in the world.'
+    end
+
+    return ''
 end
 
 -- a recruited bot player: free again. An enlisted squad mate: a squad mate again, with the levels it gained in its
@@ -2460,9 +3368,11 @@ end
 R.release = function(player, word)
     local id, e = findMine(player, word)
     if not id then
-        tell(player, 'Usage: !recruit release <Name>  (one of your recruits: !recruit lists them)')
+        tell(player, plansOn(player) and 'Usage: !recruit release <Name>  (a squadmate you recruited: !recruit lists them)' or 'Usage: !recruit release <Name>  (one of your recruits: !recruit lists them)')
         return false
     end
+
+    R.outOfPlan(player, id, e) -- (2026-12-16, plans)
 
     local row = ready() and BotList()[id] or nil
     local bot = row and row.online and GetPlayerByID(id) or nil
@@ -2481,8 +3391,8 @@ R.release = function(player, word)
 
         freeBot(id, e, bot)
         save()
-        tell(player, string.format('%s is a free bot player again and its card is gone%s.', e.name,
-            bot and inParty(bot, player) and ' (it stays in your party until it leaves)' or ''))
+        tell(player, string.format('%s is a free bot player again and its card is gone%s.%s', e.name,
+            bot and inParty(bot, player) and ' (it stays in your party until it leaves)' or '', askFriendOnRelease(player, id)))
         return true
     end
 
@@ -2532,20 +3442,22 @@ R.release = function(player, word)
         load()[id] = nil
     end
 
+    noShareOff(id)
     run[id] = nil
     save()
     if R.merits and R.merits.forget then
         pcall(R.merits.forget, id)
     end
 
-    tell(player, string.format('%s is a free bot player again%s.', e.name, bot and inParty(bot, player) and ' (it stays in your party until it leaves)' or ''))
+    tell(player, string.format('%s is a free bot player again%s.%s', e.name, bot and inParty(bot, player) and ' (it stays in your party until it leaves)' or '',
+        askFriendOnRelease(player, id)))
     return true
 end
 
-local function each(player, word, what)
+local function each(player, word, what, ids)
     if string.lower(tostring(word or '')) == 'all' then
         local st, n = load(), 0
-        for _, id in ipairs(R.of(player:getID())) do
+        for _, id in ipairs(ids or R.of(player:getID())) do
             if what(id, st[id]) then
                 n = n + 1
             end
@@ -2554,7 +3466,7 @@ local function each(player, word, what)
         return n
     end
 
-    local id, e = findMine(player, word)
+    local id, e = findMine(player, word, ids)
     if not id then
         return nil
     end
@@ -2562,77 +3474,232 @@ local function each(player, word, what)
     return what(id, e) and 1 or 0
 end
 
-R.call = function(player, word)
+-- -> true when one is on its way; else false and why, in a few words for the plan's row (2026-12-16, plans: "in a Mog House")
+-- timed: the player called it (the squad's Call, a preset, the plan's form or add, !recruit call). (2026-12-19, the owner's
+-- travel-time decisions) The call is accepted at once: in the field a member in another area (or offline) travels, and
+-- arrives after the call/death timer (call_timer.lua T.arrive); a trip that runs goes on as it is. Not timed: the game
+-- brings it back (a town's edge, off a mount, a log in): no trip starts, and one that runs goes on.
+-- quiet (2026-12-21): the squad's own Call (R.callMate): a plain "on the way" (no trip to tell) goes to the log only; how
+-- long a trip takes is still told
+R.call = function(player, word, timed, quiet)
     if not canArrive(player) then
-        tell(player, 'A recruit cannot be called inside a Mog House.')
-        return false
+        tell(player, plansOn(player) and 'A squadmate cannot be called inside a Mog House.' or 'A recruit cannot be called inside a Mog House.')
+        return false, 'in a Mog House'
     end
 
-    local list = BotList()
+    -- (an instance lets those back in that were inside: asked for each)
+    local shut = arenaClosed(player)
+    if shut and not player:getInstance() then
+        tell(player, string.format('Nobody can come to you now: %s.', shut))
+        return false, tostring(shut)
+    end
+
+    local why = nil
+    local refusals = {} -- { reason, names }: one line for those refused for one reason
+
+    local ok, list = pcall(BotList)
+    if not ok or type(list) ~= 'table' then
+        tell(player, 'Could not read the recruit list. Try calling again later.')
+        return false, 'roster unavailable'
+    end
+
+    local roster, callable = R.currentRoster(player:getID(), list)
+    if #roster > R.MAX_OWNED then
+        tell(player, 'Could not verify your recruit limit. Check the roster before calling again.')
+        return false, 'check the roster'
+    end
+
+    -- (2026-12-20) a call of all: one line for those on their way (call_timer.lua T.batchEnd)
+    T.batchBegin(player)
     local n = each(player, word, function(id, e)
         local row = list[id]
         if not row then
-            tell(player, string.format('%s is not in this world any more: !recruit release %s forgets it.', e.name, e.name))
+            tell(player, string.format('%s is missing its V2 character. Keep the card and ask for help restoring the link.', e.name))
+            why = 'not in this world any more'
             return false
         end
 
         local bot = row.online and GetPlayerByID(id) or nil
-        -- (2026-12-11, Discord bug report) a fallen mate that may be called now rises first (R.riseOnCall)
-        local rose = bot ~= nil and R.riseOnCall(bot, player, e)
-        if bot and inParty(bot, player) and not rose then
-            e.out = 1
+        -- (2026-12-11, Discord bug report) a fallen mate that is called rises first (R.riseOnCall: its trip back starts).
+        -- (2026-12-20, review) only when the player calls it (timed): the game bringing it back (off a mount, a town's edge)
+        -- is no call, and one that lies fallen then keeps its wait for a Raise, as a bot player
+        local rose, how = false, nil
+        if bot ~= nil and timed then
+            rose, how = R.riseOnCall(bot, player, e)
+        end
+
+        local alliance = rawget(xi, 'alliance')
+        local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
+        if rose and plansOn(player) and type(form) == 'table' and type(form.calledBack) == 'function' then
+            pcall(form.calledBack, player, id, e.name, e.mn) -- (review: one the player had taken out is in the plan again)
+        end
+
+        -- (2026-12-20) a Raise is offered and it takes it: it gets up where it lies
+        if how == 'rising' then
+            e.out, e.away = 1, nil
+            tell(player, T.releaseWords(player, id, e.name, how))
+            return true
+        end
+
+        -- (2026-12-19, review; 2026-12-20) one that lies fallen and was not sent up: it holds a Raise for "get up", or it lies
+        -- in a battlefield or an instance with you (it could not come back in), or the game brought it back: you are told
+        -- what brings it up
+        if bot and not rose and bot:isDead() and (inParty(bot, player) or how ~= nil) then
+            tell(player, T.releaseWords(player, id, e.name, how) or
+                string.format('%s is down: a Raise brings it back, or it heads home by itself and comes back from there.', e.name))
+            why = 'it lies fallen'
+            return false
+        end
+
+        -- (realistic travel: one that fell too often on its way waits for this call: it sets off again)
+        local real = T.realistic()
+        local waits = timed and real ~= nil and real.waitsForCall(id)
+        -- (2026-12-19, the owner's travel-time decisions) in your party and on its way in another area: its trip goes on
+        if bot and inParty(bot, player) and not rose and not waits and bot:getZoneID() ~= player:getZoneID() and onItsWay(id, player) then
+            e.out, e.away = 1, nil
+            T.tellOnWay(player, id, e.name, { prefix = '[Recruit] ', plain = true, again = true, notice = true })
+            return true
+        end
+
+        if bot and inParty(bot, player) and not rose and not waits then
+            e.out, e.away = 1, nil
+            -- (2026-12-16, plans, review) one the player had taken out, still here (a fight): called back, it stays and is in
+            -- the plan again (alliance_form.lua F.calledBack)
+            local okB, back = false, false
+            if
+                plansOn(player) and
+                type(form) == 'table' and
+                type(form.calledBack) == 'function'
+            then
+                okB, back = pcall(form.calledBack, player, id, e.name, e.mn)
+            end
+
+            if okB and back then
+                tell(player, string.format('%s stays with you: it is in your plan again.', e.name))
+                return true
+            end
+
             tell(player, string.format('%s is with you already.', e.name))
+            why = 'with you already'
             return false
         end
 
-        -- (2026-12-11) a mate that fell waits, as a Trust mate does
-        local wait = fallWait(player, e)
-        if wait then
-            tell(player, wait)
+        -- (2026-12-19, the owner's travel-time decisions) accepted at once. In the field one in another area, or offline, travels
+        -- (call_timer.lua T.arrive: [Bot]BackAt; one that rose is on its trip home already); in your area it walks over; in
+        -- a town it comes at once. A recruited bot player (mate 0) comes the same way (Q7)
+        local how = nil
+        local refused = timed and not rose and T.refusal(player, id, bot ~= nil and bot:getZoneID() or row.zone) or nil
+        if refused == nil and not rose and shut and arenaClosed(player, id) then
+            refused = string.format("can't come to you now: %s.", shut)
+        end
+
+        if refused ~= nil then
+            local same = refusals[refused]
+            if same == nil then
+                same = { reason = refused, names = {} }
+                refusals[refused], refusals[#refusals + 1] = same, same
+            end
+
+            same.names[#same.names + 1] = e.name
+            why = 'no way to you'
             return false
         end
 
-        e.out = 1
+        if real ~= nil then
+            real.staysOn(id, run[id] or {}) -- (called again on its walk to a safe place)
+        end
+
+        if timed then
+            T.noteCall(player, timerOf(id, e))
+            if not rose then
+                how = T.arrive(player, id, bot ~= nil and bot:getZoneID() or row.zone)
+            end
+        end
+
+        e.out, e.away = 1, nil
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
             meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
-            calledAt = os.time() } -- (step 5b: its call is timed, R.callTimes)
-        tell(player, string.format('%s is on the way.', e.name))
+            -- (step 5b: its call is timed, R.callTimes; timed: the player's own call, its first look after a log in)
+            calledAt = os.time(), byHand = true, rose = rose or nil, timed = timed or nil,
+            hello = timed and os.time() or nil } -- (2026-12-23) its player called it: it says its line when it is there (R.greets)
+        -- (alliances, fix 6) a form or a breakup calls many at once: one line for them (alliance.lua A.notice); one alone
+        -- reads as before
+        -- (2026-12-19) one on its way says how long, or that it waits out your fight: one line for those that say the same
+        -- (2026-12-20) and it says so in your party, once per trip (call_timer.lua T.tellOnWay; a form's batch makes one
+        -- line of everyone it calls)
+        -- (the game bringing it back, no call: no time, nothing said in the party, as before)
+        -- (2026-12-21, #180) quiet, the squad's own Call: one that comes now, with no trip to tell, goes to the log only;
+        -- one that travels is told how long, its one line for the call
+        local noTime = not (rose or how ~= nil)
+        if quiet and (noTime or T.onWayAbout(player, id) == nil) then
+            routine(player, string.format('%s is on the way.', e.name))
+        else
+            T.tellOnWay(player, id, e.name, { prefix = '[Recruit] ', plain = true, again = true, notice = true, noTime = not (rose or how ~= nil) })
+        end
+
         return true
-    end)
+    end, callable)
+
+    T.batchEnd(player)
+    for _, refusal in ipairs(refusals) do
+        tell(player, string.format('%s %s', table.concat(refusal.names, ', '), refusal.reason))
+    end
 
     if n == nil then
-        tell(player, 'Usage: !recruit call <Name|all>  (one of your recruits: !recruit lists them)')
+        tell(player, plansOn(player) and 'Usage: !recruit call <Name|all>  (a squadmate you recruited: !recruit lists them)' or 'Usage: !recruit call <Name|all>  (one of your recruits: !recruit lists them)')
         return false
     end
 
     save()
     busy, lastTick = true, 0 -- (the next pass is now)
-    return n > 0
+    return n > 0, n == 0 and why or nil
 end
 
-R.dismiss = function(player, word)
+-- quiet: no "goes home" line per recruit (alliances: a breakup says it once for all, alliance_form.lua)
+-- (2026-12-16, plans) why: 'player' (the player sent it home: it leaves the plan's party 1, alliance_form.lua F.tookOut),
+-- or the game's reason it waits a while ('mount', 'town', 'venture': it stays in the plan, its row says it waits); nil as before
+R.dismiss = function(player, word, quiet, why)
     local list = BotList()
     local n = each(player, word, function(id, e)
         local row = list[id]
         local wasOut = e.out == 1 or (row and row.online)
         e.out = 0
+        e.away = (why ~= nil and why ~= 'player' and plansOn(player)) and why or nil
+        if why == 'player' then
+            R.outOfPlan(player, id, e)
+        end
+
+        -- (2026-12-19, the owner's travel-time decisions) the player sent it home: its trip ends, and the next call is a full
+        -- trip. One the game holds a while (a mount, a town's edge, a venture) keeps its trip: brought back, it still travels
+        if why == nil or why == 'player' then
+            T.dismissed(id)
+        end
+
         run[id] = run[id] or {}
+        local real = T.realistic()
+        if real ~= nil then
+            real.staysOn(id, run[id])
+            run[id].sent = (why == nil or why == 'player') and wasOut or nil
+        end
+
         local bot = row and row.online and GetPlayerByID(id) or nil
-        if bot and bot:getPartyLeader() ~= nil and not bot:isEngaged() then
+        local inParty = bot and bot:getPartyLeader() ~= nil
+        local waiting = inParty and bot:isEngaged()
+        if inParty and not waiting then
             run[id].leftAt = os.time()
             pcall(syncRecord, bot, player, e, nil, 'leave')
             BotLeaveParty(id)
         end
 
-        if wasOut then
-            tell(player, string.format('%s goes home.', e.name))
+        if wasOut and not quiet then
+            tell(player, string.format(waiting and '%s will leave the party after combat.' or '%s goes home.', e.name))
         end
 
         return wasOut and true or false
     end)
 
     if n == nil then
-        tell(player, 'Usage: !recruit dismiss <Name|all>  (one of your recruits: !recruit lists them)')
+        tell(player, plansOn(player) and 'Usage: !recruit dismiss <Name|all>  (a squadmate you recruited: !recruit lists them)' or 'Usage: !recruit dismiss <Name|all>  (one of your recruits: !recruit lists them)')
         return false
     end
 
@@ -2652,32 +3719,22 @@ local function isGM(player)
     return ok and (tonumber(level) or 0) > 0
 end
 
--- The conversion (plan: "the big conversion"): a world switch. While it is on, every squad mate is a recruit: a mate
--- that is not enlisted yet is enlisted the first time it is called, and comes as a character from then on. Nothing is
--- moved or deleted (the squad rows stay the record), so switching it off and releasing the recruits is the way back.
+-- V2 is mandatory even with pre-update settings, visiting characters and old addons.
+-- Leave the previous choice untouched on disk so an old snapshot remains usable.
+R.BODY_VAR = 'SQUAD_BODYMODE'
+R.BODIES_SETTING = 'SQUAD_BODIES'
+
 R.convertedOn = function()
-    return type(GetServerVariable) == 'function' and GetServerVariable(R.CONVERT_VAR) == 1
+    return true
 end
 
 R.enlistmentOn = function()
-    return type(GetServerVariable) == 'function' and (GetServerVariable(R.ENLIST_VAR) == 1 or GetServerVariable(R.CONVERT_VAR) == 1)
+    return true
 end
 
------------------------------------
--- (2026-12-11, Squadmates V2 piece 3) the body switch, per player: Classic or New.
---   Classic: every squad mate comes as a Trust from its squad row, recruits too (their characters sleep).
---   New (test): every squad mate comes as a character: an enlisted or recruited one as its own, and one that is not
---   enlisted yet is enlisted the first time it is called (as the world's conversion did).
--- The player's own choice is SQUAD_BODYMODE (1 Classic, 2 New; not a mate variable: no number at the end). Never chosen:
--- New when the world's conversion is on or the player has recruits, else Classic. (Never chosen, its squad comes as
--- before the switch: recruits as characters, the others as Trusts unless the world's conversion is on.)
--- It changes only while none of the player's squad mates is out, as a Trust or as a character.
------------------------------------
-R.BODY_VAR = 'SQUAD_BODYMODE'
-
--- (the player's choice: 0 never chosen; read safely, a stand-in entity may lack char vars)
-local function bodyVar(player)
-    local ok, v = pcall(function() return player:getCharVar(R.BODY_VAR) end)
+-- (a char var, read safely: a stand-in entity may lack char vars)
+local function bodyVarOf(player, name)
+    local ok, v = pcall(function() return player:getCharVar(name) end)
     return ok and tonumber(v) or 0
 end
 
@@ -2691,104 +3748,58 @@ local function hasRecruits(pid)
     return false
 end
 
--- -> 'classic' | 'new', true when the player chose it
-R.bodyMode = function(player)
-    local v = bodyVar(player)
-    if v == 1 then
-        return 'classic', true
-    elseif v == 2 then
-        return 'new', true
-    end
+R.worldBodies = function()
+    return 'new'
+end
 
-    return (R.convertedOn() or hasRecruits(player:getID())) and 'new' or 'classic', false
+-- The last flag tells older menus the choice is locked.
+R.bodyMode = function(player)
+    return 'new', true, true
+end
+
+R.eraOnly = function(player)
+    return xi.hardcore ~= nil and xi.hardcore.mode ~= nil and xi.hardcore.mode(player) == xi.hardcore.ERA
+end
+
+R.ownBodyMode = function(player)
+    return 'new', true
 end
 
 R.newBodies = function(player)
-    return (R.bodyMode(player)) == 'new'
-end
-
--- the names of the player's squad mates that are out now (Trusts of the squad, recruits that are out)
-local function anyoneOut(player)
-    local names = {}
-    local okP, party = pcall(player.getPartyWithTrusts, player)
-    for _, member in pairs((okP and party) or {}) do
-        local okT, isTrust = pcall(function()
-            return member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') ~= 0
-        end)
-        if okT and isTrust then
-            names[#names + 1] = member:getName()
-        end
-    end
-
-    local st = load()
-    for _, id in ipairs(R.of(player:getID())) do
-        local e = st[id]
-        if e and e.out == 1 then
-            names[#names + 1] = e.name
-        end
-    end
-
-    return names
-end
-
-R.setBodyMode = function(player, want)
-    want = string.lower(tostring(want or ''))
-    local mode, chosen = R.bodyMode(player)
-    if want ~= 'classic' and want ~= 'new' then
-        tell(player, string.format('Your squad comes as %s%s. !recruit body classic: every squad mate as a Trust (recruits too). !recruit body new: every squad mate as a character (a test).',
-            mode == 'new' and 'characters (New)' or 'Trusts (Classic)', chosen and '' or ' (not chosen yet: this world\'s default)'))
-        return false
-    end
-
-    if want == mode and chosen then
-        tell(player, string.format('Your squad comes as %s already.', want == 'new' and 'characters (New)' or 'Trusts (Classic)'))
-        return true
-    end
-
-    local out = anyoneOut(player)
-    if #out > 0 then
-        tell(player, string.format('Dismiss your squad first (%s %s out): the switch changes how they come, not who is with you now.',
-            table.concat(out, ', '), #out == 1 and 'is' or 'are'))
-        return false
-    end
-
-    player:setCharVar(R.BODY_VAR, want == 'new' and 2 or 1)
-    tell(player, want == 'new'
-        and 'Your squad comes as characters now (New, a test): a squad mate that is not a recruit yet becomes one the first time you call it. !recruit body classic goes back.'
-        or 'Your squad comes as Trusts now (Classic), your recruits too: their characters stay home. !recruit body new goes back.')
     return true
 end
 
+R.setBodyMode = function(player, want)
+    tell(player, 'Squads use V2. Call a squadmate to create its character automatically. Use !recruit conversion check to preview your roster.')
+    return false
+end
 
--- the squad's Call for a mate (squad.lua callMate): true when the mate is enlisted, and its recruit was called instead
-R.callMate = function(player, mate)
+-- A failed read is not an empty roster. Finish an interrupted legacy import before creating any character.
+local function canEnlist(player)
+    if not dbReady() then
+        tell(player, 'The V2 ownership module is incomplete. Please update the map server.')
+        return false
+    end
+
+    load()
+    if state == nil or (importPending and not save()) then
+        tell(player, 'Squad ownership is unavailable. Please try again after the server can read and save your roster.')
+        return false
+    end
+
+    return true
+end
+
+-- Handle failures here too. A caller must never spawn a Trust as a substitute.
+
+R.callMate = function(player, mate, timed)
     if type(mate) ~= 'table' or not ready() then
-        return false
+        tell(player, 'Cannot call this squadmate. V2 needs the updated bot and squad modules.')
+        return true
     end
 
-    local id, e = linked(player:getID(), mate, false)
-    -- (2026-12-11, Squadmates V2) Classic: the Trust from the row, recruits too. Only a recruit that is out as its
-    -- character now (recruited a moment ago, or out before the switch) is not called twice.
-    if not R.newBodies(player) then
-        if id and e and e.out == 1 then
-            tell(player, string.format('%s is out as its character already.', tostring(e.name)))
-            return true
-        end
-
-        return false
-    end
-
-    -- (a player who never chose: its recruits come as characters, the others as Trusts, as before the switch)
-    if not id and (bodyVar(player) == 2 or R.convertedOn()) and not onVenture(player, mate) then
-        -- the conversion: a mate that is not a recruit yet becomes one now. When that is refused (it says why: a full
-        -- list, no name left, a Mog House), it still comes as the squad mate it is.
-        if R.enlist(player, tostring(mate.slot)) then
-            id, e = linked(player:getID(), mate, false)
-        end
-    end
-
-    if not id then
-        return false
+    if not canEnlist(player) then
+        return true
     end
 
     if onVenture(player, mate) then
@@ -2796,23 +3807,60 @@ R.callMate = function(player, mate)
         return true
     end
 
-    -- (2026-12-11) a mate that fell waits, as a Trust mate does (squad.lua callMate asks xi.squad.fallenWait only after
-    -- this module had its say)
-    local wait = e and fallWait(player, e) or nil
-    if wait then
-        local bot = GetPlayerByID(id)
-        if not (bot and inParty(bot, player)) then
-            tell(player, wait)
+    -- (2026-12-26, optional jobs: a switch turned off again) A mate kept as a Dancer, Scholar, Geomancer or Rune Fencer
+    -- came out as that job with none of its abilities and no Rule Set. It stays home, with the reason; its levels and
+    -- gear are kept for when the job is switched on again, or it is given another job.
+    do
+        local okJobs, jobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+        local main = tonumber(mate.mjob) or 0
+        if okJobs and type(jobs) == 'table' and main > 18 and not jobs.open(main) then
+            tell(player, string.format('%s is a %s, and that job is switched off in this world. Give it another job (Squads > Jobs), or switch the job on in the launcher (RULES > Content & quests > Optional jobs).',
+                tostring(mate.name), jobs.JOBS[main] and jobs.JOBS[main].title or 'job ' .. main))
             return true
         end
     end
 
-    R.call(player, tostring(id))
+    local id, e = ofMate(player:getID(), mate.id, false)
+    if id and not sameMate(e, mate, true) then
+        tell(player, 'This squadmate no longer matches its character. Check the roster before calling it.')
+        return true
+    end
+
+    if not id then
+        if not R.enlist(player, tostring(mate.slot), true, mate.id) then
+            return true
+        end
+
+        id, e = ofMate(player:getID(), mate.id, false)
+        if not id then
+            tell(player, 'Could not confirm the V2 character. Check your roster before trying again.')
+            return true
+        end
+    end
+
+    -- (2026-12-19, the owner's travel-time decisions) never refused for a timer: a first call makes its character
+    -- beside you, and a mate that fell travels back (R.call). (2026-12-21, #180) quiet: the squad's own Call
+    R.call(player, tostring(id), timed, true)
     return true
 end
 
--- the squad's Dismiss for a mate (squad.lua): true when the mate is enlisted, and its recruit was dismissed instead
-R.dismissMate = function(player, mate)
+-- (2026-12-16, plans) the player took this squadmate out (dismissed, released): out of the plan's party 1 too
+R.outOfPlan = function(player, id, e)
+    local alliance = rawget(xi, 'alliance')
+    local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
+    if type(form) == 'table' and type(form.tookOut) == 'function' then
+        local ok, err = pcall(form.tookOut, player, id, e.name, e.mn)
+        if not ok then
+            print(string.format('[recruits] plan: %s', tostring(err)))
+        end
+    end
+end
+
+-- the squad's Dismiss for a mate (squad.lua): true when the mate is enlisted, and its recruit was dismissed instead. Also
+-- the game's own waits call it (squad_mount.lua as you get on a mount, squad_town.lua at a town's edge). (2026-12-16,
+-- review) why: the caller's reason, 'mount' / 'town' (the game holds it a while: it stays in the plan) or nil / 'player'
+-- (the player sent it home: out of the plan's party 1). Without plans the reason changes nothing
+R.dismissMate = function(player, mate, why)
     if type(mate) ~= 'table' or not ready() then
         return false
     end
@@ -2822,12 +3870,7 @@ R.dismissMate = function(player, mate)
         return false
     end
 
-    -- (2026-12-11, Squadmates V2) Classic: its Trust is dismissed, unless its character is the one out
-    if not R.newBodies(player) and not (e and e.out == 1) then
-        return false
-    end
-
-    R.dismiss(player, tostring(id))
+    R.dismiss(player, tostring(id), nil, why or 'player')
     return true
 end
 
@@ -2841,7 +3884,7 @@ R.dismissAllMates = function(player)
     for _, id in ipairs(R.of(player:getID())) do
         local e = st[id]
         if e and (e.mate or 0) ~= 0 and e.out == 1 then
-            R.dismiss(player, tostring(id))
+            R.dismiss(player, tostring(id), nil, 'player')
             n = n + 1
         end
     end
@@ -2887,6 +3930,99 @@ R.mateNameOf = function(botId)
     return nil
 end
 
+-----------------------------------
+-- (2026-12-23, Discord Hasuko: "V2 ... disregards your hand-written personalities") A squadmate's own lines, said as a
+-- Classic one's were (squad.lua xi.squad.mateSpeaks: the launcher's Squad tab > Greetings, else the lines of its voice):
+--   'spawn'        its player called it (R.call, timed) and it stands in its player's area: R.greets
+--   'death'        it fell in its player's area (noteFall)
+--   'weaponskill'  now and then when it uses one (R.wsVoice: a listener on its character)
+-- A recruited bot player (no card yet) talks as the bot player it is.
+-----------------------------------
+R.HELLO_S  = 120              -- seconds after a call in which its arrival still gets its "when called" line
+R.WS_VOICE = 'SQUAD_WS_VOICE' -- the listener's name, and the local var that says this character object has it
+
+R.speaks = function(owner, e, event, cache)
+    local squad = rawget(xi, 'squad')
+    if (e.mate or 0) == 0 or type(squad) ~= 'table' or type(squad.mateSpeaks) ~= 'function' then
+        return false
+    end
+
+    local row = nil
+    if event == 'spawn' then
+        local okR, mate = pcall(mateRow, owner:getID(), e.mate, cache)
+        row = okR and mate or nil
+    end
+
+    local ok, said = pcall(squad.mateSpeaks, owner, (e.mn or '') ~= '' and e.mn or e.name, event, row)
+    if not ok then
+        print(string.format('[recruits] %s: its line (%s): %s', tostring(e.name), tostring(event), tostring(said)))
+    end
+
+    return ok and said == true
+end
+
+-- its player called it a moment ago (r.hello: when): once it stands in its player's area it says its line
+R.greets = function(bot, owner, e, r, t, cache)
+    if not r.hello then
+        return false
+    end
+
+    if t - r.hello > R.HELLO_S then
+        r.hello = nil
+        return false
+    end
+
+    if bot:isDead() or bot:getZoneID() ~= owner:getZoneID() or onItsWay(bot:getID(), owner) then
+        return false -- (not there yet: a fallen one that was called is on its way from its Home Point)
+    end
+
+    r.hello = nil
+    return R.speaks(owner, e, 'spawn', cache)
+end
+
+-- its weapon skill line: the listener is set once per character object (a new one after every change of area and every
+-- log in, with its local vars at 0 again)
+R.wsVoice = function(bot)
+    if bot:getLocalVar(R.WS_VOICE) ~= 0 then
+        return false
+    end
+
+    bot:setLocalVar(R.WS_VOICE, 1)
+    bot:addListener('WEAPONSKILL_USE', R.WS_VOICE, function(body)
+        pcall(R.wsSaid, body)
+    end)
+
+    return true
+end
+
+R.wsSaid = function(body)
+    if not ready() then
+        return false
+    end
+
+    local e = load()[body:getID()]
+    if not e or (e.mate or 0) == 0 or e.owner == 0 or e.out ~= 1 or e.off == 1 then
+        return false
+    end
+
+    local owner = GetPlayerByID(e.owner)
+    if owner == nil or owner:getZoneID() ~= body:getZoneID() or not inParty(body, owner) then
+        return false
+    end
+
+    return R.speaks(owner, e, 'weaponskill')
+end
+
+-- (2026-12-13) its card was changed by a preset (squad_presets.lua): the look at its jobs runs now, not up to a minute later
+R.lookNow = function(player, mate)
+    local id = linked(player:getID(), mate, false)
+    if id then
+        run[id] = run[id] or {}
+        run[id].syncAt = 0
+        busy, lastTick = true, 0
+    end
+end
+
 -- is this mate out as a recruit (called, on its way or with its owner)? For the Squads menu's mate list.
 R.mateOut = function(player, mate)
     if type(mate) ~= 'table' then
@@ -2897,59 +4033,10 @@ R.mateOut = function(player, mate)
     return id ~= nil and e ~= nil and e.out == 1
 end
 
--- what the conversion would do with each of this player's squad mates: lines for the player
-R.conversionCheck = function(player)
-    local squad = type(GetSquad) == 'function' and squadOf(player:getID()) or nil
-    if not squad then
-        tell(player, 'Your squad could not be read.')
-        return 0
-    end
-
-    local list = ready() and BotList() or {}
-    local taken = {}
-    for id, row in pairs(list) do
-        local e = load()[id]
-        if not (e and not row.online and spare(e, os.time())) then
-            taken[string.lower(tostring(row.name or ''))] = true -- (a spare character's name is free: nameChoices)
-        end
-    end
-
-    local mine, n, would = #R.of(player:getID()), 0, 0
-    for _, mate in pairs(squad) do
-        if type(mate) == 'table' and mate.id then
-            n = n + 1
-            local name = tostring(mate.name)
-            local text
-            if linked(player:getID(), mate, false) then
-                text = 'is a recruit already'
-            elseif mine + would >= R.MAX_OWNED then
-                text = string.format('would stay a squad mate: you would have more than %d recruits', R.MAX_OWNED)
-            else
-                would = would + 1
-                local notes = {}
-                if not string.match(name, '^%a%a%a+$') or #name > 15 then
-                    notes[#notes + 1] = 'its name is not one a character can have: it could not be enlisted'
-                elseif taken[string.lower(name)] then
-                    notes[#notes + 1] = 'a bot player has its name: it would get a letter added (' .. name .. 'a ...)'
-                end
-
-                if (tonumber(mate.race) or 0) == 0 then
-                    notes[#notes + 1] = 'it has a story character\'s look: as a recruit it is a Hume'
-                end
-
-                if onVenture(player, mate) then
-                    notes[#notes + 1] = 'it is on a venture: enlisted when it is back and called'
-                end
-
-                text = 'becomes a recruit when you call it' .. (#notes > 0 and (' (' .. table.concat(notes, '; ') .. ')') or '')
-            end
-
-            tell(player, string.format('%s: %s.', name, text))
-        end
-    end
-
-    tell(player, string.format('%d squad mate%s. The conversion is %s in this world.', n, n == 1 and '' or 's', R.convertedOn() and 'ON' or 'off'))
-    return n
+-- (2026-12-13) does this mate come as its character (New) the next time it is called, or is it out as one now? The same
+-- rules as R.callMate. squad.lua squadAutoEquip asks: a character cannot wear every pair of pieces a Trust can.
+R.comesNew = function(player, mate)
+    return type(mate) == 'table'
 end
 
 -- The names to try for its character: its own, then with "a", "o" ... (15 letters: the last one replaced). A name a
@@ -2984,14 +4071,772 @@ local function nameChoices(name, list, st, now)
     return out, free
 end
 
-R.enlist = function(player, word)
-    -- (2026-12-11, Squadmates V2) a player who chose New enlists its squad mates by calling them
-    if not (R.enlistmentOn() or isGM(player) or bodyVar(player) == 2) then
-        tell(player, 'Enlisting squad mates is switched off in this world (a trial: !recruit enlistment on, GM).')
+-- (2026-12-21, Discord Rambo Commando: a squad mate deleted and made again with the same name was called with an "a")
+-- was this player's character deleted? Its row stays under a name no player can have: _<id> (the launcher's delete, and
+-- the login server when the name is used again) or Del<id><name> (free_names.py, a new Randomized character). -> true
+-- only on that proof: one deleted in the game keeps its own name until somebody takes it, and is not known here before
+local function ownerDeleted(ownerId, ownerName)
+    if type(GetPlayerIDByName) ~= 'function' or (tonumber(ownerId) or 0) == 0 then
         return false
     end
 
-    if type(GetSquad) ~= 'function' or type(BotCreate) ~= 'function' or type(SetSquadJob) ~= 'function' then
+    for _, name in ipairs({ string.format('_%d', ownerId), string.format('Del%d%s', ownerId, tostring(ownerName or '')):sub(1, 15) }) do
+        local ok, id = pcall(GetPlayerIDByName, name)
+        if ok and id == ownerId then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- (2026-12-23) what the tables themselves say of another player's squad mate's character (bots.cpp BotLeftBehind): 1 its
+-- owner was deleted (in the game too: accid 0, the row and its own name stay) or has no row, 2 its owner lives and that
+-- squad card is gone (GetSquad cannot say so: no cards and a table that could not be read both come back empty), 0
+-- neither. nil: an older map server, or the tables could not be asked: nothing is concluded, as before
+local function leftBehind(ownerId, mateId)
+    if type(BotLeftBehind) ~= 'function' then
+        return nil
+    end
+
+    local ok, what = pcall(BotLeftBehind, tonumber(ownerId) or 0, tonumber(mateId) or 0)
+    return ok and tonumber(what) or nil
+end
+
+-- Count conservatively, but only call bodies with verified links. A failed or empty read
+-- cannot release a place or make a deleted card callable. Leave the records intact for
+-- explicit release and recovery, including characters that never reach online syncRecord.
+R.currentRoster = function(ownerId, list, squad, entries)
+    -- A conversion preview must keep its read-only snapshot. A normal load can
+    -- import the legacy roster and mark it as migrated.
+    entries = entries or load()
+    local ids = R.of(ownerId, entries)
+    local active, callable = {}, {}
+    if #ids == 0 then
+        return active, callable
+    end
+
+    squad = squad or squadOf(ownerId) or {}
+    local cache = { [ownerId] = squad }
+    for _, id in ipairs(ids) do
+        local e = entries[id]
+        local missing, allowed = false, (e.mate or 0) == 0
+        if not allowed and next(squad) then
+            local mate = mateRow(ownerId, e.mate, cache)
+            if mate then
+                allowed = sameMate(e, mate, true)
+            elseif e.g ~= 1 and e.rec ~= 1 and (e.mate or 0) > 0 then
+                if not list then
+                    local ok, rows = pcall(BotList)
+                    list = ok and type(rows) == 'table' and rows or {}
+                end
+
+                -- Use the same single winner as enlistment for competing old profiles.
+                local row, restored = list[id], cardAgain(e, cache, entries)
+                local chosen = restored and R.servedBefore(ownerId, restored, entries, list, cache)
+                if chosen == id then
+                    allowed = true
+                elseif e.out ~= 1 and type(row) == 'table' and row.online == false then
+                    missing = leftBehind(ownerId, e.mate) == 2
+                end
+            end
+        end
+
+        if not missing then
+            active[#active + 1] = id
+        end
+
+        if allowed then
+            callable[#callable + 1] = id
+        end
+    end
+
+    return active, callable
+end
+
+-- Alliance selection uses the same verified links and limit as a call.
+-- Keep R.of for release, ownership checks and rename collision detection.
+R.callableIds = function(ownerId)
+    local roster, callable = R.currentRoster(ownerId)
+    return #roster <= R.MAX_OWNED and callable or {}
+end
+
+-- Is this a character left over from a squad mate that is no more: its card was deleted, or its owner was? It is never
+-- called again, and kept its name from the next squad mate of that name. ownerId: the player whose squad mate wants the
+-- name. Never a visitor's (it is found again by its name at the next visit), a recruited bot player's (it is freed when
+-- its card goes) or one of another player who is still there and still has its card. A squad that could not be read, or
+-- reads as empty, says nothing.
+R.leftOver = function(e, ownerId)
+    if (e.owner or 0) == 0 or (e.g or 0) == 1 or (e.rec or 0) == 1 then
+        return false
+    end
+
+    if e.owner ~= ownerId then
+        -- (2026-12-23, Discord Blastinrails "Squad Names some gain +a": an Era+ character's squad, then a second character
+        -- with the same squad names: every one came with an "a", and deleting the first squad's cards did not give the
+        -- names back) another player's, which is also another character of the same player. Until now only a deleted
+        -- owner counted, and only on the proof by name, so two kinds held their names for good: the squad of a character
+        -- deleted in the game (its row keeps its own name), and a card another living character deleted (its squad was
+        -- never looked at). Asked of the tables themselves where this map server can (leftBehind).
+        local what = leftBehind(e.owner, e.mate)
+        if what == 1 or what == 2 then
+            return true
+        end
+
+        -- set aside for good (unlink: no squad mate at all, discharged): never called again, whoever its owner is
+        if (e.mate or 0) == 0 and e.off == 1 then
+            return true
+        end
+
+        return ownerDeleted(e.owner, e.on)
+    end
+
+    local squad = squadOf(ownerId)
+    if not squad or next(squad) == nil then
+        return false
+    end
+
+    return mateRow(ownerId, e.mate, { [ownerId] = squad }) == nil
+end
+
+-- (2026-12-16, the owner: "their squadmates' names should take precedence") who holds a name a squad mate's character
+-- wants, among the bot characters -> nil (free) | 'yours' (a character of this player's own squad) | 'squadmate' (another
+-- player's squad mate) | 'recruit' (a bot player someone recruited) | 'friend' (a bot friend of a player) | 'bot' (a bot
+-- player of the world), 'yourfriend' (a bot friend of this player), 'yourpartner' (dating, engaged or married to this
+-- player), the friends' names third for a friend, 'leftover' (R.leftOver: what a deleted squad mate left). A bot player
+-- of the world, a bot friend and a leftover give way (R.giveWay); the others keep the name and the squad mate's character takes it
+-- with a letter added (nameChoices). A character that is not a bot (a real player) is found only when it is made.
+R.nameHolder = function(name, list, st, ownerId, ownerName, owner)
+    local key = string.lower(tostring(name or ''))
+    for id, row in pairs(list or {}) do
+        if string.lower(tostring(row.name or '')) == key then
+            local e = st[id]
+            local left = e ~= nil and R.leftOver(e, ownerId)
+            if left then
+                e = nil -- (nobody's squad mate any more; it can still be this player's partner or a friend, below)
+            end
+
+            if e and e.owner ~= 0 and e.owner == ownerId then
+                return 'yours', id
+            elseif e and e.owner ~= 0 and (e.mate or 0) ~= 0 then
+                return 'squadmate', id
+            elseif e and e.owner ~= 0 then
+                return 'recruit', id
+            end
+
+            -- (2026-12-16) the player's own romance partner (wedding_romance.lua keeps it on the player by id: [Love]SB<id>)
+            local okL, stage = pcall(function()
+                return owner:getCharVar(string.format('[Love]SB%d', id))
+            end)
+
+            if okL and (tonumber(stage) or 0) >= R.PARTNER_STAGE then
+                return 'yourpartner', id
+            end
+
+            local okF, F = pcall(require, 'modules/custom/lua/bots_friends')
+            if okF and type(F) == 'table' and type(F.friendsOf) == 'function' then
+                local okB, friends = pcall(F.friendsOf, id)
+                local me = string.lower(tostring(ownerName or ''))
+                for _, friendName in ipairs((okB and type(friends) == 'table') and friends or {}) do
+                    if me ~= '' and string.lower(tostring(friendName)) == me then
+                        return 'yourfriend', id, friends
+                    end
+                end
+
+                if okB and type(friends) == 'table' and #friends > 0 then
+                    return 'friend', id, friends
+                end
+            end
+
+            return left and 'leftover' or 'bot', id
+        end
+    end
+
+    return nil
+end
+
+R.HOLDER_WORDS = {
+    yours = 'another character of your own squad', squadmate = 'another player\'s squad mate', recruit = 'a recruited bot player',
+    friend = 'another player\'s bot friend', yourfriend = 'your bot friend', bot = 'a bot player of this world',
+    yourpartner = 'your partner', leftover = 'the character of a deleted squad mate',
+}
+R.PARTNER_STAGE = 3 -- (wedding_romance.lua R.STAGE.DATING: dating, engaged or married)
+
+-- (2026-12-16, the owner: "their squadmates' names should take precedence so their squadmates shouldn't be permanently
+-- altered"; for a friend, his decision after the first build: "if someone has a bot friend with the same name as their
+-- squadmate it needs to be deconflicted in as elegant of a way as possible") a bot friend and a romance partner give way on
+-- purpose, as a bot player of the world does. Only a bot without a squad owner, or one whose squad mate or owner was
+-- deleted (R.leftOver), can give its name to a squad mate's new character: it is renamed by the letter rule, and stays the same character (bots_born.lua keeps the
+-- name its nature comes from; its story and its chat memory move along; BotRename carries the friend list rows that show
+-- its name, in the same step). Its friends and partners are told (R.friendNotice). Every other holder keeps the name.
+R.GIVES_WAY = { bot = true, yourfriend = true, friend = true, yourpartner = true, leftover = true }
+R.RENAMED_VAR = '[Bot]RenamedAt' -- (on the bot: when it was last renamed; its friends hear of it at their next log in)
+R.TOLD_VAR = '[BotF]Told' -- (on a player, + the bot's id: the rename of that friend or partner it was told of; its time)
+R.SEQ_VAR = '[Recruit]Renames' -- (server variable: how many bot players gave their name away in this world; 0 = never,
+                               -- and a log in then does no rename work, as in v0.4.29. It numbers the record's lines.)
+R.RENAMES_PATH = R.RENAMES_PATH or 'modules/custom/lua/bots_renames.txt' -- (one line a rename: time, id, old, new; the
+                                                                         -- kit's crowds/bots/bots_chat_ai.py moves the memory)
+
+-- (2026-12-17) a character goes by another name now: the alliance plans, line-ups and live records know their members by
+-- it (alliance_plans.lua plans.characterRenamed). Told after every BotRename that went through. ownerId: the player whose
+-- squad mate it is (nil: a bot player). card: `old` is its card's name (a new character that got another). Alliances
+-- switched off: nothing is loaded, and nothing happens
+R.tellPlans = function(id, old, new, ownerId, card)
+    local alliance = rawget(xi, 'alliance')
+    local plans = type(alliance) == 'table' and rawget(alliance, 'plans') or nil
+    if type(plans) ~= 'table' or type(plans.characterRenamed) ~= 'function' then
+        return
+    end
+
+    local ok, why = pcall(plans.characterRenamed, id, old, new, ownerId, card)
+    if not ok then
+        print(string.format('[recruits] the alliance plans could not follow %s, now %s: %s', tostring(old), tostring(new), tostring(why)))
+    end
+end
+
+-- can this bot player give way now? -> true, or false and why (it is in a real player's party; the map server cannot)
+R.canGiveWay = function(id, list)
+    local row = (list or {})[id]
+    if not row then
+        return false, 'it is not a bot player'
+    end
+
+    if type(BotRename) ~= 'function' or type(BotNameTaken) ~= 'function' then
+        return false, 'this map server cannot rename a character'
+    end
+
+    local bot = row.online and type(GetPlayerByID) == 'function' and GetPlayerByID(id) or nil
+    if bot then
+        -- (2026-12-17) its alliance too: in party 2 or 3 of a player's alliance its own party holds bots only, and it would have
+        -- been logged out of the fight
+        for _, group in ipairs({ 'getParty', 'getAlliance' }) do
+            local okP, members = pcall(function()
+                return bot[group](bot)
+            end)
+
+            for _, member in pairs((okP and type(members) == 'table') and members or {}) do
+                local okM, memberId = pcall(function()
+                    return member:getID()
+                end)
+
+                if okM and memberId ~= id and not BotIsBot(memberId) then
+                    return false, string.format('it is in %s\'s %s', tostring(member:getName()), group == 'getParty' and 'party' or 'alliance')
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+-- (2026-12-17) the names on the squad cards of the players known here: this one, who has squadmates with a character, who has
+-- saved alliance plans -> { [lower-case name] = true }. A card may have no character yet, so BotNameTaken does not know its name.
+-- Read when a bot player gets a new name, never on a tick
+R.cardNames = function(st, ownerId)
+    local owners, names = { [ownerId or 0] = true }, {}
+    for _, e in pairs(st) do
+        owners[e.owner or 0] = true
+    end
+
+    local alliance = rawget(xi, 'alliance')
+    local plans = type(alliance) == 'table' and rawget(alliance, 'plans') or nil
+    local okP, store = false, nil
+    if type(plans) == 'table' and type(plans.readStore) == 'function' then
+        okP, store = pcall(plans.readStore)
+    end
+
+    for _, entry in ipairs(okP and type(store) == 'table' and store.entries or {}) do
+        owners[entry.owner] = true
+    end
+
+    owners[0] = nil
+    for pid in pairs(owners) do
+        for _, mate in pairs(squadOf(pid) or {}) do
+            names[string.lower(tostring(type(mate) == 'table' and mate.name or ''))] = true
+        end
+    end
+
+    return names
+end
+
+-- the first of the letter rule's names for a bot that gives way that no character has (BotNameTaken: a player's too), that is on
+-- no squad card (R.cardNames; ownerId: the player whose squad mate takes its name: the card's character would want it later) and
+-- that holds no story or romance rows of a bot long gone (bots_story.lua, wedding_romance.lua) -> the name, or nil
+R.freeName = function(old, list, st, ownerId)
+    local okS, STORY = pcall(require, 'modules/custom/lua/bots_story')
+    local cards = R.cardNames(st, ownerId)
+    for _, candidate in ipairs(nameChoices(old, list, st, os.time())) do
+        local storied = okS and type(STORY) == 'table' and type(STORY.of) == 'function' and #STORY.of(candidate) > 0
+        -- (romance_bots.txt rows of a bot long gone under this name: wedding_romance.lua R.renameBot would mix them)
+        for key in pairs((xi.romance and type(xi.romance.botRows) == 'table') and xi.romance.botRows or {}) do
+            storied = storied or string.lower(tostring(key):match('^([^|]*)') or '') == string.lower(candidate)
+        end
+
+        if not storied and not cards[string.lower(candidate)] and not BotNameTaken(candidate) then
+            return candidate
+        end
+    end
+
+    return nil
+end
+
+-- one line of the rename record (time, id, from, to, a number no other line has: the kit marks a line done by it)
+-- -> true when it was written
+local function recordRename(id, from, to)
+    local f = io.open(R.RENAMES_PATH, 'a')
+    if not f then
+        return false
+    end
+
+    local seq = (tonumber(GetServerVariable(R.SEQ_VAR)) or 0) + 1
+    SetServerVariable(R.SEQ_VAR, seq)
+    f:write(string.format('%d\t%d\t%s\t%s\t%d\n', os.time(), id, from, to, seq))
+    f:close()
+    return true
+end
+
+-- puts back what a give way changed (all of it, or the steps done so far), so nothing is half renamed: its romance rows,
+-- its story, a reversed line for the chat memory, its name and friend list rows (BotRename), its birth name, when it was
+-- renamed, a released recruit's entry. It logs in again by its own life.
+R.undoGiveWay = function(u)
+    -- its name first: when it cannot have its old name back, it stays the renamed bot, whole (birth name, story, romance
+    -- rows, record, when it was renamed), and its friends and partners hear of it as of any rename. -> false then
+    if u.renamed then
+        local back, why = BotRename(u.id, u.old)
+        if not back then
+            if not u.record then
+                u.record = recordRename(u.id, u.old, u.new)
+            end
+
+            if not u.marked then
+                SetCharVar(u.id, R.RENAMED_VAR, os.time())
+                u.marked = true
+            end
+
+            if u.st and u.st[u.id] then
+                u.st[u.id].name = u.new
+                save()
+            end
+
+            print(string.format('[recruits] the bot player %s could not have its name back (%s): it stays %s, whole', u.old, tostring(why), u.new))
+            return false
+        end
+
+        SetCharVar(u.id, R.RENAMED_VAR, u.renamedAt or 0)
+        R.tellPlans(u.id, u.new, u.old)
+    end
+
+    if u.romance and xi.romance and type(xi.romance.renameBot) == 'function' then
+        pcall(xi.romance.renameBot, u.new, u.old)
+    end
+
+    if u.story then
+        local okS, STORY = pcall(require, 'modules/custom/lua/bots_story')
+        if okS and type(STORY) == 'table' and type(STORY.rename) == 'function' then
+            STORY.rename(u.new, u.old)
+        end
+    end
+
+    if u.record then
+        recordRename(u.id, u.new, u.old)
+    end
+
+    if u.keptNow then
+        local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born')
+        if okBorn and type(BORN) == 'table' then
+            BORN.unpin(u.id)
+        end
+    end
+
+    if u.st and u.st[u.id] and u.renamed then
+        u.st[u.id].name = u.old
+        save()
+    end
+
+    print(string.format('[recruits] the bot player %s keeps its name after all (the rename to %s was undone)', u.old, u.new))
+    return true
+end
+
+-- the bot player gives way (ownerId: the player whose squad mate takes its name) -> its new name and what undoes it (R.undoGiveWay), or nil and why (nothing is changed then;
+-- the map server's log says why)
+R.giveWay = function(id, list, st, ownerId)
+    local ok, why = R.canGiveWay(id, list)
+    if not ok then
+        return nil, why
+    end
+
+    local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born')
+    if not okBorn or type(BORN) ~= 'table' then
+        return nil, 'bots_born.lua could not be read'
+    end
+
+    -- the name it will have, known before it is logged out
+    local old = tostring(list[id].name)
+    local new = R.freeName(old, list, st, ownerId)
+    if not new then
+        return nil, 'no free name is left for it'
+    end
+
+    -- logged out the way the roster does it (bots_life.lua), so no session holds the old name; it comes back by its life
+    if list[id].online then
+        local okL, L = pcall(require, 'modules/custom/lua/bots_life')
+        if okL and type(L) == 'table' and type(L.logOut) == 'function' then
+            L.logOut(id)
+        else
+            BotLogout(id)
+        end
+    end
+
+    local u = { id = id, old = old, new = new, st = st }
+    local kept, keptNow = BORN.pin(id, old)
+    if not kept then
+        return nil, 'the name it was born with could not be kept'
+    end
+
+    u.keptNow = keptNow
+    u.renamedAt = tonumber(GetCharVar(id, R.RENAMED_VAR)) or 0
+    local renamed, whyNot = BotRename(id, new)
+    if not renamed then
+        R.undoGiveWay(u)
+        return nil, tostring(whyNot)
+    end
+
+    u.renamed = true
+    R.tellPlans(id, old, new)
+    if not recordRename(id, old, new) then
+        if R.undoGiveWay(u) then
+            return nil, string.format('%s cannot be written', R.RENAMES_PATH)
+        end
+    else
+        u.record = true
+    end
+
+    local okS, STORY = pcall(require, 'modules/custom/lua/bots_story')
+    if okS and type(STORY) == 'table' and type(STORY.rename) == 'function' then
+        local moved, whyStory = STORY.rename(old, new)
+        if not moved and R.undoGiveWay(u) then
+            return nil, tostring(whyStory)
+        end
+
+        u.story = moved
+    end
+
+    if xi.romance and type(xi.romance.renameBot) == 'function' then
+        u.romance = pcall(xi.romance.renameBot, old, new)
+    end
+
+    if not u.marked then
+        SetCharVar(id, R.RENAMED_VAR, os.time())
+        u.marked = true
+    end
+
+    if st[id] then
+        st[id].name = new -- (a released recruit's entry)
+        save()
+    end
+
+    print(string.format('[recruits] the bot player %s is called %s now: a squad mate\'s character takes its name', old, new))
+    return new, u
+end
+
+-- What happens to each of this player's squad mates when it comes as New: lines for the player. -> how many squad mates,
+-- and { { mate = its name, holder = R.nameHolder's word, as = the name its character gets } } for each name clash
+R.conversionCheck = function(player, quiet)
+    local squad = type(GetSquad) == 'function' and squadOf(player:getID()) or nil
+    if not squad then
+        if not quiet then
+            tell(player, 'Your squad could not be read.')
+        end
+
+        return 0, {}
+    end
+
+    local st = load(true)
+    if not st or not ready() then
+        if not quiet then
+            tell(player, 'Could not check V2 character ownership. Please try again later.')
+        end
+
+        return 0, {}
+    end
+
+    local list = BotList()
+    local ownerId, guest = player:getID(), isGuest(player)
+    local mine, n, would, clashes = #R.currentRoster(ownerId, list, squad, st), 0, 0, {}
+    local cache = { [ownerId] = squad }
+
+    local lines = {}
+    for _, mate in pairs(squad) do
+        if type(mate) == 'table' and mate.id then
+            n = n + 1
+            local name = tostring(mate.name)
+            local text
+            local linkedId, le = ofMate(ownerId, mate.id, true, st)
+            -- A backup can renumber every card. Use the same previous character
+            -- as enlistment, without changing its saved link during the check.
+            local restored
+            if not linkedId and not guest then
+                local _, previous = R.servedBefore(ownerId, mate, st, list, cache)
+                restored = previous
+            end
+
+            if linkedId and not sameMate(le, mate, true) then
+                text = 'needs review because the saved character does not match this card'
+            elseif linkedId and not list[linkedId] then
+                text = 'needs review because the linked character is missing'
+            elseif linkedId and le.off ~= 1 then
+                text = 'has its character already'
+                -- (2026-12-16) one that got a letter takes its own name back at its next log in (R.nameBack)
+                local back = R.worldBodies() == 'new' and (le.rec or 0) ~= 1 and R.letteredFrom(le.name, le.mn) or nil
+                if back then
+                    local holder, holderId = R.nameHolder(back, list, st, player:getID(), player:getName(), player)
+                    local okGive, whyNot = true, nil
+                    if R.GIVES_WAY[holder] then
+                        okGive, whyNot = R.canGiveWay(holderId, list)
+                    elseif holder then
+                        okGive, whyNot = false, string.format('the name is held by %s', R.HOLDER_WORDS[holder] or holder)
+                    end
+
+                    if okGive then
+                        text = string.format('has its character, called %s: it takes its own name %s the next time it logs in', tostring(le.name), back)
+                    else
+                        text = string.format('has its character, called %s: it keeps that name for now (%s); it takes %s at a later log in once it can',
+                            tostring(le.name), tostring(whyNot), back)
+                    end
+                end
+            elseif restored and restored.off ~= 1 and mine <= R.MAX_OWNED then
+                text = 'keeps its previous character when called'
+            elseif mine + would >= R.MAX_OWNED then
+                text = string.format('would stay as it is: you would have more than %d characters in your squad', R.MAX_OWNED)
+            elseif restored then
+                would = would + 1
+                text = 'returns to its previous character when called'
+            else
+                would = would + 1
+                local notes = {}
+                local wanted = name:gsub('^%l', string.upper)
+                local keptId = linkedId
+                if not string.match(name, '^%a%a%a+$') or #name > 15 then
+                    notes[#notes + 1] = 'its name is not one a character can have: it stays as it is'
+                elseif not (keptId and list[keptId]) then
+                    local holder, holderId, friends = R.nameHolder(wanted, list, st, player:getID(), player:getName(), player)
+                    local gives, whyNot, botAs = false, nil, nil
+                    if R.GIVES_WAY[holder] and R.worldBodies() == 'new' then
+                        gives, whyNot = R.canGiveWay(holderId, list)
+                        botAs = gives and R.freeName(tostring(list[holderId].name), list, st, player:getID()) or nil
+                        if gives and not botAs then
+                            gives, whyNot = false, 'no free name is left for it'
+                        end
+                    end
+
+                    if gives then
+                        local botName = tostring(list[holderId].name)
+                        clashes[#clashes + 1] = { mate = name, holder = holder, as = wanted, bot = botName, botAs = botAs }
+                        if holder == 'yourfriend' then
+                            notes[#notes + 1] = string.format('it keeps its name; your friend %s will go by %s from then on (same friend, same memories)', botName, botAs)
+                        elseif holder == 'yourpartner' then
+                            notes[#notes + 1] = string.format('it keeps its name; your partner %s will go by %s from then on (same partner, same memories)', botName, botAs)
+                        elseif holder == 'friend' then
+                            notes[#notes + 1] = string.format('%s keeps its name; the bot player %s, a friend of %s, becomes %s (its friends are told)', wanted, botName,
+                                table.concat(friends or {}, ', '), botAs)
+                        elseif holder == 'leftover' then
+                            notes[#notes + 1] = string.format('%s keeps its name; the character of the deleted squad mate becomes %s', wanted, botAs)
+                        else
+                            notes[#notes + 1] = string.format('%s keeps its name; the bot player %s becomes %s', wanted, botName, botAs)
+                        end
+                    elseif holder then
+                        local as = nameChoices(wanted, list, st, os.time())[1] or '?'
+                        clashes[#clashes + 1] = { mate = name, holder = holder, as = as, why = whyNot }
+                        notes[#notes + 1] = string.format('the name %s is held by %s%s: its character will be called %s, the card keeps %s',
+                            wanted, R.HOLDER_WORDS[holder] or holder, whyNot and string.format(' (%s)', whyNot) or '', as, name)
+                    end
+                end
+
+                if (tonumber(mate.race) or 0) == 0 then
+                    notes[#notes + 1] = 'it has a story character\'s look: as a character it is a Hume'
+                end
+
+                if onVenture(player, mate) then
+                    notes[#notes + 1] = 'it is on a venture: it gets its character when it is back and called'
+                end
+
+                text = 'gets its character the first time you call it' .. (#notes > 0 and (' (' .. table.concat(notes, '; ') .. ')') or '')
+            end
+
+            lines[#lines + 1] = string.format('%s: %s.', name, text)
+        end
+    end
+
+    if not quiet then
+        for _, line in ipairs(lines) do
+            tell(player, line)
+        end
+
+        tell(player, string.format('%d squad mate%s. Your squad uses V2.', n, n == 1 and '' or 's'))
+    end
+
+    return n, clashes, true
+end
+
+-- (2026-12-15, Discord Munro; Hurami: yes) A squad mate renamed with !squad rename: its body's character takes the new
+-- name too, the next time it logs in (only a logged-out character can be renamed). The same name rule as a new body:
+-- the name, else with "a", "o" ... added. A body whose name already is one of those forms is left as it is.
+-- -> true when it was renamed
+R.followRename = function(id, e, list)
+    if (e.mn or '') == '' or type(BotRename) ~= 'function' then
+        return false
+    end
+
+    local wanted = tostring(e.mn):gsub('^%l', string.upper)
+    local forms = { wanted }
+    for _, letter in ipairs(R.NAME_LETTERS) do
+        forms[#forms + 1] = #wanted >= 15 and (wanted:sub(1, 14) .. letter) or (wanted .. letter)
+    end
+
+    local current = string.lower(tostring(e.name or ''))
+    for _, form in ipairs(forms) do
+        if string.lower(form) == current then
+            return false
+        end
+    end
+
+    local taken = {}
+    for otherId, row in pairs(list or {}) do
+        if otherId ~= id then
+            taken[string.lower(tostring(row.name or ''))] = true
+        end
+    end
+
+    for _, form in ipairs(forms) do
+        if not taken[string.lower(form)] then
+            local ok, why = BotRename(id, form)
+            if ok then
+                print(string.format('[recruits] %s is now called %s (its squad mate was renamed)', tostring(e.name), form))
+                local old = e.name
+                e.name = form
+                save()
+                R.tellPlans(id, old, form, e.owner)
+                return true
+            elseif why ~= 'that name is taken' then
+                print(string.format('[recruits] %s could not take the name %s: %s', tostring(e.name), form, tostring(why)))
+                return false
+            end
+        end
+    end
+
+    return false
+end
+
+-- (2026-12-16, players: their squad mates' names got "a"s attached) the name a squad mate's character should have when
+-- it carries the letter rule's letter (made under v0.4.27 to v0.4.29: "Miraa" or "Mirao" for its squad mate Mira; a
+-- 15-letter name with its last letter replaced). Only against the squad mate's name: a squad mate renamed "Mikaa" on
+-- purpose, whose character is "Mikaa", has its own name. -> the plain name, or nil
+R.letteredFrom = function(name, mateName)
+    local wanted = tostring(mateName or ''):gsub('^%l', string.upper)
+    local current = string.lower(tostring(name or ''))
+    if not string.match(wanted, '^%a%a%a+$') or #wanted > 15 or current == string.lower(wanted) then
+        return nil
+    end
+
+    for _, letter in ipairs(R.NAME_LETTERS) do
+        local form = #wanted >= 15 and string.format('%s%s', wanted:sub(1, 14), letter) or string.format('%s%s', wanted, letter)
+        if string.lower(form) == current then
+            return wanted
+        end
+    end
+
+    return nil
+end
+
+-- not now: the map server's log says why, once per character and reason while the server runs (it is tried again at
+-- the character's next log in) -> false
+local function nameLater(r, from, wanted, why)
+    if r and r.nameWhy ~= why then
+        r.nameWhy = why
+        print(string.format('[recruits] %s keeps its name for now, not %s: %s', tostring(from), tostring(wanted), tostring(why)))
+    end
+
+    return false
+end
+
+-- A character that got a letter can recover its card name just before login, like R.followRename (only a
+-- logged-out character can be renamed, so one that is out and playing is never renamed under its player). The name free:
+-- it takes it. Held by a bot player that gives way (R.GIVES_WAY, R.canGiveWay): the bot gives way as for a new character
+-- (R.giveWay: its record, its friends and partners told), then the character takes the name; should that fail, the bot's
+-- rename is undone (R.undoGiveWay). Held by anyone else, or the bot cannot give way now: nothing changes, and it is tried
+-- again at the next log in. A character with its plain name costs one comparison. -> true when it was renamed
+R.nameBack = function(id, e, owner, r, cache)
+    if R.worldBodies() ~= 'new' or type(BotRename) ~= 'function' or (e.rec or 0) == 1 then
+        return false
+    end
+
+    local wanted = R.letteredFrom(e.name, e.mn)
+    if not wanted then
+        return false
+    end
+
+    -- its card as it is now (a squad mate renamed since is R.followRename's work, at its next call)
+    local mate = mateRow(e.owner, e.mate, cache)
+    if not mate or plainName(mate.name) ~= e.mn then
+        return false
+    end
+
+    local list, st, old = BotList(), load(), tostring(e.name)
+    local holder, holderId = R.nameHolder(wanted, list, st, e.owner, owner:getName(), owner)
+    local gaveFrom, gaveTo, undo = nil, nil, nil
+    if R.GIVES_WAY[holder] then
+        gaveFrom = tostring(list[holderId].name)
+        gaveTo, undo = R.giveWay(holderId, list, st, e.owner)
+        if not gaveTo then
+            return nameLater(r, old, wanted, string.format('the bot player %s cannot give way now (%s)', gaveFrom, tostring(undo)))
+        end
+    elseif holder then
+        return nameLater(r, old, wanted, string.format('the name is held by %s', R.HOLDER_WORDS[holder] or holder))
+    end
+
+    local ok, why = BotRename(id, wanted)
+    if not ok then
+        -- nothing half renamed: the bot has its name back (or, when even that fails, it stays renamed whole and its
+        -- friends hear of it as of any rename; the name is then free at the next try)
+        if undo then
+            R.undoGiveWay(undo)
+        end
+
+        return nameLater(r, old, wanted, tostring(why))
+    end
+
+    e.name = wanted
+    if r then
+        r.nameWhy = nil
+    end
+
+    save()
+    R.tellPlans(id, old, wanted, e.owner)
+    print(string.format('[recruits] %s has its own name again: %s', old, wanted))
+    local words = { yourpartner = 'partner', yourfriend = 'friend' }
+    if not gaveTo then
+        tell(owner, string.format('%s has its own name again (it was %s).', wanted, old))
+    elseif words[holder] then
+        tell(owner, string.format('%s has its own name again (it was %s). Your %s %s goes by %s now (same %s, same memories).',
+            wanted, old, words[holder], gaveFrom, gaveTo, words[holder]))
+        owner:setCharVar(string.format('%s%d', R.TOLD_VAR, holderId), tonumber(GetCharVar(holderId, R.RENAMED_VAR)) or os.time())
+    elseif holder == 'leftover' then
+        tell(owner, string.format('%s has its own name again (it was %s). The character of the deleted squad mate goes by %s now.', wanted, old, gaveTo))
+    else
+        tell(owner, string.format('%s has its own name again (it was %s). The bot player %s goes by %s now.', wanted, old, gaveFrom, gaveTo))
+    end
+
+    return true
+end
+
+-- quiet (2026-12-21): the squad's own Call enlists (R.callMate): "enlisted and on the way" goes to the log only, unless
+-- its character had to take another name (that the player must know)
+R.enlist = function(player, word, quiet, expectedMate)
+    if not canEnlist(player) then
+        return false
+    end
+
+    if type(GetSquad) ~= 'function' or type(SetSquadJob) ~= 'function' or not ready() then
         tell(player, 'This server cannot enlist squad mates (the squad or the bot module is not built).')
         return false
     end
@@ -3010,13 +4855,25 @@ R.enlist = function(player, word)
         return false
     end
 
-    if linked(pid, mate, false) then
+    local previousId, previous = ofMate(pid, mate.id, true)
+    if (expectedMate and expectedMate ~= mate.id) or (previousId and not sameMate(previous, mate, true)) then
+        tell(player, 'This squad card has changed. Check your roster before calling it.')
+        return false
+    end
+
+    if previousId and previous.off ~= 1 then
         tell(player, string.format('%s is enlisted already.', mate.name))
         return false
     end
 
     if not canArrive(player) then
         tell(player, 'A squad mate cannot be enlisted inside a Mog House.')
+        return false
+    end
+
+    local closed = arenaClosed(player)
+    if closed then
+        tell(player, string.format('Nobody can come to you now: %s.', closed))
         return false
     end
 
@@ -3038,21 +4895,36 @@ R.enlist = function(player, word)
 
     if type(xi.squad) == 'table' and type(xi.squad.ventures) == 'table' and type(xi.squad.ventures.away) == 'function' then
         local okA, away = pcall(xi.squad.ventures.away, player, mate)
-        if okA and away then
-            tell(player, tostring(away))
+        if not okA or away then
+            tell(player, okA and tostring(away) or 'Could not check the venture. Try again later.')
             return false
         end
-    end
-
-    if #R.of(pid) >= R.MAX_OWNED then
-        tell(player, string.format('You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
-        return false
     end
 
     local st, now, guest = load(), os.time(), isGuest(player)
     local ownerName, mateName = plainName(player:getName()), plainName(mate.name)
     -- enlisted before: its kept character serves again (and is built again from the row as it is now)
-    local keptId, kept = linked(pid, mate, true)
+    local keptId, kept = previousId, previous
+    if not keptId and not guest then
+        -- (2026-12-24, Discord Hasuko) no character for this card, but one of yours was made for a mate of its name and
+        -- look and has no card any more: the squad was put back from a backup (R.servedBefore). It serves again; no
+        -- second character is made and no name changes. The squad as it was just read, so one read decides both.
+        keptId, kept = R.servedBefore(pid, mate, st, BotList(), { [pid] = squad })
+    end
+
+    -- (a character of yours that serves again without having been set aside is one of your squadmates already)
+    local counted = keptId ~= nil and kept.owner == pid and kept.off ~= 1
+    local count = #R.currentRoster(pid, nil, squad)
+    if count > R.MAX_OWNED then
+        tell(player, 'Could not verify your recruit limit. Check the roster before enlisting again.')
+        return false
+    end
+
+    if not counted and count >= R.MAX_OWNED then
+        tell(player, string.format(plansOn(player) and 'You have %d recruited squadmates, which is the most one adventurer may have. Release one first.' or 'You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
+        return false
+    end
+
     if not keptId and guest then
         -- A visitor: this visit gave it and its squad new numbers. The character made for this mate on an earlier
         -- visit is found by the two names and serves again (the newest, should there be several). Never one whose
@@ -3065,42 +4937,95 @@ R.enlist = function(player, word)
                 keptId, kept = oldId, old
             end
         end
-
-        if keptId then
-            kept.owner, kept.mate = pid, mate.id
-        end
     end
 
     if keptId and BotList()[keptId] then
+        -- Stage changes on a copy. Even a returning visitor keeps the old IDs until the write succeeds.
+        local original = kept
+        kept = {}
+        for key, value in pairs(original) do
+            kept[key] = value
+        end
+
+        kept.owner, kept.mate = pid, mate.id
         kept.off, kept.out, kept.built, kept.at, kept.snap = 0, 1, 0, now, snapshot(mate)
         kept.strip = 0 -- (2026-12-11: serving again; its kit puts right what it carries, squad_recruit_kit.lua K.outfit)
         kept.give = 0  -- (2026-12-11, recruits' bags: what it still carries of its owner's serves it again)
         kept.g, kept.seen, kept.on, kept.mn, kept.lk = guest and 1 or 0, now, ownerName, mateName, lookOf(mate)
+        st[keptId] = kept
+        if not save() then
+            st[keptId] = original
+            tell(player, 'Could not save squad ownership. The call was canceled. Please try again later.')
+            return false
+        end
+
         run[keptId] = { tries = 0 }
-        save()
         busy, lastTick = true, 0
-        tell(player, string.format('%s is enlisted again and on the way.', kept.name))
+        local sayAgain = quiet and routine or tell
+        sayAgain(player, string.format('%s is enlisted again and on the way.', kept.name))
         return true
     elseif keptId then
-        st[keptId] = nil -- (its kept character is gone from this world)
+        tell(player, 'The saved V2 character is missing. Keep the card and ask for help restoring the link.')
+        return false
     end
 
-    local zone, x, y, z = spotBy(player)
+    -- Refuse an older map binary before giving away a name. BotCreate alone cannot commit ownership.
+    if type(BotCreateSquad) ~= 'function' then
+        tell(player, 'V2 needs an updated map server to create this character. Your squad card is unchanged.')
+        return false
+    end
+
+    local zone = player:getZoneID()
+    local x, y, z = nil, nil, nil
+    if xi.v2 ~= nil and xi.v2.pace ~= nil and type(xi.v2.pace.beside) == 'function' then
+        x, y, z = xi.v2.pace.beside(0, player) -- (its character does not exist yet: a free place beside you, pace.lua)
+    else
+        local pos = player:getPos() -- (without pace.lua: beside you, as before it)
+        x, y, z = pos.x + 1, pos.y, pos.z + 1
+    end
     local race = (tonumber(mate.race) or 0) > 0 and mate.race or 1 -- (race 0 is drawn as race 1 for a squad mate too)
     local id, name, why = 0, nil, 'every name was taken'
-    local names, free = nameChoices(tostring(mate.name), BotList(), st, now)
-    for _, candidate in ipairs(names) do
-        local newId, message = BotCreate(candidate, race, tonumber(mate.face) or 0, tonumber(mate.mjob) or 1,
-            tonumber(mate.nation) or 0, zone, x, y, z)
-        if (tonumber(newId) or 0) ~= 0 then
-            id, name = newId, candidate
-            -- (a spare character had this name: BotCreate removed it, and its entry goes with it)
-            local gone = free[string.lower(candidate)]
-            if gone and gone ~= newId then
-                st[gone], run[gone] = nil, nil
-            end
+    -- (2026-12-14, the owner's mate "test" came as a Trust each time) a character's name starts with a capital (bots.cpp
+    -- validName), a squad mate's need not: "test" was refused. Its character is "Test"; the mate keeps its own name.
+    local wanted = tostring(mate.name):gsub('^%l', string.upper)
+    local holder, holderId = R.nameHolder(wanted, BotList(), st, pid, player:getName(), player)
 
+    local gaveWay, gaveFrom, notGiven, gaveKind, undo = nil, nil, nil, holder, nil
+    if R.GIVES_WAY[holder] then
+        gaveFrom = tostring(BotList()[holderId].name)
+        gaveWay, undo = R.giveWay(holderId, BotList(), st, pid)
+        notGiven = not gaveWay and undo or nil
+        if gaveWay then
+            holder = nil
+        else
+            undo = nil
+            print(string.format('[recruits] the bot player %s keeps its name (%s): %s gets a letter added', gaveFrom, tostring(notGiven), wanted))
+        end
+    end
+
+    local entry = { owner = pid, at = now, out = 1, mj = tonumber(mate.mjob) or 0,
+        ml = (rowLevel(mate, mate.mjob)), sj = tonumber(mate.sjob) or 0, sl = 0, ws = {},
+        mate = mate.id, built = 0, off = 0, snap = snapshot(mate),
+        g = guest and 1 or 0, seen = now, on = ownerName, mn = mateName, lk = lookOf(mate) }
+    local names = nameChoices(wanted, BotList(), st, now)
+    for _, candidate in ipairs(names) do
+        entry.name = candidate
+        local ok, newId, message, recovery = pcall(BotCreateSquad, candidate, race, tonumber(mate.face) or 0,
+            tonumber(mate.mjob) or 1, tonumber(mate.nation) or 0, zone, x, y, z, rowOf(entry))
+        if not ok or recovery == 'uncertain' then
+            -- Do not undo a rename or overwrite a possible commit with a stale full-table save.
+            R.forgetState()
+            tell(player, 'Could not verify V2 ownership. Restart the map server and check the roster before trying again.')
+            return false
+        end
+
+        if (tonumber(newId) or 0) > 0 then
+            id, name = newId, candidate
             break
+        end
+
+        if recovery == 'reload' then
+            R.forgetState()
         end
 
         why = tostring(message)
@@ -3109,21 +5034,54 @@ R.enlist = function(player, word)
         end
     end
 
+    -- its character did not get the name after all, or could not be made: the bot that gave way has its name back (or,
+    -- when even that fails, it stays renamed and is told of below as any rename)
+    if undo and (id == 0 or name ~= wanted) and R.undoGiveWay(undo) then
+        gaveWay, undo = nil, nil
+    end
+
     if id == 0 then
+        if gaveWay then
+            R.tellGaveWay(player, gaveKind, wanted, gaveFrom, gaveWay, holderId)
+        end
+
         tell(player, string.format('%s could not be enlisted: %s.', mate.name, why))
         return false
     end
 
-    st[id] = { owner = pid, at = os.time(), out = 1, name = name, mj = tonumber(mate.mjob) or 0,
-        ml = (rowLevel(mate, mate.mjob)), sj = tonumber(mate.sjob) or 0, sl = 0, ws = {},
-        mate = mate.id, built = 0, off = 0, snap = snapshot(mate),
-        g = guest and 1 or 0, seen = now, on = ownerName, mn = mateName, lk = lookOf(mate) }
-    run[id] = { tries = 0 }
-    save()
+    -- The native transaction committed both rows. The scheduler can now use the link.
+    st[id] = entry
+    run[id] = { tries = 0, byHand = true }
+    R.tellPlans(id, mate.name, name, pid, true) -- (lined up under its card's name until now)
     busy, lastTick = true, 0
-    tell(player, string.format('%s is enlisted%s and on the way. !recruit release %s makes it a squad mate again.',
-        mate.name, name ~= mate.name and string.format(' (as %s: the name %s is taken)', name, mate.name) or '', name))
+    -- (2026-12-21) quiet: told only when its character had to take another name
+    local say = (quiet and name == wanted) and routine or tell
+    say(player, string.format('%s is enlisted%s and on the way.',
+        mate.name, name ~= wanted and string.format(' (as %s: the name %s is taken%s%s; its card keeps %s)', name, wanted,
+            holder and string.format(' by %s', R.HOLDER_WORDS[holder] or holder) or '',
+            notGiven and string.format(', and it could not give way now: %s', tostring(notGiven)) or '', tostring(mate.name)) or '', name))
+    if gaveWay then
+        R.tellGaveWay(player, gaveKind, wanted, gaveFrom, gaveWay, holderId)
+    end
+
     return true
+end
+
+-- (2026-12-16) the player whose squad mate took the name is told of the bot that gave way, once: a friend or partner as
+-- a courtesy (marked for that bot only, so its rename is not told again at the next log in)
+R.tellGaveWay = function(player, kind, wanted, from, to, botId)
+    local words = { yourpartner = 'partner', yourfriend = 'friend' }
+    if words[kind] then
+        tell(player, string.format('Your squad mate %s keeps its name. Your %s %s goes by %s from now on (same %s, same memories).',
+            wanted, words[kind], from, to, words[kind]))
+        if botId then
+            player:setCharVar(string.format('%s%d', R.TOLD_VAR, botId), tonumber(GetCharVar(botId, R.RENAMED_VAR)) or os.time())
+        end
+    elseif kind == 'leftover' then
+        tell(player, string.format('%s keeps its name: the character of the deleted squad mate is called %s now.', wanted, to))
+    else
+        tell(player, string.format('%s keeps its name: the bot player %s is called %s now.', wanted, from, to))
+    end
 end
 
 -- 0 away, 1 with you, 2 on its way, 3 not in this world any more
@@ -3148,18 +5106,21 @@ R.STATUS_WORDS = { [0] = 'away', [1] = 'with you', [2] = 'on its way', [3] = 'no
 
 R.list = function(player)
     local st, list = load(), ready() and BotList() or {}
-    local ids = R.of(player:getID())
+    local ids = R.currentRoster(player:getID(), list)
     if #ids == 0 then
-        tell(player, 'You have no recruits. A bot player in your party becomes one with !recruit add <Name>.')
+        tell(player, plansOn(player) and 'You have no recruited squadmates. A bot player in your party, or a bot friend, becomes one with !recruit add <Name>.' or 'You have no recruits. A bot player in your party becomes one with !recruit add <Name>.')
         return
     end
 
+    local plans = plansOn(player)
     for _, id in ipairs(ids) do
         local e = st[id]
         local s = status(player, id, e, list)
+        -- (2026-12-16, plans path) a recruited bot player is not called an enlisted squad mate
+        local enlisted = (e.mate or 0) ~= 0 and not (plans and (e.rec or 0) == 1)
         tell(player, string.format('%s %s%d%s: %s%s', e.name, jobName(e.mj), e.ml,
             e.sj ~= 0 and string.format('/%s%d', jobName(e.sj), e.sl) or '', R.STATUS_WORDS[s],
-            (e.mate or 0) ~= 0 and ' (an enlisted squad mate)' or ''))
+            enlisted and ' (an enlisted squad mate)' or ''))
     end
 
     tell(player, string.format('%d of %d. !recruit call | dismiss | release <Name>', #ids, R.MAX_OWNED))
@@ -3170,10 +5131,19 @@ end
 -- (2026-12-11, Squadmates V2; servermenu 1.71, cap3 recrow) and for a recruit with a squad card:
 -- squadpanel:recslot|<id>|<slot>|<r: a recruited bot player | e: an enlisted squad mate> (an older menu ignores it)
 R.panel = function(player)
+    -- (2026-12-13) in an answer to !squad panel the lines go the way of its other lines (squad_panel_diff.lua)
+    local function say(line)
+        local take = xi.squad ~= nil and xi.squad.panelTake or nil
+        if not (type(take) == 'function' and take(player, line)) then
+            player:printToPlayer(line)
+        end
+    end
+
     local st, list = load(), ready() and BotList() or {}
-    local ids = R.of(player:getID())
+    local squad = squadOf(player:getID()) or {}
+    local ids = R.currentRoster(player:getID(), list, squad)
     local slots = {}
-    for _, mate in pairs(squadOf(player:getID()) or {}) do
+    for _, mate in pairs(squad) do
         if type(mate) == 'table' and mate.id then
             slots[mate.id] = mate.slot
         end
@@ -3182,29 +5152,37 @@ R.panel = function(player)
     for _, id in ipairs(ids) do
         local e = st[id]
         local s = status(player, id, e, list)
-        player:printToPlayer(string.format('squadpanel:rec|%d|%s|%s|%d|%s|%d|%d', id, e.name, jobName(e.mj), e.ml,
+        say(string.format('squadpanel:rec|%d|%s|%s|%d|%s|%d|%d', id, e.name, jobName(e.mj), e.ml,
             e.sj ~= 0 and jobName(e.sj) or '-', e.sl, s))
         local slot = (e.mate or 0) ~= 0 and slots[e.mate] or nil
         if slot then
-            player:printToPlayer(string.format('squadpanel:recslot|%d|%d|%s', id, slot, (e.rec or 0) == 1 and 'r' or 'e'))
+            say(string.format('squadpanel:recslot|%d|%d|%s', id, slot, (e.rec or 0) == 1 and 'r' or 'e'))
         end
     end
 
     -- (Squadmates V2 step 5) the world's perks: squadpanel:recperks|<comforts | normal | mixed>|<the perks that are on,
-    -- comma separated, or ->  (sent before recend; an older menu ignores it)
+    -- comma separated, or ->  (sent before recend; an older menu ignores it). (2026-12-14) without the two that have a
+    -- choice of their own (Squad gear, Monsters notice squad mates): a game chat line holds at most 150 bytes
     local perks = R.perksLine()
-    player:printToPlayer(string.format('squadpanel:recperks|%s|%s', perks.preset, perks.on))
-    player:printToPlayer(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
+    local names = {}
+    for _, row in ipairs(perks.list) do
+        if row.on and row.name ~= 'sharedGear' and row.name ~= 'unseen' then
+            names[#names + 1] = row.name
+        end
+    end
+
+    say(string.format('squadpanel:recperks|%s|%s', perks.preset, #names > 0 and table.concat(names, ',') or '-'):sub(1, 150))
+    say(string.format('squadpanel:recend|%d|%d', #ids, R.MAX_OWNED))
 end
 
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
-R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'noPlace',
-    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'unseen' }
+R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'fastRest', 'noShare',
+    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor', 'unseen' }
 R.perksLine = function()
     local M = member()
     local base = (type(M) == 'table' and type(M.preset) == 'function') and M.preset() or 'comforts'
-    local on, list, mixed = {}, {}, false
+    local on, list, mixed = {}, {}, base == 'chosen'
     for _, name in ipairs(R.PERK_ORDER) do
         local yes = perkWorld(name)
         local own = (type(M) == 'table' and type(M.override) == 'function') and M.override(name) or nil
@@ -3221,16 +5199,12 @@ end
 -- (GM) one perk apart from the preset: 'on' | 'off' | 'preset'
 R.setPerk = function(name, want)
     local M = member()
-    if type(M) ~= 'table' or not M.PERKS or not M.PERKS[name] or type(SetServerVariable) ~= 'function' then
+    local known = type(M) == 'table' and ((M.PERKS or {})[name] or (M.WAIVERS or {})[name])
+    if not known or type(M.setOverride) ~= 'function' then
         return false
     end
 
-    SetServerVariable(M.PERK_VAR .. name, (want == 'on' and 1) or (want == 'off' and 2) or 0)
-    if type(M.forget) == 'function' then
-        M.forget() -- (step 5b: the kept answers go, so the change counts at once)
-    end
-
-    return true
+    return M.setOverride(name, want)
 end
 
 -----------------------------------
@@ -3264,6 +5238,154 @@ end
 pcall(R.wrapGrowth)
 
 -----------------------------------
+-- One notice for a Classic roster. The preview never enlists, releases or relinks a mate.
+-----------------------------------
+R.NOTICE_VAR = 'SQUAD_BODIES_TOLD'
+
+R.bodiesNotice = function(player)
+    local told = bodyVarOf(player, R.NOTICE_VAR)
+    if told == 2 or R.eraOnly(player) then
+        return false
+    end
+
+    local choice = bodyVarOf(player, R.BODY_VAR)
+    if told == 0 and (choice == 2 or (choice == 0 and hasRecruits(player:getID()))) then
+        player:setCharVar(R.NOTICE_VAR, 2)
+        return false
+    end
+
+    local n, clashes, checked = R.conversionCheck(player, true)
+    if checked then
+        player:setCharVar(R.NOTICE_VAR, 2)
+    end
+
+    if n == 0 then
+        return false
+    end
+
+    tell(player, 'Squadmates now use V2. Call each squadmate as usual. The first call creates a character if needed and keeps the original card, jobs and settings.')
+    for _, c in ipairs(clashes) do
+        if c.bot and c.holder == 'yourfriend' then
+            tell(player, string.format('Your squad mate %s keeps its name. Your friend %s will go by %s once %s gets its character (same friend, same memories).', c.mate, c.bot, c.botAs, c.mate))
+        elseif c.bot and c.holder == 'yourpartner' then
+            tell(player, string.format('Your squad mate %s keeps its name. Your partner %s will go by %s once %s gets its character (same partner, same memories).', c.mate, c.bot, c.botAs, c.mate))
+        elseif c.bot and c.holder == 'leftover' then
+            tell(player, string.format('%s keeps its name: the character of the deleted squad mate will be called %s when %s gets its character.', c.mate, c.botAs, c.mate))
+        elseif c.bot then
+            tell(player, string.format('%s keeps its name: the bot player %s will be called %s when %s gets its character.', c.mate, c.bot, c.botAs, c.mate))
+        else
+            tell(player, string.format('%s: the name is held by %s, so its character will be called %s (its card keeps %s).',
+                c.mate, R.HOLDER_WORDS[c.holder] or c.holder, c.as, c.mate))
+        end
+    end
+
+    tell(player, '!recruit conversion check previews your roster and any name conflicts.')
+    return true
+end
+
+-- (2026-12-16) a bot friend or romance partner of this player that gave its name to a squad mate's character since the
+-- player was last told: one line each, as a courtesy. -> how many lines
+R.friendNotice = function(player)
+    if type(GetCharVar) ~= 'function' then
+        return 0
+    end
+
+    -- its partners (wedding_romance.lua: [Love]SB<id> on the player, dating or more), then its friends
+    local ids, kinds = {}, {}
+    local okV, loves = pcall(function()
+        return player:getCharVarsWithPrefix('[Love]SB')
+    end)
+
+    for key, stage in pairs((okV and type(loves) == 'table') and loves or {}) do
+        local id = tonumber(string.match(tostring(key), '^%[Love%]SB(%d+)$'))
+        if id and (tonumber(stage) or 0) >= R.PARTNER_STAGE and not kinds[id] then
+            ids[#ids + 1], kinds[id] = id, 'partner'
+        end
+    end
+
+    local okF, F = pcall(require, 'modules/custom/lua/bots_friends')
+    if okF and type(F) == 'table' and type(F.botsOf) == 'function' then
+        for _, id in ipairs(F.botsOf(player:getName())) do
+            if not kinds[id] then
+                ids[#ids + 1], kinds[id] = id, 'friend'
+            end
+        end
+    end
+
+    table.sort(ids)
+    local n, list = 0, BotList()
+    local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born')
+    for _, id in ipairs(ids) do
+        local at = tonumber(GetCharVar(id, R.RENAMED_VAR)) or 0
+        local seenVar = string.format('%s%d', R.TOLD_VAR, id)
+        if at > bodyVarOf(player, seenVar) and list[id] then
+            player:setCharVar(seenVar, at)
+            local born = okBorn and BORN.unpack(GetCharVar(id, BORN.VARS[1]), GetCharVar(id, BORN.VARS[2]), GetCharVar(id, BORN.VARS[3])) or ''
+            tell(player, string.format('Your %s %s goes by %s now: a squad mate in this world has the name (same %s, same memories).',
+                kinds[id], born ~= '' and born or 'a bot player', tostring(list[id].name), kinds[id]))
+            n = n + 1
+        end
+    end
+
+    return n
+end
+
+-- Kept for consumers of the old login hook. A stale Classic toggle cannot dismiss a V2 party.
+R.stayHome = function(player)
+    return 0
+end
+
+-- Resolve the saved card order once per login. Body IDs and card slots are independent.
+R.loginOrder = function(player)
+    local owner, returning = player:getID(), {}
+    for id, e in pairs(load()) do
+        if e.owner == owner then
+            if run[id] then
+                run[id].loginRank = nil
+            end
+
+            if e.out == 1 and e.off ~= 1 and (e.mate or 0) ~= 0 then
+                returning[e.mate] = id
+            end
+        end
+    end
+
+    if next(returning) and xi.squad and xi.squad.orderedSquad and type(GetSquad) == 'function' then
+        local ok, cards = pcall(GetSquad, owner)
+        if not ok or type(cards) ~= 'table' then
+            return
+        end
+
+        for rank, card in ipairs(xi.squad.orderedSquad(player, cards)) do
+            local id = returning[card.id]
+            if id then
+                run[id] = run[id] or {}
+                run[id].loginRank = rank
+            end
+        end
+    end
+end
+
+m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
+    local result = super(player, firstLogin, zoning)
+    local renames = type(GetServerVariable) == 'function' and (tonumber(GetServerVariable(R.SEQ_VAR)) or 0) or 0
+    if zoning or (type(BotIsBot) == 'function' and BotIsBot(player:getID())) then
+        return result
+    end
+
+    R.loginOrder(player)
+    player:timer(6000, function(playerArg)
+        pcall(R.bodiesNotice, playerArg)
+
+        if renames > 0 then
+            pcall(R.friendNotice, playerArg)
+        end
+    end)
+
+    return result
+end)
+
+-----------------------------------
 -- !recruit
 -----------------------------------
 R.command = function(player, action, a1, a2, a3, a4)
@@ -3292,51 +5414,65 @@ R.command = function(player, action, a1, a2, a3, a4)
     if action == 'add' then
         R.add(player, a1)
     elseif action == 'call' then
-        R.call(player, a1)
+        R.call(player, a1, true)
     elseif action == 'dismiss' then
-        R.dismiss(player, a1)
+        R.dismiss(player, a1, nil, 'player')
     elseif action == 'release' or action == 'discharge' then
         R.release(player, a1)
     elseif action == 'enlist' then
-        R.enlist(player, a1)
-    elseif action == 'body' then
-        R.setBodyMode(player, a1)
-    elseif action == 'enlistment' then
-        local want = string.lower(tostring(a1 or ''))
-        if (want == 'on' or want == 'off') and not isGM(player) then
-            tell(player, 'Only a GM can switch enlisting on or off.')
-        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
-            SetServerVariable(R.ENLIST_VAR, want == 'on' and 1 or 0)
-            tell(player, 'Enlisting squad mates is ' .. (want == 'on' and 'ON' or 'off') .. ' in this world.')
-        else
-            tell(player, 'Enlisting squad mates is ' .. (R.enlistmentOn() and 'ON' or 'off') .. ' in this world (!recruit enlistment on | off, GM).')
+        -- Old shortcuts must use the same timer and venture checks as the squad menu.
+        local key = string.lower(tostring(a1 or ''))
+        for _, mate in pairs(squadOf(player:getID()) or {}) do
+            if tostring(mate.slot) == key or string.lower(tostring(mate.name)) == key then
+                R.callMate(player, mate, true)
+                return
+            end
         end
+
+        tell(player, 'Usage: !recruit enlist <slot|Name>  (one of your squad mates: !squad lists them)')
+    elseif action == 'body' or action == 'enlistment' then
+        R.setBodyMode(player, a1)
     elseif action == 'perks' or action == 'perk' then
         -- (Squadmates V2 step 5) the world's perks (design 3.3): the preset from the launcher, and a GM's own setting
+        -- (2026-12-14) and with alliances on, the entry waivers (custom/v2/member.lua M.WAIVERS, on = waived)
+        local M = member()
+        local waivers = rawget(xi, 'alliance') ~= nil and type(M) == 'table' and type(M.waived) == 'function' and M.WAIVER_ORDER or {}
         local names = {}
-        for _, name in ipairs(R.PERK_ORDER) do
-            names[string.lower(name)] = name
+        for _, list in ipairs({ R.PERK_ORDER, waivers }) do
+            for _, name in ipairs(list) do
+                names[string.lower(name)] = name
+            end
         end
 
         local name = names[string.lower(tostring(a1 or ''))]
         local want = string.lower(tostring(a2 or ''))
         if name and (want == 'on' or want == 'off' or want == 'preset') then
             if not isGM(player) then
-                tell(player, 'Only a GM can set a perk apart from the world\'s preset (the launcher chooses the preset).')
+                tell(player, 'Only a GM can set a perk apart from the launcher\'s choice (Rules > Squad).')
             elseif R.setPerk(name, want) then
-                tell(player, string.format('The perk %s is %s in this world.', name,
-                    want == 'preset' and ('back to the preset: ' .. (perkWorld(name) and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off')))
+                local now = (M.WAIVERS or {})[name] and M.waived(name) or perkWorld(name)
+                tell(player, string.format('The perk %s is %s in this world%s.', name,
+                    want == 'preset' and ('back to the launcher\'s choice: ' .. (now and 'ON' or 'off')) or (want == 'on' and 'ON' or 'off'),
+                    (want ~= 'preset' and M.perPerk()) and ', until the next PLAY (the launcher: Rules > Squad)' or ''))
             end
         else
             local p = R.perksLine()
-            local titles = { comforts = 'Squadmate comforts', normal = 'Normal rules', mixed = 'set by a GM' }
-            tell(player, string.format('Perks in this world: %s (preset from the launcher: %s).', titles[p.preset], titles[p.base]))
+            local titles = { comforts = 'all on', normal = 'all off', chosen = 'your own choices' }
+            tell(player, string.format('Perks in this world, from the launcher (Rules > Squad): %s.', titles[p.base] or p.base))
             local parts = {}
             for _, row in ipairs(p.list) do
                 parts[#parts + 1] = string.format('%s %s%s', row.name, row.on and 'ON' or 'off', row.own and '*' or '')
             end
 
             tell(player, table.concat(parts, ', ') .. '. (* set by a GM: !recruit perk <name> on | off | preset)')
+            if #waivers > 0 then
+                local rows = {}
+                for _, name in ipairs(waivers) do
+                    rows[#rows + 1] = string.format('%s %s%s', name, M.waived(name) and 'ON' or 'off', M.override(name) and '*' or '')
+                end
+
+                tell(player, string.format('Alliance entry, waived for every member (ON = not asked of them): %s.', table.concat(rows, ', ')))
+            end
         end
     elseif action == 'perf' then
         -- (step 5b) how long things take: the last calls, and the recruits' pass measured for a minute (GM)
@@ -3386,31 +5522,9 @@ R.command = function(player, action, a1, a2, a3, a4)
         local want = string.lower(tostring(a1 or ''))
         if want == 'check' then
             R.conversionCheck(player)
-        elseif want == 'undo' then
-            -- every enlisted mate of this player is a squad mate again (the world's switch is a GM's)
-            local st, names = load(), {}
-            for _, id in ipairs(R.of(player:getID())) do
-                if st[id] and (st[id].mate or 0) ~= 0 then
-                    names[#names + 1] = st[id].name
-                end
-            end
-
-            for _, name in ipairs(names) do
-                R.release(player, name)
-            end
-
-            tell(player, #names == 0 and 'None of your squad mates is a recruit.'
-                or (R.convertedOn() and 'The conversion is still ON in this world: a squad mate becomes a recruit again when it is called (!recruit conversion off, GM).'
-                    or string.format('%d squad mate%s back as squad mates.', #names, #names == 1 and '' or 's')))
-        elseif (want == 'on' or want == 'off') and not isGM(player) then
-            tell(player, 'Only a GM can switch the conversion on or off.')
-        elseif (want == 'on' or want == 'off') and type(SetServerVariable) == 'function' then
-            SetServerVariable(R.CONVERT_VAR, want == 'on' and 1 or 0)
-            tell(player, want == 'on'
-                and 'The conversion is ON in this world: every squad mate becomes a recruit (a real character) the first time it is called. Back up the database first if you have not. !recruit conversion off stops it; !recruit conversion undo makes your recruits squad mates again.'
-                or 'The conversion is off in this world: squad mates that are recruits stay recruits until they are released (!recruit conversion undo, or !recruit release <Name>); the others come as squad mates.')
         else
-            tell(player, 'The conversion is ' .. (R.convertedOn() and 'ON' or 'off') .. ' in this world. !recruit conversion check: what it would do with your squad. !recruit conversion undo: your recruits back as squad mates. !recruit conversion on | off (GM).')
+            -- An old bulk undo could release recruited bot cards as well as ordinary squadmates.
+            R.setBodyMode(player, a1)
         end
     elseif action == '' or action == 'list' then
         R.list(player)

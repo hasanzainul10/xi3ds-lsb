@@ -29,23 +29,24 @@
 #include "campaign_system.h"
 #include "common/lite_prof.h"
 #include "common/logging.h"
-#include "common/synchronized.h"
+#include "common/settings.h"
 #include "conquest_system.h"
+#include "data/datasets/weather/dataset.h"
 #include "data/datasets/zones/mobs/dataset.h"
 #include "data/datasets/zones/npcs/dataset.h"
 #include "data/datasets/zones/regions/dataset.h"
 #include "data/datasets/zones/settings/dataset.h"
 #include "data/enums/mob_mod.h"
 #include "data/enums/weather.h"
+#include "data/enums/weather_pool.h"
 #include "data/loader.h"
 #include "entities/mob_entity.h"
 #include "entities/npc_entity.h"
-#include "items/item_weapon.h"
-#include "itemutils.h"
+#include "instance.h"
+#include "instanceutils.h"
 #include "lua/luautils.h"
 #include "map_engine.h"
 #include "map_networking.h"
-#include "mob_spell_list.h"
 #include "mobutils.h"
 #include "mountutils.h"
 #include "region_pack.h"
@@ -54,11 +55,15 @@
 #include "spawn_slot.h"
 #include "spell.h"
 #include "transports/elevator_handler.h"
+#include "utils/dataset_loader.h"
+#include "weather/schedule.h"
+#include "weather/stream.h"
 #include "zone_instance.h"
 #include "zone_unload.h"
 
 #include <algorithm>
 #include <execution>
+#include <filesystem>
 #include <future>
 #include <ranges>
 
@@ -69,15 +74,11 @@ std::map<xi::ZoneId, CZone*> g_PZoneList; // Global array of pointers for zones
 namespace
 {
 
-constexpr uint16 kDefaultMobDelay            = 240;
-constexpr uint16 kDefaultMobDamageMultiplier = 100;
-
+using WeatherDataset      = xi::data::datasets::weather::Dataset;
 using ZoneSettingsDataset = xi::data::datasets::zones::settings::Dataset;
 using NpcsDataset         = xi::data::datasets::zones::npcs::Dataset;
 using MobsDataset         = xi::data::datasets::zones::mobs::Dataset;
 using RegionsDataset      = xi::data::datasets::zones::regions::Dataset;
-
-Synchronized<std::deque<CMobSpellList>> ownedSpellLists;
 
 #ifdef XI_LITE
 std::unordered_map<xi::ZoneId, std::vector<xi::data::TransportData>> zoneTransports;
@@ -90,115 +91,8 @@ struct ZoneEntityFiles
     std::optional<xi::data::Mobs> Mobs;
 };
 
-// Loot is named in the files, so it resolves here, where the item table exists.
-auto buildDropList(const xi::ZoneId zoneId, const std::string& templateName, const xi::data::LootData& loot) -> const DropList_t*
+void InsertNPCs(CZone* PZone, CInstance* PInstance, const xi::data::Npcs& npcs)
 {
-    // Zones build these on worker threads, and every mob holds a pointer, so a deque keeps the earlier entries put.
-    static Synchronized<std::deque<DropList_t>> ownedDropLists;
-
-#ifdef XI_LITE
-    // Zones load again after an unload. Their lists are kept, so they are
-    // built once.
-    static Synchronized<HashMap<std::string, const DropList_t*>> builtDropLists;
-
-    const auto key = fmt::format("{}:{}", static_cast<uint32>(zoneId), templateName);
-    if (const auto* built = builtDropLists.read([&](const auto& lists) -> const DropList_t*
-                                                {
-                                                    const auto found = lists.find(key);
-                                                    return found == lists.end() ? nullptr : found->second;
-                                                }))
-    {
-        return built;
-    }
-#endif
-
-    const auto resolve = [&](const std::string& name) -> uint16
-    {
-        if (name == "nothing")
-        {
-            return 0;
-        }
-
-        const auto itemId = xi::items::lookupIdByName(name);
-        if (!itemId)
-        {
-            ShowCriticalFmt("buildDropList: template '{}' in zone {} names unknown or ambiguous item '{}'", templateName, static_cast<uint32>(zoneId), name);
-            std::exit(-1);
-        }
-
-        return *itemId;
-    };
-
-    DropList_t dropList;
-
-    for (const auto& roll : loot.Drops)
-    {
-        if (roll.OneOf.empty())
-        {
-            dropList.Items.emplace_back(DROP_NORMAL, resolve(roll.Item), roll.Chance);
-            continue;
-        }
-
-        auto& group = dropList.Groups.emplace_back(roll.Chance);
-        for (const auto& [name, weight] : roll.OneOf)
-        {
-            group.Items.emplace_back(DROP_GROUPED, resolve(name), weight);
-        }
-    }
-
-    for (const auto& name : loot.Steal)
-    {
-        dropList.Items.emplace_back(DROP_STEAL, resolve(name), 0);
-    }
-
-    // Despoil keeps its weights, though the engine picks uniformly.
-    for (const auto& [name, weight] : loot.Despoil)
-    {
-        dropList.Items.emplace_back(DROP_DESPOIL, resolve(name), weight);
-    }
-
-    const auto* owned = ownedDropLists.write([&](auto& lists) -> const DropList_t*
-                                             {
-                                                 return &lists.emplace_back(std::move(dropList));
-                                             });
-#ifdef XI_LITE
-    builtDropLists.write([&](auto& lists)
-                         {
-                             lists[key] = owned;
-                         });
-#endif
-    return owned;
-}
-
-auto buildSpellList(const xi::ZoneId zoneId, const std::string& templateName, const std::vector<std::string>& spells) -> CMobSpellList*
-{
-    CMobSpellList spellList(std::nullopt);
-
-    for (const auto& name : spells)
-    {
-        const auto spellId = spell::lookupIdByName(name);
-        if (!spellId)
-        {
-            ShowCriticalFmt("buildSpellList: template '{}' in zone {} names unknown spell '{}'", templateName, static_cast<uint32>(zoneId), name);
-            std::exit(-1);
-        }
-
-        spellList.AddSpell(*spellId, 0, 255);
-    }
-
-    return ownedSpellLists.write([&](auto& lists) -> CMobSpellList*
-                                 {
-                                     return &lists.emplace_back(std::move(spellList));
-                                 });
-}
-
-void InsertNPCs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Npcs& npcs)
-{
-    if ((PZone->GetTypeMask() & xi::ZoneType::Instanced) != xi::ZoneType::Unknown)
-    {
-        return;
-    }
-
     std::vector<std::pair<CNpcEntity*, const xi::data::ElevatorData*>> lifts;
 
     for (const auto& entry : npcs)
@@ -206,6 +100,8 @@ void InsertNPCs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Npcs& npc
         auto* PNpc   = new CNpcEntity;
         PNpc->targid = entry.ActIndex;
         PNpc->id     = entry.Id;
+
+        PNpc->PInstance = PInstance;
 
         PNpc->name       = entry.Script;
         PNpc->packetName = entry.DisplayName;
@@ -243,8 +139,12 @@ void InsertNPCs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Npcs& npc
         // same way with main.ANCESTRY_MOOGLES; comforts.lua makes the service free.
         const bool ancestryMoogle = std::string_view(entry.Script).starts_with("Ancestry_Moogle") &&
                                     settings::get<uint8>("main.ANCESTRY_MOOGLES") == 1;
+        // (2026-12-23, Minx, Dexee; the user: like the Ephemeral Moogles, on by default) the towns' Porter Moogles (Moogle
+        // Storage Slips, Abyssea era) the same way with main.PORTER_MOOGLES.
+        const bool porterMoogle = std::string_view(entry.Script).starts_with("Porter_Moogle") &&
+                                  settings::get<uint8>("main.PORTER_MOOGLES") == 1;
 
-        if (!ephemeralMoogle && !ancestryMoogle && !luautils::IsContentEnabled(entry.Content))
+        if (!ephemeralMoogle && !ancestryMoogle && !porterMoogle && !luautils::IsContentEnabled(entry.Content))
         {
             PNpc->loc.p.x = 0.f;
             PNpc->loc.p.y = 0.f;
@@ -267,32 +167,17 @@ void InsertNPCs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Npcs& npc
     // Held back until the zone is whole, because a lift names doors that may not have been inserted yet.
     for (const auto& [PPlatform, lift] : lifts)
     {
-        ElevatorHandler::getInstance()->addElevator(zoneId, PPlatform, *lift);
+        ElevatorHandler::getInstance()->addElevator(PZone->GetID(), PPlatform, *lift);
     }
 }
 
-void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mobs, const uint8 normalLevelRangeMin, const uint8 normalLevelRangeMax)
+void InsertMobs(CZone* PZone, CInstance* PInstance, const HashMap<std::string, mobutils::MobTemplate>& zoneTemplates, const std::vector<xi::data::MobSpawnData>& spawns, const std::vector<xi::data::MobSlotData>& slots)
 {
+    const auto zoneId   = PZone->GetID();
     const auto zoneType = PZone->GetTypeMask();
-    if ((zoneType & xi::ZoneType::Instanced) != xi::ZoneType::Unknown)
-    {
-        return;
-    }
 
-    HashMap<std::string, const DropList_t*> dropListByTemplate;
-    HashMap<std::string, CMobSpellList*>    spellListByTemplate;
-    for (const auto& [name, mobTemplate] : mobs.Templates)
-    {
-        if (!mobTemplate.Loot.empty())
-        {
-            dropListByTemplate[name] = buildDropList(zoneId, name, mobTemplate.Loot);
-        }
-
-        if (!mobTemplate.Spells.empty())
-        {
-            spellListByTemplate[name] = buildSpellList(zoneId, name, mobTemplate.Spells);
-        }
-    }
+    const auto normalLevelRangeMin = settings::get<uint8>("main.NORMAL_MOB_MAX_LEVEL_RANGE_MIN");
+    const auto normalLevelRangeMax = settings::get<uint8>("main.NORMAL_MOB_MAX_LEVEL_RANGE_MAX");
 
     struct SlotPlacement
     {
@@ -302,7 +187,7 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
     };
 
     HashMap<uint16, SlotPlacement> slotByActIndex;
-    for (const auto& slot : mobs.Slots)
+    for (const auto& slot : slots)
     {
         // A lost roll falls back on the members without a chance, so a slot without one comes up empty.
         if (std::ranges::count(slot.Members, uint8{ 0 }, &xi::data::MobSlotMemberData::Chance) == 0)
@@ -316,7 +201,7 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
         }
     }
 
-    for (const auto& spawn : mobs.Spawns)
+    for (const auto& spawn : spawns)
     {
         // A spawn with no template, or no position, only reserves its targid for script lookups.
         if (spawn.TemplateName.empty() || !spawn.Placed)
@@ -324,9 +209,9 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
             continue;
         }
 
-        const auto& mobTemplate = mobs.Templates.at(spawn.TemplateName);
+        const auto& mobTemplate = zoneTemplates.at(spawn.TemplateName);
 
-        if (!luautils::IsContentEnabled(mobTemplate.Content))
+        if (!luautils::IsContentEnabled(mobTemplate.Data.Content))
         {
             continue;
         }
@@ -349,62 +234,19 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
         {
             auto* PMob = new CMobEntity;
 
-            PMob->name       = spawn.Script;
-            PMob->packetName = mobTemplate.DisplayName;
-            PMob->id         = spawn.Id;
-            PMob->targid     = spawn.ActIndex;
+            PMob->name   = spawn.Script;
+            PMob->id     = spawn.Id;
+            PMob->targid = spawn.ActIndex;
+
+            PMob->PInstance = PInstance;
 
             PMob->m_SpawnPoint = spawn.Position;
             PMob->loc.p        = PMob->m_SpawnPoint;
 
-            if (const auto dropList = dropListByTemplate.find(spawn.TemplateName); dropList != dropListByTemplate.end())
-            {
-                PMob->m_DropList = dropList->second;
-            }
-
             PMob->m_minLevel = spawn.MinLevel;
             PMob->m_maxLevel = spawn.MaxLevel;
 
-            PMob->m_Type = mobTemplate.Type;
-
-            PMob->m_Species = static_cast<uint16>(mobTemplate.Species);
-
-            // Merge the whole chain of attributes:
-            // Ecosystem -> Family -> Species -> Templates -> Spawn
-            auto attributes = mobutils::GetSpeciesData(PMob->m_Species).MobAttributes;
-            xi::data::applyOverrides(attributes, mobTemplate.Attributes);
-            xi::data::applyOverrides(attributes, spawn.Attributes);
-
-            // And apply it!
-            mobutils::ApplySpecies(PMob, attributes);
-
-            // The weapon's own defaults are not a mob's, so these are always applied.
-            auto* mainWeapon = static_cast<CItemWeapon*>(PMob->m_Weapons[SLOT_MAIN]);
-            mainWeapon->setMaxHit(1);
-            mainWeapon->setSkillType(attributes.CombatSkill.value_or(xi::SkillType::None));
-            mainWeapon->setDelay(attributes.Delay.value_or(kDefaultMobDelay));
-            mainWeapon->setBaseDelay(attributes.Delay.value_or(kDefaultMobDelay));
-
-            PMob->m_dmgMult = attributes.DamageMultiplier.value_or(kDefaultMobDamageMultiplier);
-
-            if (attributes.Look)
-            {
-                PMob->look = look_t(attributes.Look->data());
-            }
-
-            PMob->HPmodifier = attributes.Stats.HP;
-            PMob->MPmodifier = attributes.Stats.MP;
-
-            PMob->m_RespawnTime = std::chrono::seconds(attributes.Respawn.value_or(0));
-            PMob->m_SpawnType   = attributes.SpawnType.value_or(xi::SpawnType::Normal);
-
-            if (attributes.SpawnWindow)
-            {
-                PMob->setSpawnWindow(attributes.SpawnWindow->first, attributes.SpawnWindow->second);
-            }
-
-            PMob->m_name_prefix = attributes.NamePrefix.value_or(0);
-            PMob->loc.p.moving  = attributes.Moving.value_or(0);
+            mobutils::ApplyTemplate(PMob, mobTemplate, spawn.Attributes);
 
             // main.NORMAL_MOB_MAX_LEVEL_RANGE_MIN/MAX let a server flatten normal mob levels; notorious mobs keep theirs.
             const bool isNotorious = (PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal;
@@ -417,34 +259,6 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
             {
                 PMob->m_maxLevel = normalLevelRangeMax;
             }
-
-            PMob->m_flags      = static_cast<xi::EntityFlags>(attributes.EntityFlags.value_or(0));
-            PMob->animation    = attributes.Animation.value_or(xi::Animation::None);
-            PMob->animationsub = attributes.AnimationSub.value_or(0);
-            if (PMob->animationsub != 0)
-            {
-                PMob->setMobMod(xi::MobMod::SpawnAnimationsub, PMob->animationsub);
-            }
-
-            if (const auto spellList = spellListByTemplate.find(spawn.TemplateName); spellList != spellListByTemplate.end())
-            {
-                PMob->m_SpellListContainer = spellList->second;
-            }
-            else
-            {
-                PMob->m_SpellListContainer = mobSpellList::GetMobSpellList(mobTemplate.SpellList);
-            }
-
-            PMob->m_Pool  = mobTemplate.Id;
-            PMob->m_Title = mobTemplate.Title;
-
-            PMob->allegiance      = mobTemplate.Allegiance;
-            PMob->namevis         = static_cast<xi::NameVis>(attributes.NameVis.value_or(0));
-            PMob->modelHitboxSize = std::max<float>(0.0f, attributes.Hitbox.value_or(0) / 10.f);
-            PMob->modelSize       = attributes.ModelSize.value_or(0);
-
-            PMob->m_roamFlags    = mobTemplate.RoamFlags;
-            PMob->m_MobSkillList = mobTemplate.SkillList;
 
             if (!spawn.Regions.empty())
             {
@@ -485,20 +299,6 @@ void InsertMobs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Mobs& mob
             if ((zoneType & xi::ZoneType::Dynamis) != xi::ZoneType::Unknown)
             {
                 PMob->setMobMod(xi::MobMod::Charmable, 0);
-            }
-
-            // must be here first to define mobmods
-            mobutils::InitializeMob(PMob);
-
-            // species chain first, then the template over it
-            for (const auto& [id, value] : attributes.Mods)
-            {
-                PMob->addModifier(id, value);
-            }
-
-            for (const auto& [id, value] : attributes.MobMods)
-            {
-                PMob->setMobMod(id, value);
             }
 
             PZone->InsertMOB(PMob);
@@ -579,6 +379,78 @@ auto unloadLeftZones(Scheduler& scheduler, const std::vector<xi::ZoneId>& keep) 
 }
 #endif
 
+std::map<xi::WeatherPool, xi::weather::WeatherSchedule> weatherSchedules;
+
+#ifdef XI_LITE
+// Every pool's cycle rolled at the start takes 15 MB, and most zones are
+// not loaded. A pool is rolled when a zone of it loads. Zones that share a
+// pool share its schedule, which is freed with the last of them.
+xi::data::WeatherPools weatherPools;
+std::map<xi::WeatherPool, std::weak_ptr<const xi::weather::WeatherSchedule>> rolledPools;
+
+void startPoolWeather(CZone* PZone)
+{
+    const auto poolId   = PZone->weatherPool();
+    auto       schedule = rolledPools[poolId].lock();
+    if (!schedule)
+    {
+        const auto pool = std::ranges::find(weatherPools, poolId, &xi::data::WeatherPoolData::Id);
+        if (pool == weatherPools.end())
+        {
+            return;
+        }
+
+        xi::weather::WeatherStream stream;
+        schedule            = std::make_shared<const xi::weather::WeatherSchedule>(xi::weather::rollCycle(*pool, stream));
+        rolledPools[poolId] = schedule;
+    }
+
+    PZone->StartWeather(std::move(schedule));
+}
+#endif
+
+// XI: Forever Offline (2026-12-27, Meli): the setting a zone's expansion is switched on with, nullptr for a zone of the
+// base game, Zilart, Chains of Promathia or Treasures of Aht Urhgan. With the setting at 0 the zone is not loaded when
+// the server starts (its monsters cost CPU and memory for nobody); it is loaded when somebody enters it after all.
+auto expansionSetting(const xi::ZoneId zoneId) -> const char*
+{
+    const auto id      = static_cast<uint16>(zoneId);
+    const auto between = [&](const uint16 first, const uint16 last)
+    {
+        return id >= first && id <= last;
+    };
+    const auto anyOf = [&](const std::initializer_list<uint16> ids)
+    {
+        return std::ranges::contains(ids, id);
+    };
+
+    // The [S] areas, Everbloom Hollow, Ruhotz Silvermines, Ghoyu's Reverie, Walk of Echoes
+    if (between(80, 99) || between(136, 138) || anyOf({ 129, 155, 156, 164, 171, 175, 182 }))
+    {
+        return "main.ENABLE_WOTG";
+    }
+
+    // Abyssea, Legion, Provenance
+    if (between(215, 218) || between(253, 255) || anyOf({ 15, 45, 132, 183, 222, 287 }))
+    {
+        return "main.ENABLE_ABYSSEA";
+    }
+
+    // Adoulin and Ra'Kaznar
+    if (between(256, 278) || between(280, 285) || anyOf({ 133, 189 }))
+    {
+        return "main.ENABLE_SOA";
+    }
+
+    // Escha, Reisenjima, Dynamis Divergence, the later Walks of Echoes, Throne Room [V], Gwora
+    if (between(288, 299) || anyOf({ 229, 279 }))
+    {
+        return "main.ENABLE_ROV";
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 /************************************************************************
@@ -597,8 +469,7 @@ void TOTDChange(const vanadiel_time::TOTD TOTD)
 
 /************************************************************************
  *                                                                       *
- *  Initialize weather for each zone and launch task if not weather      *
- *  static                                                               *
+ *  Roll the weather of every pool and start it in each zone             *
  *                                                                       *
  ************************************************************************/
 
@@ -606,17 +477,31 @@ void InitializeWeather()
 {
     TracyZoneScoped;
 
+#ifdef XI_LITE
+    weatherPools = xi::data::loadDataset<WeatherDataset>();
     for (const auto PZone : g_PZoneList | std::views::values)
     {
-        if (!PZone->weather().isStatic())
+        startPoolWeather(PZone);
+    }
+
+    ShowDebug("InitializeWeather Finished");
+    return;
+#endif
+
+    xi::weather::WeatherStream stream;
+    for (const auto& pool : xi::data::loadDataset<WeatherDataset>())
+    {
+        weatherSchedules.try_emplace(pool.Id, xi::weather::rollCycle(pool, stream));
+    }
+
+    for (const auto PZone : g_PZoneList | std::views::values)
+    {
+        if (const auto schedule = weatherSchedules.find(PZone->weatherPool()); schedule != weatherSchedules.end())
         {
-            PZone->UpdateWeather();
-        }
-        else
-        {
-            PZone->SetWeather(PZone->weather().entryForDay(0).common);
+            PZone->StartWeather(schedule->second);
         }
     }
+
     ShowDebug("InitializeWeather Finished");
 }
 
@@ -814,7 +699,7 @@ auto LoadNPCList(Scheduler& scheduler, const std::vector<xi::ZoneId>& zoneIds, c
 
                         if (const auto& npcs = records.Npcs)
                         {
-                            InsertNPCs(PZone, zoneId, *npcs);
+                            InsertNPCs(PZone, nullptr, *npcs);
                         }
                     });
             }
@@ -911,9 +796,6 @@ auto LoadMOBList(Scheduler& scheduler, const std::vector<xi::ZoneId>& zoneIds, c
 
     ShowInfo("Loading Mobs");
 
-    const auto normalLevelRangeMin = settings::get<uint8>("main.NORMAL_MOB_MAX_LEVEL_RANGE_MIN");
-    const auto normalLevelRangeMax = settings::get<uint8>("main.NORMAL_MOB_MAX_LEVEL_RANGE_MAX");
-
     co_await runOnWorkerThreads(
         scheduler,
         zoneIds.size(),
@@ -922,15 +804,13 @@ auto LoadMOBList(Scheduler& scheduler, const std::vector<xi::ZoneId>& zoneIds, c
             for (const auto& [zoneId, records] : std::views::zip(zoneIds, parsed))
             {
                 add(
-                    [normalLevelRangeMin, normalLevelRangeMax, zoneId, &records]()
+                    [PZone = g_PZoneList[zoneId], &zoneTemplates = mobutils::GetTemplates(zoneId), &records]()
                     {
                         TracyZoneScoped;
 
-                        auto* PZone = g_PZoneList[zoneId];
-
                         if (const auto& mobs = records.Mobs)
                         {
-                            InsertMobs(PZone, zoneId, *mobs, normalLevelRangeMin, normalLevelRangeMax);
+                            InsertMobs(PZone, nullptr, zoneTemplates, mobs->Spawns, mobs->Slots);
                         }
                     });
             }
@@ -950,16 +830,9 @@ auto LoadMOBList(Scheduler& scheduler, const std::vector<xi::ZoneId>& zoneIds, c
                 });
 
             PZone->ForEachMob(
-                [&PZone](CMobEntity* PMob)
+                [](CMobEntity* PMob)
                 {
-                    luautils::OnMobInitialize(PMob);
-                    PZone->FindPartyForMob(PMob);
-
-                    luautils::ApplyMixins(PMob);
-                    luautils::ApplyZoneMixins(PMob);
-
-                    PMob->saveModifiers();
-                    PMob->saveMobModifiers();
+                    mobutils::RunInitScripts(PMob);
 
                     // Allow the mob to respawn if it is NOT a lottery, scripted, or windowed spawn
                     PMob->m_AllowRespawn = !(PMob->m_SpawnType == xi::SpawnType::Lottery ||
@@ -1093,6 +966,8 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     liteprof::Steps steps("zone " + std::to_string(static_cast<uint16>(zonesIdsToLoad.front())));
 #endif
 
+    lazyLoad.loading.insert(zonesIdsToLoad.begin(), zonesIdsToLoad.end());
+
     for (auto zoneId : zonesIdsToLoad)
     {
         g_PZoneList[zoneId] = CreateZone(scheduler, config, zoneId);
@@ -1178,6 +1053,27 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     steps.done("regions");
 #endif
 
+    // Built here, on the main thread, because the workers below only read them.
+    for (auto&& [zoneId, records] : std::views::zip(zonesIdsToLoad, parsed))
+    {
+        if (records.Mobs)
+        {
+            mobutils::LoadTemplates(zoneId, std::move(records.Mobs->Templates));
+        }
+
+        // The entities of an instanced zone join its instances, not the zone.
+        if ((g_PZoneList[zoneId]->GetTypeMask() & xi::ZoneType::Instanced) != xi::ZoneType::Unknown)
+        {
+            instanceutils::LoadZone(zoneId, std::move(records.Mobs).value_or(xi::data::Mobs{}), std::move(records.Npcs).value_or(xi::data::Npcs{}));
+            records = {};
+        }
+        else if (std::filesystem::exists(xi::data::zoneFilePath(zoneId, "instances")))
+        {
+            ShowCriticalFmt("{} is not valid: zone {} is not instanced", xi::data::zoneFilePath(zoneId, "instances"), static_cast<uint16>(zoneId));
+            std::exit(-1);
+        }
+    }
+
     co_await LoadNPCList(scheduler, zonesIdsToLoad, parsed);
 #ifdef XI_LITE
     steps.done("npcs");
@@ -1211,10 +1107,43 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     for (auto zoneId : zonesIdsToLoad)
     {
         g_PZoneList[zoneId]->createZoneTimers();
+        lazyLoad.loading.erase(zoneId);
+    }
+
+#ifdef XI_LITE
+    for (const auto zoneId : zonesIdsToLoad)
+    {
+        startPoolWeather(g_PZoneList[zoneId]);
+    }
+#endif
+
+    // XI: Forever Offline: a switched off expansion's zone entered later. The others got these when the server started.
+    if (lazyLoad.switchedOff && !weatherSchedules.empty())
+    {
+        for (const auto zoneId : zonesIdsToLoad)
+        {
+            auto* PZone = g_PZoneList[zoneId];
+            if (const auto schedule = weatherSchedules.find(PZone->weatherPool()); schedule != weatherSchedules.end())
+            {
+                PZone->StartWeather(schedule->second);
+            }
+
+            PZone->TOTDChange(vanadiel_time::get_totd());
+        }
     }
 #ifdef XI_LITE
     steps.done("initialize");
 #endif
+}
+
+void InsertInstanceEntities(CInstance* PInstance, const InstanceRecord& record)
+{
+    TracyZoneScoped;
+
+    const auto& templates = mobutils::GetTemplates(xi::data::entityZone(PInstance->GetZone()->GetID(), record.Data.Overlay));
+
+    InsertMobs(PInstance->GetZone(), PInstance, templates, record.Mobs, {});
+    InsertNPCs(PInstance->GetZone(), PInstance, record.Npcs);
 }
 
 auto LoadZoneList(Scheduler& scheduler, MapConfig config) -> Task<void>
@@ -1228,7 +1157,31 @@ auto LoadZoneList(Scheduler& scheduler, MapConfig config) -> Task<void>
         std::exit(1);
     }
 
-    co_await LoadZones(scheduler, config, zoneIds);
+    // XI: Forever Offline: the zones of switched off expansions wait until somebody enters them (expansionSetting)
+    std::vector<xi::ZoneId> now;
+    for (const auto zoneId : zoneIds)
+    {
+        const auto* setting = expansionSetting(zoneId);
+        if (setting == nullptr || settings::get<bool>(setting))
+        {
+            now.emplace_back(zoneId);
+        }
+    }
+
+    if (now.empty() || config.rebuildNavmeshes)
+    {
+        now = zoneIds;
+    }
+
+    if (now.size() < zoneIds.size())
+    {
+        ShowInfoFmt("{} zones of switched off expansions are left out until somebody enters them", zoneIds.size() - now.size());
+        lazyLoad.enabled      = true;
+        lazyLoad.switchedOff  = true;
+        lazyLoad.managedZones = std::set(zoneIds.begin(), zoneIds.end());
+    }
+
+    co_await LoadZones(scheduler, config, now);
     luautils::InitInteractionGlobal();
 }
 
@@ -1316,6 +1269,12 @@ auto GetManagedZones() -> std::vector<std::pair<xi::ZoneId, std::string>>
 // for requesting the zone is loaded if it isn't ready.
 auto IsZoneReady(Scheduler& scheduler, MapConfig config, xi::ZoneId zoneId) -> Task<bool>
 {
+    // XI: Forever Offline: still loading (somebody else got here first): ask again
+    if (lazyLoad.switchedOff && lazyLoad.loading.contains(zoneId))
+    {
+        co_return false;
+    }
+
     // Zone already loaded, or lazy loading disabled (all zones loaded at startup)
     if (GetZone(zoneId) || !lazyLoad.enabled)
     {

@@ -25,9 +25,14 @@
 #include "enums/msg_std.h"
 #include "items.h"
 #include "items/item_linkshell.h"
+#include "items/transactions/item_claim.h"
 #include "linkshell.h"
+#include "lua/luautils.h"
 #include "packets/c2s/validation.h"
+#include "packets/s2c/0x01d_item_same.h"
+#include "packets/s2c/0x020_item_attr.h"
 #include "utils/charutils.h"
+#include "utils/itemutils.h"
 
 namespace
 {
@@ -102,6 +107,12 @@ void GP_CLI_COMMAND_ITEM_DUMP::process(MapSession* PSession, CCharEntity* PChar)
         }
     }
 
+    // A zero-count request must not discard the entire slot or break a shell.
+    if (this->ItemNum == 0)
+    {
+        return;
+    }
+
     // Break linkshell if the main shell was disposed of.
     if (auto* itemLinkshell = dynamic_cast<CItemLinkshell*>(PItem))
     {
@@ -132,7 +143,46 @@ void GP_CLI_COMMAND_ITEM_DUMP::process(MapSession* PSession, CCharEntity* PChar)
         return;
     }
 
-    // Otherwise, to the recycle bin!
-    // Note: AddItemToRecycleBin moves the whole item without using ItemNum which is not retail accurate.
+    // The whole-slot path below cannot represent a partial discard. Keep the
+    // source slot and recycle only the requested count, or leave both alone.
+    if (this->ItemNum < PItem->getQuantity())
+    {
+        auto* bin = PChar->getStorage(xi::Container::RecycleBin);
+        if (bin->GetFreeSlotsCount() == 0)
+        {
+            // Do not evict a different item before a split that could fail.
+            PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(PItem->getID(), MsgStd::UnableToThrowAway);
+            // Confirm the unchanged stack so the client can retry.
+            PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItem, xi::Container::Inventory, this->ItemIndex);
+            PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+            return;
+        }
+
+        auto part = xi::items::clone(*PItem);
+        if (!part)
+        {
+            return;
+        }
+        part->setQuantity(this->ItemNum);
+
+        const auto itemId = PItem->getID();
+        auto       tx     = ItemClaimTransaction::start(PChar);
+        if (!tx || !tx->claimSlot(xi::Container::Inventory, this->ItemIndex) ||
+            !tx->take(xi::Container::Inventory, this->ItemIndex, this->ItemNum))
+        {
+            return;
+        }
+
+        const auto slot = tx->give(xi::Container::RecycleBin, std::move(part));
+        if (!slot || !tx->commit())
+        {
+            return;
+        }
+
+        PChar->pushPacket<GP_SERV_COMMAND_MESSAGE>(nullptr, itemId, this->ItemNum, MsgStd::ThrowAway);
+        luautils::OnItemDrop(PChar, bin->GetItem(*slot), IsRecycleBin::Yes);
+        return;
+    }
+
     charutils::AddItemToRecycleBin(PChar, this->Category, this->ItemIndex, this->ItemNum);
 }

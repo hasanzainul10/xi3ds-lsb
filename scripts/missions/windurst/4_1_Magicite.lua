@@ -214,20 +214,22 @@ mission.sections =
                 end,
             },
 
+            -- (2026-12-15, Discord Hasuko: "you got <blank> on ya?") Muckvix's lines name the Yagudo Torch: the events
+            -- were started without it
             ['Muckvix'] =
             {
                 onTrigger = function(player, npc)
                     if not player:hasKeyItem(xi.keyItem.YAGUDO_TORCH) then
                         if mission:getVar(player, 'Option') == 1 then
-                            return mission:progressEvent(184)
+                            return mission:progressEvent(184, xi.keyItem.YAGUDO_TORCH, xi.keyItem.YAGUDO_TORCH)
                         else
-                            return mission:event(80)
+                            return mission:event(80, xi.keyItem.YAGUDO_TORCH, xi.keyItem.YAGUDO_TORCH)
                         end
                     else
                         if mission:getVar(player, 'Option') == 2 then
-                            return mission:event(81)
+                            return mission:event(81, xi.keyItem.YAGUDO_TORCH, xi.keyItem.YAGUDO_TORCH)
                         else
-                            return mission:event(79)
+                            return mission:event(79, xi.keyItem.YAGUDO_TORCH, xi.keyItem.YAGUDO_TORCH)
                         end
                     end
                 end,

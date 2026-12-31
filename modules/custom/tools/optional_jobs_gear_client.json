@@ -1,0 +1,759 @@
+{
+ "armour": [
+  {
+   "id": 24348,
+   "name": "Geomancer's Mitaines",
+   "job": "GEO",
+   "slot": "hands",
+   "level": 52,
+   "donor": 28066,
+   "text": [
+    "DEF 13",
+    "MP +15",
+    "MND +3",
+    "Geomancy skill +5"
+   ]
+  },
+  {
+   "id": 24349,
+   "name": "Geomancer's Sandals",
+   "job": "GEO",
+   "slot": "feet",
+   "level": 54,
+   "donor": 28346,
+   "text": [
+    "DEF 11",
+    "MP +12",
+    "INT +2",
+    "Handbell skill +5"
+   ]
+  },
+  {
+   "id": 24350,
+   "name": "Geomancer's Galero",
+   "job": "GEO",
+   "slot": "head",
+   "level": 56,
+   "donor": 27786,
+   "text": [
+    "DEF 17",
+    "MP +15",
+    "INT +4",
+    "Elemental skill +5",
+    "Cardinal Chant +10 %"
+   ]
+  },
+  {
+   "id": 24351,
+   "name": "Geomancer's Pants",
+   "job": "GEO",
+   "slot": "legs",
+   "level": 58,
+   "donor": 28206,
+   "text": [
+    "DEF 27",
+    "MP +20",
+    "MND +2",
+    "Spell interruption -10 %"
+   ]
+  },
+  {
+   "id": 24352,
+   "name": "Geomancer's Tunic",
+   "job": "GEO",
+   "slot": "body",
+   "level": 60,
+   "donor": 27926,
+   "text": [
+    "DEF 38",
+    "MP +20",
+    "INT +2",
+    "MND +2",
+    "Dark skill +10",
+    "Life Cycle gives the luopan 20 % more HP"
+   ]
+  },
+  {
+   "id": 24353,
+   "name": "Lodestone Mitaines",
+   "job": "GEO",
+   "slot": "hands",
+   "level": 71,
+   "donor": 27016,
+   "text": [
+    "DEF 14",
+    "MP +20",
+    "INT +3",
+    "MND +3",
+    "Full Circle returns 10 % more MP"
+   ]
+  },
+  {
+   "id": 24354,
+   "name": "Lodestone Sandals",
+   "job": "GEO",
+   "slot": "feet",
+   "level": 72,
+   "donor": 27368,
+   "text": [
+    "DEF 13",
+    "MP +20",
+    "AGI +3",
+    "Enfeebling skill +7"
+   ]
+  },
+  {
+   "id": 24355,
+   "name": "Lodestone Pants",
+   "job": "GEO",
+   "slot": "legs",
+   "level": 73,
+   "donor": 27192,
+   "text": [
+    "DEF 27",
+    "HP +15",
+    "MP +15",
+    "INT +4",
+    "Indi spells +15 s"
+   ]
+  },
+  {
+   "id": 24356,
+   "name": "Lodestone Tunic",
+   "job": "GEO",
+   "slot": "body",
+   "level": 74,
+   "donor": 26840,
+   "text": [
+    "DEF 38",
+    "HP +15",
+    "MP +20",
+    "INT +3",
+    "MND +3",
+    "Magic Attack +3",
+    "Geomancy skill +5"
+   ]
+  },
+  {
+   "id": 24357,
+   "name": "Lodestone Galero",
+   "job": "GEO",
+   "slot": "head",
+   "level": 75,
+   "donor": 26664,
+   "text": [
+    "DEF 16",
+    "HP +10",
+    "MP +10",
+    "MND +5",
+    "Bolster +30 s"
+   ]
+  },
+  {
+   "id": 24358,
+   "name": "Geomancer's Mitaines +1",
+   "job": "GEO",
+   "slot": "hands",
+   "level": 74,
+   "donor": 28066,
+   "text": [
+    "DEF 14",
+    "MP +20",
+    "MND +5",
+    "Geomancy skill +7"
+   ]
+  },
+  {
+   "id": 24359,
+   "name": "Geomancer's Sandals +1",
+   "job": "GEO",
+   "slot": "feet",
+   "level": 74,
+   "donor": 28346,
+   "text": [
+    "DEF 12",
+    "MP +17",
+    "INT +4",
+    "Handbell skill +7"
+   ]
+  },
+  {
+   "id": 24360,
+   "name": "Geomancer's Galero +1",
+   "job": "GEO",
+   "slot": "head",
+   "level": 74,
+   "donor": 27786,
+   "text": [
+    "DEF 18",
+    "MP +20",
+    "INT +6",
+    "Elemental skill +7",
+    "Cardinal Chant +15 %"
+   ]
+  },
+  {
+   "id": 24361,
+   "name": "Geomancer's Pants +1",
+   "job": "GEO",
+   "slot": "legs",
+   "level": 74,
+   "donor": 28206,
+   "text": [
+    "DEF 28",
+    "MP +25",
+    "MND +4",
+    "Spell interruption -12 %"
+   ]
+  },
+  {
+   "id": 24362,
+   "name": "Geomancer's Tunic +1",
+   "job": "GEO",
+   "slot": "body",
+   "level": 74,
+   "donor": 27926,
+   "text": [
+    "DEF 39",
+    "MP +25",
+    "INT +4",
+    "MND +4",
+    "Dark skill +12",
+    "Life Cycle gives the luopan 30 % more HP"
+   ]
+  },
+  {
+   "id": 24363,
+   "name": "Runeist's Mitons",
+   "job": "RUN",
+   "slot": "hands",
+   "level": 52,
+   "donor": 28067,
+   "text": [
+    "DEF 15",
+    "HP +12",
+    "DEX +3",
+    "AGI +3",
+    "Enhancing skill +10"
+   ]
+  },
+  {
+   "id": 24364,
+   "name": "Runeist's Bandeau",
+   "job": "RUN",
+   "slot": "head",
+   "level": 54,
+   "donor": 27787,
+   "text": [
+    "DEF 20",
+    "HP +12",
+    "AGI +4",
+    "Enmity +2"
+   ]
+  },
+  {
+   "id": 24365,
+   "name": "Runeist's Bottes",
+   "job": "RUN",
+   "slot": "feet",
+   "level": 56,
+   "donor": 28347,
+   "text": [
+    "DEF 14",
+    "HP +10",
+    "AGI +3",
+    "Evasion +5",
+    "Magic Evasion +5",
+    "Pflug +5"
+   ]
+  },
+  {
+   "id": 24366,
+   "name": "Runeist's Trousers",
+   "job": "RUN",
+   "slot": "legs",
+   "level": 58,
+   "donor": 28207,
+   "text": [
+    "DEF 32",
+    "HP +12",
+    "VIT +3",
+    "Divine skill +10"
+   ]
+  },
+  {
+   "id": 24367,
+   "name": "Runeist's Coat",
+   "job": "RUN",
+   "slot": "body",
+   "level": 60,
+   "donor": 27927,
+   "text": [
+    "DEF 42",
+    "HP +20",
+    "STR +3",
+    "VIT +3",
+    "Enmity +3",
+    "Vallation and Valiance +10 s"
+   ]
+  },
+  {
+   "id": 24368,
+   "name": "Sigil Mitons",
+   "job": "RUN",
+   "slot": "hands",
+   "level": 71,
+   "donor": 27018,
+   "text": [
+    "DEF 16",
+    "HP +15",
+    "DEX +4",
+    "Accuracy +5",
+    "Swordplay starts 3 higher"
+   ]
+  },
+  {
+   "id": 24369,
+   "name": "Sigil Bandeau",
+   "job": "RUN",
+   "slot": "head",
+   "level": 72,
+   "donor": 26666,
+   "text": [
+    "DEF 20",
+    "HP +20",
+    "VIT +4",
+    "Enmity +4"
+   ]
+  },
+  {
+   "id": 24370,
+   "name": "Sigil Bottes",
+   "job": "RUN",
+   "slot": "feet",
+   "level": 73,
+   "donor": 27370,
+   "text": [
+    "DEF 15",
+    "HP +15",
+    "AGI +4",
+    "Evasion +7",
+    "Magic Evasion +7"
+   ]
+  },
+  {
+   "id": 24371,
+   "name": "Sigil Trousers",
+   "job": "RUN",
+   "slot": "legs",
+   "level": 74,
+   "donor": 27194,
+   "text": [
+    "DEF 30",
+    "HP +20",
+    "VIT +4",
+    "Physical damage taken -3 %"
+   ]
+  },
+  {
+   "id": 24372,
+   "name": "Sigil Coat",
+   "job": "RUN",
+   "slot": "body",
+   "level": 75,
+   "donor": 26842,
+   "text": [
+    "DEF 43",
+    "HP +30",
+    "STR +4",
+    "VIT +4",
+    "Enmity +4",
+    "Gambit +10 s"
+   ]
+  },
+  {
+   "id": 24373,
+   "name": "Runeist's Mitons +1",
+   "job": "RUN",
+   "slot": "hands",
+   "level": 74,
+   "donor": 28067,
+   "text": [
+    "DEF 16",
+    "HP +17",
+    "DEX +5",
+    "AGI +5",
+    "Enhancing skill +12"
+   ]
+  },
+  {
+   "id": 24374,
+   "name": "Runeist's Bandeau +1",
+   "job": "RUN",
+   "slot": "head",
+   "level": 74,
+   "donor": 27787,
+   "text": [
+    "DEF 21",
+    "HP +17",
+    "AGI +6",
+    "Enmity +3"
+   ]
+  },
+  {
+   "id": 24375,
+   "name": "Runeist's Bottes +1",
+   "job": "RUN",
+   "slot": "feet",
+   "level": 74,
+   "donor": 28347,
+   "text": [
+    "DEF 15",
+    "HP +15",
+    "AGI +5",
+    "Evasion +7",
+    "Magic Evasion +7",
+    "Pflug +7"
+   ]
+  },
+  {
+   "id": 24376,
+   "name": "Runeist's Trousers +1",
+   "job": "RUN",
+   "slot": "legs",
+   "level": 74,
+   "donor": 28207,
+   "text": [
+    "DEF 33",
+    "HP +17",
+    "VIT +5",
+    "Divine skill +12"
+   ]
+  },
+  {
+   "id": 24377,
+   "name": "Runeist's Coat +1",
+   "job": "RUN",
+   "slot": "body",
+   "level": 74,
+   "donor": 27927,
+   "text": [
+    "DEF 43",
+    "HP +25",
+    "STR +5",
+    "VIT +5",
+    "Enmity +4",
+    "Vallation and Valiance +12 s"
+   ]
+  },
+  {
+   "id": 24378,
+   "name": "Lodestone Mitaines +1",
+   "job": "GEO",
+   "slot": "hands",
+   "level": 75,
+   "donor": 27016,
+   "text": [
+    "DEF 15",
+    "MP +25",
+    "INT +4",
+    "MND +4",
+    "Full Circle returns 10 % more MP"
+   ]
+  },
+  {
+   "id": 24379,
+   "name": "Lodestone Sandals +1",
+   "job": "GEO",
+   "slot": "feet",
+   "level": 75,
+   "donor": 27368,
+   "text": [
+    "DEF 14",
+    "MP +25",
+    "AGI +4",
+    "Enfeebling skill +8"
+   ]
+  },
+  {
+   "id": 24380,
+   "name": "Lodestone Pants +1",
+   "job": "GEO",
+   "slot": "legs",
+   "level": 75,
+   "donor": 27192,
+   "text": [
+    "DEF 28",
+    "HP +20",
+    "MP +20",
+    "INT +5",
+    "Indi spells +18 s"
+   ]
+  },
+  {
+   "id": 24381,
+   "name": "Lodestone Tunic +1",
+   "job": "GEO",
+   "slot": "body",
+   "level": 75,
+   "donor": 26840,
+   "text": [
+    "DEF 39",
+    "HP +20",
+    "MP +25",
+    "INT +4",
+    "MND +4",
+    "Magic Attack +4",
+    "Geomancy skill +6"
+   ]
+  },
+  {
+   "id": 24382,
+   "name": "Lodestone Galero +1",
+   "job": "GEO",
+   "slot": "head",
+   "level": 75,
+   "donor": 26664,
+   "text": [
+    "DEF 17",
+    "HP +15",
+    "MP +15",
+    "MND +6",
+    "Bolster +30 s"
+   ]
+  },
+  {
+   "id": 24383,
+   "name": "Sigil Mitons +1",
+   "job": "RUN",
+   "slot": "hands",
+   "level": 75,
+   "donor": 27018,
+   "text": [
+    "DEF 17",
+    "HP +20",
+    "DEX +5",
+    "Accuracy +6",
+    "Swordplay starts 3 higher"
+   ]
+  },
+  {
+   "id": 24384,
+   "name": "Sigil Bandeau +1",
+   "job": "RUN",
+   "slot": "head",
+   "level": 75,
+   "donor": 26666,
+   "text": [
+    "DEF 21",
+    "HP +25",
+    "VIT +5",
+    "Enmity +5"
+   ]
+  },
+  {
+   "id": 24385,
+   "name": "Sigil Bottes +1",
+   "job": "RUN",
+   "slot": "feet",
+   "level": 75,
+   "donor": 27370,
+   "text": [
+    "DEF 16",
+    "HP +20",
+    "AGI +5",
+    "Evasion +8",
+    "Magic Evasion +8"
+   ]
+  },
+  {
+   "id": 24386,
+   "name": "Sigil Trousers +1",
+   "job": "RUN",
+   "slot": "legs",
+   "level": 75,
+   "donor": 27194,
+   "text": [
+    "DEF 31",
+    "HP +25",
+    "VIT +5",
+    "Physical damage taken -3 %"
+   ]
+  },
+  {
+   "id": 24387,
+   "name": "Sigil Coat +1",
+   "job": "RUN",
+   "slot": "body",
+   "level": 75,
+   "donor": 26842,
+   "text": [
+    "DEF 44",
+    "HP +35",
+    "STR +5",
+    "VIT +5",
+    "Enmity +5",
+    "Gambit +12 s"
+   ]
+  }
+ ],
+ "weapons": [
+  {
+   "id": 20776,
+   "name": "Beorc Sword",
+   "job": "RUN",
+   "level": 40,
+   "delay": 480,
+   "dmg": 52,
+   "text": [
+    "DMG:52 Delay:480",
+    "\"Magic Atk. Bonus\"+2",
+    "Evasion+4",
+    "Parrying skill +3"
+   ]
+  },
+  {
+   "id": 21124,
+   "name": "Dowser's Wand",
+   "job": "GEO",
+   "level": 40,
+   "delay": 216,
+   "dmg": 13,
+   "text": [
+    "DMG:13 Delay:216",
+    "INT+2",
+    "MND+2",
+    "\"Magic Atk. Bonus\"+2"
+   ]
+  },
+  {
+   "id": 21066,
+   "name": "Trial Wand",
+   "job": "GEO",
+   "level": 75,
+   "delay": 999,
+   "dmg": 1,
+   "text": [
+    "DMG:1 Delay:999"
+   ]
+  },
+  {
+   "id": 21067,
+   "name": "Nodal Wand",
+   "job": "GEO",
+   "level": 75,
+   "delay": 280,
+   "dmg": 1,
+   "text": [
+    "DMG:1 Delay:280"
+   ]
+  },
+  {
+   "id": 21068,
+   "name": "Nodal Wand",
+   "job": "GEO",
+   "level": 75,
+   "delay": 280,
+   "dmg": 21,
+   "text": [
+    "DMG:21 Delay:280"
+   ]
+  },
+  {
+   "id": 21069,
+   "name": "Nodal Wand",
+   "job": "GEO",
+   "level": 75,
+   "delay": 280,
+   "dmg": 40,
+   "text": [
+    "DMG:40 Delay:280"
+   ]
+  },
+  {
+   "id": 21070,
+   "name": "Idris",
+   "job": "GEO",
+   "level": 75,
+   "delay": 280,
+   "dmg": 40,
+   "text": [
+    "DMG:40 Delay:280",
+    "INT+5",
+    "MND+5",
+    "Magic Accuracy+5",
+    "Geomancy+2",
+    "Luopan: Damage taken -15%"
+   ]
+  },
+  {
+   "id": 20749,
+   "name": "Trial Blade",
+   "job": "RUN",
+   "level": 75,
+   "delay": 999,
+   "dmg": 1,
+   "text": [
+    "DMG:1 Delay:999"
+   ]
+  },
+  {
+   "id": 20750,
+   "name": "Lexeme Blade",
+   "job": "RUN",
+   "level": 75,
+   "delay": 489,
+   "dmg": 1,
+   "text": [
+    "DMG:1 Delay:489"
+   ]
+  },
+  {
+   "id": 20751,
+   "name": "Lexeme Blade",
+   "job": "RUN",
+   "level": 75,
+   "delay": 489,
+   "dmg": 80,
+   "text": [
+    "DMG:80 Delay:489"
+   ]
+  },
+  {
+   "id": 20752,
+   "name": "Lexeme Blade",
+   "job": "RUN",
+   "level": 75,
+   "delay": 489,
+   "dmg": 90,
+   "text": [
+    "DMG:90 Delay:489"
+   ]
+  },
+  {
+   "id": 20753,
+   "name": "Epeolatry",
+   "job": "RUN",
+   "level": 75,
+   "delay": 489,
+   "dmg": 90,
+   "text": [
+    "DMG:90 Delay:489",
+    "Enmity+5",
+    "Physical damage taken -5%"
+   ]
+  },
+  {
+   "id": 21461,
+   "name": "Filiae Bell",
+   "job": "GEO",
+   "level": 70,
+   "delay": 999,
+   "dmg": 0,
+   "text": [
+    "MP+30",
+    "Handbell skill +15"
+   ]
+  }
+ ]
+}

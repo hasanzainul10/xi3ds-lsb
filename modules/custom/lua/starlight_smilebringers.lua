@@ -58,6 +58,29 @@ local ITEM =
     ROAST_TURKEY     = 5620,
     JEUNOAN_TREE     = 138,
     GOBLIN_CHOCOLATE = 4495,
+    -- (2026-12-18, the owner: "like the Egg Hunt": the later years' Starlight prizes too, out of era or not)
+    LEAFKIN_BOPPER    = 21097, -- a level 1 club for every job
+    LEAFKIN_BOPPER_P1 = 21098,
+    STARLIGHT_HARP    = 18835, -- the 2026 prize
+    FROSTY_CAP        = 26728,
+    PICTURE_FRAME     = 3761,  -- Starlight Picture Frame
+    DREAM_PLATTER     = 140,
+    DREAM_COFFER      = 141,
+    DREAM_STOCKING    = 155,
+    CARILLON_VERMEIL  = 3643,
+    STARLIGHT_CAKE    = 3634,
+    ORCHESTRION       = 426,
+    SPINET            = 3677,
+    LEAF_BENCH        = 6412,  -- teaches the sitting emote when used
+}
+
+-- (2026-12-18) the Goblin Merrymakers' later prizes, by the city the present was brought home in: the nation's stables
+-- neck piece and its Starlight wreath (retail: the same present game, after the Dream leg wear and the Leafkin Bopper)
+local MERRY_NATION =
+{
+    [xi.zone.NORTHERN_SAN_DORIA] = { neck = 13179, wreath = 3619 }, -- Kingdom Stables Collar, Cour. des Etoiles
+    [xi.zone.BASTOK_MARKETS]     = { neck = 13180, wreath = 3620 }, -- Republic Stables Medal, Silberkranz
+    [xi.zone.WINDURST_WATERS]    = { neck = 13181, wreath = 3621 }, -- Federation Stables Scarf, Leafberry Wreath
 }
 
 local PRESENTS  = { [1742] = true, [1743] = true, [1744] = true, [1745] = true }
@@ -171,17 +194,17 @@ local CAMPS =
 {
     [ZONE.EAST_RONFAURE] =
     {
-        key = 'Bison', name = 'Stampeding Bison', record = 230, helpers = { 17191563, 17191572 },
+        key = 'Bison', name = 'Stampeding Bison', record = 230, helpers = { 17191564, 17191573 },
         look = '0x010000088C108C207A30F3408C50006000700000', pos = { 79.690, -59.999, 236.672, 37 },
     },
     [ZONE.SOUTH_GUSTABERG] =
     {
-        key = 'Cloud', name = 'Wandering Cloud', record = 270, helpers = { 17216218, 17216227 },
+        key = 'Cloud', name = 'Wandering Cloud', record = 270, helpers = { 17216219, 17216228 },
         look = '0x010008088C108C207A30F3408C50006000700000', pos = { 179.934, 0.264, -185.454, 64 },
     },
     [ZONE.EAST_SARUTABARUTA] =
     {
-        key = 'Tortoise', name = 'Whispering Tortoise', record = 240, helpers = { 17253114, 17253123 },
+        key = 'Tortoise', name = 'Whispering Tortoise', record = 240, helpers = { 17253115, 17253124 },
         look = '0x01000D088C108C207A30F3408C50006000700000', pos = { -99.551, -4.974, -532.998, 180 },
     },
 }
@@ -192,15 +215,18 @@ local TOKENS =
 {
     {
         ki = KI.SNOW, name = 'Snow-Themed Gift Token',
-        rewards = { 5552, ITEM.DREAM_BELL, 10382, 10383, 5542, 5616, ITEM.CANDY_CANE, ITEM.CANDY_RING, 177, 115 },
+        rewards = { 5552, ITEM.DREAM_BELL, 10382, 10383, 5542, 5616, ITEM.CANDY_CANE, ITEM.CANDY_RING, 177, 115,
+                    ITEM.DREAM_STOCKING, ITEM.PICTURE_FRAME, ITEM.FROSTY_CAP }, -- (2026-12-18: the last three)
     },
     {
         ki = KI.BELL, name = 'Bell-Themed Gift Token',
-        rewards = { 5552, ITEM.CANDY_RING, ITEM.DREAM_BELL, 15752, 15753, ITEM.ROAST_TURKEY, 178, 116 },
+        rewards = { 5552, ITEM.CANDY_RING, ITEM.DREAM_BELL, 15752, 15753, ITEM.ROAST_TURKEY, 178, 116,
+                    ITEM.DREAM_PLATTER, ITEM.CARILLON_VERMEIL, ITEM.LEAF_BENCH }, -- (2026-12-18: the last three)
     },
     {
         ki = KI.STAR, name = 'Star-Themed Gift Token',
-        rewards = { 5550, ITEM.CANDY_CANE, ITEM.CANDY_RING, ITEM.DREAM_BELL, 14519, 14520, 5542, ITEM.ROAST_TURKEY, 176, 86 },
+        rewards = { 5550, ITEM.CANDY_CANE, ITEM.CANDY_RING, ITEM.DREAM_BELL, 14519, 14520, 5542, ITEM.ROAST_TURKEY, 176, 86,
+                    ITEM.DREAM_COFFER, ITEM.STARLIGHT_CAKE, ITEM.ORCHESTRION, ITEM.SPINET }, -- (2026-12-18: the last four)
     },
 }
 
@@ -620,6 +646,13 @@ local function tokenMoogle(player, npc)
         return true
     end
 
+    -- (2026-12-18) the owner of an Orchestrion gets the Starlight sheet music for it (retail sells the sheet at the stalls)
+    local sheet = xi.keyItem.SHEET_OF_STARLIGHT_TUNES
+    if sheet ~= nil and player:hasItem(ITEM.ORCHESTRION) and not player:hasKeyItem(sheet) then
+        giveKeyItem(player, sheet)
+        say(player, npc, 'You have an Orchestrion, kupo! Here is the Starlight sheet music to play on it.')
+    end
+
     local options = {}
     local owned   = 0
     for _, token in ipairs(TOKENS) do
@@ -640,8 +673,11 @@ local function tokenMoogle(player, npc)
     end
 
     if owned == 3 then
-        table.insert(options, 1, { 'Swap all three for a Dream Bell', function(p)
-            local hq   = p:hasItem(ITEM.DREAM_BELL_P1)
+        -- (2026-12-18) after the Dream Bell +1 the three tokens bring the Starlight Harp, and only then the treats
+        local harpNext = player:hasItem(ITEM.DREAM_BELL_P1) and not player:hasItem(ITEM.STARLIGHT_HARP)
+        table.insert(options, 1, { harpNext and 'Swap all three for a Starlight Harp' or 'Swap all three for a Dream Bell', function(p)
+            local harp = p:hasItem(ITEM.DREAM_BELL_P1) and not p:hasItem(ITEM.STARLIGHT_HARP)
+            local hq   = p:hasItem(ITEM.DREAM_BELL_P1) and not harp
             local need = hq and 3 or 1
             if p:getFreeSlotsCount() < need then
                 say(p, npc, 'Your bags are full, kupo!')
@@ -652,7 +688,9 @@ local function tokenMoogle(player, npc)
                 takeKeyItem(p, token.ki)
             end
 
-            if hq then
+            if harp then
+                npcUtil.giveItem(p, ITEM.STARLIGHT_HARP)
+            elseif hq then
                 npcUtil.giveItem(p, { ITEM.ROAST_TURKEY, ITEM.CANDY_RING, ITEM.CANDY_CANE })
             elseif p:hasItem(ITEM.DREAM_BELL) then
                 npcUtil.giveItem(p, ITEM.DREAM_BELL_P1)
@@ -738,8 +776,24 @@ local function merryReward(player, npc)
         npcUtil.giveItem(player, nq)
     elseif not player:hasItem(hq) then
         npcUtil.giveItem(player, hq)
-    elseif not giveKeyItem(player, KI.STAR) then
-        npcUtil.giveItem(player, male and ITEM.CANDY_RING or ITEM.CANDY_CANE)
+    else
+        -- (2026-12-18) the later years' prizes, one a present: the Leafkin Bopper, its +1, then this city's stables neck
+        -- piece and its wreath. The Star token comes with each of them as before; candy only when there was nothing else.
+        local nation = MERRY_NATION[player:getZoneID()] or {}
+        local extra  = nil
+        for _, id in ipairs({ ITEM.LEAFKIN_BOPPER, ITEM.LEAFKIN_BOPPER_P1, nation.neck or 0, nation.wreath or 0 }) do
+            if extra == nil and id > 0 and not player:hasItem(id) then
+                extra = id
+            end
+        end
+
+        if extra ~= nil then
+            npcUtil.giveItem(player, extra)
+        end
+
+        if not giveKeyItem(player, KI.STAR) and extra == nil then
+            npcUtil.giveItem(player, male and ITEM.CANDY_RING or ITEM.CANDY_CANE)
+        end
     end
 
     mmReset(player)
@@ -1037,7 +1091,9 @@ local function campReset(player, zoneId)
 end
 
 local function giveFlee(player)
-    player:addStatusEffect(xi.effect.FLEE, 100, 0, 30)
+    -- (2026-12-17, Gael) the effect takes a table now, and Flee's speed is power 10000 (as the Thief ability): the old
+    -- call (100, 0, 30) gave nothing, so the run was always walked
+    player:addStatusEffect(xi.effect.FLEE, { power = 10000, duration = 30, origin = player })
 end
 
 local function sergeantTrigger(player, npc)

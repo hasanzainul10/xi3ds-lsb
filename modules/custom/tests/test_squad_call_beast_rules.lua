@@ -22,18 +22,18 @@ local function mate(job, level, subJob, subLevel) return { job = job, level = le
 -- refused, as main job and as sub job, at any level
 for _, case in ipairs({ { mate(BST, 75), 'BST 75' }, { mate(BST, 23), 'BST 23' }, { mate(WAR, 75, BST, 37), 'WAR/BST' } }) do
     for _, ja in ipairs({ 'CALL_BEAST', 'BESTIAL_LOYALTY' }) do
-        local why = A.reason(case[1], xi.ja[ja], ja)
+        local why = A.reason(case[1], xi.jobAbility[ja], ja)
         check(why ~= nil and has(why, 'jug pet'), case[2] .. ' ' .. ja .. ' is refused with the jug pet reason (got ' .. tostring(why) .. ')')
     end
 end
 
 -- the other Beastmaster abilities are unchanged
-check(A.reason(mate(BST, 75), xi.ja.REWARD, 'REWARD') == nil, 'BST 75 Reward allowed')
-check(A.reason(mate(BST, 75), xi.ja.CHARM, 'CHARM') == nil, 'BST 75 Charm allowed')
-check(A.reason(mate(BST, 75), xi.ja.FAMILIAR, 'FAMILIAR') == nil, 'BST 75 Familiar (two-hour) allowed as main')
-check(A.reason(mate(BST, 10), xi.ja.REWARD, 'REWARD') ~= nil, 'BST 10 Reward still needs level 12')
+check(A.reason(mate(BST, 75), xi.jobAbility.REWARD, 'REWARD') == nil, 'BST 75 Reward allowed')
+check(A.reason(mate(BST, 75), xi.jobAbility.CHARM, 'CHARM') == nil, 'BST 75 Charm allowed')
+check(A.reason(mate(BST, 75), xi.jobAbility.FAMILIAR, 'FAMILIAR') == nil, 'BST 75 Familiar (two-hour) allowed as main')
+check(A.reason(mate(BST, 10), xi.jobAbility.REWARD, 'REWARD') ~= nil, 'BST 10 Reward still needs level 12')
 -- other jobs unchanged
-check(A.reason(mate(WAR, 75), xi.ja.BERSERK, 'BERSERK') == nil, 'WAR 75 Berserk allowed')
+check(A.reason(mate(WAR, 75), xi.jobAbility.BERSERK, 'BERSERK') == nil, 'WAR 75 Berserk allowed')
 
 -- allowGambit: only a player's squad mate is checked; a bot's profile (no player owner) is not
 local function mob(job, level, masterType)
@@ -41,9 +41,9 @@ local function mob(job, level, masterType)
     return { getMaster = function() return master end, getMainJob = function() return job end, getMainLvl = function() return level end,
              getSubJob = function() return 0 end, getSubLvl = function() return 0 end }
 end
-check(A.allowGambit(mob(BST, 75, xi.objType.PC), xi.ja.CALL_BEAST) == false, 'allowGambit: a squad mate never gets Call Beast')
-check(A.allowGambit(mob(BST, 75, xi.objType.PC), xi.ja.REWARD) == true, 'allowGambit: a squad mate keeps Reward')
-check(A.allowGambit(mob(BST, 75, xi.objType.TRUST), xi.ja.CALL_BEAST) == true, 'allowGambit: no player owner, not checked (unchanged)')
+check(A.allowGambit(mob(BST, 75, xi.objType.PC), xi.jobAbility.CALL_BEAST) == false, 'allowGambit: a squad mate never gets Call Beast')
+check(A.allowGambit(mob(BST, 75, xi.objType.PC), xi.jobAbility.REWARD) == true, 'allowGambit: a squad mate keeps Reward')
+check(A.allowGambit(mob(BST, 75, xi.objType.TRUST), xi.jobAbility.CALL_BEAST) == true, 'allowGambit: no player owner, not checked (unchanged)')
 local refusedLine = false
 for _, line in ipairs(LOG) do
     if has(line, 'Ability rules: left out') and has(line, 'jug pet') then refusedLine = true end

@@ -136,6 +136,52 @@ NG.segClear = function(zoneRef, a, b)
     return nil
 end
 
+-- (2026-12-14, Discord Quaiton: mates left on a ledge) can one walk straight from a to b? segClear above looks for ground
+-- near the line, 2.5 yalms up or down, so a drop of 2-5 yalms passed as a slope. This follows the ground itself from a, half
+-- a yalm at a time: a step up or down too high to walk, a gap in the map, or another level at the end is no way.
+-- true / false, or nil when it cannot be told (no walking map).
+NG.walkStep, NG.walkRise, NG.walkGap = 0.5, 1.3, 0.75
+local function walkClear(zone, a, b)
+    if zone == nil or zone.findClosestNavPoint == nil then
+        return nil
+    end
+
+    local function ground(x, y, z)
+        local p = zone:findClosestNavPoint({ x = x, y = y, z = z })
+        return p, p ~= nil and (p.x - x) ^ 2 + (p.z - z) ^ 2 <= NG.walkGap ^ 2
+    end
+
+    local at, on = ground(a.x, a.y, a.z)
+    if at == nil or not on then
+        return nil -- (no map here, or it stands off it: the stuck guard's work)
+    end
+
+    local y = at.y
+    local dx, dz = b.x - a.x, b.z - a.z
+    local n = math.max(1, math.ceil(math.sqrt(dx * dx + dz * dz) / NG.walkStep))
+    for i = 1, n do
+        local p, near = ground(a.x + dx * i / n, y, a.z + dz * i / n)
+        if p == nil then
+            return nil
+        elseif not near or math.abs(p.y - y) > NG.walkRise then
+            return false
+        end
+
+        y = p.y
+    end
+
+    return math.abs(y - b.y) < 2
+end
+
+NG.walkClear = function(zoneRef, a, b)
+    local ok, res = pcall(walkClear, zoneOf(zoneRef), a, b)
+    if ok then
+        return res
+    end
+
+    return nil
+end
+
 -- (failure mode 3, a different part of the area) the map piece (ximesh floor id) under a spot; 0 / nil = unknown
 local function floorOf(zone, x, y, z)
     if zone == nil or zone.getFloorId == nil then
@@ -252,6 +298,32 @@ function NG.snap(zoneRef, cand, anchor, prefer)
         end
 
         return cand.x, cand.y, cand.z, 'failed' -- (nothing good near it, and nothing to fall back on)
+    end)
+
+    if not okAll then
+        return cand.x, cand.y, cand.z, 'unknown'
+    end
+
+    return rx, ry, rz, how
+end
+
+-- (2026-12-14) is this spot good as it is, beside the anchor (walkable, on the anchor's map piece, a clear line to it)?
+-- One probe, no search around it (NG.snap searches). -> x, y on the ground, z and 'ok', 'bad' or 'unknown' (no walking map)
+function NG.check(zoneRef, cand, anchor)
+    if not NG.on or cand == nil then
+        return cand and cand.x, cand and cand.y, cand and cand.z, 'unknown'
+    end
+
+    local okAll, rx, ry, rz, how = pcall(function()
+        local zone = zoneOf(zoneRef)
+        local ok, gy = probe(zone, cand.x, cand.y, cand.z)
+        if ok == nil then
+            return cand.x, cand.y, cand.z, 'unknown'
+        elseif ok and acceptBeside(zone, anchor, cand.x, gy, cand.z) then
+            return cand.x, gy, cand.z, 'ok'
+        end
+
+        return cand.x, cand.y, cand.z, 'bad'
     end)
 
     if not okAll then
@@ -387,6 +459,25 @@ local function judge(e, st, zone, zoneId, p, opts)
         return false
     end
 
+    -- (soak 2026-12-14) a bot that follows you plans no route from a spot further than 0.75 yalms sideways or 1.5 up or
+    -- down from the map (bots.cpp planPath), though the probe above passes it. It stood frozen through a whole fight under
+    -- a rock where it was put beside you, and members arrive 1.65 yalms above the ground at some zone lines. Ground it can
+    -- walk from to you a little above or below: it is set down there. Else it is off the map (walked back, then put
+    -- beside you). (2026-12-14) It came with alliances: switched off (xi.squad.alliancesOn), not asked
+    if opts.kind == 'bot' and xi.squad.alliancesOn() and zone.findClosestNavPoint ~= nil and zone.canReach ~= nil then
+        local g = zone:findClosestNavPoint({ x = p.x, y = p.y, z = p.z })
+        local away = g ~= nil and (g.x - p.x) ^ 2 + (g.z - p.z) ^ 2 or 0
+        if g ~= nil and (away > 0.75 * 0.75 or math.abs(g.y - p.y) > 1.5) then
+            local og = zone:findClosestNavPoint({ x = op.x, y = op.y, z = op.z })
+            if away <= 0.75 * 0.75 and math.abs(g.y - p.y) <= 3 and og ~= nil and zone:canReach(g, og) then
+                e:setPos(g.x, g.y, g.z, p.rot or 0)
+                return false
+            end
+
+            return 'off the walking map'
+        end
+    end
+
     local dd = math.sqrt(d2(p, op))
     if dd < NG.nearOwner and dd > 1.5 and math.abs(p.y - op.y) < 4 then
         local okS, sees = pcall(function()
@@ -397,7 +488,16 @@ local function judge(e, st, zone, zoneId, p, opts)
         end
     end
 
-    if opts.follow and dd > NG.farOwner then
+    -- (alliances, 2026-12-14) a bot that follows stands in a line behind its owner, and with 17 followers the last places
+    -- of that line are further than NG.farOwner: they are not cut off (custom/v2/pace.lua line)
+    local far = NG.farOwner
+    local pace = opts.kind == 'bot' and xi.v2 ~= nil and xi.v2.pace or nil
+    if pace ~= nil and pace.line ~= nil then
+        local _, still = pace.line(owner)
+        far = math.max(far, still)
+    end
+
+    if opts.follow and dd > far then
         local last = st.ownerD
         st.ownerD = dd
         if last and dd > last - 1 then
@@ -469,7 +569,7 @@ function NG.watch(e, opts)
             end)
             local op = okO and oz == zoneId and posOf(owner) or nil
             if op and (to == nil or d2(to, p) > 30 * 30) and probe(zone, op.x, op.y, op.z) ~= false then
-                to = { x = op.x, y = op.y, z = op.z }
+                to = { x = op.x, y = op.y, z = op.z, owner = true }
             end
         end
 
@@ -496,6 +596,13 @@ function NG.watch(e, opts)
             return false
         end
 
+        -- (realistic travel: one that is only behind its player walks up to it by its own way, where there is one)
+        local real = isBot and why == 'cut off from its owner' and xi.callTimer ~= nil and xi.callTimer.realistic() or nil
+        if real ~= nil and not owner:isEngaged() and not real.comesAlong(owner) and real.catchUp(owner, e) then
+            st.bad, st.ownerD = 0, nil
+            return true
+        end
+
         -- still stuck: put it there
         if isBot then
             pcall(BotStop, id)
@@ -503,6 +610,13 @@ function NG.watch(e, opts)
             pcall(function()
                 e:clearPath()
             end)
+        end
+
+        -- (alliances) a bot is put on a free place beside its owner, not on it (custom/v2/pace.lua beside)
+        -- (2026-12-14: with alliances switched off, on its owner as before them)
+        local pace = isBot and to.owner and xi.squad.alliancesOn() and xi.v2 ~= nil and xi.v2.pace or nil
+        if pace ~= nil and pace.beside ~= nil then
+            to.x, to.y, to.z = pace.beside(e, owner)
         end
 
         e:setPos(to.x, to.y, to.z, p.rot or 0)

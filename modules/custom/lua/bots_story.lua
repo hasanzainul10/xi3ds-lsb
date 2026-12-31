@@ -187,4 +187,46 @@ function ST.reload()
     stories = nil
 end
 
+-- (2026-12-16) a bot player that gave its name to a squad mate's character (squad_recruits.lua R.giveWay) keeps its story:
+-- its lines move to its new name, as they are, in the file (written whole, as the tidy at start does) and here. A new
+-- name that holds lines already (a bot long gone) is refused, so no lines are mixed or dropped, and the same call the
+-- other way round puts back exactly what was there. -> true, or false and why; nothing is changed then
+function ST.rename(old, new)
+    if stories == nil then
+        load()
+    end
+
+    if old == new or not stories[old] then
+        return true
+    end
+
+    if stories[new] and #stories[new] > 0 then
+        return false, string.format('the name %s holds the story of another bot', new)
+    end
+
+    local all = {}
+    for name, list in pairs(stories) do
+        for _, e in ipairs(list) do
+            all[#all + 1] = { t = e.t, name = name == old and new or name, text = e.text }
+        end
+    end
+
+    table.sort(all, function(a, b)
+        return a.t < b.t
+    end)
+    local out = io.open(FILE, 'w')
+    if not out then
+        return false, string.format('%s cannot be written', FILE)
+    end
+
+    for _, e in ipairs(all) do
+        out:write(string.format('%d\t%s\t%s\n', e.t, e.name, e.text))
+    end
+
+    out:close()
+    stories[new], stories[old] = stories[old], nil
+    lastDeath[new], lastDeath[old] = lastDeath[old], nil
+    return true
+end
+
 return ST

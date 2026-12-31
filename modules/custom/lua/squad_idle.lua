@@ -4,6 +4,7 @@
 --               it lets go of the fight and its auto attack is off. New mates called while it is on are stopped too.
 --   !idle off   everything back to Hurami's stock behavior
 --   !idle       says which it is
+-- A mate that is out as a character stops too (bots.lua xi.bots.idleAll reads the same setting).
 -- What it does NOT touch: spells and abilities from Gambits (the per-mate switches decide those: !squad sw <slot> all off,
 -- then dismiss and call again). Needs the xi_map.exe built with squad_idle_engine.patch; without it only the disengage and the
 -- auto attack part work.

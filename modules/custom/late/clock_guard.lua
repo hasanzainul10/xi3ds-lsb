@@ -4,7 +4,8 @@
 -- When the PC's clock jumps backwards (waking from sleep with a wrong clock, a Windows/Linux dual boot that reads the
 -- hardware clock differently, or the time changed by hand), every timer saved as a real-world time lands in the future:
 -- the player's own job ability and spell recasts (the engine keeps them as clock times in char_recast) and the squad's
--- call timers (SQUAD_CALLED_<mate id>, os.time() when called) then show 14+ hours instead of minutes.
+-- call timers (SQUAD_CALLED_<mate id>, os.time() when called; 2026-12-19: the call/death timer's fall times SQUAD_FELL_<mate id>
+-- and the bots' [Bot]CalledAt, [Bot]FellAt and [Bot]BackAt too) then show 14+ hours instead of minutes.
 --
 -- At log in and every zone change this module:
 --   * stamps [CLK]Seen with the current time;
@@ -36,14 +37,36 @@ local function guard(player)
     if GetSquad then
         local ok, squad = pcall(GetSquad, player:getID())
         if ok and type(squad) == 'table' then
+            -- (2026-12-19, the owner's call/death timer decisions) their fall times too (SQUAD_FELL_<mate id>)
             for _, mate in ipairs(squad) do
                 if mate and mate.id then
-                    local var = 'SQUAD_CALLED_' .. mate.id
-                    if player:getCharVar(var) > now + 60 then
-                        player:setCharVar(var, 0)
-                        cleared  = cleared + 1
-                        wentBack = true
+                    for _, var in ipairs({ string.format('SQUAD_CALLED_%d', mate.id), string.format('SQUAD_FELL_%d', mate.id) }) do
+                        if player:getCharVar(var) > now + 60 then
+                            player:setCharVar(var, 0)
+                            cleared  = cleared + 1
+                            wentBack = true
+                        end
                     end
+                end
+            end
+        end
+    end
+
+    -- (2026-12-19) and the call/death timer's times of the bots with this player (call_timer.lua: [Bot]CalledAt, [Bot]FellAt,
+    -- [Bot]BackAt; a way back is at most 30 minutes ahead)
+    local timer = rawget(xi, 'callTimer')
+    for _, member in pairs(type(timer) == 'table' and player:getAlliance() or {}) do
+        local okB, isBot = pcall(function()
+            return BotIsBot and BotIsBot(member:getID())
+        end)
+
+        if okB and isBot then
+            for _, var in ipairs({ timer.BOT_CALLED, timer.BOT_FELL, timer.BOT_BACK }) do
+                local ahead = var == timer.BOT_BACK and timer.maxTrip() + 60 or 60
+                if member:getCharVar(var) > now + ahead then
+                    member:setCharVar(var, 0)
+                    cleared  = cleared + 1
+                    wentBack = true
                 end
             end
         end

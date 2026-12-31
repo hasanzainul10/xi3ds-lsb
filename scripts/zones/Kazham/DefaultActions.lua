@@ -11,7 +11,7 @@ return {
     ['Cobbi_Malgharam']   = { event = 41 },
     ['Coyah_Neblahe']     = { event = 156 },
     ['Dheo_Nbolo']        = { event = 91 },
-    ['Dodmos']            = { event = 275 },
+    ['Dodmos']            = { event = 275, preferFallback = true },
     ['Etteh_Sulaej']      = { event = 42 },
     ['Ghosa_Demuhzo']     = { event = 87 },
     ['Haih_Ahmpagako']    = { event = 62 },

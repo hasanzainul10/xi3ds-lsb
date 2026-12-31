@@ -24,7 +24,7 @@ xi.chocoboRaising.chococardPrice = 300
 -- Guess: percent chance per gene.
 local mutationChance = 5
 
-local ticketPrice = 3500
+breeding.ticketPrice = 3500
 
 -- The laid egg waits until the JST midnight after the date.
 breeding.eggItemVar  = '[ChocoboBreeding]EggItem'
@@ -271,6 +271,15 @@ local function inheritAbility(sire, dam, plan)
     return pool[math.randomInt(1, #pool)]
 end
 
+-- Shared by the NPC trade and the stable inventory exchange.
+breeding.storeDate = function(player, plan, egg)
+    local itemId = bredEggItem[plan] or xi.item.CHOCOBO_EGG_SOMEWHAT_WARM
+
+    player:setCharVar(breeding.eggItemVar, itemId)
+    player:setCharVar(breeding.eggGenesVar, packEgg(egg))
+    player:setCharVar(breeding.eggReadyVar, JstMidnight())
+end
+
 local function finishDate(player)
     local items = dateItems(player:getTrade())
     if
@@ -281,61 +290,79 @@ local function finishDate(player)
         return
     end
 
-    local plan   = items.ticket:getExData().plan or plans.GOURMET
-    local egg    = xi.chocoboRaising.breedEgg(items.sire:getExData(), items.dam:getExData(), plan)
-    local itemId = bredEggItem[plan] or xi.item.CHOCOBO_EGG_SOMEWHAT_WARM
+    local plan = items.ticket:getExData().plan or plans.GOURMET
+    local egg  = xi.chocoboRaising.breedEgg(items.sire:getExData(), items.dam:getExData(), plan)
 
-    if not player:confirmTrade() then
-        return
+    if player:confirmTrade() then
+        breeding.storeDate(player, plan, egg)
     end
-
-    player:setCharVar(breeding.eggItemVar, itemId)
-    player:setCharVar(breeding.eggGenesVar, packEgg(egg))
-    player:setCharVar(breeding.eggReadyVar, JstMidnight())
 end
 
--- TODO: Missing the reply for a full inventory; the egg waits.
-local function giveEgg(player)
-    local egg = breeding.pendingEgg(player)
-    if not egg then
-        return
+breeding.collectEgg = function(player, egg)
+    if
+        not egg or
+        not egg.ready or
+        player:getFreeSlotsCount() == 0 or
+        not player:addItem({ id = egg.itemId, exdata = egg.exdata })
+    then
+        return false
     end
-
-    local ID = zones[player:getZoneID()]
-
-    if player:getFreeSlotsCount() == 0 then
-        player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, egg.itemId)
-        return
-    end
-
-    player:addItem({ id = egg.itemId, exdata = egg.exdata })
-    player:messageSpecial(ID.text.YOU_OBTAIN_ITEM, 0, egg.itemId)
 
     player:setCharVar(breeding.eggItemVar, 0)
     player:setCharVar(breeding.eggGenesVar, 0)
     player:setCharVar(breeding.eggReadyVar, 0)
+
+    return true
 end
 
--- Finish options 1 to 4 buy the Gourmet, Sports, Hiking or Jeuno Tour ticket; 10 buys nothing.
+local function giveEgg(player)
+    local egg = breeding.pendingEgg(player)
+    if not egg or not egg.ready then
+        return
+    end
+
+    local ID = zones[player:getZoneID()]
+    if breeding.collectEgg(player, egg) then
+        player:messageSpecial(ID.text.YOU_OBTAIN_ITEM, 0, egg.itemId)
+    else
+        player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, egg.itemId)
+    end
+end
+
+breeding.purchaseTicket = function(player, plan)
+    if
+        not bredEggItem[plan] or
+        breeding.pendingEgg(player) or
+        player:getFreeSlotsCount() == 0 or
+        player:hasItem(xi.item.VCS_HONEYMOON_TICKET) or
+        player:getGil() < breeding.ticketPrice or
+        not player:delGil(breeding.ticketPrice)
+    then
+        return false
+    end
+
+    if not player:addItem({ id = xi.item.VCS_HONEYMOON_TICKET, exdata = { plan = plan } }) then
+        player:addGil(breeding.ticketPrice)
+        return false
+    end
+
+    return true
+end
+
+-- Finish options 1 to 4 buy a ticket. Option 10 buys nothing.
 local function buyTicket(player, npc, plan)
     local ID = zones[player:getZoneID()]
 
-    if player:getGil() < ticketPrice then
+    if player:getGil() < breeding.ticketPrice then
         player:messageSpecial(ID.text.NOT_HAVE_ENOUGH_GIL)
         return
     end
 
-    -- The ticket is Rare.
-    if
-        player:getFreeSlotsCount() == 0 or
-        player:hasItem(xi.item.VCS_HONEYMOON_TICKET)
-    then
+    if not breeding.purchaseTicket(player, plan) then
         player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, xi.item.VCS_HONEYMOON_TICKET)
         return
     end
 
-    player:delGil(ticketPrice)
-    player:addItem({ id = xi.item.VCS_HONEYMOON_TICKET, exdata = { plan = plan } })
     player:showText(npc, ID.text.FINBARR_TRADE_TICKET_AND_CARDS)
     player:messageSpecial(ID.text.YOU_OBTAIN_ITEM, 0, xi.item.VCS_HONEYMOON_TICKET)
 end
@@ -494,6 +521,21 @@ xi.chocoboRaising.chocoStateToCard = function(player, chocoState)
     }
 end
 
+-- Unlike purchaseItems, a Chococard needs the bird's own exdata.
+xi.chocoboRaising.purchaseChococard = function(player, itemId, data)
+    local price = xi.chocoboRaising.chococardPrice
+    if player:getFreeSlotsCount() == 0 or not player:delGil(price) then
+        return false
+    end
+
+    if not player:addItem({ id = itemId, exdata = data }) then
+        player:addGil(price)
+        return false
+    end
+
+    return true
+end
+
 -- The "Request documentation" menu, finish option 239.
 ---@param player CBaseEntity
 ---@param chocoState table
@@ -519,8 +561,11 @@ xi.chocoboRaising.issueChococard = function(player, chocoState)
         return false
     end
 
-    player:delGil(xi.chocoboRaising.chococardPrice)
-    player:addItem({ id = itemId, exdata = xi.chocoboRaising.chocoStateToCard(player, chocoState) })
+    local card = xi.chocoboRaising.chocoStateToCard(player, chocoState)
+    if not xi.chocoboRaising.purchaseChococard(player, itemId, card) then
+        return false
+    end
+
     player:messageSpecial(ID.text.ITEM_OBTAINED, itemId)
 
     return true

@@ -9,7 +9,9 @@
 --   * a full in-game name works where item_equipment holds the game's short name (Leather Bandana +1 is stored as
 --     lth._bandana_+1), through the core GetItemIDByName (item_basic name or sortname) and an exact name check;
 --   * a name several items share (relic stages, male and female versions) is never resolved to an arbitrary one: the one
---     you have is taken when exactly one of them is yours, otherwise you are asked for the id.
+--     you have is taken when exactly one of them is yours, otherwise you are asked for the id;
+--   * (2026-12-13, Altair) an apostrophe, as the game shows it: Marauder's Knife is stored as marauders_knife;
+--   * (2026-12-13, Altair) an item put in with auto-translate.
 -- No database access of its own and no state: everything comes in through `env`, so it is tested without a server.
 -----------------------------------
 local N = {}
@@ -30,10 +32,46 @@ function N.words(...)
     return out
 end
 
--- how item names are stored: lower case, underscores for spaces (FindSquadItem does the same to what it gets)
+-- how item names are stored: lower case, underscores for spaces (FindSquadItem does the same to what it gets), and no
+-- apostrophes. Typed ones: ' and `, and the curly one in the game's letters (Shift-JIS 81 66, the client's own 85 52) and UTF-8
+local APOSTROPHES = { "'", '`', '\129\102', '\133\82', '\226\128\153' }
 function N.key(text)
-    local s = tostring(text or ''):gsub('^%s+', ''):gsub('%s+$', ''):gsub('%s+', ' ')
+    local s = tostring(text or '')
+    for _, mark in ipairs(APOSTROPHES) do
+        s = s:gsub(mark, '')
+    end
+
+    -- (2026-12-14, Discord krazy: "!squad give cipher: zeid" said Item not found) the game shows a Cipher as "Cipher: Zeid",
+    -- and no stored item name has a colon, so a typed one is left out
+    s = s:gsub(':', ' ')
+    s = s:gsub('^%s+', ''):gsub('%s+$', ''):gsub('%s+', ' ')
     return (s:lower():gsub(' ', '_'))
+end
+
+-- an item put in with auto-translate arrives as six bytes, FD <kind> <language> <id high> <id low> FD (autotranslate.cpp).
+-- Kind 7 is an item; a zero byte cannot be sent, so kind 9 means "the high byte is 0" and 10 "the low byte is 0".
+-- -> the ids it can mean, or nil when the text is something else. More than one: the command line is cut at spaces and
+-- tabs and joined with spaces again, so a 32 in it may have been a 9.
+function N.translated(text)
+    local kind, hi, lo = tostring(text or ''):match('^%s*\253([\7\9\10 ]).(.)(.)\253%s*$')
+    if not kind then
+        return nil
+    end
+
+    local function bytes(c)
+        return c == ' ' and { 32, 9 } or { c:byte() }
+    end
+
+    local highs = (kind == ' ' or kind == '\9') and { 0 } or bytes(hi)
+    local lows = kind == '\10' and { 0 } or bytes(lo)
+    local ids = {}
+    for _, h in ipairs(highs) do
+        for _, l in ipairs(lows) do
+            ids[#ids + 1] = h * 256 + l
+        end
+    end
+
+    return ids
 end
 
 function N.isId(text)
@@ -148,6 +186,38 @@ local function fromOwned(env, key, owned)
     return nil, matches
 end
 
+-- which of the ids an auto-translated item can mean: the only one, the only one you have, or the only piece of equipment
+local function fromTranslated(env, ids, owned)
+    if #ids == 1 then
+        return ids[1], 'id'
+    end
+
+    local wanted, mine, seen, gear = {}, {}, {}, {}
+    for _, id in ipairs(ids) do
+        wanted[id] = true
+        if info(env, id).valid then
+            gear[#gear + 1] = id
+        end
+    end
+
+    for _, id in ipairs(call(owned) or {}) do
+        id = tonumber(id)
+        if id and wanted[id] and not seen[id] then
+            seen[id] = true
+            mine[#mine + 1] = id
+        end
+    end
+
+    table.sort(mine)
+    if #mine == 1 then
+        return mine[1], 'owned'
+    elseif #mine == 0 and #gear == 1 then
+        return gear[1], 'id'
+    end
+
+    return nil, 'ambiguous', mine
+end
+
 -- text: what was typed (words joined with spaces), env: { find, byName, info, item }, owned: function() -> item ids the
 -- player has for this command. Returns id or nil, and why: 'id', 'name', 'fullname', 'owned', 'notfound', 'ambiguous'
 -- (with the matching ids the player has, maybe none).
@@ -159,6 +229,11 @@ function N.resolve(text, env, owned)
         end
 
         return id, 'id' -- (an id is what you asked for: no name checks)
+    end
+
+    local translated = N.translated(text)
+    if translated then
+        return fromTranslated(env, translated, owned)
     end
 
     local key = N.key(text)
@@ -187,6 +262,13 @@ function N.resolve(text, env, owned)
         -- (2026-11-25, jainfarstrider: "!squad give Sneak" said Item not found) a spell scroll by the spell's own name:
         -- the game files a scroll's short name as the spell (sneak, cure_ii). Scrolls are items 4609-5631.
         if single >= 4609 and single <= 5631 then
+            return single, 'name'
+        end
+
+        -- (2026-12-14, Discord krazy) any other item that is not equipment, a Cipher (cipher_zeid) for one: the name is
+        -- the item's own, so it is the item. What may be given is decided by the command (!squad give: scrolls,
+        -- attachments, Ciphers), as for an id.
+        if not info(env, single).valid then
             return single, 'name'
         end
 
@@ -242,7 +324,7 @@ end
 -- what to tell the player
 function N.notFound(wearable)
     return 'Item not found' .. (wearable and ', or not something you can wear' or '') ..
-        '. Type its name as the game shows it (Light Crossbow +1, light_crossbow_+1, any capitals) or its id, and check the spelling (Shortbow, not Short Bow).'
+        '. Type its name as the game shows it (Shortbow, not Short Bow), put it in with auto-translate, or use its id.'
 end
 
 function N.ambiguous(text, matches)
@@ -254,6 +336,10 @@ function N.ambiguous(text, matches)
         end
 
         yours = ' Yours: ' .. table.concat(ids, ', ') .. '.'
+    end
+
+    if N.translated(text) then
+        return 'That auto-translated item could be more than one. Type its name or its id instead.' .. yours
     end
 
     return string.format('More than one item is called "%s". Use its id instead.%s', tostring(text), yours)

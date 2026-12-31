@@ -23,6 +23,10 @@ class TradeableDropsTest(unittest.TestCase):
           package.loaded['scripts/globals/caskets'] = true
           package.loaded['scripts/globals/guild_shops'] = true
           package.loaded['scripts/globals/ancestry_moogle'] = true
+          package.loaded['scripts/effects/level_restriction'] = true
+          package.loaded['scripts/effects/signet'] = true
+          package.loaded['scripts/effects/sanction'] = true
+          package.loaded['scripts/effects/sigil'] = true
           Module = { new = function() return { addOverride = function() end } end }
           xi.hardcore = { mode = function(p) return p.mode end }
         """)
@@ -56,7 +60,7 @@ class TradeableDropsTest(unittest.TestCase):
             if m:
                 mods[int(m[1])].add((int(m[2]), int(m[3])))
         pairs = self.lua.eval("xi.comfortsTradeable")
-        self.assertEqual(len(list(pairs.keys())), 8)
+        self.assertEqual(len(list(pairs.keys())), 9)
         for ex, orig in pairs.items():
             self.assertEqual(equip[ex], equip[orig], (ex, orig))
             self.assertEqual(weapon.get(ex), weapon.get(orig), (ex, orig))

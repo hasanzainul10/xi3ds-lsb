@@ -133,7 +133,7 @@ void BuildingCharSkillsTable(CCharEntity* PChar);
 void BuildingCharWeaponSkills(CCharEntity* PChar);
 void BuildingCharAbilityTable(CCharEntity* PChar);
 void BuildingCharTraitsTable(CCharEntity* PChar);
-void BuildingCharPetAbilityTable(CCharEntity* PChar, CPetEntity* PPet, uint32 PetID);
+void BuildingCharPetAbilityTable(CCharEntity* PChar, const CPetEntity* PPet); // no pet clears the commands
 
 void CheckWeaponSkill(CCharEntity* PChar, uint8 skill);
 auto HasItem(CCharEntity* PChar, uint16 ItemID, IncludeRecycleBin includeRecycleBin = IncludeRecycleBin::Yes) -> bool;
@@ -259,7 +259,7 @@ void RemoveStratagems(CCharEntity* PChar, CSpell* PSpell);
 void RemoveAllEquipMods(CCharEntity* PChar);
 void ApplyAllEquipMods(CCharEntity* PChar);
 
-void ClearTempItems(CCharEntity* PChar);
+void ClearTempItems(CCharEntity* PChar, SendUpdate sendUpdate);
 void LeaveParty(CCharEntity* PChar);
 void ReloadParty(CCharEntity* PChar);
 void RemoveSeekFlag(CCharEntity* PChar);
@@ -278,6 +278,9 @@ void ForceLogout(CCharEntity* PChar);
 void ForceRezone(CCharEntity* PChar);
 auto HomePoint(CCharEntity* PChar, bool resetHPMP) -> bool;
 auto AddWeaponSkillPoints(CCharEntity*, SLOTTYPE, int) -> bool;
+
+// Clamped in one statement, so it is safe for a character who is offline or online.
+[[nodiscard]] auto AddPointsByCharId(uint32 charId, const char* type, int32 amount, int32 max) -> bool;
 
 auto GetCharVar(CCharEntity* PChar, const std::string& var) -> int32;
 void SetCharVar(uint32 charId, const std::string& var, int32 value, uint32 expiry = 0);

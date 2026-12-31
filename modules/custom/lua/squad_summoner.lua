@@ -21,7 +21,7 @@
 --     xi_map): only the mate's Blood Pacts, as with a player's avatar. Its melee is unchanged.
 --
 -- What you decide per mate (Gambits, Summoner section; char vars on you):
---   SQUAD_AVATAR_<mate>   avatar: 0 Auto (weakness), 1-8 that avatar, 9 Keep the current one (never switches by itself)
+--   SQUAD_AVATAR_<mate>   avatar: 0 Auto (weakness), 1-8 and 11 that avatar, 9 Keep the current one (never switches by itself)
 --   SQUAD_SMN_<mate>      settings (S.packSettings): normal attacks, Rage and Ward mode, between pulls, support out of
 --                         combat, whether pact rules may switch the avatar
 --   SQUAD_SMNR_<mate>_<n> pact rules 1-8 in order (S.encodeRule): "use PACT on TARGET when COND, in combat / out of
@@ -38,21 +38,27 @@
 -----------------------------------
 local S = {}
 
-S.AVATARS = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR' }
+-- [SQUAD_AVATAR value] = avatar. 9 and 10 were taken (S.KEEP, S.NONE) before Diabolos came (2026-12-21), so he is 11: walk
+-- S.ORDER, never ipairs(S.AVATARS)
+S.AVATARS = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR', [11] = 'DIABOLOS' }
+S.ORDER   = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR', 'DIABOLOS' }
 S.KEEP    = 9 -- SQUAD_AVATAR value: keep the current avatar
 -- (2026-11-30, the owner: "an avatar always out feels like a waste of MP") SQUAD_AVATAR value: no avatar of its own; one is
 -- called only for a pact (a rule's) and released when that pact is done (summon, pact, release)
 S.NONE    = 10
-S.LEVEL   = { CARBUNCLE = 1, IFRIT = 10, TITAN = 10, LEVIATHAN = 10, GARUDA = 10, SHIVA = 10, RAMUH = 10, FENRIR = 60 }
+S.LEVEL   = { CARBUNCLE = 1, IFRIT = 10, TITAN = 10, LEVIATHAN = 10, GARUDA = 10, SHIVA = 10, RAMUH = 10, FENRIR = 60,
+              DIABOLOS = 60 }
 S.ELEMENT = { CARBUNCLE = 'LIGHT', IFRIT = 'FIRE', TITAN = 'EARTH', LEVIATHAN = 'WATER', GARUDA = 'WIND', SHIVA = 'ICE',
-              RAMUH = 'THUNDER', FENRIR = 'DARK' }
+              RAMUH = 'THUNDER', FENRIR = 'DARK', DIABOLOS = 'DARK' }
 S.ASTRAL  = { CARBUNCLE = 'SEARING_LIGHT', IFRIT = 'INFERNO', TITAN = 'EARTHEN_FURY', LEVIATHAN = 'TIDAL_WAVE',
-              GARUDA = 'AERIAL_BLAST', SHIVA = 'DIAMOND_DUST', RAMUH = 'JUDGMENT_BOLT', FENRIR = 'HOWLING_MOON' }
+              GARUDA = 'AERIAL_BLAST', SHIVA = 'DIAMOND_DUST', RAMUH = 'JUDGMENT_BOLT', FENRIR = 'HOWLING_MOON',
+              DIABOLOS = 'RUINOUS_OMEN' }
 -- the summon spell's MP (spell_list.sql) when GetSpell cannot be read
-S.SUMMON_MP = { CARBUNCLE = 5, IFRIT = 7, TITAN = 7, LEVIATHAN = 7, GARUDA = 7, SHIVA = 7, RAMUH = 7, FENRIR = 15 }
+S.SUMMON_MP = { CARBUNCLE = 5, IFRIT = 7, TITAN = 7, LEVIATHAN = 7, GARUDA = 7, SHIVA = 7, RAMUH = 7, FENRIR = 15,
+                DIABOLOS = 15 }
 
 S.WARD_SECONDS    = 60  -- the base Blood Pact recast when the ability cannot be read
-S.SWAP_SECONDS    = 45  -- no automatic switch within this long of the last one (Auto, rules)
+S.SWAP_SECONDS    = 45  -- no switch by itself within this long of the last one (Auto, the Summoner section's own rules; not a Rule Set's pact)
 S.FIXED_HOLD      = 10  -- (2026-11-28) a fixed avatar: after it is called (or back), a buff may borrow another this soon
 S.RELEASE_SECONDS = 60
 S.MANUAL_SECONDS  = 300
@@ -79,6 +85,10 @@ S.PACT_LIST =
     -- (2026-11-30, magic bursts) the avatars' elemental magic pacts (appended: never reorder)
     'FIRE_II', 'FIRE_IV', 'STONE_II', 'STONE_IV', 'WATER_II', 'WATER_IV', 'AERO_II', 'AERO_IV', 'BLIZZARD_II', 'BLIZZARD_IV',
     'THUNDER_II', 'THUNDER_IV',
+    -- (2026-12-21) Diabolos (appended).
+    'CAMISADO', 'SOMNOLENCE', 'NIGHTMARE', 'NOCTOSHIELD', 'DREAM_SHROUD', 'NETHER_BLAST', 'ULTIMATE_TERROR', 'RUINOUS_OMEN',
+    -- (2026-12-21) the rest of the era's pacts (appended)
+    'LUNAR_ROAR', 'SLEEPGA', 'METEOR_STRIKE', 'GEOCRUSH', 'GRAND_FALL', 'WIND_BLADE', 'HEAVENLY_STRIKE', 'THUNDERSTORM',
 }
 
 S.PACTS =
@@ -146,6 +156,23 @@ S.PACTS =
     BLIZZARD_IV     = { 'SHIVA', 'rage', 60, 'enemy', element = 'ICE' },
     THUNDER_II      = { 'RAMUH', 'rage', 10, 'enemy', element = 'THUNDER' },
     THUNDER_IV      = { 'RAMUH', 'rage', 60, 'enemy', element = 'THUNDER' },
+    CAMISADO        = { 'DIABOLOS', 'rage', 1, 'enemy' },
+    SOMNOLENCE      = { 'DIABOLOS', 'ward', 20, 'enemy', effect = 'WEIGHT' },
+    NIGHTMARE       = { 'DIABOLOS', 'ward', 29, 'enemy', effect = 'SLEEP_I' },
+    ULTIMATE_TERROR = { 'DIABOLOS', 'ward', 37, 'enemy' },
+    NOCTOSHIELD     = { 'DIABOLOS', 'ward', 49, 'party', effect = 'PHALANX' },
+    DREAM_SHROUD    = { 'DIABOLOS', 'ward', 56, 'party', effect = 'MAGIC_ATK_BOOST' },
+    NETHER_BLAST    = { 'DIABOLOS', 'rage', 65, 'enemy' },
+    RUINOUS_OMEN    = { 'DIABOLOS', 'astral', 1, 'enemy' },
+    LUNAR_ROAR      = { 'FENRIR', 'ward', 32, 'enemy' },
+    SLEEPGA         = { 'SHIVA', 'ward', 39, 'enemy', effect = 'SLEEP_I' },
+    -- (merit: the pact's own merit must be bought, S.merited)
+    METEOR_STRIKE   = { 'IFRIT', 'rage', 75, 'enemy', merit = true },
+    GEOCRUSH        = { 'TITAN', 'rage', 75, 'enemy', merit = true },
+    GRAND_FALL      = { 'LEVIATHAN', 'rage', 75, 'enemy', merit = true },
+    WIND_BLADE      = { 'GARUDA', 'rage', 75, 'enemy', merit = true },
+    HEAVENLY_STRIKE = { 'SHIVA', 'rage', 75, 'enemy', merit = true },
+    THUNDERSTORM    = { 'RAMUH', 'rage', 75, 'enemy', merit = true },
 }
 
 -- (2026-11-30) "Burst pact": a Rule Set pact rule named BURST (the engine sends ability 0). The magic pact for an element the
@@ -156,6 +183,36 @@ S.BURST_ORDER = { 'FIRE', 'ICE', 'WIND', 'EARTH', 'THUNDER', 'WATER' }
 S.BURST_PACTS = { FIRE = { 'FIRE_II', 'FIRE_IV' }, EARTH = { 'STONE_II', 'STONE_IV' }, WATER = { 'WATER_II', 'WATER_IV' },
                   WIND = { 'AERO_II', 'AERO_IV' }, ICE = { 'BLIZZARD_II', 'BLIZZARD_IV' }, THUNDER = { 'THUNDER_II', 'THUNDER_IV' } }
 
+-- (2026-12-21, the owner: Carbuncle and Diabolos should count for a weakness too) the Rage pacts of an element's damage, for
+-- the Weakness pact (element) and for Auto: the six above, Meteorite for light (55) and Nether Blast for dark (65). Fenrir has
+-- none. In S.WEAK_ORDER the six come first, so they win a tie
+S.WEAK_ORDER = { 'FIRE', 'ICE', 'WIND', 'EARTH', 'THUNDER', 'WATER', 'LIGHT', 'DARK' }
+S.WEAK_PACTS = { LIGHT = { 'METEORITE' }, DARK = { 'NETHER_BLAST' } }
+for element, pacts in pairs(S.BURST_PACTS) do
+    S.WEAK_PACTS[element] = pacts
+end
+
+-- (2026-12-11, Discord thecursedcometh / Jaymz) "Weakness pact": two Rule Set pact names, chosen when the rule fires (as BURST).
+-- WEAK_ELEMENT: the magic pact (II, IV from 60) of the element the enemy is weakest to (S.elementScore: the resistance rank of
+-- mob_resistances, then the elemental SDT); WEAK_PHYSICAL: the Rage whose damage type (slashing, piercing, blunt) the enemy
+-- takes more of (its *_SDT above 0). The avatar that is out first when it is as good, so no switch is paid for nothing. The
+-- engine sends these ability ids (no real ability has them).
+S.WEAK_ELEMENT    = 'WEAK_ELEMENT'
+S.WEAK_PHYSICAL   = 'WEAK_PHYSICAL'
+S.WEAK_IDS        = { WEAK_ELEMENT = 65534, WEAK_PHYSICAL = 65533 }
+-- the physical Rages by damage type (their pet scripts: xi.damageType; Burning Strike / Flaming Crush are half blunt, half fire)
+S.PHYS_TYPE_ORDER = { 'PIERCE', 'SLASH', 'BLUNT' }
+S.PHYS_SDT_MOD    = { PIERCE = 'PIERCE_SDT', SLASH = 'SLASH_SDT', BLUNT = 'IMPACT_SDT' }
+S.PHYS_TYPE       =
+{
+    POISON_NAILS = 'PIERCE', CLAW = 'PIERCE', CRESCENT_FANG = 'PIERCE',
+    ROCK_THROW = 'SLASH', MEGALITH_THROW = 'SLASH', BARRACUDA_DIVE = 'SLASH', SPINNING_DIVE = 'SLASH', PREDATOR_CLAWS = 'SLASH',
+    ECLIPSE_BITE = 'SLASH',
+    PUNCH = 'BLUNT', BURNING_STRIKE = 'BLUNT', DOUBLE_PUNCH = 'BLUNT', FLAMING_CRUSH = 'BLUNT', ROCK_BUSTER = 'BLUNT',
+    MOUNTAIN_BUSTER = 'BLUNT', TAIL_WHIP = 'BLUNT', AXE_KICK = 'BLUNT', DOUBLE_SLAP = 'BLUNT', RUSH = 'BLUNT', SHOCK_STRIKE = 'BLUNT',
+    CHAOTIC_STRIKE = 'BLUNT', MOONLIT_CHARGE = 'BLUNT', CAMISADO = 'BLUNT',
+}
+
 -- (r4) how far from its target the avatar may be when a pact goes off: pet_skills.sql pet_skill_distance (the server
 -- adds both hitboxes). Not listed: 3 for a pact on the enemy, 20 for a ward on the party.
 S.REACH =
@@ -165,6 +222,9 @@ S.REACH =
     BLIZZARD_II = 10, BLIZZARD_IV = 10, THUNDER_II = 10, THUNDER_IV = 10,
     SEARING_LIGHT = 5, INFERNO = 5, EARTHEN_FURY = 5, TIDAL_WAVE = 5, AERIAL_BLAST = 5, DIAMOND_DUST = 5,
     JUDGMENT_BOLT = 5, HOWLING_MOON = 5,
+    CAMISADO = 10, SOMNOLENCE = 5, NIGHTMARE = 5, ULTIMATE_TERROR = 5, NETHER_BLAST = 12, RUINOUS_OMEN = 5,
+    LUNAR_ROAR = 5, SLEEPGA = 5, METEOR_STRIKE = 12, GEOCRUSH = 12, GRAND_FALL = 12, WIND_BLADE = 12, HEAVENLY_STRIKE = 12,
+    THUNDERSTORM = 12,
 }
 
 function S.pactReach(name)
@@ -190,7 +250,7 @@ function S.avatarReady(pet, name, aim)
         -- (2026-11-30, DEV log: "Claw waits: the avatar is too far (4.9 yalms)" for 30 s while Garuda stood in melee range of
         -- a Goblin) checkDistance is centre to centre, the server's range counts both hitboxes on top of the pact's
         -- distance: so does this check (the old flat margin of 1 when a size cannot be read)
-        local okS, sizes = pcall(function() return (pet:getModelSize() or 0) + (aim:getModelSize() or 0) end)
+        local okS, sizes = pcall(function() return (pet:getHitboxSize() or 0) + (aim:getHitboxSize() or 0) end)
         local slack = (okS and type(sizes) == 'number' and sizes > 0) and sizes or S.REACH_MARGIN
         if okD and dist ~= nil and dist > S.pactReach(name) + slack then
             return false, string.format('too far (%.1f yalms)', dist)
@@ -214,6 +274,7 @@ S.WARDS =
     SHIVA     = { { 'FROST_ARMOR', 'buff' } },
     RAMUH     = { { 'ROLLING_THUNDER', 'buff' }, { 'LIGHTNING_ARMOR', 'buff' } },
     FENRIR    = { { 'LUNAR_CRY', 'debuff' }, { 'ECLIPTIC_HOWL', 'buff' }, { 'ECLIPTIC_GROWL', 'timed', every = 300 } },
+    DIABOLOS  = { { 'NOCTOSHIELD', 'buff' }, { 'DREAM_SHROUD', 'buff' } },
 }
 
 -- rule fields: wire names, stored as their position - 1
@@ -261,7 +322,7 @@ local function stateOf(mob)
 end
 
 function S.nameOfPet(petId)
-    for _, name in ipairs(S.AVATARS) do
+    for _, name in ipairs(S.ORDER) do
         if petIdOf(name) == petId then
             return name
         end
@@ -272,7 +333,7 @@ end
 
 function S.indexOf(word)
     word = string.upper(tostring(word or ''))
-    for i, name in ipairs(S.AVATARS) do
+    for i, name in pairs(S.AVATARS) do
         if name == word then
             return i
         end
@@ -315,6 +376,16 @@ end
 
 function S.choiceVar(mateId)
     return 'SQUAD_AVATAR_' .. tostring(mateId)
+end
+
+-- the avatar choice that counts now: your order in chat while it holds (SMN_ORDER), else the saved one
+function S.choiceOf(mob, master)
+    local order = mob:getLocalVar('SMN_ORDER')
+    if order ~= 0 and nowSecs() < mob:getLocalVar('SMN_MANUAL_UNTIL') then
+        return order
+    end
+
+    return master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
 end
 
 function S.ruleVar(mateId, n)
@@ -536,11 +607,39 @@ function S.allowed(name, level, has)
         return false, string.format('%s needs level %d', pretty(name), S.LEVEL[name] or 99)
     end
 
+    -- (a quest of Chains of Promathia gives Diabolos: not on a server without it)
+    if name == 'DIABOLOS' and xi.settings and xi.settings.main and xi.settings.main.ENABLE_COP == 0 then
+        return false, 'Diabolos needs Chains of Promathia'
+    end
+
     if has ~= nil and name ~= 'CARBUNCLE' and not has(name) then
         return false, string.format('you have no pact with %s yet (win its trial fight)', pretty(name))
     end
 
     return true
+end
+
+-- (2026-12-21) may a mate use this pact as far as merits go? true for a pact without one. The six level 75 pacts need theirs: whose
+-- merits count is squad_ability_rules.lua's answer (the owner's for a Classic mate and for a New one with "Merits: yours
+-- replace its own", else its own). holder: whose merits, when the caller already knows. False when it cannot be told
+function S.merited(name, mob, master, holder)
+    local entry = S.PACTS[name]
+    if entry == nil or not entry.merit then
+        return entry ~= nil
+    end
+
+    local ok, count = pcall(function()
+        local A = require('modules/custom/lua/squad_ability_rules')
+        local info = A.info(abilityId(name))
+        local who = holder or A.meritHolder(master, mob)
+        if who == nil and mob ~= nil and mob:getObjType() == xi.objType.PC then
+            who = mob -- (a bot nobody owns: its own)
+        end
+
+        return info and info.merit and A.ownerMerit(who, info.merit) or 0
+    end)
+
+    return ok and type(count) == 'number' and count > 0
 end
 
 -- the summon spell's MP (a player's cost: spell_list.sql, through GetSpell)
@@ -726,6 +825,11 @@ local function reserveKey(entry, id)
     return effectId(entry.effect) or (1000 + (id or 0))
 end
 
+-- (2026-12-21) the same key for a New squadmate's pact (bots_pets.lua), so Classic and New mates see each other's
+function S.wardKey(name)
+    return reserveKey(S.PACTS[name], abilityId(name))
+end
+
 function S.reserved(master, key, mateId, now)
     local by = master:getLocalVar('SMN_RSV_' .. key)
     return by ~= 0 and by ~= mateId and master:getLocalVar('SMN_RSVT_' .. key) > now
@@ -879,7 +983,9 @@ function S.onPactDone(summoner, petskillId, now)
     end
 
     now = now or nowSecs()
-    if entry[2] ~= 'astral' then
+    if entry[2] == 'astral' then
+        summoner:setLocalVar('SMN_AF_USED', 1)
+    else
         local recast = S.recastOf(summoner, petskillId)
         summoner:setLocalVar(timerVar(entry[2]), now + recast)
         if sharedTimer() then
@@ -989,12 +1095,12 @@ function S.chooseWard(mob, pet, master, target, level, name, now, idle)
     return nil
 end
 
--- the strongest Rage this avatar has at this level
+-- the strongest Rage this avatar has at this level (the merit pacts only by a rule: they are dear)
 function S.bestRage(name, level)
     local best, bestLevel = nil, -1
     for _, n in ipairs(S.PACT_LIST) do
         local p = S.PACTS[n]
-        if p[1] == name and p[2] == 'rage' and level >= p[3] and p[3] > bestLevel and abilityId(n) then
+        if p[1] == name and p[2] == 'rage' and not p.merit and level >= p[3] and p[3] > bestLevel and abilityId(n) then
             best, bestLevel = n, p[3]
         end
     end
@@ -1025,19 +1131,238 @@ local function damageWeakness(target, element)
     return ok and tonumber(v) or nil
 end
 
--- the best allowed avatar against the target (nil = nothing stands out)
-function S.bestFor(target, level, has)
-    local best, bestV = nil, 1.05
-    for _, name in ipairs(S.AVATARS) do
-        if S.allowed(name, level, has) then
-            local v = damageWeakness(target, S.ELEMENT[name])
-            if v and v > bestV then
+-- (2026-12-11, Discord thecursedcometh) how weak the target is to an element: higher = weaker, nil = cannot be read; false =
+-- it nullifies or absorbs that element. The monster data keeps elemental weakness as a resistance rank (mob_resistances
+-- *_res_rank, negative = weak; no family has an elemental SDT above 0), so the rank counts first: score = -rank, plus the
+-- elemental damage taken (SDT) as a fraction (+0.5 for +50%). Before, only the SDT was read, and "Auto (weakness)" never saw
+-- that crabs are weak to ice and lightning.
+function S.elementScore(target, element)
+    local tbl = xi.data and xi.data.element and xi.data.element.dataTable
+    local id = xi.element and xi.element[element or '']
+    local row = tbl and id and tbl[id] or nil
+    local sdt = damageWeakness(target, element)
+    if target == nil or (row == nil and sdt == nil) then
+        return nil
+    end
+
+    local function mod(m)
+        if m == nil or m == 0 then
+            return 0
+        end
+
+        local ok, v = pcall(function() return target:getMod(m) end)
+        return ok and tonumber(v) or 0
+    end
+
+    -- (without the element table: the SDT alone, as before)
+    if row ~= nil and (mod(row[7]) > 0 or mod(row[8]) > 0) then
+        return false -- (its _NULL or _ABSORB)
+    end
+
+    return -(row and mod(row[6]) or 0) + ((sdt or 1) - 1)
+end
+
+-- (2026-12-21) the strongest Rage pact of an element's damage at this level (S.WEAK_PACTS), or nil
+function S.elementPact(element, level)
+    local best = nil
+    for _, name in ipairs(S.WEAK_PACTS[element or ''] or {}) do
+        if level >= S.PACTS[name][3] and abilityId(name) then
+            best = name
+        end
+    end
+
+    return best
+end
+
+-- (2026-12-21) can this avatar hit its own element with a pact at this level? Fenrir never can, Carbuncle from 55
+function S.canExploit(name, level)
+    local pact = S.elementPact(S.ELEMENT[name or ''], level)
+    return pact ~= nil and S.PACTS[pact][1] == name
+end
+
+-- the best allowed avatar against the target (nil = nothing stands out: every allowed avatar's element is as good).
+-- Ties keep the avatar that is out (current), then S.TIE_ORDER. Returns the avatar and its score.
+-- (2026-12-21, the owner's DEV test: against a Goblin, weak to light, Auto called Carbuncle and the Weakness rule Ifrit) only
+-- avatars with a pact of their own element count (S.canExploit). fits(name): another test in its place
+-- (2026-12-21, the owner's DEV test: a Rabbit, as weak to thunder as to water; Auto called Leviathan, the Weakness rule Ramuh) equal
+-- weaknesses go by the order of the Weakness pact's elements (S.WEAK_ORDER); Fenrir, with no pact of his own element, last
+S.TIE_ORDER = { 'IFRIT', 'SHIVA', 'GARUDA', 'TITAN', 'RAMUH', 'LEVIATHAN', 'CARBUNCLE', 'DIABOLOS', 'FENRIR' }
+
+function S.bestFor(target, level, has, current, fits)
+    local best, bestV, worstV = nil, nil, nil
+    for _, name in ipairs(S.TIE_ORDER) do
+        local use = S.canExploit(name, level)
+        if fits ~= nil then
+            use = fits(name)
+        end
+
+        if use and S.allowed(name, level, has) then
+            local v = S.elementScore(target, S.ELEMENT[name])
+            if v ~= nil then
+                local score = v == false and -100 or v
+                worstV = (worstV == nil or score < worstV) and score or worstV
+                if bestV == nil or score > bestV or (score == bestV and name == current) then
+                    best, bestV = name, score
+                end
+            end
+        end
+    end
+
+    if best == nil or bestV <= worstV or bestV <= 0 then
+        return nil, bestV
+    end
+
+    return best, bestV
+end
+
+-- (2026-12-13) the avatar clearly better against the target than the one that is out (an element at least one resistance rank
+-- weaker), or nil: "Auto (weakness)" of a squad mate (plan) and of a bot (bots_pets.lua smnSettle)
+function S.betterAvatar(target, level, has, current)
+    local best, v = S.bestFor(target, level, has, current)
+    local mine = current and S.elementScore(target, S.ELEMENT[current]) or nil
+    mine = mine == false and -100 or mine or 0
+    if mine > 0 and not S.canExploit(current, level) then
+        mine = 0 -- (a weakness it has no pact for)
+    end
+
+    if best ~= nil and best ~= current and v >= mine + 1 then
+        return best
+    end
+
+    return nil
+end
+
+-- (2026-12-21) may Auto take this avatar for an Astral Flow that is on? Not Diabolos: Ruinous Omen takes a share of the enemy's
+-- HP, next to nothing from a notorious monster. Chosen by the player he uses it
+function S.astralFits(name)
+    return S.ASTRAL[name] ~= nil and name ~= 'DIABOLOS'
+end
+
+-- the avatar for an Astral Flow that is on: `wanted` when it has an Astral Flow pact, else the one the target is weakest to,
+-- else the first allowed
+function S.astralAvatar(target, level, has, wanted)
+    if S.ASTRAL[wanted or ''] ~= nil then
+        return wanted
+    end
+
+    local best = S.bestFor(target, level, has, nil, S.astralFits)
+    for _, name in ipairs(S.ORDER) do
+        if best == nil and S.astralFits(name) and S.allowed(name, level, has) then
+            best = name
+        end
+    end
+
+    return best
+end
+
+-- the avatars a rule may take: a squad mate's are its owner's (master); a bot passes its own (master nil)
+local function avatarsOf(master, has)
+    if master == nil then
+        return has
+    end
+
+    local ok, owned = pcall(function() return xi.squad.avatarHas(master) end)
+    return ok and owned or nil
+end
+
+-- a monster that sleeps: any damage wakes it
+function S.asleep(mob)
+    local ok, is = pcall(function()
+        return
+            mob:isAlive() and
+            (mob:hasStatusEffect(xi.effect.SLEEP_I) or
+            mob:hasStatusEffect(xi.effect.SLEEP_II) or
+            mob:hasStatusEffect(xi.effect.LULLABY))
+    end)
+
+    return ok and is == true
+end
+
+-- (2026-12-21: light and dark too, S.WEAK_PACTS)
+-- (2026-12-11) WEAK_ELEMENT: the magic pact of the element the target is weakest to, or nil (no magic pact yet, below level
+-- 10; nothing usable). Nothing stands out (all elements alike): the magic pact of the avatar that is out, if it has one.
+-- fixed (2026-12-21): the avatar its player chose for it, or nil (Auto, Keep, None): it wins a tie, also over the one that is out
+function S.weakElementPact(mob, master, aim, has, fixed)
+    if aim == nil then
+        return nil
+    end
+
+    local level = mob:getMainLvl()
+    has = avatarsOf(master, has)
+    local current = currentAvatar(mob)
+    local best, bestV, minV, currentPact, fixedPact, fixedV = nil, nil, nil, nil, nil, nil
+    for _, element in ipairs(S.WEAK_ORDER) do
+        local name = S.elementPact(element, level)
+        local entry = name and S.PACTS[name]
+        local v = S.elementScore(aim, element)
+        if v ~= false and entry and S.allowed(entry[1], level, has) then
+            v = v or 0
+            minV = (minV == nil or v < minV) and v or minV
+            if entry[1] == current then
+                currentPact = name
+            end
+
+            if entry[1] == fixed then
+                fixedPact, fixedV = name, v
+            end
+
+            -- the weakest element; a tie keeps the avatar that is out, then S.WEAK_ORDER
+            if bestV == nil or v > bestV or (v == bestV and entry[1] == current) then
                 best, bestV = name, v
             end
         end
     end
 
-    return best, bestV
+    if fixedPact ~= nil and fixedV >= bestV then
+        return fixedPact
+    end
+
+    if best ~= nil and bestV <= minV and currentPact then
+        return currentPact -- (nothing stands out: the avatar that is out, no switch)
+    end
+
+    return best
+end
+
+-- (2026-12-11) WEAK_PHYSICAL: the Rage of the damage type the target takes the most extra damage from (its *_SDT above 0),
+-- or nil (no physical weakness, or no Rage of that type the mate can use). Within the type: the avatar that is out first,
+-- then the strongest Rage (the highest level).
+function S.physSdt(target, kind)
+    local m = xi.mod and xi.mod[S.PHYS_SDT_MOD[kind] or '']
+    if target == nil or m == nil then
+        return 0
+    end
+
+    local ok, v = pcall(function() return target:getMod(m) end)
+    return ok and tonumber(v) or 0
+end
+
+function S.weakPhysicalPact(mob, master, aim, has)
+    if aim == nil then
+        return nil
+    end
+
+    local level = mob:getMainLvl()
+    has = avatarsOf(master, has)
+    local current = currentAvatar(mob)
+    local best, bestScore = nil, nil
+    for t, kind in ipairs(S.PHYS_TYPE_ORDER) do
+        local sdt = S.physSdt(aim, kind)
+        if sdt > 0 then
+            for _, name in ipairs(S.PACT_LIST) do
+                local entry = S.PACTS[name]
+                if S.PHYS_TYPE[name] == kind and level >= entry[3] and S.allowed(entry[1], level, has) and abilityId(name) then
+                    -- the type first (its SDT), then the avatar that is out, then the Rage's level, then the type order
+                    local score = sdt * 1000 + (entry[1] == current and 500 or 0) + entry[3] - t * 0.01
+                    if bestScore == nil or score > bestScore then
+                        best, bestScore = name, score
+                    end
+                end
+            end
+        end
+    end
+
+    return best
 end
 
 local function manualHold(mob, now)
@@ -1050,7 +1375,7 @@ function S.pickId(mob, master, level, has)
         return nil
     end
 
-    local name = S.AVATARS[master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))]
+    local name = S.AVATARS[S.choiceOf(mob, master)]
     if name and S.allowed(name, level, has) then
         return petIdOf(name)
     end
@@ -1079,7 +1404,7 @@ function S.noteChoice(mob, master, name, why)
 end
 
 local function wantedAvatar(mob, master, level, has, defaultPick)
-    local choice = master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
+    local choice = S.choiceOf(mob, master)
     local name = S.AVATARS[choice]
     if name then
         -- (B8) a fixed choice is used, or nothing: before, an avatar it could not call fell through to the random default
@@ -1117,7 +1442,7 @@ local function chooseRule(mob, master, target, rules, settings, level, has, now,
     -- (2026-11-28, Discord "Summoner Gambits", Ruri: Garuda came first and stayed although Shiva was chosen; the owner) with a fixed choice only a buff (a ward) may use another avatar: at the start of a fight a
     -- missing buff calls that avatar first, and the fixed one comes as soon as the buff is done (no extra Shiva summon in
     -- between); a Rage or Astral Flow pact of another avatar is not used (the fixed avatar fights with its own)
-    local fixed = S.AVATARS[master:getCharVar(S.choiceVar(mateId))]
+    local fixed = S.AVATARS[S.choiceOf(mob, master)]
     -- (2026-11-28, Ruri) "Rules may switch: all pacts" lifts that once the fixed avatar is out: any pact rule may borrow its
     -- avatar, which goes back to the fixed one as soon as the pact is done (SMN_BORROWED), as a buff does. With no avatar out
     -- it is the same as Buffs only, so the fixed avatar still comes first (a missing buff's avatar before it)
@@ -1136,7 +1461,7 @@ local function chooseRule(mob, master, target, rules, settings, level, has, now,
         local whenOk = (fighting and (r.when == 'COMBAT' or r.when == 'ANY'))
             or (not fighting and settings.idle and (r.when == 'IDLE' or r.when == 'ANY'))
         local kindOff = entry and ((entry[2] == 'rage' and settings.rage == 1) or (entry[2] == 'ward' and settings.ward == 1))
-        if r.on and entry and whenOk and not kindOff and level >= entry[3] and abilityId(r.pact)
+        if r.on and entry and whenOk and not kindOff and level >= entry[3] and abilityId(r.pact) and S.merited(r.pact, mob, master)
             and (entry[2] ~= 'astral' or mob:hasStatusEffect(xi.effect.ASTRAL_FLOW))
             and (entry[2] ~= 'rage' or fighting) and S.allowed(entry[1], level, has) then
             local needSwitch = current ~= entry[1]
@@ -1164,15 +1489,14 @@ S.RETURN_GRACE       = 3 -- seconds after a borrowed avatar's pact before it goe
 
 -- (2026-11-30) the magic pact for the skillchain window open on aim now, or nil (no window, or no element of it the mate can
 -- use: level, avatar level, a pact with that avatar). The avatar that is out comes first; then the highest burst tier.
-function S.burstPact(mob, master, aim)
+function S.burstPact(mob, master, aim, has)
     local burst = xi.combat and xi.combat.magicBurst and xi.combat.magicBurst.getMagicBurstTier
     if type(burst) ~= 'function' or xi.element == nil or aim == nil then
         return nil
     end
 
     local level = mob:getMainLvl()
-    local okH, has = pcall(function() return xi.squad.avatarHas(master) end)
-    has = okH and has or nil
+    has = avatarsOf(master, has)
     local current = currentAvatar(mob)
     local best, bestScore = nil, -1
     for i, element in ipairs(S.BURST_ORDER) do
@@ -1194,22 +1518,33 @@ function S.burstPact(mob, master, aim)
     return best
 end
 
-function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
-    local master = mob:getMaster()
+-- the pact a Rule Set rule means now, or nil: the engine's ability id, or one chosen when the rule fires (Burst pact 0, the
+-- Weakness pacts S.WEAK_IDS). Also for a bot or a mate's body (gambits_member.lua: master nil, has = its own avatars).
+-- fixed: the avatar its player chose for it (S.weakElementPact)
+function S.rulePact(mob, master, aim, abilityIdIn, has, fixed)
+    if abilityIdIn == 0 then
+        return S.burstPact(mob, master, aim, has) -- (2026-11-30) "Burst pact": the window's element decides
+    elseif abilityIdIn == S.WEAK_IDS.WEAK_ELEMENT then
+        return S.weakElementPact(mob, master, aim, has, fixed) -- (2026-12-11) "Weakness pact (element)"
+    elseif abilityIdIn == S.WEAK_IDS.WEAK_PHYSICAL then
+        return S.weakPhysicalPact(mob, master, aim, has) -- (2026-12-11) "Weakness pact (physical)"
+    end
+
+    for name in pairs(S.PACTS) do
+        if abilityId(name) == abilityIdIn then
+            return name
+        end
+    end
+
+    return nil
+end
+
+function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)    local master = mob:getMaster()
     if master == nil or aim == nil or not aim:isAlive() or resting(mob) then
         return false
     end
 
-    local name = nil
-    if abilityIdIn == 0 then
-        name = S.burstPact(mob, master, aim) -- (2026-11-30) "Burst pact": the window's element decides
-    else
-        for n in pairs(S.PACTS) do
-            if abilityId(n) == abilityIdIn then
-                name = n
-            end
-        end
-    end
+    local name = S.rulePact(mob, master, aim, abilityIdIn, nil, S.AVATARS[S.choiceOf(mob, master)])
 
     local entry = name and S.PACTS[name]
     if entry == nil then
@@ -1241,7 +1576,7 @@ function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
     local fighting = mob:isEngaged() or master:isEngaged()
     local okH, has = pcall(function() return xi.squad.avatarHas(master) end) -- (the avatars you have a pact with, as petTick)
     has = okH and has or nil
-    if level < entry[3] or not S.allowed(entry[1], level, has) or mob:getLocalVar('SMN_RELEASED_UNTIL') > now
+    if level < entry[3] or not S.merited(name, mob, master) or not S.allowed(entry[1], level, has) or mob:getLocalVar('SMN_RELEASED_UNTIL') > now
         or (entry[2] == 'rage' and not fighting)
         or (entry[2] == 'astral' and not (xi.effect and mob:hasStatusEffect(xi.effect.ASTRAL_FLOW))) then
         return false
@@ -1254,11 +1589,11 @@ function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
     -- (2026-11-30, the owner: "a default avatar is reasonable, the rest should be controlled by Gambits") the pact rule is the
     -- permission: it may borrow the avatar it needs, Rage too; the Summoner section's Rage / Ward mode and "Rules may switch"
     -- are for its own rules only. The chosen avatar is the default: the mate goes back to it after a borrowed pact
-    -- (restoreChoice). The brakes stay: no switch within the switch hold (after an earlier switch), none while your own order
-    -- ("Lina Garuda", "release") holds, none where pets are not allowed.
+    -- (restoreChoice). The brakes: none while your own order ("Lina Garuda", "release") holds, none where pets are not allowed.
+    -- No switch hold: the Blood Pact timers (above) and one pact at a time say how often.
     local mateId = mob:getLocalVar('SQUAD_ID')
     local currentPet = currentAvatar(mob)
-    if currentPet ~= entry[1] and (manualHold(mob, now) or now < mob:getLocalVar('SMN_SWAP_NEXT') or not petsAllowed(mob)) then
+    if currentPet ~= entry[1] and (manualHold(mob, now) or not petsAllowed(mob)) then
         return false
     end
 
@@ -1321,8 +1656,14 @@ local function progressIntent(mob, master, target, rules, has, now)
         end
 
         -- (2026-11-28) borrowed from a fixed choice for this buff: it goes back as soon as the buff is done (restoreChoice)
-        local fixedNow = S.AVATARS[master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))]
-        mob:setLocalVar('SMN_BORROWED', (fixedNow ~= nil and fixedNow ~= intent.avatar) and 1 or 0)
+        local choiceNow = S.choiceOf(mob, master)
+        local fixedNow = S.AVATARS[choiceNow]
+        -- (2026-12-11, the owner's DEV test: Hastega borrowed Garuda from Leviathan, and Garuda stayed the whole fight) under
+        -- Auto (weakness) the avatar is borrowed too: once the pact is done, Auto looks at the enemy again (plan)
+        mob:setLocalVar('SMN_BORROWED', ((fixedNow ~= nil and fixedNow ~= intent.avatar) or choiceNow == 0) and 1 or 0)
+        if choiceNow == 0 then
+            mob:setLocalVar('SMN_LAST_TGT', 0)
+        end
 
         current, pet = currentAvatar(mob)
     end
@@ -1341,7 +1682,7 @@ end
 -- of switching back and forth). true when it switched.
 function S.restoreChoice(mob, master, rules, settings, level, has, now, fighting, target)
     local mateId = mob:getLocalVar('SQUAD_ID')
-    local fixed = S.AVATARS[master:getCharVar(S.choiceVar(mateId))]
+    local fixed = S.AVATARS[S.choiceOf(mob, master)]
     local current = currentAvatar(mob)
     -- (2026-11-28) borrowed for a buff (SMN_BORROWED): back as soon as that is done, without the switch hold
     local borrowed = mob:getLocalVar('SMN_BORROWED') == 1
@@ -1407,7 +1748,7 @@ function S.ruleCall(mob, master, target, now, has, which)
     end
 
     local name = wantedAvatar(mob, master, level, has, nil)
-    if target ~= nil and master:getCharVar(S.choiceVar(mateId)) == 0 and not manualHold(mob, now) then
+    if target ~= nil and S.choiceOf(mob, master) == 0 and not manualHold(mob, now) then
         local best = S.bestFor(target, level, has)
         if best then
             name = best
@@ -1445,6 +1786,35 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         return -- (you released it: no avatar until the time is up)
     end
 
+    -- Astral Flow, once it is on (asked for in party chat: "2hr" or its name, or a Gambits rule): the Astral Flow pact of the
+    -- avatar that is out, or of one called for it (your choice, else the enemy's weakness). It comes before every other pact;
+    -- needs level x 2 MP and the summon's, as for a player.
+    -- (2026-12-02, Discord Seinto / the owner) no longer by itself on a notorious monster under 70%: it fired on Promyvion's
+    -- Memory Receptacles (flagged notorious) and other easy NMs, and no other job uses its 2-hour ability by itself.
+    local afId = xi.effect and xi.effect.ASTRAL_FLOW
+    if afId == nil or not mob:hasStatusEffect(afId) then
+        mob:setLocalVar('SMN_AF_USED', 0)
+    elseif fighting and mob:getLocalVar('SMN_AF_USED') == 0 and st.sent == nil and (st.intent == nil or st.intent.kind ~= 'astral') then
+        local name = currentAvatar(mob)
+        local cost = 0
+        if S.ASTRAL[name or ''] == nil then
+            name = wantedAvatar(mob, master, level, has, defaultPick)
+            if S.AVATARS[S.choiceOf(mob, master)] == nil then
+                name = S.bestFor(target, level, has, nil, S.astralFits) or name
+            end
+
+            name = S.astralAvatar(target, level, has, name)
+            cost = name ~= nil and S.summonCost(name) or 0
+        end
+
+        if name ~= nil and mob:getMP() >= cost + S.pactCost(mob, S.ASTRAL[name]) then
+            cancelIntent(mob, master, 'Astral Flow comes first')
+            st.intent = { engine = true, ruleIndex = 0, aimId = target:getID(), aim = target, name = S.ASTRAL[name], avatar = name,
+                          kind = 'astral', expires = now + S.INTENT_SECONDS }
+            log(mob, string.format('Astral Flow: %s', pretty(S.ASTRAL[name])))
+        end
+    end
+
     if st.intent == nil and st.sent == nil then
         st.intent = chooseRule(mob, master, target, rules, settings, level, has, now, fighting)
         if st.intent then
@@ -1457,13 +1827,13 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
 
     -- an avatar for the fight when it has none: a paid summon that keeps 2 ticks of upkeep in hand
     -- (2026-11-30) not with the default avatar None: an avatar comes only for a pact
-    local noneChoice = master:getCharVar(S.choiceVar(mateId)) == S.NONE
+    local noneChoice = S.choiceOf(mob, master) == S.NONE
     local byRules = petByRules(mob)
     if fighting and pet == nil and st.intent == nil and not noneChoice and not byRules and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
         local name = wantedAvatar(mob, master, level, has, defaultPick)
         -- (B8) Auto: the first summon of a fight is already the avatar the enemy is weakest to (before, the random
         -- default pick came first and the weakness switch paid a second summon a moment later)
-        if master:getCharVar(S.choiceVar(mateId)) == 0 and not manualHold(mob, now) then
+        if S.choiceOf(mob, master) == 0 and not manualHold(mob, now) then
             local best = S.bestFor(target, level, has)
             if best then
                 name = best
@@ -1473,7 +1843,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
 
         local ok = name ~= nil and S.summon(mob, name, now, has, 2 * math.max(0, S.netUpkeep(mob, name)))
         mob:setLocalVar('SQUAD_PET_NEXT', now + (ok and 120 or 10))
-        if ok and S.AVATARS[master:getCharVar(S.choiceVar(mateId))] == name then
+        if ok and S.AVATARS[S.choiceOf(mob, master)] == name then
             -- (2026-11-28) the fixed choice came out first: a buff for another avatar waits FIXED_HOLD seconds
             mob:setLocalVar('SMN_SWAP_NEXT', now + S.FIXED_HOLD)
             mob:setLocalVar('SMN_BORROWED', 0)
@@ -1494,6 +1864,23 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         return
     end
 
+    -- (2026-12-21) sent at another monster for its pact, and that one sleeps now: SquadPetAttack leaves an avatar that fights
+    -- where it is, so it woke it again
+    if fighting then
+        pcall(function()
+            local foe = pet:getTarget()
+            if foe == nil or foe:getID() == target:getID() or not S.asleep(foe) then
+                return
+            end
+
+            if settings.engage and not byRules then
+                mob:petAttack(target)
+            else
+                mob:petRetreat()
+            end
+        end)
+    end
+
     -- (2026-11-30) default avatar None: the pact is done (and the moment for the next rule's pact of this avatar is over):
     -- released, so no upkeep is paid between pacts. An order of yours ("Lina Garuda") keeps it while it holds.
     if noneChoice and not byRules and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
@@ -1506,35 +1893,28 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         return
     end
 
-    local choice = master:getCharVar(S.choiceVar(mateId))
+    local choice = S.choiceOf(mob, master)
 
     -- Auto: a new fight against something weak to another element brings that avatar, if it can pay for it
+    -- (2026-12-11) also after a pact borrowed another avatar (SMN_BORROWED, progressIntent): then not before the Rule Set's
+    -- next rule had its moment (SMN_RETURN_GRACE), but without the switch hold, as a fixed choice comes back (restoreChoice).
+    -- While a hold is on, the enemy is not marked as looked at: Auto looks again on a later tick (before, a switch the hold
+    -- stopped was never tried again in that fight).
     if fighting and not byRules and choice == 0 and not manualHold(mob, now) and mob:getLocalVar('SMN_LAST_TGT') ~= target:getID() then
-        mob:setLocalVar('SMN_LAST_TGT', target:getID())
-        local best, v = S.bestFor(target, level, has)
-        local mine = damageWeakness(target, S.ELEMENT[current or '']) or 1
-        if best and best ~= current and v >= mine + 0.15 and now >= mob:getLocalVar('SMN_SWAP_NEXT') then
-            if S.switchTo(mob, best, now, has, 'weakness', 2 * math.max(0, S.netUpkeep(mob, best))) then
-                return
+        local borrowed = mob:getLocalVar('SMN_BORROWED') == 1
+        local holdUntil = borrowed and mob:getLocalVar('SMN_RETURN_GRACE') or mob:getLocalVar('SMN_SWAP_NEXT')
+        if now >= holdUntil then
+            mob:setLocalVar('SMN_LAST_TGT', target:getID())
+            mob:setLocalVar('SMN_BORROWED', 0)
+            -- (2026-12-11) by S.elementScore: a switch only for an element at least one resistance rank weaker than the
+            -- current avatar's (a tie keeps the avatar that is out)
+            local best = S.betterAvatar(target, level, has, current)
+            if best then
+                if S.switchTo(mob, best, now, has, borrowed and 'weakness, after the pact' or 'weakness', 2 * math.max(0, S.netUpkeep(mob, best))) then
+                    return
+                end
             end
         end
-    end
-
-    -- Astral Flow, once it is on (asked for in party chat: "2hr" or its name, or a Gambits rule): the avatar's own Astral
-    -- Flow pact (the player's check: Astral Flow on, MP >= level x 2).
-    -- (2026-12-02, Discord Seinto / the owner) no longer by itself on a notorious monster under 70%: it fired on Promyvion's
-    -- Memory Receptacles (flagged notorious) and other easy NMs, and no other job uses its 2-hour ability by itself.
-    local afId = xi.effect and xi.effect.ASTRAL_FLOW
-    if afId and fighting then
-        local flowing = mob:hasStatusEffect(afId)
-        if flowing and mob:getLocalVar('SMN_AF_USED') == 0 and current and S.ASTRAL[current] then
-            if dispatch(mob, pet, S.ASTRAL[current], target, now, nil) then
-                mob:setLocalVar('SMN_AF_USED', 1)
-                return
-            end
-        end
-    elseif afId and not mob:hasStatusEffect(afId) then
-        mob:setLocalVar('SMN_AF_USED', 0)
     end
 
     -- (owner, 2026-12-07: no built-in pact choice) a mate with a Rule Set (its own or the Stock set) uses a Blood Pact only by
@@ -1636,7 +2016,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
     -- (2026-11-30) default avatar None: an avatar called for a pact between fights leaves when the pact is done
     -- (pets wholly in Gambits) with pet commands in its set, only a Release command sends the avatar away between fights
     local byRules = petByRules(mob)
-    if currentAvatar(mob) and st.intent == nil and st.sent == nil and master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID'))) == S.NONE
+    if currentAvatar(mob) and st.intent == nil and st.sent == nil and S.choiceOf(mob, master) == S.NONE
         and not byRules and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
         S.release(mob, 'pact done')
         return
@@ -1735,12 +2115,31 @@ end
 -- ---------------------------------------------------------------- your orders and the Gambits avatar setting
 -- set a mate's avatar (idx nil = Auto, S.KEEP = keep the current one). manual = a chat or command order (it wins for
 -- S.MANUAL_SECONDS); the Gambits setting is not an order. Naming the avatar that is out changes nothing.
-function S.setChoice(player, mateId, mateName, idx, outMate, has, manual)
-    player:setCharVar(S.choiceVar(mateId), idx or 0)
+-- orderOnly: said in party chat. The saved choice stays and comes back when the order is over ("auto" ends it).
+function S.setChoice(player, mateId, mateName, idx, outMate, has, manual, orderOnly)
+    if not orderOnly then
+        player:setCharVar(S.choiceVar(mateId), idx or 0)
+    end
+
+    if outMate and not S.AVATARS[idx] then
+        outMate:setLocalVar('SMN_ORDER', orderOnly and idx or 0)
+    end
+
     local now = nowSecs()
     if idx == nil then
         if outMate then
             outMate:setLocalVar('SMN_MANUAL_UNTIL', 0)
+        end
+
+        if player:getCharVar(S.choiceVar(mateId)) ~= 0 then
+            if outMate then
+                outMate:setLocalVar('SMN_SWAP_NEXT', now)
+            end
+
+            return string.format('%s goes back to its own avatar setting.', mateName)
+        end
+
+        if outMate then
             outMate:setLocalVar('SMN_SWAP_NEXT', now + S.SWAP_SECONDS) -- (Auto again, but not this very moment)
         end
 
@@ -1753,18 +2152,24 @@ function S.setChoice(player, mateId, mateName, idx, outMate, has, manual)
 
     local name = S.AVATARS[idx]
     if outMate ~= nil then
+        -- During a release, only a successful summon may restart automatic
+        -- calls. A refused chat order must not outlive that release either.
+        local alreadyOut = currentAvatar(outMate) == name
+        local ok, why = S.switchTo(outMate, name, now, has, 'your order', 0)
+        if not ok and manual and outMate:getLocalVar('SMN_RELEASED_UNTIL') > now then
+            return string.format('%s keeps the avatar released (%s).', mateName, why)
+        end
+
+        outMate:setLocalVar('SMN_ORDER', orderOnly and idx or 0)
         if manual then
             outMate:setLocalVar('SMN_MANUAL_UNTIL', now + S.MANUAL_SECONDS)
             outMate:setLocalVar('SMN_RELEASED_UNTIL', 0)
             cancelIntent(outMate, player, 'your order')
         end
 
-        if currentAvatar(outMate) == name then
+        if alreadyOut then
             return string.format('%s already has %s out.', mateName, pretty(name))
-        end
-
-        local ok, why = S.switchTo(outMate, name, now, has, 'your order', 0)
-        if not ok then
+        elseif not ok then
             return string.format('%s will bring %s when it can (%s).', mateName, pretty(name), why)
         end
     end
@@ -1779,6 +2184,7 @@ function S.orderRelease(player, mate)
     mate:setLocalVar('SMN_RELEASED_UNTIL', now + S.RELEASE_SECONDS)
     mate:setLocalVar('SQUAD_PET_NEXT', now + S.RELEASE_SECONDS)
     mate:setLocalVar('SMN_MANUAL_UNTIL', now + S.RELEASE_SECONDS)
+    mate:setLocalVar('SMN_ORDER', 0)
     S.release(mate, 'your order')
 end
 
@@ -1813,7 +2219,7 @@ function S.chat(player, askedMates, everyone, named, words, has)
             S.orderRelease(player, m)
             player:printToPlayer(string.format('%s releases the avatar for a minute.', mateName))
         else
-            player:printToPlayer(S.setChoice(player, m:getLocalVar('SQUAD_ID'), mateName, (not auto) and idx or nil, m, has, true))
+            player:printToPlayer(S.setChoice(player, m:getLocalVar('SQUAD_ID'), mateName, (not auto) and idx or nil, m, has, true, true))
         end
     end
 
@@ -1835,7 +2241,7 @@ function S.command(player, squad, mateWord, avatarWord, outMates, has)
     end
 
     if mateWord == nil or mateWord == '' then
-        player:printToPlayer('Avatars: ' .. list() .. '. Use !squad avatar <mate> <carbuncle|ifrit|titan|leviathan|garuda|shiva|ramuh|fenrir|auto|keep>.')
+        player:printToPlayer('Avatars: ' .. list() .. '. Use !squad avatar <mate> <carbuncle|ifrit|titan|leviathan|garuda|shiva|ramuh|fenrir|diabolos|auto|keep>.')
         return
     end
 
@@ -1856,7 +2262,7 @@ function S.command(player, squad, mateWord, avatarWord, outMates, has)
     if word == 'keep' then
         idx = S.KEEP
     elseif word ~= 'auto' and idx == nil then
-        player:printToPlayer('Pick one of: carbuncle, ifrit, titan, leviathan, garuda, shiva, ramuh, fenrir, auto, keep.')
+        player:printToPlayer('Pick one of: carbuncle, ifrit, titan, leviathan, garuda, shiva, ramuh, fenrir, diabolos, auto, keep.')
         return
     end
 
@@ -1866,13 +2272,14 @@ end
 
 -- ---------------------------------------------------------------- Gambits (gambits_squad.lua)
 -- the pacts a mate could be told to use: { name, avatar, level, kind, aim, effect, usable (level and pact) }
-function S.catalog(level, has)
+-- holder: whose merits count (S.merited)
+function S.catalog(level, has, holder)
     local out = {}
     for _, n in ipairs(S.PACT_LIST) do
         local p = S.PACTS[n]
         if abilityId(n) then
             out[#out + 1] = { name = n, avatar = p[1], level = p[3], kind = p[2], aim = p[4], effect = p.effect,
-                              usable = S.allowed(p[1], level, has) == true and level >= p[3] }
+                              usable = S.allowed(p[1], level, has) == true and level >= p[3] and S.merited(n, nil, nil, holder) }
         end
     end
 

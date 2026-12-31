@@ -135,6 +135,30 @@ local function nameIndex(word)
     return 0
 end
 
+-- The trainer and XIFO stable must update the same companion name. A VCS
+-- card may contain a single joined name. Resolve it against the game's menu.
+xi.chocoCompanion = xi.chocoCompanion or {}
+xi.chocoCompanion.rememberName = function(player, first, last)
+    if first and not last then
+        local joined = first
+        first, last = string.match(joined, '^(%S+)%s+(%S+)$')
+        if not first then
+            first = joined
+            for split = 1, #joined - 1 do
+                local left  = joined:sub(1, split)
+                local right = joined:sub(split + 1)
+                if nameIndex(left) > 0 and nameIndex(right) > 0 then
+                    first, last = left, right
+                    break
+                end
+            end
+        end
+    end
+
+    player:setCharVar(VAR_NAME1, nameIndex(first))
+    player:setCharVar(VAR_NAME2, nameIndex(last))
+end
+
 -- The chocobo the player has for this kind, or nil and why not.
 local function chocoboFor(player, kind)
     if kind == OUT_RIDE then
@@ -616,9 +640,7 @@ m:addOverride('xi.chocoboRaising.whistle.onEventFinish', function(player, csid, 
     local result    = super(player, csid, option)
 
     if cardName and player:getGil() <= gilBefore - whistle.registrationPrice then
-        local first, last = string.match(cardName, '^(%S+)%s*(%S*)')
-        player:setCharVar(VAR_NAME1, nameIndex(first))
-        player:setCharVar(VAR_NAME2, nameIndex(last))
+        xi.chocoCompanion.rememberName(player, cardName)
     end
 
     return result

@@ -29,8 +29,9 @@
 #include <algorithm>
 #include <cstddef>
 
-CPartyListPacket::CPartyListPacket(const uint32 partyid, const uint32 Total)
+CPartyListPacket::CPartyListPacket(const uint32 partyid, const uint32 Total, const compatibility::SearchLayout& layout)
 : m_offset(192)
+, m_layout(&layout)
 {
     ref<uint8>(m_data, (0x0A)) = 0x80;
     ref<uint8>(m_data, (0x0B)) = 0x82; // packet type
@@ -64,8 +65,14 @@ auto CPartyListPacket::AddPlayer(const SearchEntity& player) -> bool
         m_offset = packBitsLE(m_data, player.name[c], m_offset, 7);
     }
 
+    // Area width and the flags2 / language tags depend on the client's protocol (compatibility/search_layout.h)
+    const auto areaBits    = m_layout->areaBits;
+    const auto areaValue   = m_layout->area(player.zone);
+    const auto flags2Tag   = static_cast<uint64>(m_layout->flags2Tag);
+    const auto languageTag = static_cast<uint64>(m_layout->languageTag);
+
     m_offset = packBitsLE(m_data, static_cast<uint64>(SearchType::Area), m_offset, 5);
-    m_offset = packBitsLE(m_data, player.zone, m_offset, 10);
+    m_offset = packBitsLE(m_data, areaValue, m_offset, areaBits);
 
     if (!(player.flags1 & 0x4000))
     {
@@ -105,10 +112,10 @@ auto CPartyListPacket::AddPlayer(const SearchEntity& player) -> bool
         m_offset = packBitsLE(m_data, player.seacom_type, m_offset, 32);
     }
 
-    m_offset = packBitsLE(m_data, static_cast<uint64>(SearchType::Flags2), m_offset, 5);
+    m_offset = packBitsLE(m_data, flags2Tag, m_offset, 5);
     m_offset = packBitsLE(m_data, player.flags2, m_offset, 32);
 
-    m_offset = packBitsLE(m_data, static_cast<uint64>(SearchType::Language), m_offset, 5);
+    m_offset = packBitsLE(m_data, languageTag, m_offset, 5);
     m_offset = packBitsLE(m_data, player.languages, m_offset, 16);
 
     if (m_offset % 8 > 0)

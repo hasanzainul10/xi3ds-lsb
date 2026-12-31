@@ -186,7 +186,8 @@ do
     local a = assert(src:find('function squadCampBase%('))
     local b = assert(src:find('\nend\n', a)) + 4
     local env = setmetatable({ squadTrusts = function() return { { isAlive = function() return true end, getMainLvl = function() return 53 end,
-        getPacketName = function() return 'Low' end } } end }, { __index = _G })
+        getPacketName = function() return 'Low' end } } end,
+        SQUAD_CAMPX = { mates = function(_, trusts) return trusts end, nameOf = function(m) return m:getPacketName() end } }, { __index = _G })
     local chunk = assert((loadstring or load)(src:sub(a, b) .. '\nreturn squadCampBase'))
     if setfenv then setfenv(chunk, env) end
     local base = chunk()

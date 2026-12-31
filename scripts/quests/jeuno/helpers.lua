@@ -443,8 +443,15 @@ function xi.jeuno.helpers.BorghertzQuests:new(params)
                 {
                     onTrigger = function(player, npc)
                         if canStartQuest(player) then
-                            quest:setVar(player, 'Option', player:getMainJob())
-                            return quest:progressEvent(155)
+                            -- The dispatcher checks every eligible job before choosing one event.
+                            -- Only the event that actually runs may claim the shared finish.
+                            local event = quest:progressEvent(155)
+                            function event:perform(actor, target)
+                                actor:setLocalVar('[Guslam]HandsQuest', params.questId)
+                                return Event.perform(self, actor, target)
+                            end
+
+                            return event
                         end
                     end,
                 },
@@ -452,7 +459,14 @@ function xi.jeuno.helpers.BorghertzQuests:new(params)
                 onEventFinish =
                 {
                     [155] = function(player, csid, option, npc)
-                        if quest:getVar(player, 'Option') == player:getMainJob() then
+                        if player:getLocalVar('[Guslam]HandsQuest') ~= params.questId then
+                            return
+                        end
+
+                        -- A quest can be registered more than once, and only one copy asks for a squad mate's job
+                        -- (af_party.lua). Leave the choice for that copy unless this one starts the quest.
+                        if canStartQuest(player) then
+                            player:setLocalVar('[Guslam]HandsQuest', 0)
                             quest:begin(player)
                         end
                     end,

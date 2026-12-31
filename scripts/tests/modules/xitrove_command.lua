@@ -168,7 +168,7 @@ describe('Module: xitrove !trove command', function()
         assert(ask(p, '').plain == 'Your trove stays in your home world while you are visiting.', 'visitor line')
         p:setCharVar('COOP_GUEST', 0)
         XiTroveTest.setEnabled(false)
-        assert(ask(p, '').plain == 'XITrove is not switched on in this world.', 'disabled line')
+        assert(ask(p, '').plain == 'Trove is not switched on in this world.', 'disabled line')
     end)
 
     it('info, page, item and inv answer in the documented shapes', function()
@@ -535,7 +535,7 @@ describe('Module: xitrove !trove command', function()
             assert(err(ask(p, line)) == 'badreq', 'accepted: ' .. line)
         end
 
-        assert(ask(p, string.rep('x', X.MAX_LINE + 1)).plain == 'XITrove: that request is too long.', 'oversized request')
+        assert(ask(p, string.rep('x', X.MAX_LINE + 1)).plain == 'Trove: that request is too long.', 'oversized request')
         assert(err(askRaw(p, '3 tag1 info')) == 'version', 'another protocol version')
         assert(err(askRaw(p, '0 tag1 info')) == 'version', 'version 0')
         -- M3: protocol 1 (an addon from before the scope existed) is refused whole, a well-formed transfer included

@@ -55,7 +55,9 @@
 #include "map/items/item_equipment.h"
 #include "map/items/item_weapon.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/utils/blueutils.h"
 #include "map/utils/charutils.h"
+#include "map/utils/hardcoreutils.h"
 #include "map/utils/itemutils.h"
 #include "map/map_session.h"
 #include "map/party.h"
@@ -70,6 +72,7 @@
 #include "map/packets/entity_update.h" // MODEL_EQUIPPED (squadRefreshLook)
 #include "map/ai/controllers/trust_controller.h"
 #include "map/ai/helpers/gambits_container.h"
+#include "map/ai/helpers/gambits_host.h" // (ContainerOf)
 #include "map/ai/helpers/squad_cast_approach.h"
 #include "map/ai/helpers/squad_gear_rules.h" // (2026-12-02) the look of a covering piece
 #include "map/ai/helpers/squad_spell_kind.h"
@@ -85,6 +88,8 @@
 #include "map/utils/petutils.h"
 #include "map/utils/trustutils.h"
 #include "map/utils/battleutils.h"
+#include "map/utils/dataset_loader.h"
+#include "map/data/datasets/spells/dataset.h"
 #include "map/weapon_skill.h"
 #include "map/mobskill.h"
 
@@ -708,6 +713,9 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
         }
     }
 
+    // (2026-12-24) a rule that names a weapon skill finds it among all of them, whatever narrows the list below
+    controller->m_GambitsContainer->usable_skills = skills;
+
     // (2026-11-28, Discord: "a Ranger should only use ranged weapon skills") a Ranger with a bow, gun or throwing weapon uses
     // only that weapon's weapon skills, wherever it stands; its dagger or axe ones stay choosable with !squad ws (the list
     // above is kept for that). Only when it has at least one ranged weapon skill now; other jobs are unchanged.
@@ -736,6 +744,7 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
             const gambits::TrustSkill_t only = *chosen;
             skills.clear();
             skills.push_back(only);
+            controller->m_GambitsContainer->usable_skills = skills; // (this setting is for every rule, as before)
             kept = "only " + battleutils::GetWeaponSkill(onlyWs)->getName() + " (chosen)";
         }
         else
@@ -1246,7 +1255,34 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
     return sol::make_object(::lua, t);
 }
 
-// (squad option "spells from scrolls") the blue magic a monster can teach (its skill list x blue_spell_list):
+// (2026-12-26) which blue spells each monster skill teaches, from data/spells.yaml (blue_magic, learned_from). The
+// blue_spell_list table held this until blue magic moved into the spell data. Read once, on the first question, and
+// whatever content the server has switched on (as the table was read): a squad Blue Mage does not depend on it.
+auto blueSpellsByMobSkill() -> const std::multimap<xi::MobSkill, xi::Spell>&
+{
+    static const std::multimap<xi::MobSkill, xi::Spell> taught = []
+    {
+        std::multimap<xi::MobSkill, xi::Spell> pairs;
+        for (const auto& entry : xi::data::loadDataset<xi::data::datasets::spells::Dataset>())
+        {
+            if (!entry.BlueMagic)
+            {
+                continue;
+            }
+
+            for (const auto mobSkill : entry.BlueMagic->LearnedFrom)
+            {
+                pairs.emplace(mobSkill, entry.Id);
+            }
+        }
+
+        return pairs;
+    }();
+
+    return taught;
+}
+
+// (squad option "spells from scrolls") the blue magic a monster can teach (its skill list x the spells' learned_from):
 // { { spell, name, level }, ... } with level = the Blue Mage level of the spell
 auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
 {
@@ -1257,21 +1293,29 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
         return out;
     }
 
-    const auto rset = db::preparedStmt("SELECT DISTINCT b.spellid FROM blue_spell_list b JOIN mob_skill_lists l ON l.mob_skill_id = b.mob_skill_id "
-                                       "WHERE l.skill_list_id = ?",
-                                       PMob->m_MobSkillList);
-    int index = 1;
-    FOR_DB_MULTIPLE_RESULTS(rset)
+    // (2026-12-17) the skill lists are data/mob_skill_lists.yaml since v0.4.30, no table any more
+    // (2026-12-26) the spells in id order, each once, as the table gave them
+    const auto&          skills = battleutils::GetMobSkillList(PMob->m_MobSkillList);
+    std::set<xi::Spell> spells;
+    for (const auto& [mobSkill, spellId] : blueSpellsByMobSkill())
     {
-        const auto spellId = rset->get<uint16>("spellid");
-        CSpell*    PSpell  = spell::GetSpell(static_cast<xi::Spell>(spellId));
+        if (std::ranges::find(skills, mobSkill) != skills.end())
+        {
+            spells.insert(spellId);
+        }
+    }
+
+    int index = 1;
+    for (const auto spellId : spells)
+    {
+        CSpell* PSpell = spell::GetSpell(spellId);
         if (PSpell == nullptr)
         {
             continue;
         }
 
         auto e       = ::lua.create_table();
-        e["spell"]   = spellId;
+        e["spell"]   = std::to_underlying(spellId);
         e["name"]    = PSpell->getName();
         e["level"]   = PSpell->getJob(xi::Job::BLU);
         out[index++] = e;
@@ -1283,9 +1327,42 @@ auto squadBlueSpellsOf(CLuaBaseEntity* mob) -> sol::table
 // (2026-11-17) the blue magic a squad Blue Mage could set, for the Squad window and !squad blu: every blue spell the
 // mate is high enough for (and, with "spells from scrolls", has learned when it is 18+), with its level and set
 // points, and whether it is set now (the mate's SQUAD_BLU_* local vars, from trustutils.cpp)
+// (2026-12-12, Discord blitz) a mate that is out as a character: the blue magic it has learned and is high enough for, what it has
+// set itself, and its slots and points as fields of the list
 auto squadKnownBlue(CLuaBaseEntity* mate, bool scrolls) -> sol::table
 {
-    auto  out    = ::lua.create_table();
+    auto out = ::lua.create_table();
+    if (auto* PChar = mate ? dynamic_cast<CCharEntity*>(mate->GetBaseEntity()) : nullptr)
+    {
+        if (PChar->GetMJob() != xi::Job::BLU && PChar->GetSJob() != xi::Job::BLU)
+        {
+            return out;
+        }
+
+        const uint8 level = PChar->GetMJob() == xi::Job::BLU ? PChar->GetMLevel() : PChar->GetSLevel();
+        int         index = 1;
+        for (uint16 id = 0x200; id < 0x300; ++id)
+        {
+            auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(id)));
+            if (PBlue == nullptr || PBlue->getJob(xi::Job::BLU) == 0 || PBlue->getJob(xi::Job::BLU) > level || !charutils::hasSpell(PChar, id))
+            {
+                continue;
+            }
+
+            auto e       = ::lua.create_table();
+            e["spell"]   = id;
+            e["name"]    = PBlue->getName();
+            e["level"]   = PBlue->getJob(xi::Job::BLU);
+            e["points"]  = PBlue->getSetPoints();
+            e["set"]     = blueutils::IsSpellSet(PChar, PBlue);
+            out[index++] = e;
+        }
+
+        out["slots"]  = blueutils::GetTotalSlots(PChar);
+        out["points"] = blueutils::GetTotalBlueMagicPoints(PChar);
+        return out;
+    }
+
     auto* PTrust = mate ? dynamic_cast<CTrustEntity*>(mate->GetBaseEntity()) : nullptr;
     if (PTrust == nullptr || (PTrust->GetMJob() != xi::Job::BLU && PTrust->GetSJob() != xi::Job::BLU))
     {
@@ -1340,6 +1417,117 @@ auto squadKnownBlue(CLuaBaseEntity* mate, bool scrolls) -> sol::table
     return out;
 }
 
+// (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") SquadBodyLook(bot, { [slot] = itemId } or nil): a squad
+// mate out as a character shows these pieces over what it wears, as the spec's `lockstyle` does for a Trust mate (slots 0-2 and
+// 4-8, the same overlay). Only the look: its gear and stats stay. nil or an empty table: it shows what it wears. Called every few
+// seconds (bots_party.lua P.setLook): other players are told only when the look really changed. Returns true when it did.
+auto squadBodyLook(CLuaBaseEntity* member, const sol::object& looks) -> bool
+{
+    auto* PChar = member != nullptr ? dynamic_cast<CCharEntity*>(member->GetBaseEntity()) : nullptr;
+    if (PChar == nullptr || !hardcoreutils::isBotPlayer(PChar))
+    {
+        return false;
+    }
+
+    // A confirmed card look can differ from char_look after the first call. Keep the
+    // overlay on this bot only. An invited or released bot passes nil and clears it.
+    const auto model = PChar->GetLocalVar("SQUAD_CARD_MODEL");
+    const bool card  = model >= 0x0100 && model <= 0x080F && (model & 0xFF) <= 15 && model != PChar->look.modelid;
+    if (!looks.is<sol::table>() || (looks.as<sol::table>().empty() && !card))
+    {
+        if (!PChar->getStyleLocked())
+        {
+            return false;
+        }
+
+        PChar->setStyleLocked(false);
+        PChar->updatemask |= UPDATE_LOOK;
+        return true;
+    }
+
+    const auto       chosen = looks.as<sol::table>();
+    const OutfitLook locked = outfitLook(chosen);
+    const auto       has    = [&](const int slot)
+    {
+        return chosen[slot].valid();
+    };
+    const auto covered = [&](const int slot)
+    {
+        return has(slot) || (locked.covered & (1u << slot)) != 0;
+    };
+    // (a player's look holds the bare model: char_update.cpp adds the slot. Hand-to-hand fills both hands, as charutils does.)
+    const auto bare = [](const uint16 value, const uint16 slotBase) -> uint16
+    {
+        return value != 0 ? static_cast<uint16>(value - slotBase) : static_cast<uint16>(0);
+    };
+
+    look_t want = PChar->look;
+    if (card)
+    {
+        want.modelid = static_cast<uint16>(model);
+    }
+
+    want.main   = has(0) ? bare(locked.main, 0x6000) : want.main;
+    if (has(1))
+    {
+        want.sub = bare(locked.sub, 0x7000);
+    }
+    else if (has(0) && locked.sub != 0)
+    {
+        want.sub = static_cast<uint16>(bare(locked.sub, 0x7000) + 0x1000);
+    }
+    want.ranged = has(2) ? bare(locked.ranged, 0x8000) : want.ranged;
+    want.head   = covered(4) ? bare(locked.head, 0x1000) : want.head;
+    want.body   = covered(5) ? bare(locked.body, 0x2000) : want.body;
+    want.hands  = covered(6) ? bare(locked.hands, 0x3000) : want.hands;
+    want.legs   = covered(7) ? bare(locked.legs, 0x4000) : want.legs;
+    want.feet   = covered(8) ? bare(locked.feet, 0x5000) : want.feet;
+
+    const look_t& now  = PChar->mainlook;
+    const bool    same = PChar->getStyleLocked() && now.modelid == want.modelid && now.head == want.head && now.body == want.body &&
+                      now.hands == want.hands && now.legs == want.legs && now.feet == want.feet && now.main == want.main &&
+                      now.sub == want.sub && now.ranged == want.ranged;
+    if (same)
+    {
+        return false;
+    }
+
+    PChar->mainlook = want;
+    PChar->setStyleLocked(true);
+    PChar->updatemask |= UPDATE_LOOK;
+    return true;
+}
+
+// The avatar's accuracy belongs to the pet. Keep it separate from the wearer's stats.
+void includeAvatarAccuracy(sol::table& info, const uint32 itemId)
+{
+    if (itemId == 0 || itemId > 0xFFFF)
+    {
+        return;
+    }
+
+    const auto* item = xi::items::lookup<CItemEquipment>(static_cast<uint16>(itemId));
+    if (item == nullptr)
+    {
+        return;
+    }
+
+    int32 accuracy = 0;
+    for (const auto& modifier : item->petModList)
+    {
+        const auto type = modifier.getPetModType();
+        if ((type == PetModType::Avatar || type == PetModType::All) && modifier.getModID() == xi::Mod::ACC)
+        {
+            accuracy += modifier.getModAmount();
+        }
+    }
+
+    if (accuracy != 0)
+    {
+        info["avatarAccuracy"] = accuracy;
+    }
+}
+
 auto getSquadItemInfo(const uint32 itemId) -> sol::table
 {
     auto info     = ::lua.create_table();
@@ -1386,6 +1574,7 @@ auto getSquadItemInfo(const uint32 itemId) -> sol::table
     }
 
     info["mods"] = mods;
+    includeAvatarAccuracy(info, itemId);
 
     return info;
 }
@@ -1456,6 +1645,7 @@ auto getSquadGearPool(const uint32 job, const uint32 level) -> sol::table
         info["dmg"]       = 0;
         info["delay"]     = 0;
         info["mods"]      = ::lua.create_table();
+        includeAvatarAccuracy(info, itemId);
         pieces.emplace(itemId, info);
         pool[itemId] = info;
     }
@@ -1534,12 +1724,19 @@ auto toSquadMate(CLuaBaseEntity* mate) -> CTrustEntity*
 bool squadSpawnPet(CLuaBaseEntity* mate, const int petId)
 {
     auto* PTrust = toSquadMate(mate);
-    if (PTrust == nullptr || PTrust->PPet != nullptr || petId < 0 || petId >= MAX_PETID)
+    if (PTrust == nullptr || PTrust->PPet != nullptr || petId < 0 || petId > 255)
     {
         return false;
     }
 
-    petutils::SpawnPet(PTrust, static_cast<uint32>(petId), false);
+    // (2026-12-26) pet ids are xi::PetId now, and the pets are data/pets.yaml: an id it does not have is refused here
+    const auto id = static_cast<xi::PetId>(petId);
+    if (petutils::GetPetInfo(id) == nullptr)
+    {
+        return false;
+    }
+
+    petutils::SpawnPet(PTrust, id, false);
     return PTrust->PPet != nullptr;
 }
 
@@ -2016,10 +2213,14 @@ void forwardPartyChat(CCharEntity* PChar, CBasicPacket& packet)
 
 auto findAbilityByName(const std::string& name) -> CAbility*
 {
-    for (uint16 id = 0; id < MAX_ABILITY_ID; ++id)
+    // (Phoenix 2026-12) abilities come from data/abilities.yaml: no MAX_ABILITY_ID, and the names use "_" where the
+    // old table had "-" (double-up is now double_up), so both spellings are found
+    std::string alt = name;
+    std::ranges::replace(alt, '-', '_');
+    for (uint16 id = 0; id < 1024; ++id)
     {
-        CAbility* PAbility = ability::GetAbility(id);
-        if (PAbility != nullptr && !PAbility->isPetAbility() && PAbility->getName() == name)
+        CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(id));
+        if (PAbility != nullptr && !PAbility->isPetAbility() && (PAbility->getName() == name || PAbility->getName() == alt))
         {
             return PAbility;
         }
@@ -2054,7 +2255,7 @@ auto squadOwnerMerit(CLuaBaseEntity* player, const uint16 meritId) -> int32
 // Asks one squad mate to use a job ability: self abilities on themselves, enemy abilities on your enemy, the rest on you
 auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbility) -> SpellCastResult
 {
-    if (PAbility == nullptr || !ability::CanLearnAbility(PTrust, PAbility->getID()))
+    if (PAbility == nullptr || !ability::CanLearnAbility(PTrust, std::to_underlying(PAbility->getID())))
     {
         return SpellCastResult::Unknown;
     }
@@ -2098,7 +2299,7 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
         return SpellCastResult::Busy;
     }
 
-    return controller->Ability(PTarget->entityId(), PAbility->getID()) ? SpellCastResult::Cast : SpellCastResult::Busy;
+    return controller->Ability(PTarget->entityId(), std::to_underlying(PAbility->getID())) ? SpellCastResult::Cast : SpellCastResult::Busy;
 }
 // V1 END: a squad Trust using a job ability asked for in party chat
 
@@ -2112,7 +2313,7 @@ auto squadUseAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 
         return "busy";
     }
 
-    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(abilityId)));
+    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(static_cast<xi::JobAbility>(abilityId))));
 }
 
 // (2026-11-23, Frost: "a way to know which spells they can even cast") the spells and job abilities a called mate can use
@@ -2170,7 +2371,7 @@ auto squadKnownActions(CLuaBaseEntity* mate) -> sol::table
         for (auto* PAbility : ability::GetAbilities(job))
         {
             // (the player rules - main job only, two hour, pets, merits - are SQ_LOGIC.mayUse in sq_logic.lua: squad.lua filters this list)
-            if (PAbility == nullptr || !seenAbility.insert(PAbility->getID()).second || !ability::CanLearnAbility(PTrust, PAbility->getID()))
+            if (PAbility == nullptr || !seenAbility.insert(std::to_underlying(PAbility->getID())).second || !ability::CanLearnAbility(PTrust, std::to_underlying(PAbility->getID())))
             {
                 continue;
             }
@@ -2225,21 +2426,28 @@ auto squadPullSpellChoices(CLuaBaseEntity* mate) -> sol::table
 // Lua: SquadSpellIdByName(name) -> spell id | nil (the server's spell name table)
 auto squadSpellIdByName(const std::string& name) -> std::optional<uint16>
 {
-    const auto id = spell::lookupIdByName(name);
-    return id.has_value() ? std::optional<uint16>(static_cast<uint16>(id.value())) : std::nullopt;
+    // (Phoenix 2026-12: spell::lookupIdByName is gone) the spell list, searched by name
+    for (uint16 i = 0; i < MAX_SPELL_ID; ++i)
+    {
+        if (CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(i)); PSpell != nullptr && PSpell->getName() == name)
+        {
+            return i;
+        }
+    }
+    return std::nullopt;
 }
 
 // Lua: SquadAbilityIdByName(name) -> job ability id | nil (never a pet ability)
 auto squadAbilityIdByName(const std::string& name) -> std::optional<uint16>
 {
     CAbility* PAbility = findAbilityByName(name);
-    return PAbility != nullptr ? std::optional<uint16>(PAbility->getID()) : std::nullopt;
+    return PAbility != nullptr ? std::optional<uint16>(std::to_underlying(PAbility->getID())) : std::nullopt;
 }
 
 // Lua: SquadAbilityName(abilityId) -> the ability's name | nil
 auto squadAbilityName(const uint16 abilityId) -> std::optional<std::string>
 {
-    CAbility* PAbility = ability::GetAbility(abilityId);
+    CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
     return PAbility != nullptr ? std::optional<std::string>(PAbility->getName()) : std::nullopt;
 }
 
@@ -2253,7 +2461,7 @@ auto squadTwoHourAbilityId(CLuaBaseEntity* mate) -> std::optional<uint16>
     }
 
     CAbility* PAbility = ability::GetTwoHourAbility(PTrust->GetMJob());
-    return PAbility != nullptr ? std::optional<uint16>(PAbility->getID()) : std::nullopt;
+    return PAbility != nullptr ? std::optional<uint16>(std::to_underlying(PAbility->getID())) : std::nullopt;
 }
 
 // Lua: SquadCastSpell(player, mate, spellId, target | nil) -> result name (cast, unknown, notready, notarget, busy)
@@ -2355,6 +2563,64 @@ auto squadPathLength(CLuaBaseEntity* player, const float x1, const float y1, con
     return length;
 }
 
+// Lua: SquadPathPoints(player, x1, y1, z1, x2, y2, z2) -> the way walked along the navmesh from the first point to the second, as a
+// list of { x, y, z } about three yalms apart, both ends included; nil when there is no whole way or it cannot be told.
+// (2026-12-26, Discord Dragus, Crawlers' Nest) the camp's pull pick looks for links along the real way home, round the bends.
+auto squadPathPoints(CLuaBaseEntity* player, const float x1, const float y1, const float z1, const float x2, const float y2, const float z2) -> sol::object
+{
+    constexpr float  Step      = 3.0f;
+    constexpr size_t MaxPoints = 200;
+
+    auto* PEntity = player != nullptr ? player->GetBaseEntity() : nullptr;
+    auto* PZone   = PEntity != nullptr ? PEntity->loc.zone : nullptr;
+    auto* PMesh   = PZone != nullptr ? PZone->navMesh() : nullptr;
+    if (PMesh == nullptr)
+    {
+        return sol::lua_nil;
+    }
+
+    const position_t from{ x1, y1, z1, 0, 0 };
+    const position_t to{ x2, y2, z2, 0, 0 };
+    const pathfind::NavPathBuilder builder{ *PMesh };
+    const auto                     built = builder.findPath(from, to, 0.5f, AvoidLinks{ false });
+    if (!built.has_value() || built->isPartial)
+    {
+        return sol::lua_nil;
+    }
+
+    std::vector<position_t> points{ from };
+    for (const auto& point : built->points)
+    {
+        const position_t last  = points.back();
+        const float      leg   = distance(last, point.position);
+        const int        parts = std::max(1, static_cast<int>(std::ceil(leg / Step)));
+        for (int i = 1; i <= parts && points.size() < MaxPoints; ++i)
+        {
+            const float t = static_cast<float>(i) / static_cast<float>(parts);
+            points.push_back(position_t{ last.x + (point.position.x - last.x) * t, last.y + (point.position.y - last.y) * t,
+                                         last.z + (point.position.z - last.z) * t, 0, 0 });
+        }
+    }
+
+    if (points.size() >= MaxPoints)
+    {
+        return sol::lua_nil;
+    }
+
+    auto list = ::lua.create_table();
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        auto one = ::lua.create_table();
+        one["x"] = points[i].x;
+        one["y"] = points[i].y;
+        one["z"] = points[i].z;
+
+        list[i + 1] = one;
+    }
+
+    return list;
+}
+
 // Lua: SquadPartyFoes(player, x, y, z, radius) -> count, name of the nearest ("" when none), its targid (0 when none)
 // (B1, 2026-11-25) the monsters fighting the player's party within `radius` of the point: a link or a monster's pet still on the
 // party at camp keeps the next pull back (squad.lua campTick). The rule is CTrustController::PartyFoes / squad_threat.h.
@@ -2377,6 +2643,32 @@ auto squadPartyFoes(CLuaBaseEntity* player, const float x, const float y, const 
     }
 
     return { static_cast<int32>(foes.size()), std::string(foes.front()->getName()), static_cast<int32>(foes.front()->targid) };
+}
+
+// Lua: SquadRaiseComing(member) -> is somebody of its party or alliance (a player too) casting a Raise on this fallen member now?
+// (2026-12-17, bots.lua xi.bots.raiseNear: it does not go to its Home Point then)
+auto squadRaiseComing(CLuaBaseEntity* member) -> bool
+{
+    auto* PFallen = member != nullptr ? dynamic_cast<CCharEntity*>(member->GetBaseEntity()) : nullptr;
+    if (PFallen == nullptr)
+    {
+        return false;
+    }
+
+    bool coming = false;
+    PFallen->ForAlliance([&](CBattleEntity* PMember)
+                         {
+                             if (coming || PMember == nullptr || PMember == PFallen || PMember->PAI == nullptr || !PMember->PAI->IsCurrentState<CMagicState>())
+                             {
+                                 return;
+                             }
+
+                             auto* PState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
+                             auto* PSpell = PState->GetSpell();
+                             coming       = PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None &&
+                                      PState->target().resolve() == PFallen;
+                         });
+    return coming;
 }
 
 // Lua: SquadFoesOn(mate) -> how many monsters fighting the party within 30 yalms of the mate have the mate as their target
@@ -2402,6 +2694,29 @@ auto squadFoesOn(CLuaBaseEntity* mate) -> int32
     return count;
 }
 
+// Lua: SquadRequestAdds(mate, spellId) -> { ids of the adds a request of yours may go on, nearest first } (2026-12-26, Discord blitz:
+// "sleepga add"): the choice of the Gambits target Enemy add (AddsForRequest). spellId 0: an ability or a weapon skill
+auto squadRequestAdds(CLuaBaseEntity* mate, const uint32 spellId) -> sol::table
+{
+    constexpr float RequestReach = 50.0f; // (custom/v2/requests.lua Q.REACH: it walks there)
+
+    auto  out        = ::lua.create_table();
+    auto* PEntity    = mate != nullptr ? mate->GetBaseEntity() : nullptr;
+    auto* PContainer = PEntity != nullptr ? gambits::ContainerOf(PEntity) : nullptr;
+    if (PContainer == nullptr)
+    {
+        return out;
+    }
+
+    CSpell* PSpell = spellId > 0 && spellId < MAX_SPELL_ID ? spell::GetSpell(static_cast<xi::Spell>(spellId)) : nullptr;
+    for (const auto* PAdd : PContainer->AddsForRequest(PSpell, RequestReach))
+    {
+        out.add(PAdd->id);
+    }
+
+    return out;
+}
+
 // Lua: SquadTryAbility(player, mate, abilityId) -> result name (cast, unknown, notready, notarget, busy)
 auto squadTryAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 abilityId) -> std::string
 {
@@ -2412,7 +2727,7 @@ auto squadTryAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 
         return "busy";
     }
 
-    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(abilityId)));
+    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(static_cast<xi::JobAbility>(abilityId))));
 }
 
 // Typing a spell or job ability in party chat (optionally "all" or a squad mate's name first) makes squad mates use it.
@@ -2625,23 +2940,27 @@ class SquadModule : public CPPModule
         // The first non-passive trust of each main job becomes that job's template. Prefer a trust that
         // actually has usable weapon skills: Lhu Mhakaracca (the first BST trust) points at a skill list
         // with no rows, while Aamr has axe weapon skills, so without this a squad BST would get TP settings
-        // with no skills behind them. The subquery counts real rows because a non-zero list id can be empty.
+        // with no skills behind them. The real length is taken because a non-zero list id can be empty.
+        // (2026-12-17) from data/mob_skill_lists.yaml: the table went with v0.4.30, the query failed, and no Classic squad
+        // mate but a Summoner, Blue Mage, Corsair or Puppetmaster could be called.
         // (XI: Forever Offline, 2026-12-10) LandSandBoat dropped the spell_list table (spells come from data/spells.yaml
         // now): a trust's pool is its spell id + 5000, and the trust pools are 5896-6019 (the 122 trust spells 896-1019;
         // 6040 is the Luopan), so mob_pools alone gives the same rows the spell_list join did, before and after.
-        const auto rset = db::preparedStmt("SELECT mp.poolid AS poolid, mp.mJob AS mjob, mp.name AS name, "
-                                           "mp.skill_list_id AS skill_list_id, "
-                                           "(SELECT COUNT(*) FROM mob_skill_lists msl WHERE msl.skill_list_id = mp.skill_list_id) AS skill_count "
-                                           "FROM mob_pools mp WHERE mp.poolid BETWEEN 5896 AND 6039 ORDER BY mp.poolid");
-
+        // (2026-12-26) the trusts left mob_pools too (data/trusts.yaml): the trusts the server loaded (trustutils, before
+        // any module starts), lowest spell id first, give the same ids, jobs, names and skill counts the rows did.
         std::map<int, uint16> templateSkillCounts;
 
-        FOR_DB_MULTIPLE_RESULTS(rset)
+        for (const auto& trust : trustutils::ListTrustTemplates())
         {
-            const auto spellId    = rset->get<uint32>("poolid") - 5000;
-            const auto job        = static_cast<int>(rset->get<uint8>("mjob"));
-            const auto name       = rset->get<std::string>("name");
-            const auto skillCount = rset->get<uint16>("skill_count");
+            if (trust.trustID < 896 || trust.trustID > 1039)
+            {
+                continue;
+            }
+
+            const auto  spellId    = trust.trustID;
+            const auto  job        = static_cast<int>(trust.mJob);
+            const auto& name       = trust.name;
+            const auto  skillCount = trust.skillCount;
 
             if (!isPassiveTemplate(name))
             {
@@ -2685,9 +3004,12 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadCastSpell", squadCastSpell);
         ::lua.set_function("SquadSpellKind", squadSpellKind);
         ::lua.set_function("SquadSpellOnCaster", squadSpellOnCaster); // (2026-11-28) bots: self-only spells on themselves
+        ::lua.set_function("SquadPathPoints", squadPathPoints);       // (2026-12-26) the pull pick: links along the way home
         ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it
+        ::lua.set_function("SquadRaiseComing", squadRaiseComing); // (2026-12-17) a Raise is being cast on this fallen member
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp
         ::lua.set_function("SquadFoesOn", squadFoesOn);       // (F18) monsters on one mate
+        ::lua.set_function("SquadRequestAdds", squadRequestAdds); // (2026-12-26) "sleepga add" in party chat
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
         // (F21), the burst tier cap (F10), WAKE / rest in fights (F18) and the chat cast results far / approach / stepin (B9, B11)
         ::lua.set_function("SquadCondSubjectEngine", []() -> int32 { return 1; });
@@ -2701,6 +3023,9 @@ class SquadModule : public CPPModule
         // (2026-12-03, squad bags step 5) marker: this xi_map runs "Use item" rule actions (G_REACTION::ITEM); squad_rulesets.lua
         // refuses item rules on an older one
         ::lua.set_function("SquadItemEngine", []() -> int32 { return 1; });
+        // (Squadmates V2, 2026-12-12) marker: this xi_map has free supplies for squad mates' bodies (battleutils::HasFreeSupplies,
+        // local var SQUAD_FREE_SUPPLIES) and ranged attack rules that name their ammunition (RequestRuleAmmo)
+        ::lua.set_function("SquadAmmoEngine", []() -> int32 { return 1; });
         // (2026-11-30, squad Corsair Gambits) marker: this xi_map has the roll conditions (ROLL_BELOW, ROLL_BELOW_LUCKY,
         // ROLL_UNLUCKY: squad_roll_pick.h), a player's checks for a squad Corsair's abilities, rolls for party roles
         // (SQUAD_ROLL_ROLES, xi.squad.rollRecipient) and Wild Card / Random Deal for squad mates
@@ -2738,8 +3063,86 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadRefreshEarlyEngine", []() -> int32 { return 1; });
         // (2026-12-08) Sneak Attack + Trick Attack before one weapon skill, normal attacks paused meanwhile (gambits_sata.h MayStack)
         ::lua.set_function("SquadSataStackEngine", []() -> int32 { return 1; });
+        // (2026-12-13) the target PARTY_FALLEN (a knocked out member for a Raise rule, squad_fallen_target.h)
+        ::lua.set_function("SquadFallenEngine", []() -> int32 { return 1; });
+        // (2026-12-13) getGambitReports: what each rule did the last time the engine looked at it (gambits_rule_note.h)
+        ::lua.set_function("SquadRuleNoteEngine", []() -> int32 { return 1; });
+        // (2026-12-13) the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE (squad_enemy_name.h)
+        ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
+        // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
+        ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (2026-12-27, the optional jobs) the conditions PET_FAR_FROM_ENEMY (a luopan left behind) and NO_RUNE_FOR_CAST
+        // (gambits_container.h)
+        ::lua.set_function("SquadOptionalJobsEngine", []() -> int32 { return 1; });
+        // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
+        ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
+        // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the
+        // targets MAIN_TANK / OFF_TANK, the conditions ENEMY_WATCH, ENEMY_EFFECTS, ENEMY_KILL_NEXT and the
+        // members' ALLY_* local vars (map/ai/helpers/squad_alliance.h)
+        ::lua.set_function("SquadAllianceEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (alliances, 2026-12-14) marker: the conditions NOT_FOUGHT, READYING_MS_AOE and CASTING_MA_AOE, the "keep asleep <t>"
+        // target of a sleep rule on adds, and add rules that run out of combat (the Stock sets' alliance rows; squad_alliance.h)
+        ::lua.set_function("SquadAllianceStockEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (alliances, 2026-12-14, the owner: the player gets the tool) marker: the condition HATE_LT_TANK, "my hate below N% of
+        // the tank's" (squad_alliance.h HateBelowTank)
+        ::lua.set_function("SquadAllianceHateTankEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // (2026-12-17) marker: the condition MAIN_TANK_NOT_ON ("the main tank is not on this monster"), and no hidden block on the hate
+        // rules of a member of a player with plans
+        ::lua.set_function("SquadMainTankNotOnEngine", []() -> int32
+                           {
+                               return 1;
+                           });
+        // ... and what the game data lets an action reach (the bits of xi::TargetType: 8 = the alliance, 32 = the dead), so the
+        // Gambits editor can grey out a scope the engine would ignore. kind 0: a spell id, 1: an ability id, 2: a spell
+        // family (any spell of it: a family shares its targets). 0 = not known.
+        ::lua.set_function("SquadActionTargets", [](const uint8 kind, const uint16 id) -> uint16
+                           {
+                               if (kind == 1)
+                               {
+                                   if (const auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(id)); PAbility != nullptr)
+                                   {
+                                       return static_cast<uint16>(PAbility->getValidTarget());
+                                   }
+
+                                   return 0;
+                               }
+
+                               if (kind == 0)
+                               {
+                                   if (const auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(id)); PSpell != nullptr)
+                                   {
+                                       return static_cast<uint16>(PSpell->getValidTarget());
+                                   }
+
+                                   return 0;
+                               }
+
+                               for (uint16 spellId = 1; spellId < MAX_SPELL_ID; ++spellId)
+                               {
+                                   auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
+                                   if (PSpell != nullptr && static_cast<uint16>(PSpell->getSpellFamily()) == id)
+                                   {
+                                       return static_cast<uint16>(PSpell->getValidTarget());
+                                   }
+                               }
+
+                               return 0;
+                           });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
+        // (2026-12-26) ... and "Keep buffs up" and "Weaken enemy": this map server knows their kinds
+        ::lua.set_function("SquadSmartKeepEngine", []() -> int32 { return 1; });
+        // (2026-12-26) ... and "Regen to fit" and "Curaga to fit"
+        ::lua.set_function("SquadSmartFitEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
         // rules quiet in towns (CGambitsContainer::InTown) and the position "Behind the tank" (squad_position.h BehindTank)
         ::lua.set_function("SquadSuggest1210Engine", []() -> int32 { return 1; });
@@ -2788,6 +3191,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadDismissMate", squadDismissMate);
         ::lua.set_function("SquadKnownActions", squadKnownActions); // the profile window's spells and abilities
         ::lua.set_function("SquadPullSpellChoices", squadPullSpellChoices); // (2026-12-05) the menu's Opener spell list
+        ::lua.set_function("SquadBodyLook", squadBodyLook); // (2026-12-12) a character mate's lockstyle
         ::lua.set_function("SquadRefreshLook", squadRefreshLook); // re-send a mate's look after zoning (see above)
         ::lua.set_function("SquadLevelSync", squadLevelSync);
         ::lua.set_function("SquadSyncLevelled", squadSyncLevelled);

@@ -14,6 +14,7 @@ local prefix = base:sub(1, cut):gsub('__SQUAD_TEST = {}\n', "rawset(xi, 'squad',
 
 local body = [==[
 do
+rawset(xi, 'recruits', {})
 local camps, campTick = H.camps, H.campTick
 assert(type(campTick) == 'function' and type(camps) == 'table', 'squad.lua without the camp test hooks')
 local WHM, BLM = 3, 4

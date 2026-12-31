@@ -187,5 +187,24 @@ check(#l2 == 0 and #a2 == 0 and way2 and #way2 >= 2, 'pullRisk: a way around the
 local l3, a3, way3 = S.pullRisk(prey2, { prey2, gobWay }, A, p20)
 check(#a3 == 1 and way3 == nil, 'pullRisk without a walking map: the goblin is an add (as in stage 1)')
 
+-- 19. A bystander disappears after the zone scan. The route must still avoid live threats.
+local gone = mob({ x = 12, pool = 1, family = 30, link = 1 })
+function gone:getPos() return nil end
+function gone:getSpawnPos() return nil end
+local function walkable() return true end
+local _, _, direct = S.pullRisk(prey2, { prey2, gone }, A, p20, walkable)
+check(direct and #direct == 1 and direct[1].x == 60, 'a missing position cannot abort the pull')
+local _, _, detour = S.pullRisk(prey2, { prey2, gone, gobWay }, A, p20, walkable)
+check(detour and #detour >= 2 and segClear(A, detour, gobWay, 18), 'still avoids a live goblin after a missing position')
+local _, extra = S.pullRisk(prey2, { prey2, gone, gobWay }, A, p20)
+check(#extra == 1 and extra[1] == gobWay, 'no navigation: count only the live add')
+local _, _, back = S.pullRisk(wolf, { wolf, gone }, A, p20, walkable)
+check(back and #back == 1, 'a missing relative has no link circle')
+check(#S.campRisk(A, { gone, gob6 }, p20) == 1, 'camp risk still sees a live goblin')
+function gone:getSpawnPos() return A end
+check(#S.campRisk(A, { gone }, p20) == 1, 'preserve known spawn danger when current coordinates are missing')
+function gone:getPos() return { x = 5 } end
+check(S.route(A, B, { gone, gobAtB }, p20) == nil, 'a partial position cannot hide a blocked end point')
+
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

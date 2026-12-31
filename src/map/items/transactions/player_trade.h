@@ -29,6 +29,7 @@
 #include "items/transaction.h"
 
 #include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -50,12 +51,27 @@ public:
     // Cancel for `leaving`, whether or not the transaction got as far as being created
     static void cancel(CCharEntity* leaving);
 
+    // (XI Forever Offline, Squadmates V2, 2026-12-12) a hook a module may set: true lets an Exclusive (Ex) item be staged for
+    // this partner. The bots module sets it so an Ex item can be given to a squad mate's body to unlock it for the squad
+    // (modules/custom/v2/items.lua). Unset: Ex items are refused, as retail.
+    static inline std::function<bool(CCharEntity* from, CCharEntity* to, CItem* item)> AllowExclusive{};
+
     PlayerTradeTransaction(xi::Badge<PlayerTradeTransaction>, CCharEntity* initiator, CCharEntity* target);
     ~PlayerTradeTransaction() override;
     DISALLOW_COPY_AND_MOVE(PlayerTradeTransaction);
 
     // stages or clears a slot, qty 0 releases. Clears both acceptances and pushes the packets
     auto setSlot(CCharEntity* who, uint8 transactionSlot, uint8 inventorySlot, uint16 expectedItemId, uint32 qty) -> CItem*;
+
+    // (XI Forever Offline, Squadmates V2, 2026-12-12) what one side has staged now: the trade slot, the item and how many.
+    // The bots module asks Lua about it when a player presses OK (gear the player keeps is taken out of the trade again)
+    struct Offer
+    {
+        uint8  transactionSlot{};
+        uint16 itemId{};
+        uint32 qty{};
+    };
+    auto offered(const CCharEntity* who) const -> std::vector<Offer>;
 
     // Returns true once both sides have accepted
     auto accept(const CCharEntity* who) -> bool;

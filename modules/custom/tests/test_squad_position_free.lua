@@ -48,6 +48,7 @@ local function ent(o)
     function e:isBehind() return self.behind end
     function e:checkDistance(other) return self.dist[other:getID()] or 1 end
     function e:getMaster() return self.master end
+    if o.reach then function e:getMeleeRange() return o.reach end end
     function e:hasRecast(_, id) return self.recast[id] == true end
     return e
 end
@@ -66,6 +67,35 @@ do
     local thf = ent({ id = 3 })
     thf.dist[50] = 2 -- (in melee reach, in FRONT of the enemy: not behind)
     local function ask(id, at) thf:setLocalVar('SQUAD_SATA_REQ', id); thf:setLocalVar('SQUAD_SATA_REQ_AT', at or now); thf:setLocalVar('SQUAD_SATA_TGT', 0) end
+
+    -- A V2 character uses recast IDs. An ability ID can be another job's recast.
+    xi.objType = { PC = 1, TRUST = 16 }
+    GetAbility = function(id)
+        return { getRecastID = function() return id == TA and 66 or 64 end }
+    end
+    for _, pair in ipairs({ { TA, 66 }, { SA, 64 } }) do
+        local ability, recast = pair[1], pair[2]
+        thf.getObjType = function() return xi.objType.PC end
+        thf.recast[ability] = true
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_READY') == ability, 'unrelated recast must not veto JA ' .. ability)
+        thf.recast[ability], thf.recast[recast] = nil, true
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_REQ') == 0, 'true character recast blocks JA ' .. ability)
+        thf.getObjType = function() return xi.objType.TRUST end
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_READY') == ability, 'trust ignores character recast ' .. recast)
+        thf.recast[ability], thf.recast[recast] = true, nil
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_REQ') == 0, 'trust uses JA ID for recast ' .. ability)
+        thf.recast[ability] = nil
+    end
+    thf.getObjType, GetAbility = nil, nil
+    xi.objType = nil
 
     ask(J.SA)
     check(J.thiefManaged(thf, 75, enemy, now) == 0 and thf:getLocalVar('SQUAD_SATA_READY') == J.SA,
@@ -109,6 +139,24 @@ do
     thf.effects[xi.effect.TRICK_ATTACK] = true
     check(J.thiefManaged(thf, 75, enemy, now) == 0, 'TA on: no place behind the tank to keep (flank 0)')
     thf.effects[xi.effect.TRICK_ATTACK] = nil
+end
+
+section('Rule Set path: a large monster (2026-12-14, Greater Manticore: hitbox 3.2, a character stands at 4.0)')
+do
+    setting(1)
+    local now = 1500
+    local enemy = ent({ id = 50, target = ent({ id = 2, job = 7 }) })
+    local thf = ent({ id = 3, reach = 5.2 })
+    local function ready(id, dist)
+        thf.dist[50] = dist
+        thf:setLocalVar('SQUAD_SATA_REQ', id); thf:setLocalVar('SQUAD_SATA_REQ_AT', now); thf:setLocalVar('SQUAD_SATA_TGT', 0)
+        J.thiefManaged(thf, 75, enemy, now)
+        return thf:getLocalVar('SQUAD_SATA_READY')
+    end
+    check(ready(J.SA, 4) == J.SA and ready(J.TA, 4) == J.TA, 'at 4.0, its swing reaches: ready')
+    check(ready(J.SA, 5.2) == J.SA and ready(J.SA, 5.3) == 0, 'as far as the swing, no further')
+    thf = ent({ id = 3, reach = 3.2 })
+    check(ready(J.SA, 3.9) == J.SA and ready(J.SA, 4) == 0, 'a small monster: below 4, as before')
 end
 
 section('Rule Set path (J.thiefManaged): setting off = the positions, as before')

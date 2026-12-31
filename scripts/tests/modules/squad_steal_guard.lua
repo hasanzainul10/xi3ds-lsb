@@ -1,0 +1,27 @@
+-----------------------------------
+-- Preserve the no-target response unless exactly one active attacker is safe.
+-----------------------------------
+describe('Squad Steal fallback', function()
+    it('selects an attacker before engagement and leaves sleeping targets alone', function()
+        local player = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE, job = xi.job.THF, level = 50 })
+        local mob = player.entities:moveTo('Forest_Hare')
+        mob:respawn()
+        xi.test.world:skipTime(5)
+        local words = xi.v2.words
+        assert(words.stealAttacker(player) == nil)
+        player.actions:move(mob:getXPos() + 2, mob:getYPos(), mob:getZPos())
+        mob:updateClaim(player)
+        mob:addEnmity(player, 500, 1000)
+        xi.test.world:skipTime(3)
+        assert(player:hasClaim(mob), 'no claim')
+        assert(mob:getTarget() and mob:getTarget():getID() == player:getID(), 'no attack')
+        assert(next(player:getNotorietyList()) ~= nil, 'no notoriety list')
+        assert(next(player:getPartyWithTrusts()) ~= nil, 'no member')
+        local attacker = words.stealAttacker(player)
+        assert(attacker and attacker:getID() == mob:getID(), 'did not identify the attacking hare')
+        assert(mob:addStatusEffect(xi.effect.SLEEP_I, { power = 1, duration = 60, origin = player }))
+        assert(words.stealAttacker(player) == nil, 'must not wake a sleeping attacker')
+        mob:delStatusEffect(xi.effect.SLEEP_I)
+        mob:respawn()
+    end)
+end)

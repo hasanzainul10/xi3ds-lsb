@@ -187,6 +187,8 @@ local function say(player, mate, event, vars)
     -- the person is you, the verb follows, and a line that starts with it starts with a capital
     if vars ~= nil and (vars.who == 'you' or vars.who == 'You') then
         text = text:gsub('([Yy]ou) does ', '%1 do '):gsub('([Yy]ou) has ', '%1 have '):gsub('([Yy]ou) is ', '%1 are ')
+        -- (2026-12-18, Hasuko: "You already has Sneak") the same with "already" in between
+        text = text:gsub('([Yy]ou) already has ', '%1 already have ')
         text = text:gsub('^you', 'You')
     end
 
@@ -379,20 +381,28 @@ function R.sayFar(player, mate, spellName, spellId, target)
         spell = pretty(spellName), dist = okD and math.floor(dist + 0.5) or '?', reach = math.floor(reach + 0.5), why = why })
 end
 
--- G9: the first person of your party who is knocked out, in the same zone (a squad mate cannot be raised: it is called again)
+-- G9: the first person of your party who is knocked out, in the same zone
+-- (2026-12-11, the owner on DEV: "raise" while Testpld lay at 0 HP gave "Nobody is down") a fallen player first, as before;
+-- with none, the first fallen squad mate (a mate takes a Raise since 2026-11-28: "raise Testpld" worked, "raise" did not)
 local function firstFallen(player)
     local ok, party = pcall(function()
-        return player:getPartyWithTrusts()
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil -- (alliances, 2026-12-13: as party(player) below)
+        return calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts()
     end)
 
+    local mate = nil
     for _, member in pairs(ok and party or {}) do
-        local isPlayer = member:getObjType() == xi.objType.PC
-        if isPlayer and member:isDead() and member:getZoneID() == player:getZoneID() then
-            return member
+        local objType = member:getObjType()
+        if member:isDead() and member:getZoneID() == player:getZoneID() then
+            if objType == xi.objType.PC then
+                return member
+            elseif mate == nil and objType == xi.objType.TRUST then
+                mate = member
+            end
         end
     end
 
-    return nil
+    return mate
 end
 
 -----------------------------------
@@ -440,6 +450,14 @@ end
 xi.squad.requestClaim = function(player, spellId, target)
     if R.on(player) then
         R.claim(player, spellId, target)
+    end
+end
+
+-- (2026-12-12, V2) a bot's request is over: asking again works at once. By ids: the person may be gone
+xi.squad.requestRelease = function(playerId, spellId, targetId)
+    local mine = R.claims[playerId]
+    if mine ~= nil then
+        mine[tostring(spellId) .. ':' .. tostring(targetId)] = nil
     end
 end
 
@@ -718,8 +736,10 @@ local function nameTokens(entity)
 end
 
 local function party(player)
+    -- (alliances, 2026-12-13) with an alliance formed a request can name its members too: alliance_calls.lua says whom
     local ok, list = pcall(function()
-        return player:getPartyWithTrusts()
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
+        return calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts()
     end)
 
     local out = {}
@@ -935,7 +955,9 @@ local function noNeed(d, fam, target)
 
         -- (B3a, 2026-11-25, "/p cure Momo" while Momo slept after the fight: "there is nothing to cure") a sleeping member is not
         -- turned down for having full HP: the Cure is what wakes them. Who gets an untargeted "cure" is unchanged (you).
-        if ok and hpp ~= nil and hpp >= d.NEED_HP and not asleep(target) then
+        -- (2026-12-16, Discord blitz) the camp's top-up for the bodies' healers (squad.lua SQUAD_CAMPX.topUp, R.campTopUp set only
+        -- around that one reading) cures up to the camp's Ready HP: one over 90 could never be reached by a cure
+        if ok and hpp ~= nil and hpp >= (R.campTopUp or d.NEED_HP) and not asleep(target) then
             return 'noneed'
         end
     elseif fam.need == 'status' then
@@ -1342,6 +1364,142 @@ function R.run(player, mates, intent, text, d)
 
     step(req)
     return true
+end
+
+-----------------------------------
+-- Squadmates V2 (2026-12-12, Discord blitz: "invis" and "sneak and invis" did nothing on the new system): the same reading of a line
+-- for the bots in your party (a squad mate's body is one). Only the reading: who casts, and when, is custom/v2/requests.lua.
+-- -> nil (no request: the line goes on), or { asked = bot | nil, group = bool, spell = NAME (a Teleport, Escape) , said = { kind, facts },
+--    units = { { key, name, kind, tiers = { { id, name } best first }, target, effect, dead, roles, only = bot | nil } } }
+-----------------------------------
+R.MAX_BODY_UNITS = 40 -- (a party of bodies, several spells each)
+
+function R.read(player, text, bots)
+    local d = data()
+    if d == nil or not R.more(player) then
+        return nil
+    end
+
+    local function named(list)
+        return function(word)
+            for _, member in ipairs(list) do
+                if nameTokens(member) == word then
+                    return member
+                end
+            end
+        end
+    end
+
+    local intent = R.parse(d, text, { member = named(party(player)), mate = named(bots) })
+    if intent == nil then
+        return nil
+    end
+
+    -- (answered: a Classic squad mate in the party has read the line too, and said why not)
+    -- (2026-12-16) the camp's top-up (R.campTopUp) is quiet too: a healer that takes it says so, nobody says why not
+    local answered = R.campTopUp ~= nil
+    for _, member in ipairs(party(player)) do
+        answered = answered or member:getObjType() == xi.objType.TRUST
+    end
+
+    local out = { asked = intent.asked, group = intent.group, answered = answered, units = {} }
+    local function unit(key, fam, tiers, target, only)
+        if #out.units < R.MAX_BODY_UNITS then
+            out.units[#out.units + 1] = { key = key, name = fam.name, kind = fam.kind, tiers = tiers, target = target, only = only,
+                effect = effectId(fam.effect), dead = fam.dead == true, roles = fam.roles or {} }
+        end
+    end
+
+    local function refuse(kind, fam, target)
+        out.said = out.said or { kind = kind, spell = fam.name, target = target }
+    end
+
+    for _, key in ipairs(intent.keys) do
+        local fam = d.FAMILIES[key]
+        local tiers = tierList(fam, intent.tiers[key])
+        if fam.kind == 'food' then
+            -- (2026-12-15, Discord tealeah) "food": a squad mate's body eats now (v2/requests.lua Q.food)
+            return { food = true, asked = intent.asked, answered = answered }
+        elseif fam.kind == 'party' then
+            out.spell = fam.spells[1]
+            return out
+        elseif fam.kind == 'own' then
+            -- on the caster only: the bots named, else the one asked, else every one of them
+            local own, others = {}, intent.me and intent.asked == nil and text:lower():find('%f[%a]me%f[%A]') ~= nil
+            for _, member in ipairs(intent.members) do
+                local bot = named(bots)(nameTokens(member))
+                own[#own + 1] = bot
+                others = others or bot == nil
+            end
+
+            if others then
+                refuse('selfonly', fam)
+            elseif #own == 0 then
+                own = intent.asked ~= nil and { intent.asked } or bots
+            end
+
+            for _, bot in ipairs(others and {} or own) do
+                local why = noNeed(d, fam, bot)
+                if why ~= nil then
+                    refuse(why, fam, bot)
+                elseif #tiers > 0 then
+                    unit(key, fam, tiers, bot, bot)
+                end
+            end
+        elseif fam.kind == 'target' and #tiers > 0 then
+            local targets, seen = {}, {}
+            local function add(entity)
+                if entity ~= nil and not seen[idOf(entity)] then
+                    seen[idOf(entity)], targets[#targets + 1] = true, entity
+                end
+            end
+
+            for _, member in ipairs(intent.group and groupTargets(player, fam) or {}) do
+                add(member)
+            end
+
+            if intent.me then
+                add(player)
+            end
+
+            for _, member in ipairs(intent.members) do
+                add(member)
+            end
+
+            -- "raise" with nobody named is the person who is down
+            if fam.dead and #targets == 1 and idOf(targets[1]) == idOf(player) and not isDown(player) then
+                targets = { firstFallen(player) }
+                if #targets == 0 then
+                    refuse('noraise', fam)
+                end
+            end
+
+            for _, target in ipairs(targets) do
+                if fam.dead ~= isDown(target) and (fam.dead or isDown(target)) then
+                    if fam.dead then
+                        refuse('standing', fam, target)
+                    end
+                else
+                    local why = noNeed(d, fam, target)
+                    if why ~= nil then
+                        refuse(why, fam, target)
+                    else
+                        unit(key, fam, tiers, target)
+                    end
+                end
+            end
+        end
+    end
+
+    if #out.units == 0 and (out.said == nil or intent.implicit) then
+        return nil
+    end
+
+    return out
+end
+
+xi.squad.requestRead = function(player, text, bots)
+    return R.read(player, text, bots)
 end
 
 -----------------------------------

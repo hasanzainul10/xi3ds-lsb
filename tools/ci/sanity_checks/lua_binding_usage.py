@@ -13,6 +13,7 @@ function_names = []
 binding_patterns = [
     re.compile(r'SOL_REGISTER\("([^"]+)"'),
     re.compile(r'\b\w*Type\s*\[\s*"([^"]+)"\s*\]\s*='),
+    re.compile(r'\blua\[className\]\s*\[\s*"([^"]+)"\s*\]\s*='),
 ]
 # Phoenix end
 

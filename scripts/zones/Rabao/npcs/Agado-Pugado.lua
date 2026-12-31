@@ -13,6 +13,8 @@ entity.onTrigger = function(player, npc)
     local trialByWind = player:getQuestStatus(xi.questLog.OUTLANDS, xi.quest.id.outlands.TRIAL_BY_WIND)
     local carbuncleDebacle = player:getQuestStatus(xi.questLog.WINDURST, xi.quest.id.windurst.CARBUNCLE_DEBACLE)
     local carbuncleDebacleProgress = player:getCharVar('CarbuncleDebacleProgress')
+    local waitingForGales = carbuncleDebacle == xi.questStatus.QUEST_ACCEPTED and carbuncleDebacleProgress == 6
+    local needsFork = not player:hasKeyItem(xi.keyItem.TUNING_FORK_OF_WIND) and not player:hasKeyItem(xi.keyItem.WHISPER_OF_GALES)
 
     -----------------------------------
     -- Carbuncle Debacle
@@ -22,28 +24,22 @@ entity.onTrigger = function(player, npc)
         player:hasKeyItem(xi.keyItem.DAZE_BREAKER_CHARM)
     then
         player:startEvent(86) -- get the wind pendulum, lets go to Cloister of Gales
-    elseif
-        carbuncleDebacle == xi.questStatus.QUEST_ACCEPTED and
-        carbuncleDebacleProgress == 6
-    then
-        if not player:hasItem(xi.item.WIND_PENDULUM) then
-            player:startEvent(87, 0, xi.item.WIND_PENDULUM, 0, 0, 0, 0, 0, 0) -- "lost the pendulum?" This one too~???
-        else
-            player:startEvent(88) -- reminder to go to Cloister of Gales
-        end
+    elseif waitingForGales and not player:hasItem(xi.item.WIND_PENDULUM) then
+        player:startEvent(87, 0, xi.item.WIND_PENDULUM, 0, 0, 0, 0, 0, 0)
+    elseif waitingForGales and not needsFork then
+        player:startEvent(88) -- The player already has the fork or whisper.
     -----------------------------------
     -- Trial by Wind
+    -- As at Ripapa and Gulmama, a held pendulum must not block an eligible trial fork.
     elseif
         (trialByWind == xi.questStatus.QUEST_AVAILABLE and player:getFameLevel(xi.fameArea.SELBINA_RABAO) >= 5) or
         (trialByWind == xi.questStatus.QUEST_COMPLETED and GetSystemTime() > player:getCharVar('TrialByWind_date'))
     then
-        player:startEvent(66, 0, 331) -- Start and restart quest 'Trial by Wind'
-    elseif
-        trialByWind == xi.questStatus.QUEST_ACCEPTED and
-        not player:hasKeyItem(xi.keyItem.TUNING_FORK_OF_WIND) and
-        not player:hasKeyItem(xi.keyItem.WHISPER_OF_GALES)
-    then
-        player:startEvent(107, 0, 331) -- Defeat against Avatar : Need new Fork
+        player:startEvent(66, 0, xi.keyItem.TUNING_FORK_OF_WIND)
+    elseif trialByWind == xi.questStatus.QUEST_ACCEPTED and needsFork then
+        player:startEvent(107, 0, xi.keyItem.TUNING_FORK_OF_WIND)
+    elseif waitingForGales then
+        player:startEvent(88) -- Not yet eligible for a trial fork.
     elseif
         trialByWind == xi.questStatus.QUEST_ACCEPTED and
         not player:hasKeyItem(xi.keyItem.WHISPER_OF_GALES)
@@ -93,44 +89,50 @@ entity.onEventFinish = function(player, csid, option, npc)
     elseif csid == 107 then
         npcUtil.giveKeyItem(player, xi.keyItem.TUNING_FORK_OF_WIND)
     elseif csid == 69 then
-        local item = 0
-        if option == 1 then
-            item = xi.item.GARUDAS_DAGGER
-        elseif option == 2 then
-            item = xi.item.WIND_BELT
-        elseif option == 3 then
-            item = xi.item.WIND_RING
-        elseif option == 4 then
-            item = xi.item.BOTTLE_OF_BUBBLY_WATER
+        -- An escaped menu or a refused reward must leave the whisper available.
+        if type(option) ~= 'number' or option < 1 or option > 6 or not player:hasKeyItem(xi.keyItem.WHISPER_OF_GALES) then
+            return
         end
 
-        if player:getFreeSlotsCount() == 0 and (option ~= 5 or option ~= 6) then
-            player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, item)
-        else
-            if option == 5 then
-                npcUtil.giveCurrency(player, 'gil', 10000)
-            elseif option == 6 then
-                player:addSpell(xi.magic.spell.GARUDA) -- Garuda Spell
-                player:messageSpecial(ID.text.GARUDA_UNLOCKED, 0, 0, 3)
-            else
-                player:addItem(item)
-                player:messageSpecial(ID.text.ITEM_OBTAINED, item) -- Item
+        if option == 5 then
+            local gilBefore = player:getGil()
+            if not npcUtil.giveCurrency(player, 'gil', 10000) or player:getGil() <= gilBefore then
+                return
+            end
+        elseif option == 6 then
+            if player:hasSpell(xi.magic.spell.GARUDA) then
+                return
             end
 
-            player:addTitle(xi.title.HEIR_OF_THE_GREAT_WIND)
-            player:delKeyItem(xi.keyItem.WHISPER_OF_GALES) --Whisper of Gales, as a trade for the above rewards
-            player:setCharVar('TrialByWind_date', JstMidnight())
-            player:addFame(xi.fameArea.SANDORIA, 30)
-            player:addFame(xi.fameArea.BASTOK, 30)
-            player:completeQuest(xi.questLog.OUTLANDS, xi.quest.id.outlands.TRIAL_BY_WIND)
-        end
-    elseif csid == 86 or csid == 87 then
-        if player:getFreeSlotsCount() ~= 0 then
-            player:addItem(xi.item.WIND_PENDULUM)
-            player:messageSpecial(ID.text.ITEM_OBTAINED, xi.item.WIND_PENDULUM)
-            player:setCharVar('CarbuncleDebacleProgress', 6)
+            player:addSpell(xi.magic.spell.GARUDA) -- Garuda Spell
+            if not player:hasSpell(xi.magic.spell.GARUDA) then
+                return
+            end
+
+            player:messageSpecial(ID.text.GARUDA_UNLOCKED, 0, 0, 3)
         else
-            player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, xi.item.WIND_PENDULUM)
+            local rewards =
+            {
+                xi.item.GARUDAS_DAGGER,
+                xi.item.WIND_BELT,
+                xi.item.WIND_RING,
+                xi.item.BOTTLE_OF_BUBBLY_WATER,
+            }
+
+            if not rewards[option] or not npcUtil.giveItem(player, rewards[option]) then
+                return
+            end
+        end
+
+        player:addTitle(xi.title.HEIR_OF_THE_GREAT_WIND)
+        player:delKeyItem(xi.keyItem.WHISPER_OF_GALES) --Whisper of Gales, as a trade for the above rewards
+        player:setCharVar('TrialByWind_date', JstMidnight())
+        player:addFame(xi.fameArea.SANDORIA, 30)
+        player:addFame(xi.fameArea.BASTOK, 30)
+        player:completeQuest(xi.questLog.OUTLANDS, xi.quest.id.outlands.TRIAL_BY_WIND)
+    elseif csid == 86 or csid == 87 then
+        if player:hasItem(xi.item.WIND_PENDULUM) or npcUtil.giveItem(player, xi.item.WIND_PENDULUM) then
+            player:setCharVar('CarbuncleDebacleProgress', 6)
         end
     end
 end

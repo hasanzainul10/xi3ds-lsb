@@ -112,8 +112,9 @@ local effectHandlers =
 -----------------------------------
 ---@param player CBaseEntity
 ---@param egg CItem?
+---@param stableLocation integer?
 ---@return ChocoboState
-xi.chocoboRaising.newChocobo = function(player, egg)
+xi.chocoboRaising.newChocobo = function(player, egg, stableLocation)
     local newChoco = {}
 
     newChoco.first_name = 'Chocobo'
@@ -125,7 +126,7 @@ xi.chocoboRaising.newChocobo = function(player, egg)
     newChoco.age             = 0
     newChoco.last_update_age = 1
     newChoco.stage           = xi.chocoboRaising.stage.EGG
-    newChoco.location        = xi.chocoboRaising.raisingLocation[player:getZoneID()]
+    newChoco.location        = stableLocation or xi.chocoboRaising.raisingLocation[player:getZoneID()]
 
     local dna = xi.chocoboRaising.rollEggAlleles(egg)
 

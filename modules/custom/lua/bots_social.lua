@@ -10,9 +10,12 @@
 --   * back on its feet after dying: a /sigh
 --   * out of town, you walk past a bot that is not busy: now and then a /wave (each of you once in half an hour)
 --   * in town, two bots standing near each other trade a couple of emotes, turned to each other
+--   * with you, while you stand still out of a fight: a calm emote now and then, for whom the party wants one
+--     (xi.v2.party.idleEmote; for the squad !squad idle off stops it)
 -- Every bot waits GAP seconds between two emotes, so nobody spams. Nothing here moves a bot, changes its target or
 -- its party, or touches how it fights. Switch: !extras bot_social off.
 -----------------------------------
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 local S = {}
 
 local GAP          = 20   -- seconds between two emotes of the same bot
@@ -239,6 +242,18 @@ function S.tick(bot, st)
 
             s.youLvl, s.youJob = lvl, job
         end
+    end
+
+    -- standing about with you: one calm emote when it is its turn
+    if
+        xi.v2.party.idleEmote and
+        bot:getAnimation() == xi.animation.NONE and
+        not BotIsMoving(bot:getID()) and
+        not xi.bots.isCasting(bot)
+    then
+        xi.v2.party.idleEmote(bot, function(name)
+            return emote(bot, st, nil, name)
+        end)
     end
 
     -- out of town and not busy with you: a wave at a player walking past

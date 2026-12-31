@@ -79,6 +79,9 @@ TEST_CASE("skills: era module reverts the 2014 and 2015 rank increases", "[data]
     CHECK(rank(skills, xi::SkillType::Dagger, xi::Job::DNC) == xi::SkillRank::BPlus);
     CHECK(rank(skills, xi::SkillType::Archery, xi::Job::RNG) == xi::SkillRank::A);
     CHECK(rank(skills, xi::SkillType::Dagger, xi::Job::WAR) == xi::SkillRank::BMinus);
+    CHECK(rank(skills, xi::SkillType::Evasion, xi::Job::DRG) == xi::SkillRank::CMinus);
+    CHECK(rank(skills, xi::SkillType::Parry, xi::Job::DRG) == xi::SkillRank::C);
+    CHECK(rank(skills, xi::SkillType::Evasion, xi::Job::THF) == xi::SkillRank::APlus);
 }
 
 TEST_CASE("skills: every level from 1 to 99 needs a cap row", "[data][skill]")

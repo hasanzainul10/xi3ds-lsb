@@ -3,6 +3,7 @@
 --
 -- Puts the pre-2011 experience rules back:
 --   * the base experience table (experience for each level difference), from the Classic FFXI wiki,
+--   * what counts as "too weak" and the other /check words, to match that table,
 --   * the experience cap per monster: 200 (levels 1-50), 250 (51-60), 300 (61-75) instead of 400 / 500 / 600.
 -- Everything else (experience needed per level, chain bonuses, party shares) already matches the era.
 --
@@ -77,6 +78,21 @@ local ERA_BASE =
     [-44] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 }
 
+-- What /check says for each amount of base experience, and the least that still counts ("too weak" gives none).
+-- The game's own list (60 and up) is made for its table, whose numbers are about twice these. The same list as
+-- modules/era/lua/globals/toau_experience_points.lua, which only runs while Wings of the Goddess is off.
+local function loadEraDifficulty()
+    LoadExpDifficultyCurves(
+        {
+            [400] = xi.mobDifficulty.INCREDIBLY_TOUGH,
+            [200] = xi.mobDifficulty.VERY_TOUGH,
+            [120] = xi.mobDifficulty.TOUGH,
+            [100] = xi.mobDifficulty.EVEN_MATCH,
+            [50]  = xi.mobDifficulty.DECENT_CHALLENGE,
+            [15]  = xi.mobDifficulty.EASY_PREY,
+        }, 255, 65535)
+end
+
 local ERA_CAPS =
 {
     { maxLevel = 50,  cap = 200 },
@@ -107,6 +123,14 @@ local function applyEraExperience()
     end
 
     xi.experiencePoints.perMonsterCaps = ERA_CAPS
+
+    -- the core asks for this list each time it loads the table
+    if
+        type(xi.expDifficultyCurve) == 'table' and xi.mobDifficulty ~= nil and
+        type(LoadExpDifficultyCurves) == 'function'
+    then
+        xi.expDifficultyCurve.loadExpDifficultyCurve = loadEraDifficulty
+    end
 
     -- hand the new table to the core, which keeps its own copy
     if type(ReloadExperienceData) == 'function' then

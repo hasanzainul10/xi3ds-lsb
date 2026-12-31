@@ -180,10 +180,14 @@ local function restore()
                         switchedOn[mob:getZoneID()] = true
                     end
 
-                    -- (2026-11-29) the server scales an NM's wait by Timed NM wait (main.NM_TIMED_RESPAWN); this time
-                    -- left was scaled already when it was set, so undo the scale here
-                    local rate = tonumber(xi.settings.main.NM_TIMED_RESPAWN) or 1
-                    mob:setRespawnTime(math.max(math.floor(left / ((rate > 0 and rate ~= 1) and rate or 1)), SOON))
+                    -- Knight Crabs use the normal monster cutoff. Dividing a saved
+                    -- remainder by the rate can put it on the wrong side of one hour.
+                    if mob.restoreRespawnTime and mob:getZoneID() == xi.zone.JUGNER_FOREST and mob:getName() == 'Knight_Crab' then
+                        mob:restoreRespawnTime(math.max(left, SOON))
+                    else
+                        local rate = tonumber(xi.settings.main.NM_TIMED_RESPAWN) or 1
+                        mob:setRespawnTime(math.max(math.floor(left / ((rate > 0 and rate ~= 1) and rate or 1)), SOON))
+                    end
                     back = back + 1
                 end
 

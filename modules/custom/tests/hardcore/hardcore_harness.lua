@@ -22,6 +22,8 @@ xi.homepoint = { onTrigger = function(p) return xi.settings.main.HOMEPOINT_TELEP
 xi.survivalGuide = { onTrigger = function(p) return xi.settings.main.ENABLE_SURVIVAL_GUIDE end, onEventUpdate = function() end, onEventFinish = function() end }
 xi.player = { onGameIn = function() return 'base' end, onPlayerDeath = function() end, onPlayerLevelUp = function() end }
 xi.server = { onServerStart = function() end, onTimeServerTick = function() end }
+xi.trust = { canCast = function() return 0 end } -- (2026-12-14: Era characters cast no Trust magic)
+xi.msg.basic = { TRUST_NO_CAST_TRUST = 700 }
 xi.job_utils = { ninja = { useMijinGakure = function(p) mijinUsed = (mijinUsed or 0) + 1; return 0 end } } -- (2026-11-26: Mijin Gakure does not count)
 -- C++ stand-ins
 sent = {}; resets = {}; kicked = {}; area = {}; timers = {}
@@ -53,8 +55,15 @@ function newPlayer(id, name)
   function p:getZoneID() return self.zone or 100 end
   function p:getBattlefield() return self.battlefield end
   function p:isPC() return true end
+  function p:getConflictEntry()
+    local on = self.inMatch
+    if on == nil then return nil end
+    return { getConflict = function() return { isCombatEnabled = function() return on end } end }
+  end
   function p:getLocalVar(k) return (self.locals or {})[k] or 0 end
   function p:setLocalVar(k, v) self.locals = self.locals or {}; self.locals[k] = v end
+  function p:getLevelCap() return self.cap or 50 end
+  function p:setLevelCap(c) self.cap = c end
   players[id] = p
   return p
 end

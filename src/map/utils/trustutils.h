@@ -22,6 +22,8 @@
 
 #include "common/cbasetypes.h"
 
+#include <optional>
+#include <string>
 #include <vector>
 
 class CCharEntity;
@@ -78,9 +80,22 @@ struct SquadSpec
 // We cache all of this so we don't have to hit the database every time a trust is spawned
 void LoadTrustList();
 auto SpawnTrust(CCharEntity* PMaster, uint32 TrustID, const SquadSpec* spec = nullptr) -> CTrustEntity*;
+auto GetMessagePage(uint32 TrustID) -> std::optional<uint8>;
 
 // (XI: Forever Offline) a squad mate's skills from the player skill table plus its gear's skill modifiers; squad.cpp
 // calls it again after the outfit is applied. Does nothing for an ordinary trust.
 void BuildSquadSkills(CTrustEntity* PTrust);
+
+// (XI: Forever Offline, 2026-12-26) every trust LoadTrustList loaded, lowest id first: squad.cpp picks each job's body
+// template from this. Trust data moved from the mob_pools table to data/trusts.yaml, so there are no rows to query.
+struct TrustTemplate
+{
+    uint32      trustID{ 0 };
+    uint8       mJob{ 0 };
+    std::string name;            // the script name, as mob_pools.name was ("shikaree_z")
+    uint16      skillCount{ 0 }; // the TP moves its skill list really has
+};
+
+auto ListTrustTemplates() -> std::vector<TrustTemplate>;
 
 }; // namespace trustutils

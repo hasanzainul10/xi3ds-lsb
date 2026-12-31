@@ -81,6 +81,24 @@ local function partnerEntity(st, a)
         end
     end
 
+    -- (2026-12-23, found in the Squadmates V2 check) a New squad mate is out as its character, and no Trust carries its
+    -- squad id: the partner was never found, so a ceremony with your squad mate was called off, without a word, the
+    -- moment it should begin (the Wedding Master's menu offered it, your partner said yes, and nothing happened). Its
+    -- character is found the way the romance finds it: this player's enlisted squad mate with that squad id
+    -- (wedding_romance.lua R.recruitMate).
+    local romance = rawget(xi, 'romance')
+    if type(romance) == 'table' and type(romance.recruitMate) == 'function' then
+        for _, member in ipairs(a:getPartyWithTrusts()) do
+            local ok, partner = pcall(function()
+                return member:getID() ~= a:getID() and romance.recruitMate(a, member) or nil
+            end)
+
+            if ok and type(partner) == 'table' and partner.id == st.bMateId then
+                return member
+            end
+        end
+    end
+
     return nil
 end
 

@@ -60,7 +60,8 @@ check(xi.bots.isCasting(acting(1)) == false, '3. a bot attacking (state 1) is no
 check(xi.bots.isCasting(acting(0)) == false, '4. a bot doing nothing (state 0) is not')
 
 -- 2. the rest rules: whose MP counts, when a party sits down and gets up
-local hunt = readAll(root .. '/modules/custom/lua/bots_hunt.lua')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 local brain = {}
 local consts = cut(hunt, 'local REST_BELOW_HP', 'local REST_UNTIL_MP = %d+', 'rest constants')
 local rules = cut(hunt, 'function H%.usesMP%(m%)', '\nlocal function rested%(list%).-\nend\n', 'rest rules')

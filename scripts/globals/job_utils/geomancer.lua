@@ -224,6 +224,16 @@ xi.job_utils.geomancer.geoOnTheurgicFocusCheck = function(player, target, abilit
 end
 
 -----------------------------------
+-- XI: Forever Offline (2026-12-25, optional jobs): see getEffectPotency
+-----------------------------------
+local era75Scale =
+{
+    [xi.effect.GEO_REGEN  ] = 10 / 22.75,
+    [xi.effect.GEO_POISON ] = 10 / 22.75,
+    [xi.effect.GEO_REFRESH] = 2 / 3.5,
+}
+
+-----------------------------------
 -- GEO/INDI Potency Function
 -----------------------------------
 local function getEffectPotency(player, effect)
@@ -256,6 +266,14 @@ local function getEffectPotency(player, effect)
     local divisor            = maxSkill / (maxPotency - minPotency)
     local potency            = utils.clamp(minPotency + combinedSkillLevel / divisor, minPotency, maxPotency)
 
+    -- XI: Forever Offline (2026-12-25, optional jobs) at the level 75 cap, with Geomancer open without Seekers of Adoulin
+    -- (main.ENABLE_GEO_RUN), three auras are scaled down: at 450 combined skill Regen and Poison give 10 a tick (22.75),
+    -- Refresh 2 (3.5). A party-wide Regen above a White Mage's Regen III and a Refresh above two Ballads were too much.
+    local main = xi.settings.main
+    if era75Scale[effect] and (main.ENABLE_GEO_RUN == 1 or main.ENABLE_GEO_RUN == true) then
+        potency = math.max(1, potency * era75Scale[effect])
+    end
+
     if geomancyMod > 0 and not player:hasStatusEffect(xi.effect.ENTRUST) then
         -- Geomancy bonus is a mod value * the multiplier then added to the final potency of the effect
         potency = potency + geomancyMod * potencyData[effect].geoModMultiplier
@@ -264,6 +282,11 @@ local function getEffectPotency(player, effect)
     -- Boost potency calculations for Haste/Slow into the no-longer-human-readable-format
     if effect == xi.effect.GEO_HASTE or effect == xi.effect.GEO_SLOW then
         potency = math.floor(potency * 100)
+    else
+        -- XI: Forever Offline (2026-12-27) a whole number, as the aura keeps it anyway (a status effect's sub power drops
+        -- the fraction). The copy kept for the end of Bolster was rounded instead (a local variable): Fury 19.65 was kept
+        -- as 20 while the doubled aura held 39, so "39 == 20 * 2" failed and the aura stayed doubled after Bolster.
+        potency = math.floor(potency + 0.000001)
     end
 
     return potency
@@ -331,10 +354,18 @@ xi.job_utils.geomancer.lastingEmanation = function(player, target, ability, acti
         return
     end
 
-    local hpDrain = luopan:getMod(xi.mod.REGEN_DOWN)
-    luopan:setMod(xi.mod.REGEN_DOWN, hpDrain - math.floor(luopan:getMainLvl() / 14))
     -- Self cast ability but targets Luopan
     action:ID(player:getID(), luopan:getID())
+
+    -- XI: Forever Offline (2026-12-27) once per luopan, as Ecliptic Attrition below: a second use five minutes later
+    -- took the same amount off again, and a third, until a long-lived luopan lost no HP at all
+    if luopan:getLocalVar('lastingEmanation') ~= 0 then
+        return
+    end
+
+    luopan:setLocalVar('lastingEmanation', 1)
+    local hpDrain = luopan:getMod(xi.mod.REGEN_DOWN)
+    luopan:setMod(xi.mod.REGEN_DOWN, hpDrain - math.floor(luopan:getMainLvl() / 14))
 end
 
 -- TODO: allegedly Blaze of Glory is additive to this, but we aren't keeping track of that potency, so BoG + Ecliptic Attrition is stronger than it should be.
@@ -366,13 +397,22 @@ xi.job_utils.geomancer.eclipticAttrition = function(player, target, ability, act
 
     local finalPotency = math.floor(1.25 * effect:getSubPower())
 
+    -- XI: Forever Offline (2026-12-25) the TODO above: with Blaze of Glory on this luopan the two bonuses add up
+    -- (base x 1.75), they do not multiply (base x 1.875)
+    if luopan:getLocalVar('blazeOfGlory') ~= 0 then
+        finalPotency = math.floor(effect:getSubPower() * 1.75 / 1.5)
+    end
+
     -- This floors https://www.bg-wiki.com/ffxi/Ecliptic_Attrition
     effect:setSubPower(finalPotency)
     luopan:setLocalVar('eclipticAttrition', 1)
 end
 
 xi.job_utils.geomancer.collimatedFervor = function(player, target, ability)
-    target:addStatusEffect(xi.effect.COLLIMATED_FERVOR, { duration = 60, origin = player })
+    -- XI: Forever Offline (2026-12-26, optional jobs) the merit Primeval Zeal had no effect anywhere: while Collimated
+    -- Fervor is on, elemental magic is cast 10 % faster a merit (scripts/effects/collimated_fervor.lua takes it off).
+    local zeal = player:getMerit(xi.merit.PRIMEVAL_ZEAL)
+    target:addStatusEffect(xi.effect.COLLIMATED_FERVOR, { duration = 60, origin = player, subPower = zeal })
 
     return xi.effect.COLLIMATED_FERVOR
 end
@@ -513,7 +553,10 @@ xi.job_utils.geomancer.spawnLuopan = function(player, target, spell)
     end
 
     -- a squad mate casts without an action packet: the Luopan goes to the spell's target
-    if player:isTrust() then
+    -- (2026-12-25) so does a squad mate's body or a bot: a character, but with no game client. Its luopan starts at its
+    -- own feet (petutils.cpp), which is how it is told apart from a player's, placed from the action packet
+    local atFeet = luopan:getXPos() == player:getXPos() and luopan:getZPos() == player:getZPos()
+    if player:isTrust() or (atFeet and target:getID() ~= player:getID()) then
         luopan:setPos(target:getXPos(), target:getYPos(), target:getZPos(), target:getRotPos())
     end
 
@@ -530,6 +573,7 @@ xi.job_utils.geomancer.spawnLuopan = function(player, target, spell)
 
     if player:hasStatusEffect(xi.effect.BLAZE_OF_GLORY) then
         finalPotency = potency + 0.5 * potency
+        luopan:setLocalVar('blazeOfGlory', 1) -- (XI: Forever Offline: for Ecliptic Attrition, above)
     end
 
     if player:hasStatusEffect(xi.effect.BOLSTER) then
@@ -562,6 +606,16 @@ xi.job_utils.geomancer.spawnLuopan = function(player, target, spell)
 
     -- Innate Damage Taken -50%
     luopan:addMod(xi.mod.DMG, -5000)
+
+    -- XI: Forever Offline (2026-12-26, optional jobs) Idris at level 75 (item 21070, optional_jobs_gear.sql): its luopan
+    -- takes 15 % less damage on top (the real one: 25 %). No modifier carries this, so the main hand is asked.
+    -- (2026-12-27) "Damage taken" stops at -50 %, where the luopan already is (battleutils.cpp, damage_multipliers.lua):
+    -- the first version added to it and did nothing. The uncapped modifiers count after that stop, as Dematerialize's do.
+    if player:getEquipID(xi.slot.MAIN) == 21070 then
+        for _, mod in ipairs({ xi.mod.UDMGPHYS, xi.mod.UDMGMAGIC, xi.mod.UDMGRANGE, xi.mod.UDMGBREATH }) do
+            luopan:addMod(mod, -1500)
+        end
+    end
 end
 
 -----------------------------------

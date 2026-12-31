@@ -75,7 +75,11 @@ quest.sections =
 
     {
         check = function(player, status, vars)
-            return status == xi.questStatus.QUEST_COMPLETED
+            -- Leave the Holy Crest lead and its one-time follow-up to Novalmauge.
+            local crest = player:getCharVar('TheHolyCrest_Event')
+            return status == xi.questStatus.QUEST_COMPLETED and
+                crest ~= 1 and
+                (crest ~= 2 or player:getCharVar('theHolyCrestCheck') ~= 0)
         end,
 
         [xi.zone.BOSTAUNIEUX_OUBLIETTE] =

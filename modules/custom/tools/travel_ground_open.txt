@@ -1,0 +1,25 @@
+# Ways that stay open although a player's body does not fit them on the bare collision mesh. Read by gen_travel_ground.py, with the
+# bridge, oneway and open entries of travel_mesh_hand.txt, which stay open too.
+#   <area> oneway ax ay az bx by bz    the jump link, fix or seam from a to b (each end within 1.6 yalms)
+#   <area> pair <polygon> <next>       the border between two polygons of the walking map
+# An entry that opens nothing stops the generator.
+
+# An airship's berth, where the ship is the floor.
+port_jeuno oneway -70.45 11.42 116.25 -69.45 10.12 116.25
+port_jeuno oneway -65.45 11.42 116.25 -66.45 10.12 116.25
+port_jeuno oneway -6.45 11.42 116.25 -5.45 10.12 116.25
+port_jeuno oneway -1.45 11.42 116.25 -2.45 10.12 116.25
+port_jeuno oneway -72.45 11.42 -116.25 -71.45 10.12 -116.25
+port_jeuno oneway -67.45 11.42 -116.25 -68.45 10.12 -116.25
+port_jeuno oneway -8.45 11.42 -116.25 -7.45 10.12 -116.25
+port_jeuno oneway -3.45 11.42 -116.25 -4.45 10.12 -116.25
+port_bastok oneway -60.93 2.35 -31.00 -60.93 0.95 -32.00
+port_bastok oneway -64.93 2.35 -32.00 -63.43 0.95 -32.00
+port_bastok oneway -37.18 7.35 -80.00 -37.18 6.05 -79.00
+port_bastok oneway -37.18 7.35 -75.00 -37.18 6.05 -76.00
+port_san_doria oneway 17.35 -1.20 43.25 18.35 -2.40 43.25
+port_windurst oneway 240.10 -2.60 63.83 240.93 -3.93 62.58
+kazham oneway -4.97 -2.66 29.50 -4.97 -3.96 30.50
+
+# The pocket the exit-only line from Aydeewa Subterrane leads to: players walk out of it (BG wiki), the mesh is a hand too narrow.
+wajaom_woodlands pair 5212170 5177379

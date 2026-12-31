@@ -223,6 +223,29 @@ TEST_CASE("gambits reach: the reported Squad healer position (squad_space.lua) i
     CHECK_FALSE(Reaches(true, Protectra, tankSeenFrom(opposite))); // ...but Protectra still would not cover the tank
 }
 
+TEST_CASE("gambits reach: a bot can reach a waking add with Sleep or Lullaby", "[gambits][reach][songs]")
+{
+    using gambits::reach::SquadAddSpellReach;
+    using gambits::reach::TargetEnemy;
+    constexpr float casterHitbox = 0.5f;
+    constexpr float mobHitbox    = 1.0f;
+    constexpr Pos   bard{ 0, 0, 0 };
+
+    CHECK_FALSE(FromSpellData(TargetEnemy, 20.0f, 0.0f).has_value()); // enemy songs have no party reach
+    const float standing = SquadAddSpellReach(20.0f, casterHitbox, 0.0f) + mobHitbox;
+    CHECK(WithinReach(bard, Pos{ 24, 0, 0 }, standing));
+    CHECK(WithinReach(bard, Pos{ 27.5f, 0, 0 }, standing));
+    CHECK_FALSE(WithinReach(bard, Pos{ 30, 0, 0 }, standing));
+
+    const float automatic = SquadAddSpellReach(20.0f, casterHitbox, 15.0f) + mobHitbox;
+    CHECK(WithinReach(bard, Pos{ 30, 0, 0 }, automatic));
+    CHECK_FALSE(WithinReach(bard, Pos{ 43, 0, 0 }, automatic));
+
+    const float walking = SquadAddSpellReach(20.0f, casterHitbox, 20.0f) + mobHitbox;
+    CHECK(WithinReach(bard, Pos{ 30, 0, 0 }, walking));
+    CHECK_FALSE(WithinReach(bard, Pos{ 48, 0, 0 }, walking));
+}
+
 TEST_CASE("gambits reach: a song is sung on the singer and reaches only its radius", "[gambits][reach][songs]")
 {
     // valid targets 129 = self + Pianissimo target; it used to be neither "self only" nor "a party member" and fell back to 15

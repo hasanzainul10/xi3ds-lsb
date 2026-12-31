@@ -1,0 +1,18 @@
+# Re-enable the three recovery guards hidden by Phoenix when Wings is disabled.
+# The guards of the Astral Candescence: places around its plinth, HP from wikiwiki.jp for Mamook and a GUESS after them elsewhere.
+templates:
+  Sagelord_Molaal_Ja_M:
+    content: toau
+    attributes:
+      stats:
+        hp: 55000
+  Shadelurking_Zolool_Ja:
+    content: toau
+    attributes:
+      stats:
+        hp: 11000
+  Forbidding_Koheel_Ja:
+    content: toau
+    attributes:
+      stats:
+        hp: 10000

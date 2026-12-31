@@ -97,7 +97,8 @@ local function aiWanted()
     return now() >= downUntil
 end
 
-local function request(bot, to, kind, text)
+-- shell (2026-12-19, given pearls): for kind 'ls', the id of the linkshell the answer goes on (nil: its own bot linkshell)
+local function request(bot, to, kind, text, shell)
     nextId = nextId + 1
     local facts = info and info(bot) or {}
     local ai = aiWanted()
@@ -110,13 +111,13 @@ local function request(bot, to, kind, text)
                 local squad  = rawget(xi, 'squad')
                 return (leader and squad and squad.storyField) and squad.storyField(leader) or ''
             end)
-            f:write(json({ id = nextId, t = now(), bot = bot:getName(), to = to, kind = kind, text = text, info = facts,
+            f:write(json({ id = nextId, t = now(), bot = bot:getName(), botId = bot:getID(), to = to, kind = kind, text = text, info = facts,
                 story = okS and story or '' }) .. '\n')
             f:close()
         end
     end
 
-    pending[nextId] = { botId = bot:getID(), bot = bot:getName(), to = to, kind = kind, text = text, deadline = now() + (ai and WAIT or 0),
+    pending[nextId] = { botId = bot:getID(), bot = bot:getName(), to = to, kind = kind, shell = shell, text = text, deadline = now() + (ai and WAIT or 0),
         facts = facts, ai = ai }
 end
 
@@ -151,14 +152,43 @@ local function fallback(p)
     return pick({ 'lol', 'nice', 'heh', 'yeah', 'sorry, was afk a sec' })
 end
 
-local function queueSend(botId, to, kind, text, after)
+local function queueSend(botId, to, kind, text, after, shell)
     local at = now() + (after or 0) + math.max(2, math.floor(#text / TYPE_CPS))
-    outbox[#outbox + 1] = { at = at, botId = botId, to = to, kind = kind, text = text }
+    outbox[#outbox + 1] = { at = at, botId = botId, to = to, kind = kind, shell = shell, text = text }
     return at
 end
 
+-- (2026-12-19, given pearls) for bots_given_ls.lua: a bot answers someone (a player, or another bot) on a linkshell
+B.ask = function(bot, to, kind, text, shell)
+    request(bot, to, kind, text, shell)
+end
+
 -- you sent a bot a tell (bots.cpp -> xi.bots.onTell)
+-- (2026-12-23, Discord Crimson: a /tell to a squad mate, "they act like complete strangers") a squad mate that is out as
+-- a character answers its own player's tell as the squad mate it is, as it does in party chat (B.onParty): the squad's
+-- chat is asked first (xi.v2.party.tellMate: modules/custom/lua/squad_tell.lua). It takes the tell and answers by tell,
+-- or leaves it here (another player's tell, squad chat off, its helper not running); when it took it and no answer
+-- came, it calls the function handed over, and the bot answers after all.
 function B.onTell(bot, from, text)
+    local recruits = xi and xi.recruits
+    local tellMate = xi and xi.v2 and xi.v2.party and xi.v2.party.tellMate
+    if recruits and recruits.mateOf and tellMate then
+        local id = bot:getID()
+        local okM, mate = pcall(recruits.mateOf, id)
+        if okM and mate then
+            local okT, took = pcall(tellMate, from, bot, text, function()
+                local body = GetPlayerByID and GetPlayerByID(id)
+                if body then
+                    request(body, from, 'tell', text)
+                end
+            end)
+
+            if okT and took == true then
+                return
+            end
+        end
+    end
+
     request(bot, from, 'tell', text)
 end
 
@@ -296,11 +326,11 @@ function B.tick()
                 if p and a.text and a.text ~= '' then
                     pending[a.id] = nil
                     misses = 0
-                    local at = queueSend(p.botId, p.to, p.kind, a.text:sub(1, 120))
-                    answered[a.id] = { botId = p.botId, to = p.to, kind = p.kind, last = at }
+                    local at = queueSend(p.botId, p.to, p.kind, a.text:sub(1, 120), nil, p.shell)
+                    answered[a.id] = { botId = p.botId, to = p.to, kind = p.kind, shell = p.shell, last = at }
                 elseif more and a.text and a.text ~= '' and t - (more.last or t) < 60 then
                     -- the next line of the same answer: typed after the first went out
-                    more.last = queueSend(more.botId, more.to, more.kind, a.text:sub(1, 120), math.max(0, more.last - t) + 1)
+                    more.last = queueSend(more.botId, more.to, more.kind, a.text:sub(1, 120), math.max(0, more.last - t) + 1, more.shell)
                 end
             end
         end
@@ -327,7 +357,7 @@ function B.tick()
             end
             if (lastFallback[p.botId] or 0) + 5 <= t then
                 lastFallback[p.botId] = t
-                queueSend(p.botId, p.to, p.kind, fallback(p))
+                queueSend(p.botId, p.to, p.kind, fallback(p), nil, p.shell)
             end
         end
     end
@@ -339,6 +369,8 @@ function B.tick()
             if BotIsOnline(o.botId) then
                 if o.kind == 'tell' then
                     BotTell(o.botId, o.to, o.text)
+                elseif o.kind == 'ls' and xi.bots and type(xi.bots.lsSay) == 'function' then
+                    xi.bots.lsSay(o.botId, o.shell, o.text) -- (2026-12-19: on the slot that holds that linkshell)
                 elseif o.kind == 'ls' then
                     BotChat(o.botId, 5, o.text)
                     BotChat(o.botId, 27, o.text) -- (linkshell 2: where bots wear their pearl; see bots_ls.lua)

@@ -284,13 +284,15 @@ xi.dynamis.onGlassDrop = function(player, glassObj)
         return
     end
 
-    -- If they are in dynamis and dont have another glass they need to be ejected
-    local exData = glassObj and glassObj:getExData()
-    if not exData then
+    -- A glass from a different zone or an older run did not grant this clearance.
+    local zoneId    = player:getZoneID()
+    local startTime = GetServerVariable(string.format('[DYNA]StartTime_%s', zoneId))
+    local exData    = glassObj and glassObj:getExData()
+    if not exData or startTime == 0 or exData.zoneId ~= zoneId or exData.startTime ~= startTime then
         return
     end
 
-    if #xi.dynamis.getMatchingGlasses(player, exData.zoneId, exData.startTime) == 0 then
+    if #xi.dynamis.getMatchingGlasses(player, zoneId, startTime) == 0 then
         xi.dynamis.debugPrint('------------onGlassDrop------------')
         xi.dynamis.debugPrint('Ejecting Player: ' .. player:getName())
         xi.dynamis.ejectPlayer(player)

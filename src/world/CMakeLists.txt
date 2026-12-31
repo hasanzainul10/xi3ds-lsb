@@ -15,6 +15,8 @@ set(SOURCES
     http_server.h
     ipc_server.cpp
     ipc_server.h
+    lobby_api.cpp
+    lobby_api.h
     party_system.cpp
     party_system.h
     time_server.h
@@ -32,6 +34,8 @@ target_link_libraries(xi_world_lib
     PUBLIC
         xi_data_core
         xi_ext_world
+        # lobby_api.cpp (the PS2 door) uses xi_connect's own rules for names, new characters and the player cap
+        xi_connect_lib
 )
 
 xi_add_executable(xi_world worldserver.rc ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)

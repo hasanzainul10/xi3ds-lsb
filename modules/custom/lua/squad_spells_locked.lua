@@ -115,28 +115,142 @@ local function wrap(head, names)
     return lines
 end
 
+-- (2026-12-18, Discord Kupo Nut: spells "missing" that a New mate knows) a mate out as a New body (a character in your
+-- party or alliance, its card's id = mate.id), or nil: a Classic mate, or not out
+local function bodyOf(player, mateId)
+    local v2 = type(xi) == 'table' and rawget(xi, 'v2') or nil
+    local member = type(v2) == 'table' and v2.member or nil
+    if mateId == nil or type(member) ~= 'table' or type(member.cardOf) ~= 'function' then
+        return nil
+    end
+
+    local walk = type(xi.squad) == 'table' and rawget(xi.squad, 'partyWalk') or nil
+    local okP, party = pcall(function()
+        if type(walk) == 'function' then
+            return walk(player)
+        end
+
+        return player:getParty()
+    end)
+    for _, one in pairs(okP and type(party) == 'table' and party or {}) do
+        local okC, id, owner = pcall(function()
+            if one:getID() == player:getID() or one:getObjType() == xi.objType.TRUST then
+                return nil
+            end
+
+            if player.getZoneID and one:getZoneID() ~= player:getZoneID() then
+                return nil
+            end
+
+            return member.cardOf(one)
+        end)
+        if okC and id == mateId and owner == player:getID() then
+            return one
+        end
+    end
+
+    return nil
+end
+
+-- A card can name the next job while the character waits for town. Level Sync
+-- can also lower either job. Use the same character as the learned spell rows.
+local function currentJobs(body, job, level, sub, subLevel)
+    if body then
+        local ok, liveJob, liveLevel, liveSub, liveSubLevel = pcall(function()
+            return body:getMainJob(), body:getMainLvl(), body:getSubJob() or 0, body:getSubLvl() or 0
+        end)
+        if ok and liveJob and liveJob > 0 and liveLevel and liveLevel > 0 then
+            return liveJob, liveLevel, liveSub, liveSubLevel
+        end
+    end
+
+    return job, level, sub, subLevel
+end
+
+-- (2026-12-18) a body knows its spells itself (body:hasSpell, as the profile's "learned"): such a spell is not locked
+local function bodyKnows(body, spellId)
+    if body == nil then
+        return false
+    end
+
+    local ok, has = pcall(function() return body:hasSpell(spellId) end)
+    return ok and has == true
+end
+
 -- [job id] = the highest level a mate has it at right now (main or support job)
+-- (2026-12-18) and holders[job] = { { level, body or false } }: each mate on that job (for bodies that know a spell)
 local function jobsInSquad(player, squad, levelsFor)
-    local jobs = {}
+    local jobs, holders = {}, {}
     for _, mate in ipairs(squad or {}) do
         local ok, main, sub, subLevel = pcall(levelsFor, mate, nil, player)
         if ok then
-            if mate.mjob and mate.mjob > 0 and (jobs[mate.mjob] or 0) < main then
-                jobs[mate.mjob] = main
+            local body = bodyOf(player, mate.id) or false
+            local job
+            job, main, sub, subLevel = currentJobs(body, mate.mjob, main, sub, subLevel)
+            if job and job > 0 then
+                if (jobs[job] or 0) < main then
+                    jobs[job] = main
+                end
+
+                holders[job] = holders[job] or {}
+                table.insert(holders[job], { main or 0, body })
             end
 
-            if sub and sub > 0 and (jobs[sub] or 0) < subLevel then
-                jobs[sub] = subLevel
+            if sub and sub > 0 then
+                if (jobs[sub] or 0) < subLevel then
+                    jobs[sub] = subLevel
+                end
+
+                holders[sub] = holders[sub] or {}
+                table.insert(holders[sub], { subLevel or 0, body })
             end
         end
     end
 
-    return jobs
+    return jobs, holders
 end
 
+-- (2026-12-18) true when every mate on `job` high enough for the spell (level >= at) is a body that knows it
+local function knownByAll(holders, job, at, spellId)
+    local list = holders and holders[job]
+    if list == nil then
+        return false
+    end
+
+    local any = false
+    for _, h in ipairs(list) do
+        if h[1] >= at then
+            if not bodyKnows(h[2] or nil, spellId) then
+                return false
+            end
+
+            any = true
+        end
+    end
+
+    return any
+end
+
+-- (2026-12-28, optional jobs) the spells only the optional jobs learn (optional_jobs_spells_data.lua): taught at their
+-- level, never from a scroll (trustutils.cpp optionalOwn, bots_party.lua ownSpell)
+local optionalOwnSpells = nil
+local function optionalOwnSpell(id)
+    if optionalOwnSpells == nil then
+        optionalOwnSpells = {}
+        local okO, own = pcall(require, 'modules/custom/lua/optional_jobs_spells_data')
+        for _, list in pairs(okO and type(own) == 'table' and own or {}) do
+            for _, row in ipairs(list) do
+                optionalOwnSpells[row[2]] = true
+            end
+        end
+    end
+
+    return optionalOwnSpells[id] == true
+end
 -- the spells `jobs` ([job id] = level) could cast now but still need the scroll for: now[job] = { { at, name, key } },
 -- and how many more of those jobs' spells come at higher levels (up to the cap)
-local function scan(D, jobs, unlocks, spellKey, pretty)
+-- (2026-12-18) holders (jobsInSquad): a spell every mate on the job already knows as a body is left out
+local function scan(D, jobs, unlocks, spellKey, pretty, holders, personal)
     local now, later = {}, 0
     for name, s in pairs(D.SPELL) do
         local id = s.id
@@ -144,8 +258,25 @@ local function scan(D, jobs, unlocks, spellKey, pretty)
             local anyNow, anyLater = false, false
             for job, level in pairs(jobs) do
                 local at = s.lv[job]
-                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
-                    if at <= level then
+                if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) and not optionalOwnSpell(id) then
+                    if at <= level and holders ~= nil and knownByAll(holders, job, at, id) then
+                        anyNow = true -- (known already: neither locked now nor counted for later)
+                        if personal then
+                            -- The other job can grant this spell below the scroll threshold.
+                            local automatic = false
+                            for other, reached in pairs(jobs) do
+                                local need = s.lv[other]
+                                if need and need > 0 and need < AUTO_BELOW and need <= reached then
+                                    automatic = true
+                                    break
+                                end
+                            end
+
+                            if not automatic then
+                                personal[string.lower(name)] = true
+                            end
+                        end
+                    elseif at <= level then
                         now[job] = now[job] or {}
                         table.insert(now[job], { at = at, name = pretty(string.lower(name)), key = string.lower(name) })
                         anyNow = true
@@ -176,13 +307,13 @@ local function locked(player, squad, unlocks, ctx)
         return
     end
 
-    local jobs = jobsInSquad(player, squad, ctx.levelsFor)
+    local jobs, holders = jobsInSquad(player, squad, ctx.levelsFor)
     if next(jobs) == nil then
         ctx.say(player, 'You have no squad mates yet.')
         return
     end
 
-    local now, later = scan(D, jobs, unlocks, ctx.spellKey, ctx.pretty)
+    local now, later = scan(D, jobs, unlocks, ctx.spellKey, ctx.pretty, holders)
 
     local order = {}
     for job in pairs(now) do
@@ -235,7 +366,7 @@ local function levelUpShown(mate, names, scrollsOn, unlocks, spellKey)
         for _, name in ipairs(names) do
             local s = D.SPELL[string.upper(tostring(name))]
             local at = s and type(s.lv) == 'table' and s.lv[job]
-            if not (at and at >= AUTO_BELOW and at < 255) or (s.id and unlocks[(spellKey or 60000) + s.id]) then
+            if not (at and at >= AUTO_BELOW and at < 255) or (s.id and (optionalOwnSpell(s.id) or unlocks[(spellKey or 60000) + s.id])) then
                 out[#out + 1] = name
             end
         end
@@ -256,16 +387,28 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
         return
     end
 
-    local jobs = {}
-    if mate.mjob and mate.mjob > 0 then
-        jobs[mate.mjob] = main or 0
+    local body = bodyOf(player, mate.id)
+    local jobs, job = {}, nil
+    job, main, sub, subLevel = currentJobs(body, mate.mjob, main, sub, subLevel)
+    if job and job > 0 then
+        jobs[job] = main or 0
     end
 
     if sub and sub > 0 and (jobs[sub] or 0) < (subLevel or 0) then
         jobs[sub] = subLevel
     end
 
-    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end)
+    -- (2026-12-18, Discord Kupo Nut) out as a New body: what the character knows is learned, not locked
+    local holders = nil
+    if body ~= nil then
+        holders = {}
+        for job, level in pairs(jobs) do
+            holders[job] = { { level, body } }
+        end
+    end
+
+    local personal = body and {} or nil
+    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end, holders, personal)
     local rows = {}
     for job, list in pairs(now) do
         for _, entry in ipairs(list) do
@@ -284,7 +427,24 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
         ctx.say(player, string.format('squadsheet:lockedspell|%s|%d|%s', row.key, row.at, row.job))
     end
 
-    ctx.say(player, string.format('squadsheet:lockedlater|%d', later))
+    -- Older menus read only the first number. A V2 profile also reports the number
+    -- of locked rows and spells known personally without a shared scroll unlock.
+    local summary = string.format('squadsheet:lockedlater|%d', later)
+    if personal then
+        local names = {}
+        for name in pairs(personal) do
+            table.insert(names, name)
+        end
+
+        table.sort(names)
+        summary = string.format('%s|%d|%d|', summary, #rows, #names)
+        local examples = table.concat(names, ',', 1, math.min(3, #names))
+        if #summary + #examples <= LINE_CHARS then
+            summary = string.format('%s%s', summary, examples)
+        end
+    end
+
+    ctx.say(player, summary)
 end
 
 -- require('modules/custom/lua/squad_spells_locked')(player, squad, unlocks, ctx) lists the locked spells;

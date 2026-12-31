@@ -30,7 +30,9 @@ S.VERSION = '1.0.1'
 S.ZONE    = 110                                      -- Rolanberry Fields
 S.NAME    = 'Dummy'                                  -- each dummy is named this plus its level: Dummy Lv. 75 (the game cuts names near 15 letters)
 S.LEVELS  = { 1, 10, 20, 30, 40, 50, 60, 70, 75, 80, 90, 99 }
-S.GROUP   = S.GROUP or { groupId = 1, groupZoneId = 110 }      -- a mob group in this zone for the dynamic entity
+-- a mob template of this zone for the dynamic entity
+-- (2026-12-27) Snipper_fished is what mob group 1 of zone 110 was; mob groups are templates in the zone's mobs.yaml now
+S.GROUP   = S.GROUP or { template = 'Snipper_fished', templateZone = 110 }
 S.mobs    = S.mobs or {}                             -- level -> live dummy
 S.spots   = S.spots or {}                            -- level -> { x, y, z, r }, kept for this server run
 S.logOn   = S.logOn == nil and true or S.logOn
@@ -155,7 +157,7 @@ function S.place(level, x, y, z, r)
             name = S.NAME .. ' Lv. ' .. level,
             minLevel = level, maxLevel = level,           -- without these the server defaults to level 255
             x = x, y = y, z = z, rotation = r,
-            groupId = S.GROUP.groupId, groupZoneId = S.GROUP.groupZoneId,
+            template = S.GROUP.template, templateZone = S.GROUP.templateZone,
             releaseIdOnDisappear = true,
             onMobSpawn = function(m) dress(m, level) end,
             onMobFight = function(m) keepUp(m) end,

@@ -1078,6 +1078,11 @@ void doSynthSkillUp(CCharEntity* PChar)
         const double craftChanceMultiplier = hardcoreutils::rate(PChar, "map.CRAFT_CHANCE_MULTIPLIER");
         skillUpChance                      = skillUpChance * craftChanceMultiplier;
 
+        // (XI: Forever Offline, 2026-12-12, Pankration) a craft's skill ring: WOODWORKING_SKILLUP_RATE..COOKING_SKILLUP_RATE,
+        // in craft order like the skills, a percent more chance (+50 on the ring), like COMBAT_SKILLUP_RATE
+        const auto craftSkillUpRate = static_cast<xi::Mod>(static_cast<int32>(xi::Mod::WOODWORKING_SKILLUP_RATE) + skillID - static_cast<uint8>(xi::SkillType::Woodworking));
+        skillUpChance               = skillUpChance * (100.0 + static_cast<double>(PChar->getMod(craftSkillUpRate))) / 100.0;
+
         // Chance penalties. The retail desynth rate was measured with breaks included, so it takes none.
         uint8 penalty = 1;
 

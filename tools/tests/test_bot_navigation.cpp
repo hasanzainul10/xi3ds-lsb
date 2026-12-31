@@ -33,6 +33,25 @@ int main()
     assert(!corridor.empty() && corridor.size()<8);
     for(auto p:corridor) assert(std::abs(p.z)<0.4f);
     std::cout << "PASS narrow corridor uses only available positions and leaves excess bots waiting\n";
+    // (2026-12-19) the room is a wish: the same corridor takes everybody, with less and less room, never off the ground
+    std::vector<Point> packed; int tight=0, overlap=0;
+    for(int i=0;i<12;++i)
+    {
+        auto next=botnav::chooseSpacedPosition(target,1.8f,0.0f,2.8f,[&](Point& p,float gap,bool& crowded)
+        {
+            if(std::abs(p.z)>=0.4f) return false;
+            if(!botnav::separated(p,packed,gap)) { crowded=true; return false; }
+            return true;
+        });
+        assert(next && std::abs(next->z)<0.4f);
+        if(!botnav::separated(*next,packed,0.5f)) ++overlap; else if(!botnav::separated(*next,packed)) ++tight;
+        if(i<int(corridor.size())) assert(botnav::separated(*next,packed)); // (room enough: the usual distance)
+        packed.push_back(*next);
+    }
+    assert(tight+overlap==12-int(corridor.size()));
+    int asked=0;
+    assert(!botnav::chooseSpacedPosition(target,1.8f,0.0f,2.8f,[&](Point&,float,bool&){++asked;return false;}) && asked==32);
+    std::cout << "PASS less room is taken when there is no more; no ground or no way is not asked again\n";
     Point result{99,99,99}, from{}, wanted{0.4f,0,0};
     assert(!botnav::groundStep(from,wanted,result,[](auto&,auto&,auto&){return false;}));
     assert(result.x==99);

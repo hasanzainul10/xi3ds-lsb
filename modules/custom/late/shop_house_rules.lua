@@ -26,6 +26,13 @@ for _, shop in pairs(xi.data.guildShops or {}) do
             cfg.restockRate = cfg.targetStock
             refilled = refilled + 1
         end
+
+        -- (2026-12-12, tealeah_: Wolf Hide 2,709 gil at the guild, 483 in Craftzilla) a guild opened for the first time
+        -- started on its small opening stock (initial), so its first game day had empty-shelf prices: 5 times the
+        -- everyday price. The first day starts on the full shelf too, as every day after it.
+        if stocksIt and (cfg.targetStock or 0) > 0 and (cfg.initial or 0) < cfg.targetStock then
+            cfg.initial = cfg.targetStock
+        end
     end
 end
 print(string.format('[shop_house_rules] guild shops: %d items refill to full every day', refilled))

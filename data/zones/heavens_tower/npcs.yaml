@@ -1836,7 +1836,6 @@ npcs:
       moving:       21
     status:   normal
     widescan: true
-    content:  wotg
 
   17768553:
     script:       Wolfgang

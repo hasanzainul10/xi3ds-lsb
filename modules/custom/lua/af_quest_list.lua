@@ -33,4 +33,9 @@ return
     'scripts/quests/windurst/THF_AF1_The_Tenshodo_Showdown',
     'scripts/quests/windurst/THF_AF2_As_Thick_as_Thieves',
     'scripts/quests/windurst/THF_AF3_Hitting_the_Marquisate',
+    -- (2026-12-28) the optional jobs' own artifact road (optional_jobs_artifact.lua): a called mate's job counts here too
+    'scripts/quests/hiddenQuests/Optional_Hands_Dancer',
+    'scripts/quests/hiddenQuests/Optional_Hands_Scholar',
+    'scripts/quests/hiddenQuests/Optional_Hands_Geomancer',
+    'scripts/quests/hiddenQuests/Optional_Hands_Rune_Fencer',
 }

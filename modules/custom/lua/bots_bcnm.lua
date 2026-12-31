@@ -176,6 +176,11 @@ end
 -- forming a group (xi.bots.onTick, every few minutes)
 -----------------------------------
 local function free(id)
+    local delivering = xi and xi.bots and rawget(xi.bots, 'deliveringPearl')
+    if delivering and delivering(id) then
+        return nil
+    end
+
     local bot = GetPlayerByID(id)
     if not bot or not bot:isAlive() or bot:getMainLvl() < MIN_LEVEL or bot:getPartySize() > 1 or bot:isEngaged() then
         return nil

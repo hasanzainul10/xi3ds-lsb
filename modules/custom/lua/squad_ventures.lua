@@ -6,7 +6,7 @@
 --   away.txt   char|slot|end|camp            mates out now: they can't be called, and one that is out gets sent home
 --   in.txt     id|char|gil|camp|slot:exp,...   a venture that is over: each mate gets its exp, the character the gil
 --   out.txt    id|ok                           written here once that is done (the launcher then delivers the items)
--- Exp goes straight to the mate's main job (AddSquadExp, capped at 75), the same as exp from a fight.
+-- Exp goes straight to the mate's main job (AddSquadExp, capped at 75 and at your limit-break level cap), the same as exp from a fight.
 -- (2026-12-03) in.txt may carry a sixth field, the seconds the venture lasted, and V.homeHooks lets other files hand
 -- over something more when a venture comes home (a function per name: hook(player, venture, say)).
 -----------------------------------
@@ -106,6 +106,16 @@ end
 
 -- Every few seconds while you play: send home mates who just left on a venture, and take in ventures that are over.
 V.look = function(player, squad, dismiss, say)
+    local alliance = rawget(xi, 'alliance')
+    local members = alliance and alliance.memberSettings
+    if members and members.ventureJobs and squad then
+        -- A plan refresh must never hold up a Venture's rewards.
+        local ok, err = pcall(members.ventureJobs, player, squad)
+        if not ok then
+            print(string.format('[ventures] Could not sync alliance jobs: %s', tostring(err)))
+        end
+    end
+
     local away = readAway()
     local me = player:getName():lower()
     for _, mate in ipairs(squad or {}) do
@@ -143,16 +153,29 @@ V.look = function(player, squad, dismiss, say)
             end
             local names, news = {}, {}
             for part in mates:gmatch('[^,]+') do
-                local slot, exp = part:match('^(%d+):(%d+)$')
+                -- (2026-12-14, blitz) slot:exp:job: the exp goes to the job the mate went out on (it may have
+                -- changed jobs since, for another venture); slot:exp (an older launcher) goes to its main job
+                local slot, exp, wentJob = part:match('^(%d+):(%d+):?(%d*)$')
                 local mate = bySlot[tonumber(slot)]
                 if mate ~= nil then
                     names[#names + 1] = mate.name
                     local gain = tonumber(exp) or 0
                     best = math.max(best, gain)
                     if gain > 0 and type(AddSquadExp) == 'function' then
-                        local ok, outcome = pcall(AddSquadExp, mate.id, mate.mjob, gain, MAX_LEVEL)
+                        local job = tonumber(wentJob) or 0
+                        -- (2026-12-14, Yurial) the mates follow your limit breaks here too, as for exp from a fight
+                        -- (squad.lua): no level above your level cap
+                        local cap = MAX_LEVEL
+                        local okCap, genkai = pcall(function() return player:getLevelCap() end)
+                        if okCap and tonumber(genkai) and tonumber(genkai) > 0 then
+                            cap = math.min(MAX_LEVEL, tonumber(genkai))
+                        end
+                        local ok, outcome = pcall(AddSquadExp, mate.id, job > 0 and job or mate.mjob, gain, cap)
                         if ok and type(outcome) == 'table' and (outcome.gained or 0) > 0 then
                             news[#news + 1] = string.format('%s reaches level %d!', mate.name, outcome.level)
+                        elseif ok and type(outcome) == 'table' and cap < MAX_LEVEL and (outcome.level or 0) >= cap then
+                            news[#news + 1] = string.format('%s is held at level %d by your level cap: complete the next limit break quest to let your squad grow too.',
+                                mate.name, cap)
                         end
                     end
                     news[#news + 1] = string.format('%s gains %s exp.', mate.name, commas(gain))

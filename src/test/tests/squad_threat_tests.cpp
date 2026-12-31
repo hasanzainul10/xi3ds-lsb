@@ -119,7 +119,7 @@ TEST_CASE("support rules: status-triggered spells on party members only", "[gamb
     CHECK(IsSupportRule(TargetTank, true, 1, 1));
     CHECK(IsSupportRule(TargetMaster, true, 1, 1));
 
-    CHECK_FALSE(IsSupportRule(TargetParty, false, 1, 1)); // "HP below 50% -> Cure" or "missing Protect -> Protect": in a fight only
+    CHECK_FALSE(IsSupportRule(TargetParty, false, 1, 1)); // "missing Protect -> Protect": in a fight only ("HP below 50% -> Cure": below)
     CHECK_FALSE(IsSupportRule(2, true, 1, 1));            // the enemy (TARGET)
     CHECK_FALSE(IsSupportRule(8, true, 1, 1));            // TOP_ENMITY needs a fight
     CHECK_FALSE(IsSupportRule(13, true, 1, 1));           // TRIGGER_TARGET_ACTION_SELF looks at the enemy
@@ -130,6 +130,30 @@ TEST_CASE("support rules: status-triggered spells on party members only", "[gamb
     CHECK(IsStatusCondition(ConditionStatus));
     CHECK(IsStatusCondition(ConditionStatusFlag));
     CHECK_FALSE(IsStatusCondition(10)); // NOT_STATUS ("missing Protect"): a buff timer, not part of this
+}
+
+// (2026-12-17) for a member of a player who uses plans a low HP condition makes a spell rule on a party member a support rule
+TEST_CASE("support rules: which conditions are low HP of a party member", "[gambits][support]")
+{
+    using namespace gambits::support;
+    using squad::condsubject::Encode;
+    using squad::condsubject::Subject;
+    constexpr uint32_t number = 2 << 16; // ("2 or more")
+
+    CHECK(IsHpCondition(ConditionHppLt, 75, TargetParty)); // "Party: HP below 75 % -> Cure"
+    CHECK(IsHpCondition(ConditionHppLt, 50, TargetSelf));
+    CHECK(IsHpCondition(ConditionHpMissing, 300, TargetPartyLowestHpp));
+    CHECK(IsHpCondition(Encode(ConditionHppLt, Subject::Self), 50, TargetSelf));
+    CHECK(IsHpCondition(ConditionPartyCount, number | (CountHpBelow + 75), TargetSelf)); // "2 or more below 75 % -> Curaga"
+
+    CHECK_FALSE(IsHpCondition(2, 75, TargetParty));                                             // HP at or above a line
+    CHECK_FALSE(IsHpCondition(3, 75, TargetParty));                                             // MP
+    CHECK_FALSE(IsHpCondition(Encode(ConditionHppLt, Subject::Enemy), 25, TargetParty));        // the enemy's HP
+    CHECK_FALSE(IsHpCondition(Encode(ConditionHppLt, Subject::Pet), 25, TargetSelf));           // the pet's HP
+    CHECK_FALSE(IsHpCondition(Encode(ConditionHppLt, Subject::Self), 50, TargetParty));         // its own HP, for someone else
+    CHECK_FALSE(IsHpCondition(static_cast<uint16_t>(5 * 0x1000 + ConditionHppLt), 50, TargetParty)); // a subject not known here
+    CHECK_FALSE(IsHpCondition(ConditionPartyCount, number, TargetSelf));                        // a count of members, whatever their HP
+    CHECK_FALSE(IsHpCondition(ConditionPartyCount, number | 0xFFFE, TargetSelf));               // asleep (a status rule's own)
 }
 
 TEST_CASE("support rules: an \"Out of combat\" rule may use job abilities too", "[gambits][support]")

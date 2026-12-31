@@ -30,6 +30,17 @@
 //         monsters never aggro this character while on (mob_controller.h, unseen): kept by id, so a change of area keeps
 //         it. squad_recruits.lua sets it for a called body with the perk and clears it otherwise. -> true
 //
+// (2026-12-15, Discord Syfin: a New mate's body won drops nobody lotted while it had not passed yet) "Gil and drops"
+//     V2BodyNoShare(charid, on) -> bool
+//         this character never gets a treasure pool drop while on (treasure_pool.h, noshare): its lots count as passes,
+//         the draw skips it and the pool does not wait for it. Kept by id, so a change of area keeps it.
+//         squad_recruits.lua sets it for a called body with the perk and clears it otherwise. -> true
+//
+// (2026-12-16, Discord mark devlin: "I really wish I could see the cool down timers") "/p <mate> recast"
+//     V2BodyRecasts(charid) -> { [recast id] = seconds, ... }
+//         the job ability recasts running on that character now, in whole seconds until it can use one again (an ability
+//         with charges: until the next charge). Empty for a character not in memory. custom/v2/requests.lua Q.recasts
+//
 
 #include "map/utils/moduleutils.h"
 
@@ -38,6 +49,8 @@
 #include "map/entities/char_entity.h"
 #include "map/job_points.h"
 #include "map/merit.h"
+#include "map/treasure_pool.h"
+#include "map/recast_container.h"
 #include "map/utils/charutils.h"
 #include "map/utils/zoneutils.h"
 
@@ -74,6 +87,22 @@ auto merits(uint32 bodyId, uint32 ownerId) -> bool
     charutils::BuildingCharAbilityTable(PChar);
     charutils::BuildingCharTraitsTable(PChar);
     charutils::BuildingCharWeaponSkills(PChar);
+
+    // (2026-12-14, Discord tealeah) the new Max HP and Max MP count at once, not at the next buff or change of gear. One that
+    // was full stays full: a Monk's first MP would otherwise read as 0 percent, and its party's rules look at that.
+    const bool fullHP = PChar->health.hp > 0 && PChar->health.hp >= PChar->GetMaxHP();
+    const bool fullMP = PChar->health.hp > 0 && PChar->health.mp >= PChar->GetMaxMP();
+    PChar->UpdateHealth();
+    if (fullHP)
+    {
+        PChar->addHP(PChar->GetMaxHP());
+    }
+
+    if (fullMP)
+    {
+        PChar->addMP(PChar->GetMaxMP());
+    }
+
     PChar->updatemask |= UPDATE_HP;
 
     if (ownerId != 0)
@@ -117,6 +146,46 @@ auto skill(uint32 charId, uint8 skillId, uint16 amount) -> bool
     return true;
 }
 
+// the job ability recasts running now: recast id -> whole seconds until it can be used again (with charges: the next charge)
+auto recasts(const uint32 charId) -> sol::table
+{
+    sol::table out = ::lua.create_table();
+    CCharEntity* PChar = zoneutils::GetChar(charId);
+    if (PChar == nullptr || PChar->PRecastContainer == nullptr)
+    {
+        return out;
+    }
+
+    const auto* list = PChar->PRecastContainer->GetRecastList(xi::RecastType::Ability);
+    if (list == nullptr)
+    {
+        return out;
+    }
+
+    const auto now = timer::now();
+    for (const auto& recast : *list)
+    {
+        if (recast.RecastTime <= 0s)
+        {
+            continue;
+        }
+
+        auto left = recast.TimeStamp + recast.RecastTime - now;
+        if (recast.chargeTime > 0s && recast.maxCharges > 0)
+        {
+            left -= recast.chargeTime * (recast.maxCharges - 1); // (a charge is back when what is left fits in the others)
+        }
+
+        const auto seconds = timer::count_seconds(left + 999ms); // (rounded up: "1 s" until it is really ready)
+        if (seconds > 0)
+        {
+            out[static_cast<uint32>(recast.ID)] = static_cast<uint32>(seconds);
+        }
+    }
+
+    return out;
+}
+
 } // namespace
 
 class V2BodyModule : public CPPModule
@@ -133,7 +202,13 @@ class V2BodyModule : public CPPModule
                                unseen::Set(charId, on);
                                return true;
                            });
+        ::lua.set_function("V2BodyNoShare", [](const uint32 charId, const bool on) -> bool
+                           {
+                               noshare::Set(charId, on);
+                               return true;
+                           });
         ::lua.set_function("V2BodyEngine", []() -> int32 { return 1; });
+        ::lua.set_function("V2BodyRecasts", recasts);
     }
 };
 

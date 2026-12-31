@@ -18,7 +18,10 @@ abilityObject.onUseAbility = function(player, target, ability)
     local regenbonus = 0
 
     if player:getMainJob() == xi.job.SCH and player:getMainLvl() >= 20 then
-        regenbonus = 3 * math.floor((player:getMainLvl() - 10) / 10)
+        -- XI: Forever Offline (2026-12-25, optional jobs): 1 per ten levels with main.ENABLE_SCH_DNC, as in light_arts.lua
+        local mainSettings = xi.settings.main
+        local perTen       = (mainSettings.ENABLE_SCH_DNC == 1 or mainSettings.ENABLE_SCH_DNC == true) and 1 or 3
+        regenbonus = perTen * math.floor((player:getMainLvl() - 10) / 10)
     end
 
     local helixbonus = 0

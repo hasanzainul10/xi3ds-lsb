@@ -3,7 +3,8 @@
 -- Shared by squad.lua (squad mates) and bots_pets.lua (bot players). Not listed in init.txt: it is require()d.
 --
 -- Jug pets: the classic familiars, the best tier the master's level allows (Courier Carrie before the first tier).
--- Avatars: Carbuncle from level 1; the six elementals from 10; Fenrir joins at 60.
+-- Avatars: Carbuncle from level 1; the six elementals from 10; Fenrir joins at 60. Diabolos comes only when he is chosen, by a rule
+-- or for a weakness (squad_summoner.lua), never as the random pick.
 -- Blood Pact: Rage - the strongest physical pact of that avatar the level allows.
 -----------------------------------
 local D = {}
@@ -41,6 +42,7 @@ local RAGE = {
     SHIVA     = { { 1, 'AXE_KICK' }, { 50, 'DOUBLE_SLAP' }, { 70, 'RUSH' } },
     RAMUH     = { { 1, 'SHOCK_STRIKE' }, { 19, 'THUNDERSPARK' }, { 70, 'CHAOTIC_STRIKE' } },
     FENRIR    = { { 5, 'MOONLIT_CHARGE' }, { 10, 'CRESCENT_FANG' }, { 65, 'ECLIPSE_BITE' } },
+    DIABOLOS  = { { 1, 'CAMISADO' }, { 65, 'NETHER_BLAST' } },
 }
 
 -- the best tier for a level, one of its names at random that this server knows -> pet id, name
@@ -132,6 +134,7 @@ end
 -- the avatars won through their own fights (not Carbuncle), with the level a summoner is ready for the fight
 D.PACT_FIGHTS = {
     { 'IFRIT', 20 }, { 'TITAN', 20 }, { 'LEVIATHAN', 20 }, { 'GARUDA', 20 }, { 'SHIVA', 20 }, { 'RAMUH', 20 }, { 'FENRIR', 60 },
+    { 'DIABOLOS', 60 },
 }
 
 local nameOfId

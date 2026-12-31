@@ -450,7 +450,12 @@ xi.dynamis.lineSpawns[zoneID] =
     [17539334] = { behind = { 3, 6, 9 } }, -- (035-Q) Mobs spawn behind
     [17539402] = { behind = { 3, -3 } },   -- (025-Q) Mobs spawn behind and in front
     [17539171] = { side = { -2, 2 } },     -- (058-Q) Mobs spawn to the left and right
+    [17539188] = { side = { -2, 2 } },     -- (059-Q) Keep both on the east bridge patrol
     [17539179] = { side = { -2, 2 } },     -- (060-Q) Mobs spawn to the left and right
+    -- Keep the distant Militant and Drakekeeper on their effigies' floor.
+    -- Remaining western guards already have nearby positions in the zone data.
+    [17539175] = { behind = { [2] = 2 } }, -- (061-Q) Militant
+    [17539183] = { behind = { 2 } },       -- (063-Q) Drakekeeper
 }
 
 -- Pathing table

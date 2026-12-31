@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <ctime>
+#include <string_view>
 
 #include "ability.h"
 #include "ai/ai_container.h"
@@ -32,9 +33,12 @@
 #include "ai/helpers/gambits_host.h"
 #include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
+#include "ai/helpers/squad_alliance_on.h"
+#include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
+#include "alliance.h"
 #include "common/utils.h"
 #include "enmity_container.h"
 #include "entities/char_entity.h"
@@ -69,6 +73,14 @@ constexpr auto MasterStillSecs = gambits::stepin::MasterStill;
 constexpr auto ManualPause = 3s;
 // how far a bot caster counts party members for a spell it walks in to cast (Protectra ...): about its cast range
 constexpr float StepInReach = 20.0f;
+// (2026-12-17) a member that stands at a Range the player chose, and a spell that does not reach: how much further than the spell's reach
+// it walks for, how far inside the reach it stops, and how many seconds that may take
+constexpr float  CastSteps    = 20.0f;
+constexpr float  CastInside   = 2.0f;
+// (2026-12-19) one that stands where its job or its monster puts it walks less far; an ability goes at once, so it stops just inside
+constexpr float  ShortSteps    = 15.0f;
+constexpr float  AbilityInside = 0.5f;
+constexpr uint32 CastWalkMost = 12;
 
 // The host of a character: the player's own action rules, its learned spells and weapon skills, its party.
 class CharHost final : public gambits::IGambitsHost
@@ -83,6 +95,7 @@ public:
 
     auto Cast(const EntityId target, const xi::Spell spellid) -> bool override
     {
+        m_WalkingToCast = false;
         // (refused here, quietly: the player's controller would tell the player "unable to cast")
         CSpell*     PSpell = spell::GetSpell(spellid);
         const char* why    = [&]() -> const char*
@@ -123,6 +136,12 @@ public:
             return false;
         }
 
+        if (WalkToCast(PSpell, aimed.value().resolve<CBattleEntity>()))
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "stepping in to reach it");
+            return false;
+        }
+
         if (const char* cannot = SpellCannotStart(PSpell, aimed.value().resolve<CBattleEntity>()); cannot != nullptr)
         {
             gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), cannot);
@@ -156,14 +175,19 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::Cast(aimed.value(), spellid);
+        // XI: Forever Offline (2026-12-14, gear swaps for squads) the gear set of the rule that casts goes on BEFORE the cast
+        // starts: CMagicState works out the cast time as it begins (GearSetBefore / GearSetRefused below)
+        const uint32 gearSet = GearSetBefore("ma", static_cast<uint32>(spellid));
+        const bool   ok      = m_PController->CPlayerController::Cast(aimed.value(), spellid);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), ok);
         return ok;
     }
 
     auto Ability(const EntityId target, const uint16 abilityid) -> bool override
     {
-        CAbility*   PAbility = ability::GetAbility(abilityid);
+        m_WalkingToCast    = false;
+        CAbility*   PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
         const char* why      = [&]() -> const char*
         {
             if (PAbility == nullptr)
@@ -213,8 +237,25 @@ public:
             return false;
         }
 
+        if (WalkToUse(PAbility, dynamic_cast<CBattleEntity*>(PTarget)))
+        {
+            gambits::TraceRefusal(m_PChar, "ja", abilityid, target, "stepping in to reach it");
+            return false;
+        }
+
+        // (2026-12-26) still too far away: refused here. CAbilityState tests the range only after it has begun, so the ability counted as
+        // used: the rule's wait started and the rules after it lost their turn
+        if (const auto* PUse = dynamic_cast<CBattleEntity*>(PTarget); PUse != nullptr && PUse != m_PChar && !PAbility->isPetAbility() &&
+            distance(m_PChar->loc.p, PUse->loc.p) > PAbility->getRange() + PUse->modelHitboxSize + m_PChar->modelHitboxSize)
+        {
+            gambits::TraceRefusal(m_PChar, "ja", abilityid, target, "out of reach");
+            return false;
+        }
+
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::Ability(target, abilityid);
+        const uint32 gearSet = GearSetBefore("ja", abilityid); // (gear swaps: the rule's set, see Cast)
+        const bool   ok      = m_PController->CPlayerController::Ability(target, abilityid);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ja", abilityid, target, ok);
         return ok;
     }
@@ -250,9 +291,36 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::RangedAttack(target);
+        const uint32 gearSet = GearSetBefore("ra", 0); // (gear swaps: the rule's set, see Cast)
+        const bool   ok      = m_PController->CPlayerController::RangedAttack(target);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ra", 0, target, ok);
         return ok;
+    }
+
+    // XI: Forever Offline (2026-12-14, gear swaps for squads): a squad mate's body wears the gear set its rule names for the
+    // rule's action. The engine keeps the set's number in GAMBIT_GEAR_SET while that rule's actions run
+    // (gambits_container.cpp GearSetScope); here, right before the action, Lua puts the set on
+    // (modules/custom/v2/gearswap.lua S.before), and takes it off at once when the action was refused (S.after). When
+    // the action started, Lua takes it off once the character is no longer in that action. Only bots, and only when the
+    // rule names a set: any other action costs one local var read. Never the player's own character.
+    auto GearSetBefore(const char* kind, const uint32 id) -> uint32
+    {
+        const uint32 gearSet = IsBot() ? m_PChar->GetLocalVar("GAMBIT_GEAR_SET") : 0;
+        if (gearSet != 0)
+        {
+            luautils::callGlobal<void>("xi.v2.gearswap.before", m_PChar, std::string(kind), id, gearSet);
+        }
+
+        return gearSet;
+    }
+
+    void GearSetRefused(const uint32 gearSet, const bool started)
+    {
+        if (gearSet != 0 && !started)
+        {
+            luautils::callGlobal<void>("xi.v2.gearswap.after", m_PChar);
+        }
     }
 
     auto WeaponSkill(const EntityId target, const uint16 wsid) -> bool override
@@ -304,6 +372,7 @@ public:
         {
             if (!IsBot())
             {
+                gambits::TraceRefusal(m_PChar, "ws", wsid, target, "not facing target");
                 return false;
             }
 
@@ -322,7 +391,10 @@ public:
             luautils::callGlobal<void>("xi.v2.wsset.before", m_PChar, wsid);
         }
 
-        const bool ok = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        // (2026-12-14, gear swaps for squads) and the gear set of the rule itself, without its weapons (see Cast)
+        const uint32 gearSet = GearSetBefore("ws", wsid);
+        const bool   ok      = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        GearSetRefused(gearSet, ok);
         if (wsSet && !ok)
         {
             luautils::callGlobal<void>("xi.v2.wsset.after", m_PChar);
@@ -373,19 +445,36 @@ public:
         return 0;
     }
 
-    auto ScriptHolds(uint32 /* bit */) -> bool override
+    auto ScriptHolds(uint32 bit) -> bool override
     {
-        return false; // (the trust script holds, trust_hold.h, are for trusts)
+        // (the trust script holds, trust_hold.h, are for trusts)
+        // XI: Forever Offline (2026-12-15, Discord "WS commands in party chat"; the owner) a weapon skill you asked for in party
+        // chat (custom/v2/requests.lua Q.weaponSkill): its own weapon skills wait while SQUAD_WS_ASKED_UNTIL (os.time() seconds,
+        // renewed about every half second) has not run out, so its TP is there for the one you asked for. Nothing else is held.
+        return bit == trust_hold::HoldWeaponSkill && m_PChar->GetLocalVar("SQUAD_WS_ASKED_UNTIL") > static_cast<uint32>(std::time(nullptr));
     }
 
     auto Master() const -> CCharEntity* override
     {
-        if (m_PMaster != nullptr)
+        if (auto* PLeader = Leader(); PLeader != nullptr)
+        {
+            return PLeader;
+        }
+
+        return m_PChar;
+    }
+
+    // (alliances, review E5) the player it answers to. During its own tick: the one found at the tick's start. At any other time
+    // (another member reads this one's rules, MyTurn / TurnReady; a script) looked up again: the one of its last tick may have
+    // left or logged out since, so that pointer is never read then. With alliances switched off, as before them.
+    auto Leader() const -> CCharEntity*
+    {
+        if (m_Ticking || !squad::alliance::SwitchedOn())
         {
             return m_PMaster;
         }
 
-        return m_PChar;
+        return FindMaster();
     }
 
     auto Spells() -> CMobSpellContainer* override
@@ -395,7 +484,7 @@ public:
 
     auto HasAbilityRecast(const uint16 abilityId) const -> bool override
     {
-        CAbility* PAbility = ability::GetAbility(abilityId);
+        CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
         return PAbility != nullptr && IsAbilityOnRecast(PAbility);
     }
 
@@ -418,6 +507,7 @@ public:
     void BeginTick(gambits::CGambitsContainer& container) override
     {
         m_PMaster = FindMaster();
+        m_Ticking = true;
 
         const auto weaponId = [&](const std::size_t slot) -> uint16
         {
@@ -429,17 +519,35 @@ public:
             return m_PChar->m_Weapons[slot]->getID();
         };
 
+        // XI: Forever Offline (2026-12-25, optional jobs) a Scholar's Addendum, Enlightenment and Tabula Rasa open spells
+        // (spell::CanUseSpell asks for them): the list is read again the moment one starts or ends, not up to 30 s later
+        auto*       PEffects = m_PChar->StatusEffectContainer.get();
+        const uint8 grimoire = static_cast<uint8>((PEffects->HasStatusEffect(xi::StatusEffect::AddendumWhite) ? 1 : 0) |
+                                                  (PEffects->HasStatusEffect(xi::StatusEffect::AddendumBlack) ? 2 : 0) |
+                                                  (PEffects->HasStatusEffect(xi::StatusEffect::Enlightenment) ? 4 : 0) |
+                                                  (PEffects->HasStatusEffect(xi::StatusEffect::TabulaRasa) ? 8 : 0));
+
         const auto now       = timer::now();
-        const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSP_REV")); // (2026-12-10: the preferred list changed, squad.cpp SquadPreferWeaponSkills; was the unused SQUAD_WSC_WS)
-        if (signature == m_Signature && now < m_RefreshedAt + RefreshEvery)
+        const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSP_REV"), grimoire); // (2026-12-10: the preferred list changed, squad.cpp SquadPreferWeaponSkills; was the unused SQUAD_WSC_WS)
+        const bool refresh = signature != m_Signature || now >= m_RefreshedAt + RefreshEvery;
+        if (refresh)
         {
-            return;
+            m_Signature   = signature;
+            m_RefreshedAt = now;
         }
 
-        m_Signature   = signature;
-        m_RefreshedAt = now;
-        RefreshSpells();
-        RefreshWeaponSkills(container);
+        // Learning or revoking an action need not change the level, weapon or preference.
+        if (refresh || m_KnownSpells.data != m_PChar->m_SpellList.data)
+        {
+            RefreshSpells();
+            m_KnownSpells = m_PChar->m_SpellList;
+        }
+
+        if (refresh || !std::ranges::equal(m_KnownWeaponSkills, m_PChar->m_WeaponSkills))
+        {
+            RefreshWeaponSkills(container);
+            m_KnownWeaponSkills = std::to_array(m_PChar->m_WeaponSkills);
+        }
     }
 
     // XI: Forever Offline (2026-12-06, parity audit gap 5; the user: Nanaya's Protectra / Shellra missed members) a bot with a
@@ -448,7 +556,8 @@ public:
     // casts from where it stands
     auto AreaStepInReach() const -> float override
     {
-        if (!IsBot() || m_PMaster == nullptr || m_PMaster == m_PChar || InFight())
+        const auto* PLeader = Leader();
+        if (!IsBot() || PLeader == nullptr || PLeader == m_PChar || InFight())
         {
             return 0.0f;
         }
@@ -456,7 +565,180 @@ public:
         return StepInReach;
     }
 
+    // XI: Forever Offline (2026-12-13) a bot with a leader walks to a fallen member for its Raise rule, in a fight too
+    auto FallenWalkReach() const -> float override
+    {
+        const auto* PLeader = Leader();
+        if (!IsBot() || PLeader == nullptr || PLeader == m_PChar)
+        {
+            return 0.0f;
+        }
+
+        return squad::fallen::WalkReach;
+    }
+
+    // (2026-12-17) a bot whose Range the player chose stands there (bots.lua xi.bots.castSteps sets GAMBIT_CAST_STEPS): for a cast that
+    // would not reach it steps in, and goes back to its range after it
+    // (2026-12-19, the owner) and every other bot of the player's: 2 = it stands back, 3 = it fights up close (it leaves its monster only
+    // for what helps: a cast on a member, a sleep). At a camp neither goes out of the camp's reach
+    auto CastWalkReach(const bool helps, const CBattleEntity* PTarget = nullptr) const -> float override
+    {
+        // (2026-12-26) no way to this one a moment ago (WalkTo gave up): only within reach until then, so a rule for a member goes on to
+        // the next one
+        if (PTarget != nullptr && m_PChar->GetLocalVar("GAMBIT_CAST_SKIP") == PTarget->id &&
+            static_cast<uint32>(std::time(nullptr)) < m_PChar->GetLocalVar("GAMBIT_CAST_SKIP_UNTIL"))
+        {
+            return 0.0f;
+        }
+
+        const uint32 steps = IsBot() ? m_PChar->GetLocalVar("GAMBIT_CAST_STEPS") : 0;
+        if (steps <= 1)
+        {
+            return steps == 1 ? CastSteps : 0.0f;
+        }
+
+        return (steps == 2 || helps) && (PTarget == nullptr || InCamp(PTarget)) ? ShortSteps : 0.0f;
+    }
+
+    auto StartedStepIn() -> bool override
+    {
+        return std::exchange(m_StepInStarted, false);
+    }
+
+    auto WalkingToCast() -> bool override
+    {
+        return std::exchange(m_WalkingToCast, false); // (said once, for the cast just asked for)
+    }
+
+    // bots.lua (xi.bots.raiseWalk) moves it while GAMBIT_RAISE_AT is fresh; GAMBIT_FALLEN_* on the fallen member keeps the other
+    // casters from walking there too. Only for a cast that would start there: everything but the reach is fine now.
+    auto WalkToFallen(CBattleEntity* PTarget, const xi::Spell spellid) -> bool override
+    {
+        namespace sf   = squad::fallen;
+        CSpell* PSpell = spell::GetSpell(spellid);
+        if (FallenWalkReach() <= 0.0f || PTarget == nullptr || PSpell == nullptr || !MayAct() || !m_PChar->PAI->CanChangeState() ||
+            !m_PChar->CanUseSpell(PSpell) || m_PChar->PRecastContainer->HasRecast(xi::RecastType::Magic, static_cast<xi::Recast>(spellid), 0s))
+        {
+            return false;
+        }
+
+        if (const char* cannot = SpellCannotStart(PSpell, PTarget); cannot != nullptr && std::string_view(cannot) != "out of reach")
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), cannot);
+            return false;
+        }
+
+        const auto now   = static_cast<uint32>(std::time(nullptr));
+        const auto since = sf::WalkSince(m_PChar->GetLocalVar("GAMBIT_RAISE_TO") == PTarget->id, m_PChar->GetLocalVar("GAMBIT_RAISE_AT"),
+                                         m_PChar->GetLocalVar("GAMBIT_RAISE_SINCE"), now);
+        if (sf::WalkTooLong(since, now))
+        {
+            m_PChar->SetLocalVar("GAMBIT_RAISE_TO", 0);
+            m_PChar->SetLocalVar("GAMBIT_RAISE_SKIP", PTarget->id);
+            m_PChar->SetLocalVar("GAMBIT_RAISE_SKIP_UNTIL", now + sf::LeaveSeconds);
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), "no way to the fallen member");
+            return false;
+        }
+
+        m_PChar->SetLocalVar("GAMBIT_RAISE_TO", PTarget->id);
+        m_PChar->SetLocalVar("GAMBIT_RAISE_AT", now);
+        m_PChar->SetLocalVar("GAMBIT_RAISE_SINCE", since);
+        PTarget->SetLocalVar("GAMBIT_FALLEN_BY", m_PChar->id);
+        PTarget->SetLocalVar("GAMBIT_FALLEN_UNTIL", now + sf::WalkClaim);
+        gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), "walking to the fallen member");
+        return true;
+    }
+
 private:
+    // no camp, or inside its reach (CGambitsContainer::InCampOrRoaming, for the adds)
+    auto InCamp(const CBattleEntity* PTarget) const -> bool
+    {
+        if (m_PChar->GetLocalVar("SQUAD_CAMP") == 0)
+        {
+            return true;
+        }
+
+        const auto decode = [](const uint32 v) { return (static_cast<float>(v) - 10000000.0f) / 100.0f; };
+        position_t camp   = m_PChar->loc.p;
+        camp.x            = decode(m_PChar->GetLocalVar("SQUAD_CAMP_X"));
+        camp.z            = decode(m_PChar->GetLocalVar("SQUAD_CAMP_Z"));
+        const uint32 own  = m_PChar->GetLocalVar("SQUAD_CAMP_FIGHT");
+        return distance(camp, PTarget->loc.p, true) <= ((own >= 5 && own <= 60) ? static_cast<float>(own) : 20.0f) + PTarget->modelHitboxSize;
+    }
+
+    // (2026-12-19) an ability on one target that is out of its reach (ability_state.cpp: its range and both hitboxes): as WalkToCast
+    auto WalkToUse(CAbility* PAbility, const CBattleEntity* PTarget) -> bool
+    {
+        if (PTarget == nullptr || PTarget == m_PChar || PTarget->isDead() || PAbility->isPetAbility() || PAbility->getRange() <= 0.0f ||
+            m_PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > static_cast<uint32>(std::time(nullptr)))
+        {
+            return false;
+        }
+
+        const float walk = CastWalkReach(PTarget->objtype != TYPE_MOB, PTarget);
+        if (walk <= 0.0f)
+        {
+            return false;
+        }
+
+        const float reach  = PAbility->getRange() + PTarget->modelHitboxSize + m_PChar->modelHitboxSize;
+        const bool  tooFar = distance(m_PChar->loc.p, PTarget->loc.p) > reach;
+        return WalkTo(PTarget, tooFar, reach, std::max(1.0f, reach - AbilityInside), walk);
+    }
+
+    // is this cast one to walk to, now or still? It walks to CastInside yalms within the spell's reach (bots.lua xi.bots.castWalk moves
+    // it while GAMBIT_CAST_AT is fresh), so the cast is not broken off by its own last steps. Not for a cast something else
+    // forbids, nor further than CastSteps; a way that takes longer than CastWalkMost seconds is given up for a while
+    auto WalkToCast(CSpell* PSpell, const CBattleEntity* PTarget) -> bool
+    {
+        const float walk = PTarget == nullptr || PTarget == m_PChar ? 0.0f : CastWalkReach(PTarget->objtype != TYPE_MOB || gambits::PutsToSleep(PSpell), PTarget);
+        if (walk <= 0.0f)
+        {
+            return false;
+        }
+
+        const char* cannot = SpellCannotStart(PSpell, PTarget);
+        const bool  tooFar = cannot != nullptr && std::string_view(cannot) == "out of reach";
+        if (cannot != nullptr && !tooFar)
+        {
+            m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);
+            return false;
+        }
+
+        const float reach = gambits::reach::SquadSpellRange(PSpell->getRange()) + PTarget->modelHitboxSize + m_PChar->modelHitboxSize;
+        return WalkTo(PTarget, tooFar, reach, std::max(1.0f, reach - CastInside), walk);
+    }
+
+    // the walk itself: to stopAt yalms from the target, when it is at most `walk` yalms out of reach
+    auto WalkTo(const CBattleEntity* PTarget, const bool tooFar, const float reach, const float stopAt, const float walk) -> bool
+    {
+        const auto  now     = static_cast<uint32>(std::time(nullptr));
+        const bool  onWay   = m_PChar->GetLocalVar("GAMBIT_CAST_TO") == PTarget->id && now - m_PChar->GetLocalVar("GAMBIT_CAST_AT") <= 5;
+        const float between = distance(m_PChar->loc.p, PTarget->loc.p);
+        if ((!tooFar && !(onWay && between > stopAt + 0.5f)) || between > reach + walk ||
+            (m_PChar->GetLocalVar("GAMBIT_CAST_SKIP") == PTarget->id && now < m_PChar->GetLocalVar("GAMBIT_CAST_SKIP_UNTIL")))
+        {
+            m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);
+            return false;
+        }
+
+        const uint32 since = onWay ? m_PChar->GetLocalVar("GAMBIT_CAST_SINCE") : now;
+        if (now - since > CastWalkMost)
+        {
+            m_PChar->SetLocalVar("GAMBIT_CAST_TO", 0);
+            m_PChar->SetLocalVar("GAMBIT_CAST_SKIP", PTarget->id);
+            m_PChar->SetLocalVar("GAMBIT_CAST_SKIP_UNTIL", now + 2 * CastWalkMost);
+            return false;
+        }
+
+        m_PChar->SetLocalVar("GAMBIT_CAST_TO", PTarget->id);
+        m_PChar->SetLocalVar("GAMBIT_CAST_AT", now);
+        m_PChar->SetLocalVar("GAMBIT_CAST_SINCE", since);
+        m_PChar->SetLocalVar("GAMBIT_CAST_NEAR", static_cast<uint32>(stopAt * 10.0f)); // (tenths of a yalm)
+        m_WalkingToCast = true;
+        return true;
+    }
+
     auto IsBot() const -> bool
     {
         return m_PChar->accid >= BotAccountBase;
@@ -465,7 +747,15 @@ private:
     // the leader or the bot fights (CTrustController::StepInRadius: no step-in then)
     auto InFight() const -> bool
     {
-        return m_PChar->PAI->IsEngaged() || (m_PMaster != nullptr && m_PMaster->PAI->IsEngaged());
+        const auto* PLeader = Leader();
+        return m_PChar->PAI->IsEngaged() || (PLeader != nullptr && PLeader->PAI->IsEngaged());
+    }
+
+    // (2026-12-26) how far the area spell really spreads for a mate (as the cast itself and CTrustController::StepInRadius): with the
+    // radius in the spell's data it walked closer than it had to, and waited there
+    static auto StepInRadius(const CSpell* PSpell) -> float
+    {
+        return gambits::reach::SquadAreaSpellRadius(true, true, false, false, static_cast<uint16_t>(PSpell->getValidTarget()), PSpell->getRadius());
     }
 
     // As a squad mate's CTrustController::Cast: a spell that helps everyone around its caster (Protectra, Shellra, the Bar
@@ -479,13 +769,13 @@ private:
             return false; // (StepInTick casts the spell it waited for)
         }
 
-        const float radius = PSpell->getRadius();
+        const float radius = StepInRadius(PSpell);
         if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, m_PChar))
         {
             return false; // (another spell: a step-in under way goes on)
         }
 
-        auto* PLeader = m_PMaster;
+        auto* PLeader = Leader();
         if (AreaStepInReach() <= 0.0f || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
             distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar)
         {
@@ -504,8 +794,9 @@ private:
         // controller does (CTrustController::StepInTick): a rule with a timer (TIMER 10) does not ask again in time for that
         if (m_StepInSpell == xi::Spell::None)
         {
-            m_StepInSpell = spellid;
-            m_StepInSince = timer::now();
+            m_StepInSpell   = spellid;
+            m_StepInSince   = timer::now();
+            m_StepInStarted = true;
         }
 
         KeepWalkingIn(PLeader);
@@ -513,30 +804,36 @@ private:
     }
 
 public:
+    void DropStepIn()
+    {
+        ClearStepIn();
+    }
+
     // every controller tick: the walk in goes on (bots.lua reads GAMBIT_STEPIN); once it stands right, after the wait (7 s, as a
     // squad mate), or as soon as a fight begins, the spell it waited for is cast from where it stands
-    void StepInTick()
+    // -> the spell has started now
+    auto StepInTick() -> bool
     {
         if (m_StepInSpell == xi::Spell::None)
         {
-            return;
+            return false;
         }
 
-        auto*   PLeader = m_PMaster;
+        auto*   PLeader = Leader();
         CSpell* PSpell  = spell::GetSpell(m_StepInSpell);
         if (PSpell == nullptr || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
             distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar || m_PChar->isDead())
         {
             ClearStepIn();
-            return;
+            return false;
         }
 
         const auto waited = timer::now() - m_StepInSince;
         const auto wait   = gambits::stepin::WaitFor(InFight());
-        if (!InFight() && !AreaCovers(PLeader, PSpell->getRadius()) && waited <= wait)
+        if (!InFight() && !AreaCovers(PLeader, StepInRadius(PSpell)) && waited <= wait)
         {
             KeepWalkingIn(PLeader);
-            return;
+            return false;
         }
 
         if (!MayAct() || !m_PChar->PAI->CanChangeState())
@@ -546,14 +843,15 @@ public:
                 ClearStepIn(); // (it never got the chance: the rule asks again)
             }
 
-            return;
+            return false;
         }
 
         const xi::Spell spellid = m_StepInSpell;
         ClearStepIn();
         m_StepInCasting = true;
-        Cast(EntityId(m_PChar), spellid);
-        m_StepInCasting = false;
+        const bool started = Cast(EntityId(m_PChar), spellid);
+        m_StepInCasting    = false;
+        return started;
     }
 
 private:
@@ -582,6 +880,7 @@ private:
 
     void ClearStepIn()
     {
+        m_StepInStarted = false;
         if (m_StepInSpell != xi::Spell::None)
         {
             m_StepInSpell = xi::Spell::None;
@@ -595,6 +894,12 @@ public:
     void SetWaking(const bool waking)
     {
         m_Waking = waking;
+    }
+
+    // (alliances, review E5) the controller's tick is over: Leader() looks the player up again from now on
+    void SetTicking(const bool ticking)
+    {
+        m_Ticking = ticking;
     }
 
 private:
@@ -713,7 +1018,9 @@ private:
         return nullptr;
     }
 
-    // the real player it answers to: the one setGambitsEnabled named, when it is in this party; else itself
+    // the real player it answers to: the one setGambitsEnabled named, when it is in this party or alliance; else itself
+    // (alliances, 2026-12-13: a member of party 2 or 3 answers to the player in party 1; outside an alliance ForAlliance walks
+    // the party, as before)
     auto FindMaster() const -> CCharEntity*
     {
         const uint32 leaderId = m_PController->LeaderId();
@@ -723,9 +1030,16 @@ private:
         }
 
         CCharEntity* PFound = nullptr;
+        // (2026-12-14) with alliances switched off the party alone, as before them
+        const bool wide = squad::alliance::SwitchedOn();
         // clang-format off
-        m_PChar->ForParty([&](CBattleEntity* PMember)
+        m_PChar->ForAlliance([&](CBattleEntity* PMember)
         {
+            if (!wide && PMember->PParty != m_PChar->PParty)
+            {
+                return;
+            }
+
             if (PMember->id == leaderId && PMember->loc.zone == m_PChar->loc.zone) // (not while one of them is zoning)
             {
                 PFound = dynamic_cast<CCharEntity*>(PMember);
@@ -735,21 +1049,25 @@ private:
         return PFound;
     }
 
-    // every spell it learned and may cast with its jobs and levels now (CCharEntity::CanUseSpell)
+    // every spell it learned and may cast with its jobs and levels now. (round 7) Its recast is not asked here: the list
+    // lives 30 s, and CCharEntity::CanUseSpell leaves out a spell on recast, so one cast before the last look was missing for up to
+    // half a minute and the family pick fell back to a lower tier. The pick itself skips a spell on recast or short of MP when it
+    // casts (CMobSpellContainer::GetBestAvailable). (2026-12-26: with alliances switched off too)
     void RefreshSpells()
     {
         m_Spells.ClearSpells();
         for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
         {
             CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
-            if (PSpell != nullptr && m_PChar->CanUseSpell(PSpell))
+            if (PSpell != nullptr && charutils::hasSpell(m_PChar, id) && spell::CanUseSpell(m_PChar, PSpell))
             {
                 m_Spells.AddSpell(static_cast<xi::Spell>(id));
             }
         }
     }
 
-    // the weapon skills it can use with the weapons it holds now, the lowest skill first (the engine opens with the last).
+    // the weapon skills it can use with the weapons it holds now, the lowest skill first (a bot: the least damage first, see
+    // below; the engine opens with the last).
     // (2026-12-08) the Weapon Skills settings are gone, so nothing narrows the list to a "chosen" one any more: a weapon skill
     // rule names one when it should
     void RefreshWeaponSkills(gambits::CGambitsContainer& container) const
@@ -770,6 +1088,28 @@ private:
                                      return a->getSkillLevel() < b->getSkillLevel();
                                  });
 
+        // XI: Forever Offline (2026-12-16, Discord Yurial; the owner: no separate "Most damage", "Best" itself goes by damage) a
+        // bot orders them by the damage each would do at 1000 TP with what it holds and its stats now, the most LAST (Lua:
+        // modules/custom/v2/wsrank.lua); equal scores keep the skill order. No score for one of them (0: no data, or the Lua
+        // file is not loaded): the skill order stays for all. The player's own character keeps the skill order.
+        if (IsBot() && !usable.empty() && luautils::detail::findGlobalLuaFunction("xi.v2.wsrank.score").valid())
+        {
+            std::vector<std::pair<CWeaponSkill*, uint32>> scored;
+            for (auto* PWeaponSkill : usable)
+            {
+                scored.emplace_back(PWeaponSkill, luautils::callGlobal<uint32>("xi.v2.wsrank.score", m_PChar, PWeaponSkill->getID()));
+            }
+
+            if (std::ranges::all_of(scored, [](const auto& entry) { return entry.second > 0; }))
+            {
+                std::ranges::stable_sort(scored, {}, &std::pair<CWeaponSkill*, uint32>::second);
+                for (std::size_t i = 0; i < scored.size(); ++i)
+                {
+                    usable[i] = scored[i].first;
+                }
+            }
+        }
+
         // XI: Forever Offline (2026-12-10, Discord blitz: "Preferred List is not available for player gambits") the character's
         // preferred weapon skills (SQUAD_WSP_1..6, the most preferred first; squad.cpp SquadPreferWeaponSkills): the list is cut
         // down to the listed ones it can use, the MOST preferred LAST, as for a squad mate (the engine's pick among equal
@@ -787,28 +1127,35 @@ private:
         }
 
         m_PChar->SetLocalVar("SQUAD_WSP_USED", static_cast<uint32>(listed.size()));
-        if (!listed.empty())
+        const auto put = [](std::vector<gambits::TrustSkill_t>& skills, const std::vector<CWeaponSkill*>& from)
         {
-            usable = listed;
-        }
+            skills.clear();
+            for (const auto* PWeaponSkill : from)
+            {
+                skills.emplace_back(gambits::G_REACTION::WS, PWeaponSkill->getID(), PWeaponSkill->getPrimarySkillchain(), PWeaponSkill->getSecondarySkillchain(), PWeaponSkill->getTertiarySkillchain(), xi::TargetType::Enemy);
+            }
+        };
 
-        container.tp_skills.clear();
-        for (const auto* PWeaponSkill : usable)
-        {
-            container.tp_skills.emplace_back(gambits::G_REACTION::WS, PWeaponSkill->getID(), PWeaponSkill->getPrimarySkillchain(), PWeaponSkill->getSecondarySkillchain(), PWeaponSkill->getTertiarySkillchain(), xi::TargetType::Enemy);
-        }
+        // (2026-12-24) the list is for "Best" only: a rule that names a weapon skill finds it among all of them
+        put(container.usable_skills, usable);
+        put(container.tp_skills, listed.empty() ? usable : listed);
     }
 
     CCharEntity*                                                       m_PChar;
     CGambitCharController*                                             m_PController;
     CMobSpellContainer                                                 m_Spells;
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
+    bool                                                                 m_Ticking{ false };   // (between BeginTick and the end of the controller's tick: m_PMaster is this tick's)
     bool                                                               m_Waking{ false };
+    bool                                                               m_WalkingToCast{ false }; // (the last Cast is being walked to: WalkToCast)
     xi::Spell                                                            m_StepInSpell{ xi::Spell::None }; // (the area spell waiting for the bot to step in, StepInHolds)
     timer::time_point                                                  m_StepInSince{};
+    bool                                                               m_StepInStarted{ false }; // (a walk in has just begun: StartedStepIn)
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
     timer::time_point                                                  m_RefreshedAt{};
-    std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32> m_Signature{};
+    std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32, uint8> m_Signature{};
+    decltype(CCharEntity::m_SpellList) m_KnownSpells{};
+    std::array<uint8, sizeof(CCharEntity::m_WeaponSkills)> m_KnownWeaponSkills{};
 };
 
 } // namespace
@@ -831,7 +1178,33 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         co_return;
     }
 
+    // XI: Forever Offline (2026-12-12, Discord blitz; the owner: what you ask for in party chat always goes before the Gambits) a
+    // bot working on a request (bots.lua, custom/v2/requests.lua) runs none of its own rules, the wake pass and a walk-in cast
+    // included. Cast() below refused only spells: a weapon skill, an ability or a shot still got in between
+    // (2026-12-12, Discord Robbie) and the same while it is out on a camp pull (bots.lua xi.bots.holdForPull): a song or a cure
+    // of its own made it stand still with the monster on its tail
+    if (const auto now = static_cast<uint32>(std::time(nullptr)); PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > now || PChar->GetLocalVar("GAMBIT_PULLING") > now)
+    {
+        // a walk-in for an area spell of its own is off (it cast that spell again right after the one you asked for), and the
+        // pause of its swings for a Sneak / Trick Attack ends in time
+        static_cast<CharHost*>(m_Host)->DropStepIn();
+        m_Gambits->HeldTick(tick);
+        co_return;
+    }
+
     m_Gambits->BeginHostTick();
+
+    // (alliances, review E5) the player BeginHostTick found is this tick's only: once the tick ends, however it ends, the host
+    // looks him up again when asked (another member's MyTurn reads this one's rules between its ticks)
+    struct TickEnd
+    {
+        CharHost* host;
+
+        ~TickEnd()
+        {
+            host->SetTicking(false);
+        }
+    } tickEnd{ static_cast<CharHost*>(m_Host) };
 
     // resting: only the "Wake to act" rules run, as for a resting squad mate; one that acts stands it up for that action.
     // Their enemy is the fight's monster: its player's, else the nearest one fighting the party (CTrustController's wake pass).
@@ -865,6 +1238,22 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
 
         auto* host = static_cast<CharHost*>(m_Host);
         host->SetWaking(true);
+        // (2026-12-17, the owner: "if they aren't executing a gambit they should rest") a plan's row lets it rest (bots.lua
+        // xi.bots.restRules) and no fight is on: its rules run as for a member that stands; one that can act stands it up, one that
+        // cannot leaves it seated
+        if (PChar->GetLocalVar("SQUAD_REST_RULES") != 0 && m_Gambits->WakeTarget == nullptr)
+        {
+            WatchMaster(tick);
+            if (host->StepInTick())
+            {
+                m_Gambits->SteppedCastStarted(tick);
+            }
+
+            co_await m_Gambits->Tick(tick, true);
+            host->SetWaking(false);
+            co_return;
+        }
+
         co_await m_Gambits->Tick(tick, false, true);
         host->SetWaking(false);
         m_Gambits->WakeTarget = nullptr;
@@ -875,17 +1264,28 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     const bool engaged = PChar->PAI->IsEngaged();
     if (!engaged)
     {
-        const auto* PMaster = m_Gambits->Master();
-        if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
-        {
-            m_MasterStillPos   = PMaster->loc.p;
-            m_MasterStillSince = tick;
-        }
-        m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
+        WatchMaster(tick);
     }
 
-    static_cast<CharHost*>(m_Host)->StepInTick(); // (an area spell it walked in for: cast once it stands right)
+    if (static_cast<CharHost*>(m_Host)->StepInTick()) // (an area spell it walked in for: cast once it stands right)
+    {
+        m_Gambits->SteppedCastStarted(tick);
+    }
+
     co_await m_Gambits->Tick(tick, !engaged);
+}
+
+// "Out of combat" rules wait while the player walks (as for a squad mate)
+void CGambitCharController::WatchMaster(const timer::time_point tick)
+{
+    const auto* PMaster = m_Gambits->Master();
+    if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
+    {
+        m_MasterStillPos   = PMaster->loc.p;
+        m_MasterStillSince = tick;
+    }
+
+    m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
 }
 
 auto CGambitCharController::Gambits() const -> gambits::CGambitsContainer*

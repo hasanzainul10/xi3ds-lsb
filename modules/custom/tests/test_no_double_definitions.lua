@@ -17,14 +17,15 @@ local function read(path)
     return text
 end
 
-local function list(folder)
+local function list(folder, kind)
+    kind = kind or 'lua'
     local windows = package.config:sub(1, 1) == '\\'
-    local cmd = windows and ('dir /b "' .. folder:gsub('/', '\\') .. '\\*.lua" 2>nul') or ('ls "' .. folder .. '" 2>/dev/null')
+    local cmd = windows and ('dir /b "' .. folder:gsub('/', '\\') .. '\\*.' .. kind .. '" 2>nul') or ('ls "' .. folder .. '" 2>/dev/null')
     local names = {}
     local p = io.popen(cmd)
     if p then
         for name in p:lines() do
-            if name:match('%.lua$') then names[#names + 1] = name end
+            if name:match('%.' .. kind .. '$') then names[#names + 1] = name end
         end
         p:close()
     end
@@ -72,6 +73,25 @@ for _, folder in ipairs({ 'modules/custom/lua', 'modules/custom/late' }) do
     end
 end
 check(files >= 100, 'the modules were found (' .. files .. ' files)')
+
+-- a function given to Lua twice: the later one wins and the callers of the first run the wrong one
+section('C++ functions for Lua')
+do
+    local at, found = {}, 0
+    for _, name in ipairs(list(SERVER .. '/modules/custom/cpp', 'cpp')) do
+        local text = read(string.format('%s/modules/custom/cpp/%s', SERVER, name)) or ''
+        for fn in text:gmatch('::lua%.set_function%("([%w_]+)"') do
+            found = found + 1
+            if at[fn] ~= nil then
+                check(false, string.format('%s: %s is registered already in %s', name, fn, at[fn]))
+            end
+
+            at[fn] = name
+        end
+    end
+
+    check(found > 100, string.format('no function is registered twice (%d found)', found))
+end
 
 section('party chat for bot players')
 do

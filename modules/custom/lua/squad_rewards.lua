@@ -30,6 +30,50 @@ if not okData then
     print('[squad_rewards] could not load squad_rewards_data.lua: ' .. tostring(data))
 end
 
+-- (2026-12-28) The optional jobs' artifact gear. squad_rewards_data.lua is made from the server's quest scripts and
+-- knows the Dancer's and Scholar's closed Crystal War quests only (two usable rows); the artifact road these jobs have
+-- in this world (Guslam, coffers, Borghertz: optional_jobs_artifact.lua) is a hidden quest in no quest log, so nothing
+-- of it was listed and a mate of these jobs could get its artifact gear only from the player's own piece. The rows
+-- are laid over the generated table here, in the tiers the other jobs' pieces have: the armour with "any Borghertz
+-- quest", the weapons with "any job's first AF quest". Only while the job's switch is on (R.optionalRows).
+-- { item, level, jobs, slot, name, tier }
+R.OPTIONAL =
+{
+    { 15002, 52, 262144, 64, 'dancers bangles', 'bh' }, { 15003, 52, 262144, 64, 'dancers bangles', 'bh' },
+    { 16138, 54, 262144, 16, 'dancers tiara', 'bh' }, { 16139, 54, 262144, 16, 'dancers tiara', 'bh' },
+    { 15746, 56, 262144, 256, 'dancers toe shoes', 'bh' }, { 15747, 56, 262144, 256, 'dancers toe shoes', 'bh' },
+    { 15659, 58, 262144, 128, 'dancers tights', 'bh' }, { 15660, 58, 262144, 128, 'dancers tights', 'bh' },
+    { 14578, 60, 262144, 32, 'dancers casaque', 'bh' }, { 14579, 60, 262144, 32, 'dancers casaque', 'bh' },
+    { 15004, 52, 524288, 64, 'scholars bracers', 'bh' }, { 15748, 54, 524288, 256, 'scholars loafers', 'bh' },
+    { 16311, 56, 524288, 128, 'scholars pants', 'bh' }, { 14580, 58, 524288, 32, 'scholars gown', 'bh' },
+    { 16140, 60, 524288, 16, 'scholars mortarboard', 'bh' },
+    { 24348, 52, 1048576, 64, 'geomancers mitaines', 'bh' }, { 24349, 54, 1048576, 256, 'geomancers sandals', 'bh' },
+    { 24350, 56, 1048576, 16, 'geomancers galero', 'bh' }, { 24351, 58, 1048576, 128, 'geomancers pants', 'bh' },
+    { 24352, 60, 1048576, 32, 'geomancers tunic', 'bh' },
+    { 24363, 52, 2097152, 64, 'runeists mitons', 'bh' }, { 24364, 54, 2097152, 16, 'runeists bandeau', 'bh' },
+    { 24365, 56, 2097152, 256, 'runeists bottes', 'bh' }, { 24366, 58, 2097152, 128, 'runeists trousers', 'bh' },
+    { 24367, 60, 2097152, 32, 'runeists coat', 'bh' },
+    { 19203, 40, 262144, 4, 'war hoop', 'af1' }, { 21124, 40, 1048576, 3, 'dowsers wand', 'af1' },
+    { 20776, 40, 2097152, 1, 'beorc sword', 'af1' }, { 21460, 1, 1048576, 4, 'matre bell', 'af1' },
+    { 21461, 70, 1048576, 4, 'filiae bell', 'af1' },
+}
+
+local OPTIONAL_JOB_BITS = { [262144] = 19, [524288] = 20, [1048576] = 21, [2097152] = 22 }
+
+-- lays the rows over R.data for the jobs that are open now, and takes away those of a job that is closed (the generated
+-- file's own two rows for these jobs included: a closed job has no gear to buy). Asked before every list and purchase.
+function R.optionalRows()
+    local okJobs, jobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+    for _, row in ipairs(R.OPTIONAL) do
+        local open = okJobs and type(jobs) == 'table' and jobs.open(OPTIONAL_JOB_BITS[row[3]]) == true
+        if open then
+            R.data[row[1]] = { 0, 0, row[2], row[3], true, true, 'Guslam\'s task', row[5], row[6], row[4] }
+        else
+            R.data[row[1]] = nil
+        end
+    end
+end
+
 local okBags, bags = pcall(require, 'modules/custom/lua/squad_bags')
 if not okBags or type(bags) ~= 'table' then
     bags = nil
@@ -63,6 +107,11 @@ R.commas = commas
 
 -- one entry: { log, quest, level, jobs, rare, ex, title }
 function R.entry(itemId)
+    if R.optionalAt ~= os.time() then -- (once a second at most: a list asks for every row)
+        R.optionalAt = os.time()
+        pcall(R.optionalRows)
+    end
+
     local e = R.data[tonumber(itemId) or 0]
     if type(e) ~= 'table' then
         return nil
@@ -141,6 +190,8 @@ function R.offer(player, mate)
         return nil, 'nobags'
     end
 
+    pcall(R.optionalRows) -- (before the table is walked: the optional jobs' rows as the switches stand now)
+    R.optionalAt = os.time()
     local list, locked = {}, 0
     local level = mateLevel(mate)
     local done = R.tierDone(player)

@@ -1,0 +1,64 @@
+# Saves the compiler caches Phoenix Checks reads, so a pull request only compiles what it changes.
+# runner_build.yml restores them in every pull request but saves them only outside one, and build.yml, which does the
+# saving for LSB, runs on base and beta. Here the work goes to dev, so nothing was saved.
+# build.yml isn't pointed at dev instead because it also runs Release, macOS and Docker image builds.
+
+name: Phoenix Build Cache
+
+on:
+  push:
+    branches:
+      - dev
+    # Only what the compilers read.
+    paths:
+      - 'src/**'
+      - 'ext/**'
+      - 'cmake/**'
+      - 'data/**'
+      - 'tools/codegen/**'
+      - 'modules/init.txt'
+      - 'modules/**.cpp'
+      - 'modules/**.h'
+      - '**/CMakeLists.txt'
+      - '.github/workflows/runner_build.yml'
+      - '.github/workflows/phoenix_build_cache.yml'
+  # A manual run on dev refills the caches (GitHub drops one that nothing has read for 7 days).
+  workflow_dispatch:
+
+# Several merges in a row: the running build finishes and saves, and only the newest push waits behind it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The same three builds as phoenix_checks.yml: the cache keys are made from runner, compiler and build type.
+  Cache:
+    name: Cache Build
+    # runner_build.yml deletes the cache entry it replaces.
+    permissions:
+      contents: read
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            compiler: msvc
+          - runner: ubuntu-26.04
+            compiler: gcc
+            compiler_version: 15
+          - runner: ubuntu-26.04
+            compiler: clang
+            compiler_version: 22
+    uses: ./.github/workflows/runner_build.yml
+    with:
+      runner: ${{ matrix.runner }}
+      compiler: ${{ matrix.compiler }}
+      compiler_version: ${{ matrix.compiler_version }}
+      build_type: Debug
+      build_modules: false
+      save_cache: true
+      upload_artifact: false

@@ -30,6 +30,13 @@ xi.settings.network =
 
     PROFILE_PORT = 51220,
 
+    -- XI: Forever Offline, PS2 door. The PlayOnline lobby's way into this world (/api/lobby on the HTTP server
+    -- below): the lobby lists, creates, renames and deletes PS2 players' characters and admits them to the world
+    -- through it, never through this database. LOBBY_API_KEY is this world's apiKey in the lobby's lobby.cfg.
+    -- Empty: the API is off and every /api/lobby route answers 404. A key also turns the HTTP server on, on
+    -- HTTP_HOST and HTTP_PORT: keep HTTP_HOST on 127.0.0.1 when the lobby runs on this machine.
+    LOBBY_API_KEY = '',
+
     -- Key and certificate shared by every TLS listener (xi_connect and xi_profile), generated on first start if neither exists
     TLS_KEY  = 'login.key',
     TLS_CERT = 'login.cert',

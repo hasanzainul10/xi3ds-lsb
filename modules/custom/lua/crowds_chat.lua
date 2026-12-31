@@ -9,6 +9,7 @@
 -- C:\FFXISOLO\crowds\crowd_chat_ai.py helper through your local Ollama) when "AI chatter" is on.
 -----------------------------------
 local T = require('modules/custom/lua/crowds_chat_data')
+local context = require('modules/custom/lua/crowds_context')
 -- lines from the dialogue pack (crowds_pack.lua): most town chatter comes from there; these templates still mix in
 local packOk, pack = pcall(require, 'modules/custom/lua/crowds_pack')
 if not packOk or type(pack) ~= 'table' then
@@ -236,6 +237,24 @@ local function useAi(list, share)
     return env.cfg.chatAi and #list > 0 and math.random() < share
 end
 
+-- Shared lines are selected for the speaker's zone, including pools saved
+-- by earlier launchers. If a pair fails, discard both halves together.
+local function ambient(list, zoneId)
+    local start = rnd(1, #list)
+    for offset = 0, #list - 1 do
+        local line = list[1 + (start + offset - 1) % #list]
+        if type(line) == 'table' then
+            if context.fits(line[1], zoneId) and context.fits(line[2], zoneId) then
+                return line
+            end
+        elseif context.fits(line, zoneId) then
+            return line
+        end
+    end
+
+    return nil
+end
+
 local function recentCheck(crowd, line)
     crowd.recentLines = crowd.recentLines or {}
     for _, l in ipairs(crowd.recentLines) do
@@ -345,7 +364,7 @@ chat.oddFor = oddFor
 local function newbieLine(who, zoneId, lvl)
     local list = {}
     for _, e in ipairs(T.shout.newbie or {}) do
-        if lvl >= (e[2] or 1) then
+        if lvl >= (e[2] or 1) and context.fits(e[1], zoneId) then
             list[#list + 1] = e[1]
         end
     end
@@ -383,7 +402,10 @@ rawShoutLine = function(who, zoneId, group, lvl)
 
     if group == 'ai' then
         if env.cfg.chatAi and #ai.shout > 0 then
-            return fill(pick(ai.shout), who, zoneId)
+            local line = ambient(ai.shout, zoneId)
+            if line then
+                return fill(line, who, zoneId)
+            end
         end
 
         -- (no AI: a pack shout of the same kind - directions, a crafter, a hello to the town)
@@ -439,12 +461,25 @@ local function realPlayers(zone)
     return zone:getPlayers()
 end
 
+-- (2026-12-19) the seasonal events whose town talk mixes in: the Doll Festival and the New Year (new_year_world.lua)
+local function festivals()
+    local list = {}
+    for _, name in ipairs({ 'dollFestival', 'newYear' }) do
+        if xi and xi[name] then
+            table.insert(list, xi[name])
+        end
+    end
+
+    return list
+end
+
 local function festivalLine(zoneId)
-    local f = xi and xi.dollFestival
-    if f and type(f.chatLine) == 'function' then
-        local ok, line = pcall(f.chatLine, zoneId)
-        if ok and type(line) == 'string' then
-            return line
+    for _, f in ipairs(festivals()) do
+        if f and type(f.chatLine) == 'function' then
+            local ok, line = pcall(f.chatLine, zoneId)
+            if ok and type(line) == 'string' then
+                return line
+            end
         end
     end
 
@@ -452,11 +487,12 @@ local function festivalLine(zoneId)
 end
 
 local function festivalPair(zoneId)
-    local f = xi and xi.dollFestival
-    if f and type(f.chatPair) == 'function' then
-        local ok, a, b = pcall(f.chatPair, zoneId)
-        if ok and type(a) == 'string' and type(b) == 'string' then
-            return a, b
+    for _, f in ipairs(festivals()) do
+        if f and type(f.chatPair) == 'function' then
+            local ok, a, b = pcall(f.chatPair, zoneId)
+            if ok and type(a) == 'string' and type(b) == 'string' then
+                return a, b
+            end
         end
     end
 
@@ -465,8 +501,9 @@ end
 
 local function sayLine(who, zoneId, outpost)
     if outpost then
-        if useAi(ai.outpost, 0.5) then
-            return fill(pick(ai.outpost), who, zoneId)
+        local line = useAi(ai.outpost, 0.5) and ambient(ai.outpost, zoneId)
+        if line then
+            return fill(line, who, zoneId)
         end
 
         local p = packLine('outpost', who, zoneId)
@@ -479,8 +516,9 @@ local function sayLine(who, zoneId, outpost)
         return fill(fest, who, zoneId)
     end
 
-    if useAi(ai.say, 0.5) then
-        return fill(pick(ai.say), who, zoneId)
+    local line = useAi(ai.say, 0.5) and ambient(ai.say, zoneId)
+    if line then
+        return fill(line, who, zoneId)
     end
 
     local p = packLine('say_town', who, zoneId)
@@ -497,7 +535,7 @@ local function pairLines(who, other, zoneId)
     end
 
     if useAi(ai.pairs, 0.5) then
-        pr = pick(ai.pairs)
+        pr = ambient(ai.pairs, zoneId) or pick(T.pairs)
     elseif pack and math.random() < PACK_SHARE then
         local ok, a, b = pcall(pack.pair, who.name, other.name, zoneId, chat.levelOf(who))
         if ok and a and b then
@@ -774,7 +812,7 @@ function chat.onTouch(npc, bot, player)
 
     local now = os.time()
     loadAi(now)
-    local line = useAi(ai.react, 0.4) and pick(ai.react) or packLine('react', bot, npc:getZoneID()) or pick(T.react)
+    local line = useAi(ai.react, 0.4) and ambient(ai.react, npc:getZoneID()) or packLine('react', bot, npc:getZoneID()) or pick(T.react)
     local pos = npc:getPos()
     sendSay({ player }, pos.x, pos.z, bot.name, fill(line, bot, npc:getZoneID(), player:getName()))
 end

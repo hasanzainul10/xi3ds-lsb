@@ -25,12 +25,12 @@ end
 -- ---------------------------------------------------------------- the server bits squad.lua needs, with its real names
 dofile(SERVER .. '/scripts/globals/gambits.lua')
 xi = { module = { registerCommand = function() end }, objType = { PC = 1, TRUST = 2, MOB = 3 },
-       animation = { NONE = 0, ATTACK = 1, HEALING = 33 }, settings = { map = { EXP_RATE = 1 }, main = {} } }
+       animation = { NONE = 0, ATTACK = 1, HEALING = 33 }, settings = { map = { EXP_RATE = 1 }, main = { SQUAD_ALLIANCES = 1 } } } -- (alliances switched on)
 setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
 dofile(SERVER .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER .. '/scripts/enum/mob_mod.codegen.lua')
 dofile(SERVER .. '/scripts/enum/magic.lua')
-dofile(SERVER .. '/scripts/enum/job_ability.lua')
+dofile(SERVER .. '/scripts/enum/job_ability.codegen.lua')
 -- (2026-12-11) the Phoenix update moved enums into generated files (xi.magic.spellFamily, xi.magic.spell ...): every
 -- scripts/enum/*.codegen.lua is loaded, so the rule build finds them (before, squadSpawn stopped at squad.lua's spellFamily)
 do
@@ -56,7 +56,8 @@ for _, e in ipairs({ 'SquadCondSubjectEngine', 'SquadEcosystemEngine', 'SquadNot
                      'SquadRoleNotEngine', 'SquadLogicEngine', 'SquadRoleFilterEngine', 'SquadCorEngine', 'SquadPactEngine',
                      'SquadItemEngine', 'SquadAlsoOocEngine', 'SquadStatusTierEngine', 'SquadJobExpansionEngine',
                      'SquadDmgTakeEngine', 'SquadFeedbackEngine', 'SquadPartyCountHp', 'SquadGambitsBatchEngine',
-                     'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine' }) do
+                     'SquadWsRuleEngine', 'SquadPetRuleEngine', 'SquadWsOnlyRulesEngine', 'SquadFallenEngine', 'SquadAllianceEngine',
+                     'SquadAllianceStockEngine', 'SquadMainTankNotOnEngine' }) do
     _G[e] = function() return 1 end
 end
 SquadOwnerMerit = function() return 0 end
@@ -100,7 +101,10 @@ for id, job in ipairs(JOBS) do
     end
 end
 
-check(R.stockSet(19) == nil and R.stockSet('SCH') == nil, 'no Stock set for a job a squad mate cannot have')
+-- (2026-12-26) Dancer, Scholar, Geomancer and Rune Fencer are optional jobs with Stock sets of their own now; a number
+-- past them and a name that is no job still give none
+check(R.stockSet(19) ~= nil and R.stockSet('SCH') ~= nil and R.stockSet(22) ~= nil, 'the optional jobs have their Stock sets')
+check(R.stockSet(23) == nil and R.stockSet('XYZ') == nil, 'no Stock set for a job a squad mate cannot have')
 do
     -- an older map server (no ecosystem conditions): only the rules it cannot read are left out, never the whole set
     local saved = SquadNotEcoEngine
@@ -118,6 +122,9 @@ do
     check(war1 ~= nil and names(war1) == 'BEST BEST BEST UTSUSEMI', 'a level 1 WAR: the weapon skill rows, no ability yet (the Utsusemi row stays: spells are the engine\'s check) - ' .. names(war1))
     local war75 = R.stockFor(m('WAR', 75))
     check(names(war75) == 'BEST BEST BEST PROVOKE PROVOKE BERSERK WARCRY AGGRESSOR UTSUSEMI', 'a level 75 WAR: the weapon skill rows and every Warrior row - ' .. names(war75))
+    -- (alliances, 2026-12-14) the Stock Alliance Warrior: the Stock rows and, first, the alliance's Provoke on every recast
+    check(names(R.stockFor(m('WAR', 75), 'alliance')) == 'BEST BEST BEST PROVOKE PROVOKE PROVOKE BERSERK WARCRY AGGRESSOR UTSUSEMI',
+          'a level 75 WAR on the Stock Alliance set: the alliance Provoke too - ' .. names(R.stockFor(m('WAR', 75), 'alliance')))
     local thf = R.stockFor(m('THF', 40, 'WAR', 20))
     check(names(thf) == 'SNEAK_ATTACK TRICK_ATTACK BEST BEST BEST STEAL MUG BERSERK UTSUSEMI', 'THF 40 / WAR 20: Sneak and Trick Attack before the weapon skill rows, then Steal, Mug, Berserk (Warcry needs 35) - ' .. names(thf))
     local bst, dropped = R.stockFor(m('BST', 30))
@@ -205,7 +212,7 @@ end
 local function jaCount(t, name)
     local n = 0
     for _, g in ipairs(t.gambits) do
-        if g.action[1] == ai.r.JA and g.action[3] == xi.ja[name] then n = n + 1 end
+        if g.action[1] == ai.r.JA and g.action[3] == xi.jobAbility[name] then n = n + 1 end
     end
 
     return n
@@ -252,7 +259,7 @@ do
     check(jaCount(thf, 'SNEAK_ATTACK') == 1 and jaCount(thf, 'TRICK_ATTACK') == 1 and thf:getLocalVar('SQUAD_SATA_MANAGED') == 1,
           'a Thief: Sneak / Trick Attack are rules of its Stock set (managed by the set)')
     -- (owner, 2026-12-07: SATA with the weapon skill) they ask for 1000 TP, so the weapon skill is paired with them
-    check(thf:getLocalVar('SQUAD_SATA_WSHOLD') == 1 and thf.gambits[1].action[1] == ai.r.JA and thf.gambits[1].action[3] == xi.ja.SNEAK_ATTACK
+    check(thf:getLocalVar('SQUAD_SATA_WSHOLD') == 1 and thf.gambits[1].action[1] == ai.r.JA and thf.gambits[1].action[3] == xi.jobAbility.SNEAK_ATTACK
           and thf.gambits[3].action[1] == ai.r.WS, 'a Thief: Sneak Attack first, paired with the weapon skill (SQUAD_SATA_WSHOLD), then the weapon skill rows')
     local pairSrc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
     check(has(pairSrc, 'if (WeaponSkillsByRules() ? RuleWeaponSkillNow(true) : TryTrustSkill())') and has(pairSrc, 'return POwner->health.tp >= 1000 && RuleWeaponSkillNow(false);')
@@ -490,7 +497,7 @@ end
 
 -- ---------------------------------------------------------------- 4. the comparison with the built-in lists
 local function rev(t) local out = {} for k, v in pairs(t) do if type(v) == 'number' and out[v] == nil then out[v] = k end end return out end
-local TN, CN, EFF, JAN, SPN, FAMN = rev(ai.t), rev(ai.c), rev(xi.effect), rev(xi.ja), rev(xi.magic.spell), rev(xi.magic.spellFamily)
+local TN, CN, EFF, JAN, SPN, FAMN = rev(ai.t), rev(ai.c), rev(xi.effect), rev(xi.jobAbility), rev(xi.magic.spell), rev(xi.magic.spellFamily)
 local SUBJECT = { [0] = '', ' of itself', ' of its enemy', ' of its enemy\'s target' }
 local function condText(c)
     if type(c) ~= 'table' then return '?' end
@@ -735,6 +742,561 @@ do
     local callSrc = readAll(LUA .. '/squad.lua')
     check(has(callSrc, "(opts.byRule or now >= mob:getLocalVar('SQUAD_PET_NEXT'))") and has(callSrc, "(byRule or now >= mob:getLocalVar('SQUAD_TEND_NEXT'))"),
           'squad.lua: a pet command of a rule is not held by the squad\'s own waits')
+end
+
+-- ---------------------------------------------------------------- (Squadmates V2, 2026-12-12) a ranged attack with chosen ammunition
+do
+    dofile(SERVER .. '/scripts/enum/item.lua')
+    package.path = SERVER .. '/?.lua;' .. package.path
+    GetReadOnlyItem = function() return nil end
+    SquadAmmoEngine = function() return 1 end
+    xi.v2 = {}
+    dofile(SERVER .. '/modules/custom/v2/items.lua')
+    local rule = { id = 'r1', on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'SLEEP_I' }, action = { 'shot', 'SLEEP_BOLT' }, retry = 10 }
+    check(#R.ruleProblems(rule) == 0, 'shot: a rule with Sleep Bolt is accepted: ' .. table.concat(R.ruleProblems(rule), ';'))
+    check(#R.ruleProblems({ target = 'SELF', cond = { 'ALWAYS' }, action = { 'shot', 'SLEEP_BOLT' } }) > 0, 'shot: not on itself')
+    check(#R.ruleProblems({ target = 'TARGET', cond = { 'ALWAYS' }, action = { 'shot', 'ECHO_DROPS' } }) > 0, 'shot: ammunition only')
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule, 1)
+    local back, why = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.action[1] == 'shot' and back.action[2] == 'SLEEP_BOLT' and back.retry == 10, 'shot: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(why))
+    -- squad.lua's own builder (a local function: found through the functions that use it)
+    local seen, build = {}, nil
+    local function walk(fn)
+        if seen[fn] or build then return end
+        seen[fn] = true
+        for i = 1, 60 do
+            local n, v = debug.getupvalue(fn, i)
+            if n == nil then break end
+            if n == 'ruleAction' then build = v return end
+            if type(v) == 'function' then walk(v) end
+        end
+    end
+    walk(H.squadSpawn)
+    check(build ~= nil, 'the rule builder is found')
+    local a = build and build({ 'shot', 'SLEEP_BOLT' }) or {}
+    check(a[1] == ai.r.RATTACK and a[3] == 18149, 'shot: a ranged attack that carries the item id')
+    local plain = build and build({ 'ranged' }) or {}
+    check(plain[1] == ai.r.RATTACK and plain[3] == 0, 'a plain ranged attack: no ammunition named')
+    SquadAmmoEngine = nil
+    check(build and build({ 'shot', 'SLEEP_BOLT' }) == nil, 'shot: an older map server leaves the rule out')
+end
+
+-- ---------------------------------------------------------------- (2026-12-12) Sneak + Trick Attack, then a weapon skill, as one rule
+do
+    local had = { SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine }
+    SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = function() return 1 end, function() return 1 end, function() return 1 end
+    local rule = { id = 'r1', on = true, target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'sata', 'BEST' }, retry = 5 }
+    local other = { id = 'r2', on = true, target = 'SELF', cond = { 'TP_GTE', 1500 }, action = { 'ws', 'BEST' } }
+    local function why(r) return table.concat(R.ruleProblems(r), '; ') end
+    check(why(rule) == '', 'sata: the plain rule is accepted ' .. why(rule))
+    check(why({ target = 'TARGET', cond = { 'TP_GTE', 1000 }, action = { 'sata', 'BEST' } }):find('SELF', 1, true) ~= nil, 'sata: on itself only')
+    check(why({ target = 'SELF', cond = { 'STATUS', 'SNEAK_ATTACK' }, action = { 'sata', 'BEST' } }):find('leave out', 1, true) ~= nil, 'sata: a condition about Sneak Attack is refused')
+    check(why({ target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'sata' } }) ~= '', 'sata: needs a weapon skill')
+    SquadSataStackEngine = nil
+    check(why(rule):find('map server', 1, true) ~= nil and R.unusableReason(rule, { job = 6, level = 75 }) ~= nil, 'sata: an older map server says so and leaves it out')
+    SquadSataStackEngine = function() return 1 end
+    check(R.unusableReason(rule, { job = 6, level = 75 }) == nil, 'sata: usable')
+
+    local plainList = { other }
+    check(R.expandRules(plainList) == plainList, 'a set without it: the very same list')
+    local three = R.expandRules({ rule, other })
+    check(#three == 4 and three[1].action[2] == 'TRICK_ATTACK' and three[2].action[2] == 'SNEAK_ATTACK' and three[3].action[1] == 'ws' and three[4] == other,
+          'written out in its place: Trick, Sneak, weapon skill, then the next rule')
+    check(#three[1].conds == 4 and three[1].conds[4][1] == 'NOT_SC_AVAILABLE' and #three[2].conds == 3 and #three[3].conds == 1
+          and three[1].retry == nil and three[3].retry == 5 and rule.conds == nil and #rule.cond == 2, 'each with its own conditions; the saved rule is untouched')
+    check(#R.expandRules({ { on = false, target = 'SELF', cond = { 'ALWAYS' }, action = { 'sata', 'BEST' } } }) == 0, 'a rule that is off adds nothing')
+    local ored = R.expandRules({ { target = 'SELF', conds = { { 'TP_GTE', 2000 }, { 'HPP_LT', 50, orPrev = true } }, action = { 'sata', 'BEST' } } })
+    check(ored[2].conds[2].orPrev == true and ored[2].conds[3][1] == 'TP_GTE' and ored[2].conds[3].orPrev == nil, 'after an "or" group the added conditions are joined by "and"')
+
+    -- put on real mates: a Thief, a Warrior / Thief, a Warrior without it
+    local J = require('modules/custom/lua/squad_jobs')
+    local function put(...)
+        local m = call(...)
+        m.gambits = {}
+        for _, key in ipairs({ 'SQUAD_SATA_MANAGED', 'SQUAD_SATA_WSHOLD', 'SQUAD_WS_RULES' }) do m:setLocalVar(key, 0) end
+        H.setLevel(m:getMainLvl())
+        H.applyRules(m, { rule }, false)
+        J.analyse(m, { rule })
+        local wsRows = 0
+        for _, g in ipairs(m.gambits) do wsRows = wsRows + (g.action[1] == ai.r.WS and 1 or 0) end
+        return m, jaCount(m, 'SNEAK_ATTACK'), jaCount(m, 'TRICK_ATTACK'), wsRows
+    end
+
+    local m, sa, ta, ws = put('THF', 75)
+    check(sa == 1 and ta == 1 and ws == 1 and #m.gambits == 3 and m:getLocalVar('SQUAD_WS_RULES') == 1, 'a Thief 75: three rows, one weapon skill rule counted')
+    check(m:getLocalVar('SQUAD_SATA_MANAGED') == 1 and m:getLocalVar('SQUAD_SATA_WSHOLD') == 1, 'paired with the weapon skill')
+    m, sa, ta, ws = put('THF', 20)
+    check(sa == 1 and ta == 0 and ws == 1, 'a Thief 20: no Trick Attack yet')
+    m, sa, ta, ws = put('THF', 10)
+    check(sa == 0 and ta == 0 and ws == 1, 'a Thief 10: the weapon skill alone')
+    m, sa, ta, ws = put('WAR', 75)
+    check(sa == 0 and ta == 0 and ws == 1 and m:getLocalVar('SQUAD_SATA_MANAGED') == 0, 'no Thief at all: the weapon skill alone, nothing managed')
+
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule, 1)
+    local back, whyNot = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.action[1] == 'sata' and back.action[2] == 'BEST', 'sata: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
+    check(G.capsMore2():find('sata1', 1, true) ~= nil, 'the editor is told (sata1)')
+    -- (2026-12-14, Discord Jaymz) "Skillchain open" in a rule on the mate itself, naming nobody: read on its enemy
+    do
+        local function condsOf(r)
+            local mate = call('THF', 75)
+            mate.gambits = {}
+            H.setLevel(75)
+            H.applyRules(mate, { r }, false)
+            return mate.gambits
+        end
+        -- the subject the engine gets for the condition NAME in a row (nil: not there)
+        local function subject(row, name)
+            local list = type(row.condition[1]) == 'table' and row.condition or { row.condition }
+            for _, c in ipairs(list) do
+                if type(c[1]) == 'number' and c[1] % ai.SUBJECT_STEP == ai.c[name] then
+                    return math.floor(c[1] / ai.SUBJECT_STEP)
+                end
+            end
+        end
+        local jaymz = { id = 'r3', on = true, target = 'SELF', conds = { { 'TP_GTE', 1000, of = 'SELF' }, { 'SC_AVAILABLE' } }, action = { 'sata', 'BEST' } }
+        local rows = condsOf(jaymz)
+        check(#rows == 3, 'his rule: three rows ' .. #rows)
+        for i, row in ipairs(rows) do
+            check(subject(row, 'SC_AVAILABLE') == 2, 'row ' .. i .. ': the skillchain is looked for on the enemy')
+            check(subject(row, 'TP_GTE') ~= 2, 'row ' .. i .. ': its TP stays its own')
+        end
+        check(jaymz.conds[2].of == nil, 'the saved rule is not changed')
+        local function plain(name, target, more)
+            local r = { id = 'r1', on = true, target = target, conds = { { 'TP_GTE', 1000, of = 'SELF' }, { name } }, action = { 'ws', 'BEST' } }
+            for k, v in pairs(more or {}) do r[k] = v end
+            return subject(condsOf(r)[1], name)
+        end
+        check(plain('SC_AVAILABLE', 'SELF') == 2 and plain('NOT_SC_AVAILABLE', 'SELF') == 2 and plain('MB_AVAILABLE', 'SELF') == 2, 'a plain weapon skill rule too, and the other two')
+        check(plain('SC_AVAILABLE', 'TARGET') == 0, 'a rule on the enemy is as before')
+        check(plain('NOT_SC_AVAILABLE', 'SELF', { ooc = true }) == 0, 'no skillchain, also out of combat: as before')
+        check(R.subjectFor({ target = 'SELF', conds = { { 'OUT_OF_COMBAT' }, { 'NOT_SC_AVAILABLE' } } }, { 'NOT_SC_AVAILABLE' }) == nil, '... and only out of combat')
+        check(R.subjectFor({ target = 'SELF' }, { 'SC_AVAILABLE', of = 'PET' }) == 'PET' and R.subjectFor({ target = 'SELF' }, { 'HPP_LT', 50 }) == nil
+              and R.subjectFor({ target = 'PARTY' }, { 'SC_AVAILABLE' }) == nil, 'a named subject, another condition and another target are left alone')
+        SquadCondSubjectEngine = nil
+        check(R.subjectFor({ target = 'SELF' }, { 'SC_AVAILABLE' }) == nil, 'an older map server: as before')
+        SquadCondSubjectEngine = function() return 1 end
+    end
+
+    SquadSataStackEngine = nil
+    check(G.capsMore2():find('sata1', 1, true) == nil, 'not told by an older map server')
+    SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = had[1], had[2], had[3]
+end
+
+-- ---------------------------------------------------------------- (2026-12-13) a Raise for a fallen party member
+do
+    local function rule(action, target) return { id = 'r1', on = true, target = target or 'PARTY_FALLEN', cond = { 'ALWAYS' }, action = action } end
+    local function why(r) return table.concat(R.ruleProblems(r), '; ') end
+    check(ai.t.PARTY_FALLEN == 17, 'fallen: the engine\'s number (gambits_container.h G_TARGET::PARTY_FALLEN)')
+    for _, a in ipairs({ { 'family', 'RAISE' }, { 'spell', 'RAISE' }, { 'spell', 'RAISE_II' }, { 'spell', 'RAISE_III' }, { 'spell', 'ARISE' } }) do
+        check(why(rule(a)) == '', 'fallen: ' .. a[1] .. ' ' .. a[2] .. ' is accepted ' .. why(rule(a)))
+    end
+
+    for _, a in ipairs({ { 'family', 'CURE' }, { 'spell', 'TRACTOR' }, { 'ja', 'BENEDICTION' }, { 'nuke' } }) do
+        check(why(rule(a)):find('is for a Raise', 1, true) ~= nil, 'fallen: ' .. (a[2] or a[1]) .. ' is refused')
+    end
+
+    check(why(rule({ 'family', 'RAISE' }, 'PARTY')) == '', 'a Raise on the living is still saved as before (the editor warns)')
+    for job, after in pairs({ WHM = 75, RDM = 50 }) do
+        local rows, at = data.sets[job].rules, nil
+        for i, r in ipairs(rows) do at = r.target == 'PARTY_FALLEN' and i or at end
+        check(at ~= nil and rows[at].action[2] == 'RAISE' and rows[at].cond[1] == 'OUT_OF_COMBAT' and rows[at - 1].action[2] == 'CURE' and rows[at - 1].cond[2] == after,
+              'Stock ' .. job .. ': Raise after the fight, right below its cures')
+    end
+
+    for job, after in pairs({ WHM = 75, RDM = 50 }) do
+        local rows, at = data.alliance[job].rules, nil
+        for i, r in ipairs(rows) do at = r.target == 'PARTY_FALLEN' and i or at end
+        -- (alliances, 2026-12-14; the Stock Alliance set since the built-in Alliance set) the row before alliances, out of play in an alliance (notTactics), and right above it the
+        -- alliance's Raises in turn (gated on the built-in tactic alliance): after the fight a fallen healer first, in a fight
+        -- with MP at least 25 %, after the fight with any MP (fix 5). Above them the cures: the own party's, then the main
+        -- tank's in any party (this check predated the main tank's row and failed since)
+        local function allyTurn(r)
+            return r.target == 'PARTY_FALLEN' and r.turn == true and r.tactics ~= nil and r.tactics[1] == 'alliance' and r.action[2] == 'RAISE'
+        end
+        check(at ~= nil and rows[at].action[2] == 'RAISE' and rows[at].cond[1] == 'OUT_OF_COMBAT' and rows[at].scope == 'ALLIANCE' and
+              rows[at].notTactics[1] == 'alliance' and allyTurn(rows[at - 1]) and rows[at - 1].cond[1] == 'OUT_OF_COMBAT' and rows[at - 1].cond2 == nil and
+              allyTurn(rows[at - 2]) and rows[at - 2].conds[1][1] == 'MPP_GTE' and rows[at - 2].conds[1][2] == 25 and
+              allyTurn(rows[at - 3]) and rows[at - 3].cond[1] == 'IN_ROLE_HEALER' and rows[at - 3].cond2[1] == 'OUT_OF_COMBAT' and
+              rows[at - 4].target == 'MAIN_TANK' and rows[at - 4].action[2] == 'CURE' and rows[at - 5].action[2] == 'CURE' and rows[at - 5].cond[2] == after,
+              'Stock Alliance ' .. job .. ': Raise after the fight, right below its cures; the alliance Raises in turn above it, a healer first')
+    end
+
+    -- (fix 5) a weakened White Mage spends no MP on party buffs in an alliance; one party as before
+    do
+        local rows, plainRa, allyRa = data.alliance.WHM.rules, 0, 0
+        for _, r in ipairs(rows) do
+            if r.action[2] == 'PROTECTRA' or r.action[2] == 'SHELLRA' then
+                if r.notTactics and r.notTactics[1] == 'alliance' and r.cond2[1] == 'OUT_OF_COMBAT' then plainRa = plainRa + 1 end
+                if r.tactics and r.tactics[1] == 'alliance' and r.conds[3][1] == 'NOT_STATUS' and r.conds[3][2] == 'WEAKNESS' and r.conds[3].of == 'SELF' then
+                    allyRa = allyRa + 1
+                end
+            end
+        end
+        check(plainRa == 2 and allyRa == 2, 'Stock Alliance WHM: Protectra and Shellra as before in one party, not while weakened in an alliance')
+    end
+
+    for _, job in ipairs(JOBS) do
+        if job ~= 'WHM' and job ~= 'RDM' then
+            for _, r in ipairs(data.sets[job].rules) do check(r.target ~= 'PARTY_FALLEN', 'Stock ' .. job .. ': no Raise row') end
+            for _, r in ipairs(data.alliance[job].rules) do check(r.target ~= 'PARTY_FALLEN', 'Stock Alliance ' .. job .. ': no Raise row') end
+        end
+    end
+
+    local full, allyFull = #R.stockSet('WHM').rules, #R.stockSet('WHM', 'alliance').rules
+    local mate = { job = 3, level = 75, subJob = 4, subLevel = 37 }
+    check(R.unusableReason(rule({ 'family', 'RAISE' }), mate) == nil, 'fallen: usable')
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule({ 'family', 'RAISE' }), 1)
+    local back, whyNot = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.target == 'PARTY_FALLEN' and back.action[2] == 'RAISE', 'fallen: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
+    check(G.capsMore2():find('fallen1', 1, true) ~= nil, 'the editor is told (fallen1)')
+    local m = call('WHM', 75)
+    local row = nil
+    for _, g in ipairs(m.gambits) do row = g.target == ai.t.PARTY_FALLEN and g or row end
+    check(row ~= nil and row.action[1] == ai.r.MA and row.action[2] == ai.s.HIGHEST and row.action[3] == xi.magic.spellFamily.RAISE, 'a White Mage gets the rule on its body')
+
+    local had = SquadFallenEngine
+    SquadFallenEngine = nil
+    check(why(rule({ 'family', 'RAISE' })):find('map server', 1, true) ~= nil and R.unusableReason(rule({ 'family', 'RAISE' }), mate) ~= nil, 'an older map server says so')
+    check(#R.stockSet('WHM').rules == full - 1, 'an older map server: the Stock White Mage loses only that row')
+    check(#R.stockSet('WHM', 'alliance').rules == allyFull - 4, 'an older map server: the Stock Alliance White Mage loses only its four Raise rows')
+    check(G.capsMore2():find('fallen1', 1, true) == nil, 'not told by an older map server')
+    SquadFallenEngine = had
+end
+
+-- ---------------------------------------------------------------- (alliances, 2026-12-14) the built-in Alliance set
+-- The owner, 2026-12-14: the party Stock sets stay exactly as upstream ships them; a second built-in set per job, the Stock
+-- Alliance set, holds the Stock rows plus the alliance rows (sleep on adds, Stun in turn, the main tank's Cure, Raise in turn),
+-- each alliance row gated on the built-in tactic alliance; (2026-12-16, the owner with wildthing) the sleep rows on an add have
+-- no gate any more: they run whenever their own conditions hold, in one party too.
+--  1. The party sets: a member with no choice in one party gets exactly the rules of squad_default_sets.lua `sets` installed,
+--     as from the file without its `alliance` part, and no party Stock row carries an alliance field. (Gambits 0.4.46: no
+--     frozen copy of an upstream file here. That `sets` is upstream's Stock sets is proved in the kit, where the file is
+--     made: make_squad_default_sets.lua makes `sets` a second time from the editor's Stock starters alone, and
+--     check_stock_untouched.py compares the Stock starters block with the upstream commit the branch is based on.)
+--  2. The Stock Alliance set chosen by hand for a member of one party (ALLY_TACTICS 0 there, so the engine skips every rule
+--     with a TACTIC_IN mark before reading it, squad_alliance.h InPlay): what is left in play is the party set's rules, rule for
+--     rule. The only marks allowed to differ: TACTIC_NOT (in play while no tactic is on: always, here) and RULE_SCOPE = 4 (the
+--     alliance: with no alliance the engine's ScopeMembers walks the own party, in the same order).
+do
+    -- the file as a server before alliances read it: only its party sets (read afresh at each call, like the file itself)
+    local function partyOnly()
+        local d = dofile(LUA .. '/squad_default_sets.lua')
+        d.alliance = nil
+        return d
+    end
+    local function isPair(c)
+        return type(c) == 'table' and type(c[1]) == 'number'
+    end
+
+    local function pairsOf(cond)
+        if isPair(cond) then
+            return { cond }
+        end
+
+        return type(cond) == 'table' and cond or {}
+    end
+
+    local function gated(g)
+        for _, c in ipairs(pairsOf(g.condition)) do
+            if isPair(c) and c[1] == ai.c.TACTIC_IN then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    -- (2026-12-16) a sleep row on an add of the Stock Alliance set: ungated now, in play in one party too (its "in turn" mark)
+    local function addSleep(g)
+        for _, c in ipairs(pairsOf(g.condition)) do
+            if isPair(c) and c[1] == ai.c.IN_TURN then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function dump(v)
+        if type(v) ~= 'table' then
+            return tostring(v)
+        end
+
+        local p = {}
+        for k, x in pairs(v) do
+            p[#p + 1] = tostring(k) .. '=' .. dump(x)
+        end
+
+        table.sort(p)
+        return '{' .. table.concat(p, ',') .. '}'
+    end
+
+    -- the rule as the engine gets it; plain = without the two marks that change nothing with no alliance and no tactic on
+    local function text(g, plain)
+        local conds = {}
+        for _, c in ipairs(pairsOf(g.condition)) do
+            -- (2026-12-17) ... and "the main tank is not on this monster", which only the Stock Alliance rows ask
+            local noop = isPair(c) and (c[1] == ai.c.TACTIC_NOT or c[1] == ai.c.MAIN_TANK_NOT_ON or (c[1] == ai.c.RULE_SCOPE and c[2] == 4))
+            if not (plain and noop) then
+                conds[#conds + 1] = c
+            end
+        end
+
+        return dump({ g.target, conds, g.action, g.retry })
+    end
+
+    local function deep(v)
+        if type(v) ~= 'table' then
+            return type(v) .. ':' .. tostring(v)
+        end
+
+        local keys = {}
+        for k in pairs(v) do keys[#keys + 1] = k end
+        table.sort(keys, function(x, y) return tostring(x) < tostring(y) end)
+        local p = {}
+        for _, k in ipairs(keys) do p[#p + 1] = tostring(k) .. '=' .. deep(v[k]) end
+        return '{' .. table.concat(p, ',') .. '}'
+    end
+
+    -- (2026-12-17, the owner: no hidden block) every hate row of a Stock Alliance set says itself that the main tank goes first
+    local hateRows, asking = 0, 0
+    for _, job in ipairs(JOBS) do
+        for _, r in ipairs((data.alliance[job] or { rules = {} }).rules) do
+            local name = r.action[2]
+            local interrupt = r.cond ~= nil and r.cond[1] == 'CASTING_MA' -- (Shield Bash on a spell: no hate rule)
+            if r.target == 'TARGET' and not interrupt and (name == 'PROVOKE' or name == 'FLASH' or name == 'SHIELD_BASH' or name == 'ANIMATED_FLOURISH') then
+                hateRows = hateRows + 1
+                for _, c in ipairs(r.conds or { r.cond, r.cond2 }) do
+                    asking = asking + (c[1] == 'MAIN_TANK_NOT_ON' and 1 or 0)
+                end
+            end
+        end
+    end
+
+    check(hateRows == 10 and asking == hateRows, string.format('Stock Alliance sets: %d of %d hate rows hold "the main tank is not on this monster"', asking, hateRows))
+    local allianceFields = 0
+    for _, job in ipairs(JOBS) do
+        for _, r in ipairs(data.sets[job].rules) do
+            allianceFields = allianceFields + ((r.scope or r.turn or r.tactics or r.notTactics or r.free2hr) and 1 or 0)
+        end
+    end
+
+    check(allianceFields == 0, string.format('no party Stock row carries an alliance field (%d do)', allianceFields))
+    check(type(data.alliance) == 'table' and deep(data.alliance) ~= deep(data.sets), 'the file holds the Stock Alliance sets beside them')
+
+    local function installed(job, level, sub, subLevel, before, alliance)
+        local had = package.preload['modules/custom/lua/squad_default_sets']
+        if before then
+            package.preload['modules/custom/lua/squad_default_sets'] = partyOnly
+        end
+
+        local var = R.varName(31, xi.job[job])
+        owner:setCharVar(var, alliance and R.ALLIANCE_NUM or 0)
+        local t = call(job, level, sub, subLevel, 31)
+        owner:setCharVar(var, 0)
+        package.preload['modules/custom/lua/squad_default_sets'] = had
+        return t.gambits, t
+    end
+
+    local cases, same, marked, gatedOut, exact, sleeping = 0, true, 0, 0, 0, 0
+    for _, job in ipairs(JOBS) do
+        for _, lv in ipairs({ { 75, 'WHM', 37 }, { 75, 'NIN', 37 }, { 75, 'WAR', 37 }, { 60, 'BLM', 30 }, { 50, 'RDM', 25 }, { 30, nil, 0 }, { 12, nil, 0 } }) do
+            local was = installed(job, lv[1], lv[2], lv[3], true)
+            local party, partyMate = installed(job, lv[1], lv[2], lv[3], false)
+            local partyOk = #party == #was and partyMate.vars.SQUAD_RS_STOCK == 1
+            for i = 1, math.min(#party, #was) do
+                partyOk = partyOk and text(party[i], false) == text(was[i], false)
+            end
+
+            exact = exact + (partyOk and 1 or 0)
+            local now, allyMate = installed(job, lv[1], lv[2], lv[3], false, true)
+            local inPlay = {}
+            for _, g in ipairs(now) do
+                if gated(g) then
+                    gatedOut = gatedOut + 1
+                elseif addSleep(g) then
+                    sleeping = sleeping + 1
+                else
+                    inPlay[#inPlay + 1] = g
+                end
+            end
+
+            local ok = #inPlay == #was and allyMate.vars.SQUAD_RS_STOCK == 2
+            for i = 1, math.min(#inPlay, #was) do
+                ok = ok and text(inPlay[i], true) == text(was[i], true)
+                marked = marked + ((text(inPlay[i], false) ~= text(was[i], false)) and 1 or 0)
+            end
+
+            cases = cases + 1
+            if not ok then
+                same = false
+                check(false, string.format('one party on the Stock Alliance set, %s %d/%s: the rules in play are the Stock rules (%d now, %d)', job, lv[1],
+                    tostring(lv[2]), #inPlay, #was))
+            end
+        end
+    end
+
+    check(exact == #JOBS * 7, string.format('one party, no Rule Set chosen: in %d of %d line-ups the installed rules are exactly the party Stock rules', exact, #JOBS * 7))
+    local line = string.format('one party on the Stock Alliance set chosen by hand: in %d line-ups the rules in play are exactly the Stock rules and its sleep rows '
+        .. 'on adds (%d of them; %d alliance rows gated out, %d rows differ only by a mark that changes nothing there)', cases, sleeping, gatedOut, marked)
+    check(same and cases == #JOBS * 7, line)
+    io.write(line, '\n')
+    check(gatedOut > 0 and marked > 0 and sleeping > 0, 'the comparison saw the gated rows, the marked rows and the ungated sleep rows (it compared something)')
+end
+
+-- ---------------------------------------------------------------- (alliances, 2026-12-14) which set a member runs: R.choice
+-- One place decides (R.choice, used by R.forMob to build and by gambits_member.lua M.settingsKey to notice a change): the
+-- plan in use, then the member's own choice, then by itself the Stock Alliance set in a formed alliance and the Stock set in
+-- a party. A set of the player's own is never swapped.
+do
+    local formed = {}
+    local planRef = {}
+    rawset(xi, 'alliance', {
+        builtinTactics = function(member) return { alliance = formed[member:getID()] or nil } end,
+        plans = { ruleSetOf = function(_, member) return planRef[member:getID()] end },
+    })
+    local own = { format = R.SET_FORMAT, version = R.VERSION, num = 5, id = 'own.whm', name = 'My WHM', job = 'WHM', rules = {
+        { id = 'r1', on = true, target = 'PARTY', cond = { 'HPP_LT', 60 }, action = { 'family', 'CURE' } },
+        { id = 'al1', on = true, target = 'PARTY_FALLEN', turn = true, tactics = { 'alliance' }, cond = { 'ALWAYS' }, action = { 'family', 'RAISE' } },
+    } }
+    local savedLoad = R.load
+    R.load = function() return { byNum = { [5] = own }, list = { own }, problems = {} } end
+    local function run(mateId, chosen)
+        owner:setCharVar(R.varName(mateId, xi.job.WHM), chosen or 0)
+        owner:setCharVar(R.hashVarName(mateId, xi.job.WHM), chosen == 5 and R.idHash(own.id) or 0)
+        local t = entity(xi.objType.TRUST, { level = 75, job = xi.job.WHM, name = 'Mate', id = 500 + mateId })
+        t.master = owner
+        t:setLocalVar('SQUAD_ID', mateId)
+        local okSpawn, err = pcall(H.squadSpawn, t)
+        check(okSpawn, 'squadSpawn runs - ' .. tostring(err))
+        owner:setCharVar(R.varName(mateId, xi.job.WHM), 0)
+        owner:setCharVar(R.hashVarName(mateId, xi.job.WHM), 0)
+        return t
+    end
+
+    local partyCount = #run(41).gambits
+    local t = run(41)
+    check(t.vars.SQUAD_RS_STOCK == 1 and t.vars.SQUAD_RS_LIVE == 0, 'one party, nothing chosen: the Stock set')
+    formed[541] = true
+    t = run(41)
+    check(t.vars.SQUAD_RS_STOCK == 2 and #t.gambits > partyCount, string.format('a formed alliance, nothing chosen: the Stock Alliance set by itself (%d rules, %d in a party)',
+        #t.gambits, partyCount))
+    check(R.choice(owner, t, 41, xi.job.WHM).kind == 'alliance', 'R.choice: alliance while formed')
+    formed[541] = nil
+    check(R.choice(owner, t, 41, xi.job.WHM).kind == 'stock', 'R.choice: back to the Stock set when the alliance ends')
+    t = run(42, R.ALLIANCE_NUM)
+    check(t.vars.SQUAD_RS_STOCK == 2 and t.vars.SQUAD_RS_SELN == R.ALLIANCE_NUM, 'the Stock Alliance set chosen by hand: in a party too')
+    t = run(43, 5)
+    check(t.vars.SQUAD_RS_STOCK == 0 and t.vars.SQUAD_RS_LIVE == 5 and #t.gambits == 2, 'a set of the player\'s own, one party: that set')
+    formed[543] = true
+    t = run(43, 5)
+    check(t.vars.SQUAD_RS_STOCK == 0 and t.vars.SQUAD_RS_LIVE == 5 and #t.gambits == 2, 'a set of the player\'s own, formed alliance: still that set, nothing merged')
+    check(#own.rules == 2, 'the set itself is unchanged')
+    -- the plan in use: its choice first, while it is in force
+    planRef[544] = 'alliance'
+    t = run(44)
+    check(t.vars.SQUAD_RS_STOCK == 2 and t.vars.SQUAD_RS_PLAN == 1, 'the plan names the Stock Alliance set: in a party too, marked as the plan\'s')
+    planRef[545] = { num = 5, hash = R.idHash(own.id) }
+    t = run(45)
+    check(t.vars.SQUAD_RS_LIVE == 5 and t.vars.SQUAD_RS_PLAN == 1, 'the plan names a set of the player\'s own: that set')
+    planRef[546] = 'auto'
+    t = run(46, 5)
+    check(t.vars.SQUAD_RS_STOCK == 1 and t.vars.SQUAD_RS_LIVE == 0, 'the plan says built-in: the member\'s own choice waits while the plan is in force')
+    planRef[547] = { num = 9, hash = 12345 }
+    t = run(47, 5)
+    check(t.vars.SQUAD_RS_LIVE == 5 and t.vars.SQUAD_RS_PLAN == 0, 'a set the plan names that is gone: the member keeps its usual choice')
+    planRef = {}
+    -- the live status and the editor's mate line
+    local live = R.liveStatus(owner, { id = 42, mjob = xi.job.WHM }, run(42, R.ALLIANCE_NUM), nil)
+    check(live.builtin == 'alliance' and live.liveName == 'Stock Alliance White Mage', 'the live status names the Stock Alliance set: ' .. tostring(live.liveName))
+    owner:setCharVar(R.varName(42, xi.job.WHM), R.ALLIANCE_NUM)
+    live = R.liveStatus(owner, { id = 42, mjob = xi.job.WHM }, nil, nil)
+    check(live.sel == R.ALLIANCE_NUM and live.selName == 'Stock Alliance White Mage', 'the chosen set is named too')
+    owner:setCharVar(R.varName(42, xi.job.WHM), 0)
+    -- !squad ruleset <slot> alliance
+    local said = {}
+    local deps = { say = function(_, text) said[#said + 1] = text end, findMate = function() return { id = 48, mjob = xi.job.WHM, name = 'Mira', slot = 2 } end,
+                   jobNames = { [xi.job.WHM] = 'WHM' } }
+    R.command(owner, {}, '2', 'alliance', deps)
+    check(R.selectedNum(owner, 48, xi.job.WHM) == R.ALLIANCE_NUM and said[#said]:find('Stock Alliance White Mage', 1, true) ~= nil, '!squad ruleset 2 alliance: ' .. tostring(said[#said]))
+    R.command(owner, {}, '2', '', deps)
+    check(said[#said]:find('Stock Alliance set, also outside', 1, true) ~= nil, 'and it says so: ' .. tostring(said[#said]))
+    R.command(owner, {}, '2', 'off', deps)
+    check(R.selectedNum(owner, 48, xi.job.WHM) == 0, '!squad ruleset 2 off: back to the built-in rules')
+    R.load = savedLoad
+    rawset(xi, 'alliance', nil)
+end
+
+-- ---------------------------------------------------------------- (2026-12-14) alliances switched off (SQUAD_ALLIANCES 0)
+-- The real squad.lua reads the world rule: off, a member never runs the Stock Alliance set (a choice made by hand while they
+-- were on waits, kept), "!squad ruleset <slot> alliance" only says they are off, and the Gambits editor is told none of the
+-- alliance words, so it offers no alliance field, condition, target or set (as a server before them).
+do
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local engines = { 'SquadAllianceEngine', 'SquadAllianceStockEngine', 'SquadAllianceHateTankEngine', 'SquadMainTankNotOnEngine' }
+    local had = {}
+    for i, name in ipairs(engines) do
+        had[i] = rawget(_G, name)
+        rawset(_G, name, function() return 1 end)
+    end
+
+    local function words()
+        return string.format(',%s,%s,%s,', G.caps(), G.capsMore(), G.capsMore2())
+    end
+
+    check(xi.squad.alliancesOn() == true, 'switch on: xi.squad.alliancesOn')
+    check(words():find(',tankyou1,', 1, true) == nil, 'switch on, nothing that counts the player as the main tank: the editor is not told tankyou1')
+    local allianceBefore = rawget(xi, 'alliance')
+    rawset(xi, 'alliance', { stand = { tellEngine = function() end } })
+    local on = words()
+    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'tankyou1', 'allyset1' }) do
+        check(on:find(string.format(',%s,', word), 1, true) ~= nil, string.format('switch on: the editor is told %s', word))
+    end
+
+    xi.settings.main.SQUAD_ALLIANCES = 0
+    check(xi.squad.alliancesOn() == false, 'switch off: xi.squad.alliancesOn')
+    local off = words()
+    for _, word in ipairs({ 'ally1', 'ally2', 'allyhate1', 'maintank1', 'tankyou1', 'allyset1' }) do
+        check(off:find(string.format(',%s,', word), 1, true) == nil, string.format('switch off: the editor is not told %s', word))
+    end
+
+    rawset(xi, 'alliance', allianceBefore)
+
+    local said = {}
+    local deps = { say = function(_, text) said[#said + 1] = text end, findMate = function() return { id = 49, mjob = xi.job.WHM, name = 'Mira', slot = 2 } end,
+                   jobNames = { [xi.job.WHM] = 'WHM' } }
+    R.command(owner, {}, '2', 'alliance', deps)
+    check(said[#said] == 'There is no usable Rule Set with that number. Use !squad ruleset to list them.' and owner:getCharVar(R.varName(49, xi.job.WHM)) == 0,
+        '!squad ruleset 2 alliance with alliances off: the release\'s answer, nothing stored - ' .. tostring(said[#said]))
+    R.command(owner, {}, nil, nil, deps)
+    check(said[#said]:find('<number|off>', 1, true) ~= nil, '!squad ruleset with alliances off: the usage line of before - ' .. tostring(said[#said]))
+
+    -- a member the player chose the Stock Alliance set for while alliances were on, and one in a formed alliance (as if the
+    -- record were there): both run the Stock set, and the choice is kept
+    rawset(xi, 'alliance', nil)
+    owner:setCharVar(R.varName(50, xi.job.WHM), R.ALLIANCE_NUM)
+    local t = entity(xi.objType.TRUST, { level = 75, job = xi.job.WHM, name = 'Mate', id = 550 })
+    t.master = owner
+    t:setLocalVar('SQUAD_ID', 50)
+    local okSpawn, err = pcall(H.squadSpawn, t)
+    check(okSpawn and t.vars.SQUAD_RS_STOCK == 1 and (t.vars.SQUAD_RS_SELN or 0) == 0,
+        string.format('Stock Alliance chosen, alliances off: the Stock set runs (%s, SQUAD_RS_STOCK %s, SQUAD_RS_SELN %s) %s', tostring(okSpawn),
+            tostring(t.vars.SQUAD_RS_STOCK), tostring(t.vars.SQUAD_RS_SELN), tostring(err)))
+    check(R.choice(owner, t, 50, xi.job.WHM).kind == 'stock' and R.selectedNum(owner, 50, xi.job.WHM) == 0, 'R.choice: the Stock set; nothing reported as chosen')
+    check(owner:getCharVar(R.varName(50, xi.job.WHM)) == R.ALLIANCE_NUM, 'the choice itself is kept for when alliances are on again')
+    R.command(owner, {}, '2', '', { say = deps.say, jobNames = deps.jobNames,
+        findMate = function() return { id = 50, mjob = xi.job.WHM, name = 'Mira', slot = 2 } end })
+    check(said[#said]:find('its job rules (no Rule Set)', 1, true) ~= nil, 'and !squad ruleset 2 says what runs: ' .. tostring(said[#said]))
+    xi.settings.main.SQUAD_ALLIANCES = 1
+    check(R.selectedNum(owner, 50, xi.job.WHM) == R.ALLIANCE_NUM, 'on again: the choice counts again')
+    owner:setCharVar(R.varName(50, xi.job.WHM), 0)
+    for i, name in ipairs(engines) do
+        rawset(_G, name, had[i])
+    end
 end
 
 if REPORT then

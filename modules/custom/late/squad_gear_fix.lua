@@ -11,7 +11,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('squad_gear_fix')
+local m = {} -- (a plain table: this file overrides nothing, and a Module:new with no overrides logs "No overrides declared" as an error at every server start)
 
 local SLOTS = 15          -- equipment slots 0-15
 local LOOK_SLOTS = { 0, 1, 2, 4, 5, 6, 7, 8 }

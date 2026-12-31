@@ -136,6 +136,14 @@ check(#W.unlockCalls == 0 and has(said, 'More than one item is called "Gastraphe
 p = reset({ 18981, 19001 })
 said = run(p, 'give', 'Gastraphetes')
 check(#W.unlockCalls == 0 and has(said, 'Yours: 18981, 19001'), 'ambiguous, two yours: asks for the id and lists them: ' .. said)
+for _, typed in ipairs({ { "marauder's", 'knife' }, { "marauder's_knife" }, { '\253\7\2\65\124\253' } }) do -- (Altair, 2026-12-13)
+    p = reset({ 16764 })
+    said = run(p, 'give', unpack(typed))
+    check(W.unlockCalls[1] == 16764, 'give Marauder\'s Knife: ' .. said)
+end
+p = reset({}, { 16764 })
+said = run(p, 'equip', '1', "Marauder's", 'Knife', 'main')
+check(not has(said, 'Item not found'), 'equip 1 Marauder\'s Knife main is understood: ' .. said)
 p = reset({ 12576 })
 said = run(p, 'give', 'bronze_harness')
 check(W.unlockCalls[1] == 12576, 'give bronze_harness (the help text example): ' .. said)
@@ -195,6 +203,116 @@ p = reset({}, { 12440 })
 p.vars['SQUAD_LS_7_4'] = 12440
 said = run(p, 'lockstyle', '1', 'off', 'head')
 check(p.vars['SQUAD_LS_7_4'] == 0, 'lockstyle 1 off head (unchanged): ' .. said)
+
+section('artifact gear from the Gear window')
+do
+    local scripts = string.format('%s/../../../scripts/', LUA)
+    dofile(string.format('%senum/item.lua', scripts))
+    dofile(string.format('%senum/slot.lua', scripts))
+    dofile(string.format('%senum/job.codegen.lua', scripts))
+    local slips = dofile(string.format('%sglobals/porter_slip_items.lua', scripts))
+    package.loaded['scripts/globals/porter_slip_items'] = slips
+    package.loaded['modules/custom/lua/squad_copy_items'] = dofile(string.format('%s/squad_copy_items.lua', LUA))
+    squadCopyItems = nil
+    local oldBags, oldGear, oldKeep = xi.squad.bags, xi.squad.bagGear, squadKeepGear
+    local bags, keep = false, true
+    xi.squad.bags = { worldOn = function() return bags end }
+    xi.squad.bagGear = { on = function() return bags end }
+    squadKeepGear = function() return keep end
+    local boots = xi.item.HEALERS_DUCKBILLS
+    local function whm()
+        W.squad[1].mjob = xi.job.WHM
+        W.squad[1].jobs = { [xi.job.WHM] = { level = 75, exp = 0 } }
+    end
+
+    p = reset({ boots, xi.item.HEALERS_CAP, xi.item.FIGHTERS_CALLIGAE, xi.item.HEALERS_DUCKBILLS_P1 })
+    whm()
+    said = run(p, 'giveaf', '1', '8')
+    check(has(said, 'squadpanel:af|1|8|14091|') and has(said, 'squadpanel:afend|1|8|0'), string.format('offers Duckbills: %s', said))
+    check(not has(said, tostring(xi.item.HEALERS_CAP)) and not has(said, tostring(xi.item.FIGHTERS_CALLIGAE))
+        and not has(said, tostring(xi.item.HEALERS_DUCKBILLS_P1)), 'correct slot, job and base AF only')
+    check(#W.unlockCalls == 0 and #p.deleted == 0, 'reading a list grants and consumes nothing')
+    run(p, 'giveaf', '1', '4', '14091')
+    run(p, 'giveaf', '1', '8', tostring(xi.item.FIGHTERS_CALLIGAE))
+    run(p, 'giveaf', '1', '8', tostring(xi.item.HEALERS_DUCKBILLS_P1))
+    run(p, 'giveaf', '2', '8', '14091')
+    run(p, 'giveaf', '1', '8', 'unknown')
+    check(#W.unlockCalls == 0 and #p.deleted == 0, 'wrong slot, job, tier, card or id rejected')
+    p.bag[boots] = 0
+    said = run(p, 'giveaf', '1', '8', '14091')
+    check(has(said, 'afend|1|8|-1') and #W.unlockCalls == 0, 'no longer owned')
+    p.bag[boots] = 1
+    bags = true
+    said = run(p, 'giveaf', '1', '8', '14091')
+    check(has(said, 'Bag window') and #W.unlockCalls == 0 and #p.deleted == 0, 'individual bags still control level three')
+    bags = false
+    said = run(p, 'giveaf', '1', '8', '14091')
+    check(has(said, 'afend|1|8|14091') and W.unlocks[boots] and p.bag[boots] == 1 and #p.deleted == 0, 'confirmed only, no loss')
+    said = run(p, 'giveaf', '1', '8')
+    check(not has(said, 'squadpanel:af|'), 'already unlocked not offered')
+    run(p, 'giveaf', '1', '8', '14091')
+    check(#W.unlockCalls == 1 and p.bag[boots] == 1 and #W.equip == 0, 'idempotent, no auto-equip')
+    keep = false
+    p = reset({ boots })
+    said = run(p, 'give', "Healer's", 'Duckbills')
+    check(W.unlocks[boots] and #p.deleted == 0, string.format('typed name with apostrophe: %s', said))
+    local total = 0
+    for _, id in ipairs(slips[xi.item.MOOGLE_STORAGE_SLIP_04]) do
+        local info = GetSquadItemInfo(id)
+        if info.valid and info.jobs > 0 and info.jobs < 2 ^ xi.job.PUP then
+            total = total + 1
+            p = reset({ id })
+            said = run(p, 'give', tostring(id))
+            check(W.unlocks[id] and #p.deleted == 0 and p.bag[id] == 1, string.format('keep original with switch off: %s', tostring(id)))
+        end
+    end
+
+    check(total == 109, string.format('90 armor and 19 AF1 items through ToAU: %s', tostring(total)))
+    xi.squad.bags, xi.squad.bagGear, squadKeepGear = oldBags, oldGear, oldKeep
+end
+
+section('server equipment rules and read-only scores')
+do
+    local original = GetSquadItemInfo
+    local stats = { [14228] = {}, [15618] = {} }
+    for line in io.lines(SQL .. '/item_mods.sql') do
+        local item, mod, value = line:match('VALUES %((%d+),(%d+),([%-0-9]+)%)')
+        if stats[tonumber(item)] then stats[tonumber(item)][tonumber(mod)] = tonumber(value) end
+    end
+    local admiral
+    for line in io.lines(LUA .. '/../../phoenix/sql/pxi_item_equipment.sql') do
+        admiral = admiral or tonumber(line:match('jobs. = (%d+) WHERE .itemId. = 12384;'))
+    end
+    check(admiral == 192 and original(12384).jobs == 193, 'Phoenix removes WAR from Admiral Shield')
+    GetSquadItemInfo = function(id)
+        local info = original(id)
+        if id == 12384 then info.jobs = admiral end
+        info.mods = stats[id]
+        return info
+    end
+    p = reset({})
+    said = run(p, 'gearcheck', '12384')
+    check(has(said, 'Server jobs: PLD DRK') and not has(said, 'WAR') and has(said, 'client'), 'current era mask: ' .. said)
+    check(has(run(p, 'gearcheck', '12305'), 'Server jobs: WAR'), 'an allowed shield still lists WAR')
+    local current = W.squad[1]
+    current.mjob, current.jobs = 15, { [15] = { level = 75, exp = 0 } }
+    dofile(LUA .. '/../../../scripts/enum/mod.codegen.lua')
+    dofile(LUA .. '/../late/squad_gear_score.lua')
+    local G = SQUAD_GEAR_SCORE
+    local before = G.rate(GetSquadItemInfo(14228), 15, 75)
+    said = run(p, 'score', '1', '14228')
+    check(has(said, '7.010') and has(said, 'MP +3.750') and has(said, 'level +0.260') and has(said, 'Pet'),
+        'wearer-only score for the artifact legs: ' .. said)
+    said = run(p, 'score', '1', '15618')
+    check(has(said, '12.885') and has(said, 'MP +6.250') and has(said, 'MND +0.600'), 'vendor legs: ' .. said)
+    check(G.rate(GetSquadItemInfo(14228), 15, 75) == before, 'explaining does not change the rating')
+    check(has(run(p, 'score', '1', '12384'), 'SMN cannot wear'), 'job restrictions precede a rating')
+    current.mjob, current.jobs = 3, { [3] = { level = 75, exp = 0 } }
+    stats[15618][xi.mod.ENMITY] = -2
+    check(has(run(p, 'score', '1', '15618'), 'ENMITY +1.600'), 'negative enmity is positive for WHM')
+    check(#W.unlockCalls == 0 and #W.equip == 0 and #p.deleted == 0, 'checks never grant, take or equip items')
+    GetSquadItemInfo = original
+end
 
 -- ================================================================= other commands are unaffected
 section('other commands')

@@ -56,8 +56,9 @@ xi.player.charCreate = function(player)
         end
     end
 
-    -- add job-specific starting gear
-    for _, v in pairs(startingJobGear[player:getMainJob()]) do
+    -- add job-specific starting gear (XI: Forever Offline: a squadmate's or bot player's character can start on an advanced job,
+    -- which has none: the error stopped the rest of this function, so it got no map, fame or bag size)
+    for _, v in pairs(startingJobGear[player:getMainJob()] or {}) do
         if not player:hasItem(v) then
             player:addItem(v)
         end

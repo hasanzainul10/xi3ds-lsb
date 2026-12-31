@@ -93,9 +93,16 @@ xi.besieged.cipherValue = function()
     end
 end
 
--- TODO: Implement Astral Candescence
+-- The world rule BESIEGED (launcher: RULES > Content & quests), off by default. Needs Treasures of Aht Urhgan
+xi.besieged.isOn = function()
+    local main = xi.settings and xi.settings.main or {}
+
+    return (tonumber(main.ENABLE_TOAU) or 0) ~= 0 and (tonumber(main.BESIEGED) or 0) ~= 0
+end
+
+-- The Besieged module supplies the current holder when enabled.
 xi.besieged.getAstralCandescence = function()
-    return 1 -- Hardcoded to 1 for now
+    return 1
 end
 
 ---Send shop dialog to a player after removing items requiring the Astral Candescence if it is missing
@@ -170,13 +177,12 @@ end
 -- *Imperial Defense Value
 -- *Total number of imperial victories
 -- *Total number of beastmen victories.
--- hardcoded constants for now until we have a Besieged system.
 -----------------------------------
 local function getImperialDefenseStats()
-    local successiveWins = 0
+    local successiveWins = GetServerVariable('[Siege]Wins')
     local defenseValue   = GetServerVariable('[Besieged]ImperialDefense')
-    local imperialWins   = 0
-    local beastmanWins   = 0
+    local imperialWins   = GetServerVariable('[Siege]Victories')
+    local beastmanWins   = GetServerVariable('[Siege]Defeats')
 
     return { successiveWins, defenseValue, imperialWins, beastmanWins }
 end
@@ -419,7 +425,6 @@ xi.besieged.onSiegeEventUpdate = function(player, csid)
 
     -- One bit per Serpent General still standing: 0 Rughadjeen, 1 Gadalar, 2 Mihli Aliapoh, 3 Zazarg, 4 Najelith.
     -- Stored as captured so an unset var means all five standing.
-    -- TODO: Read this from the Besieged state once it exists.
     local generalsStanding = bit.bxor(GetVolatileServerVariable('[Besieged]GeneralsCaptured'), 31)
 
     -- One seal on the Hall of Binding gate per general standing.

@@ -1882,6 +1882,11 @@ if xi.module and type(xi.module.registerCommand) == 'function' then
             player:printToPlayer(string.format('[BotLoot] This lasts until the server restarts. To keep it, turn "Bots pass all loot" %s in the launcher.',
                 launcherPass and 'off' or 'on'), channel)
         end
+
+        -- (2026-12-16, plans) the Friends tab shows it (bots.lua; nothing without plans)
+        if xi.bots and type(xi.bots.friendSettings) == 'function' then
+            pcall(xi.bots.friendSettings, player)
+        end
     end
 
     xi.module.registerCommand('botloot', command)

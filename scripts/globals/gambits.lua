@@ -24,6 +24,10 @@ ai.target =
     PARTY_LOWEST_HPP           = 14, -- (XI: Forever Offline) like PARTY, tried from the lowest HP% up
     ENEMY_ADD                  = 15, -- (XI: Forever Offline, F21) the nearest awake add fighting the party (not its combat target)
     HEALER                     = 16, -- (XI: Forever Offline, 2026-12-03) the party members with the role Healer (else White Mage)
+    PARTY_FALLEN               = 17, -- (XI: Forever Offline, 2026-12-13) a knocked out party member to Raise
+    -- (XI: Forever Offline, alliances) 40 to 49 are reserved for the alliance work; upstream keeps counting up from 18
+    MAIN_TANK                  = 40, -- (XI: Forever Offline, alliances) the main tank of the tanks role (the lowest ALLY_TANK alive)
+    OFF_TANK                   = 41, -- (XI: Forever Offline, alliances) the off tanks, in their order
 }
 ai.t = ai.target
 
@@ -146,6 +150,34 @@ ai.condition =
     UNDER_TWO_HOUR          = 83, -- (XI: Forever Offline, 2026-12-10) the target has the effect of a 2-hour ability on (Chainspell, Mighty Strikes ...)
     WEAK_TO            = 84, -- (XI: Forever Offline, 2026-12-10) the target (a monster) takes more of a damage type: argument 1-13 (squad_weakness.h)
     RESISTS_TO         = 85, -- (XI: Forever Offline, 2026-12-10) ... takes less of it
+    HATE_LT            = 86, -- (XI: Forever Offline, 2026-12-13) the member's enmity is below N % of the highest on its enemy
+    HATE_GTE           = 87, -- (XI: Forever Offline, 2026-12-13) ... at least N % of it (100 = it has the most)
+    ENEMY_NAMED        = 88, -- (XI: Forever Offline, 2026-12-13) the enemy has this name: argument squad_rulesets.lua R.nameHash
+    NOT_ENEMY_NAMED    = 89, -- (XI: Forever Offline, 2026-12-13) ... has another name
+    ENEMY_MOVE         = 90, -- (XI: Forever Offline, 2026-12-13) the enemy is readying or using this move: argument R.nameHash
+    JA_READY           = 91, -- (XI: Forever Offline, 2026-12-16) that job ability's recast is not running: JA_ON_COOLDOWN turned round (argument: its id)
+    -- (XI: Forever Offline, alliances) 150 to 179 are reserved for the alliance work; upstream keeps counting up from 91
+    -- (XI: Forever Offline, alliances, 2026-12-13; squad_alliance.h) marks the engine keeps as the rule's own settings ...
+    RULE_SCOPE         = 150, -- whom a party target may mean: 1-3 = that party of the alliance, 4 = the alliance
+    TACTIC_IN          = 151, -- in play only while one of these tactics is on (bits of ALLY_TACTICS)
+    TACTIC_NOT         = 152, -- out of play while one of these tactics is on
+    IN_TURN            = 153, -- one member takes each event, by the role's turn order
+    FREE_TWO_HOUR      = 154, -- a two-hour rule "hold two-hours" does not stop
+    -- ... and conditions about the enemy (as for ENEMY_FAMILY)
+    ENEMY_WATCH        = 155, -- it starts something on a watchlist: argument R.nameHash of the watchlist's name
+    ENEMY_EFFECTS      = 156, -- it has one of up to three effects: argument R.effectsArg
+    ENEMY_KILL_NEXT    = 157, -- it is the first of the kill order
+    -- (XI: Forever Offline, alliances, 2026-12-14) what the Stock sets' alliance rows read
+    NOT_FOUGHT         = 158, -- nobody of the alliance fights the target (a monster), and it is not the kill target
+    READYING_MS_AOE    = 159, -- the target readies a TP move that hits an area (around itself or its target, or a cone)
+    CASTING_MA_AOE     = 160, -- the target casts a spell that hits an area
+    -- (XI: Forever Offline, alliances, 2026-12-14) the member's hate on its enemy is below N % of the tank's (squad_alliance.h
+    -- HateBelowTank; the tank as the target MAIN_TANK means it)
+    HATE_LT_TANK       = 161,
+    MAIN_TANK_NOT_ON   = 162, -- (2026-12-17) nobody the target MAIN_TANK means fights the enemy, or the member is the main tank itself
+    -- (XI: Forever Offline, 2026-12-27, the optional jobs; gambits_container.h)
+    PET_FAR_FROM_ENEMY = 180, -- its pet (a luopan) stands farther than N yalms from the enemy it fights
+    NO_RUNE_FOR_CAST   = 181, -- it has no rune against the element its enemy last cast
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

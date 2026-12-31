@@ -31,6 +31,7 @@
 #include <optional>
 
 class CAbility;
+class CSpell;
 class CBaseEntity;
 class CBattleEntity;
 class CCharEntity;
@@ -90,7 +91,46 @@ public:
     {
         return 0.0f;
     }
+
+    // XI: Forever Offline (2026-12-13) a Raise rule (G_TARGET::PARTY_FALLEN): how far away a fallen member may be when the owner
+    // can walk to it, 0 = it does not walk (a trust; the player's own character is never moved)
+    virtual auto FallenWalkReach() const -> float
+    {
+        return 0.0f;
+    }
+
+    // ... and start, or go on with, that walk for this spell. False when the spell could not be cast there either (MP, recast,
+    // silenced ...) or the walk was given up.
+    // XI: Forever Offline (2026-12-17, the owner: "the chosen range stands, but to cast a spell that would not reach it steps in") how much
+    // further than its spells reach this member may walk for a cast on one target, 0 = it does not; and whether the cast just
+    // refused is being walked to (the rules after it wait, as after a cast)
+    // (2026-12-19, the owner: "mates should be able to step in when a spell or an ability does not reach") abilities too, and one that fights
+    // up close: helps = it is for a member, or puts a monster to sleep; only for those does that one leave its monster
+    // PTarget: who it is for, when that is known (one at a camp does not walk out of it)
+    virtual auto CastWalkReach(bool /* helps */, const CBattleEntity* /* PTarget */ = nullptr) const -> float
+    {
+        return 0.0f;
+    }
+
+    // XI: Forever Offline (2026-12-26) the cast just refused is an area spell the owner now walks in for: said once, to the rule that asked first
+    virtual auto StartedStepIn() -> bool
+    {
+        return false;
+    }
+
+    virtual auto WalkingToCast() -> bool
+    {
+        return false;
+    }
+
+    virtual auto WalkToFallen(CBattleEntity* /* PTarget */, xi::Spell /* spellid */) -> bool
+    {
+        return false;
+    }
 };
+
+// is this a spell that puts its target to sleep (Sleep, Sleepga, the Lullabies, Repose)?
+auto PutsToSleep(CSpell* PSpell) -> bool;
 
 // a trace line for each action the engine asks a host for, while the owner's local var GAMBIT_TRACE is not 0 (squad mates and
 // characters alike: compare a rule on both). kind: "ma", "ja", "ws", "ra", "ms"; ok: the action started

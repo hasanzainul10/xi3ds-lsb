@@ -1,6 +1,6 @@
 -- Craftzilla's rules, in Lua: the same as the XIFO app's src/crafting/engine.ts, which is a port of the server's own
--- src/map/utils/synthutils.cpp (calculateSynthResult, handleMaterialLoss, doSynthSkillUp). No gear, food or guild
--- support: the character's plain skill. One file, three copies that must stay alike (dev/craftzilla/test_craftzilla_game.py
+-- src/map/utils/synthutils.cpp (calculateSynthResult, handleMaterialLoss, doSynthSkillUp). The plain skill, unless the
+-- caller gives the character's bonuses (gear, guild support, food: see skillFor). One file, three copies that must stay alike (dev/craftzilla/test_craftzilla_game.py
 -- checks): the kit's dev/craftzilla/craftzilla_rules.lua, the server's modules/custom/lua/craftzilla_rules.lua and the
 -- add-on's addons-src/craftzilla/rules.lua.
 --
@@ -36,7 +36,8 @@ function R.hqTier(diff)
 end
 
 local HQ_CHANCE = { [0] = 0, 1.5625, 6.25, 25, 50 };
-function R.hqChance(tier, world) return min(HQ_CHANCE[tier] * world.hq, 80); end
+-- (extra: SYNTH_HQ_RATE, in 512ths, added before the world's rate as the server does)
+function R.hqChance(tier, world, extra) return min((HQ_CHANCE[tier] + 100 * (extra or 0) / 512) * world.hq, 80); end
 
 local function ordered(recipe)
     local out = {};
@@ -56,9 +57,14 @@ end
 
 -- (2026-12-04) gear: s.bonus[c] whole skill points the game adds to the skill a recipe is measured against (not to
 -- skill-ups); s.ring[c] a guild craft ring in that craft: +1% success, no HQ. Both optional (the app's engine.ts skillFor).
+-- (2026-12-12) s.up[c], optional: percent more skill-up chance in that craft (a Pankration skill ring: +50), as the
+-- server's doSynthSkillUp multiplies it in.
+-- (2026-12-28) what food, advanced guild support and some gear add, all optional: s.success (percent, SYNTH_SUCCESS_RATE),
+-- s.hq (512ths, SYNTH_HQ_RATE), s.gain (percent points of skill-up chance, SYNTH_SKILL_GAIN) and s.loss, the percent a
+-- material is less likely to be lost: { all = n, element = { [0..7] = n }, craft = { [0..7] = n } } (SYNTH_MATERIAL_LOSS*).
 function R.skillFor(s, c) return s.skill[c] + 10 * ((s.bonus and s.bonus[c]) or 0); end
 local function ringed(s, c) return s.ring ~= nil and s.ring[c] == true; end
-local function successWith(s, c, d) return min(99, R.successRate(d) + (ringed(s, c) and 1 or 0)); end
+local function successWith(s, c, d) return min(99, R.successRate(d) + (s.success or 0) + (ringed(s, c) and 1 or 0)); end
 
 -- the server refuses a recipe more than 15 levels above any of its crafts
 function R.skillOk(recipe, s)
@@ -77,8 +83,8 @@ function R.odds(recipe, s, world)
         tier = min(tier, R.hqTier(d));
         if ringed(s, e[1]) then ring = true; end
     end
-    if ring then return success, 0, 0; end
-    return success, R.hqChance(tier, world), tier;
+    if ring or tier == 0 then return success, 0, 0; end
+    return success, R.hqChance(tier, world, s.hq), tier;
 end
 
 -- one synthesis: 'fail' (and the craft it broke on), 'nq', 'hq1', 'hq2' or 'hq3'
@@ -92,7 +98,7 @@ function R.rollSynth(recipe, s, world, rng)
         if rng() * 100 > successWith(s, e[1], d) then return 'fail', e[1]; end
     end
     if not canHq then return 'nq', -1; end
-    if rng() * 100 > R.hqChance(tier, world) then return 'nq', -1; end
+    if rng() * 100 > R.hqChance(tier, world, s.hq) then return 'nq', -1; end
     if tier <= 1 then return 'hq1', -1; end
     local up = 0;
     for _ = 1, (tier == 2 and 1 or 2) do
@@ -104,14 +110,30 @@ end
 -- base chance (percent) an ingredient is lost in a break; unlisted materials 50; 0 = always kept
 local LOSS = { [489] = 0, [722] = 100, [860] = 100, [1288] = 100, [1289] = 100, [1290] = 100, [1291] = 100, [1292] = 100, [1409] = 100,
                [2169] = 100, [9091] = 0 };
--- the ingredients lost in a break (the crystal is always used up)
-function R.rollLoss(recipe, rng)
+-- the element (0-7) of a crystal or its HQ crystal; nil for anything else
+function R.elementOf(crystal)
+    if crystal >= 4096 + R.HQ_CRYSTAL_STEP then crystal = crystal - R.HQ_CRYSTAL_STEP; end
+    if crystal >= 4096 and crystal <= 4103 then return crystal - 4096; end
+    return nil;
+end
+
+-- how much less likely (percent) a material is lost when the synthesis breaks on `craft`
+function R.lossCut(recipe, s, craft)
+    local l = s and s.loss;
+    if not l then return 0; end
+    local element = R.elementOf(recipe[4]);
+    return (l.all or 0) + (element and l.element and l.element[element] or 0) + (craft and l.craft and l.craft[craft] or 0);
+end
+
+-- the ingredients lost in a break (the crystal is always used up). s and craft (the one it broke on) are optional
+function R.rollLoss(recipe, rng, s, craft)
     rng = rng or math.random;
     local lost = {};
+    local cut = R.lossCut(recipe, s, craft);
     for _, id in ipairs(recipe[5]) do
         local base = LOSS[id] or 50;
         if base ~= 0 then
-            if 1 + floor(rng() * 100) <= max(20, min(100, base)) then lost[#lost + 1] = id; end
+            if 1 + floor(rng() * 100) <= max(20, min(100, base - cut)) then lost[#lost + 1] = id; end
         end
     end
     return lost;
@@ -141,7 +163,9 @@ function R.rollSkillUps(recipe, s, world, outcome, rng)
             else
                 chance = have < 500 and 0.6 or 0.25;
             end
+            chance = chance + (s.gain or 0) / 100;                       -- food (SYNTH_SKILL_GAIN)
             chance = chance * world.rate;
+            chance = chance * (100 + ((s.up and s.up[c]) or 0)) / 100;   -- a skill ring in that craft (s.up, below)
             if outcome == 'fail' then chance = chance / 2; end
             if rng() < chance then
                 local amount = 1;

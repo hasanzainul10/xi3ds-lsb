@@ -129,7 +129,8 @@ check(REPLY_MAX == 140 and #helloLine <= REPLY_MAX, 'the fullest hello line fits
 check(#capsLine <= REPLY_MAX and capsWords('G.caps'):find('healer1', 1, true) == nil and capsWords('G.capsMore'):find('^healer1') ~= nil
         and capsWords('G.capsMore'):find('noteco1', 1, true) ~= nil and capsWords('G.caps'):find('noteco1', 1, true) == nil, -- (later words: item1, ooc1, r65 noteco1)
     'healer1 is on the caps line (' .. #capsLine .. ' bytes), not on the hello line')
-local capsAt, helloAt = gs:find("G.reply(player, w[2], 'caps', more)", 1, true), gs:find("G.reply(player, w[2], 'hello', VERSION", 1, true)
+-- (2026-12-18) the caps lists go out through G.replyCaps, on as many lines as they need (test_v2_body_gambits.lua)
+local capsAt, helloAt = gs:find("G.replyCaps(player, w[2], G.capsMore())", 1, true), gs:find("G.reply(player, w[2], 'hello', VERSION", 1, true)
 check(capsAt ~= nil and helloAt ~= nil and capsAt < helloAt, 'the caps line is sent before the hello line (the editor reads it with the hello answer)')
 local gl = readAll(SERVER .. '/scripts/globals/gambits.lua')
 check(gl:find('HEALER                     = 16', 1, true) and gl:find('IN_ROLE_HEALER     = 65', 1, true) and gl:find('MAGIC_IMMUNE       = 70', 1, true),

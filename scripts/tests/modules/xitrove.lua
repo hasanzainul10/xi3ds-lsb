@@ -45,6 +45,12 @@ local item =
     STORAGE_SLIP   = 29312, -- Rare Ex storage slip
     SMART_GRENADE  = 19202, -- Ex without CanSendAccount
     MOAT_CARP      = 4401,  -- fish exdata
+    TINY_GOLDFISH  = 4310,  -- fish exdata (size, weight, contest entry)
+    SILVER_RING    = 13456, -- inscribable equipment on the fishing list
+    MAIN_GAUCHE    = 19102, -- weapon with weapon skill points (WeaponUnlock)
+    OAK_TABLE      = 24,    -- furnishing
+    FLOWERPOT      = 152,   -- furnishing (flowerpot)
+    MANNEQUIN      = 256,   -- furnishing (mannequin)
 }
 
 local AUGMENTS = '0200' .. '0120' .. '0228' .. string.rep('00', 18) -- kind, augment 1 (id 1 +4), augment 2 (id 2 +5)
@@ -653,9 +659,10 @@ describe('Module: xitrove', function()
             -- (2026-12-03) Exclusive and undeliverable items are stored now (SMART_GRENADE 'ex', AUGURY_SHELL
             -- 'nodelivery' were refused here until then): xitrove_bags.lua has their tests
             { item.LINKPEARL, 'linkshell' },
-            { item.BONBORI, 'furnishing' },
+            -- (2026-12-10) furnishings and everything on the fishing list are stored now (BONBORI 'furnishing',
+            -- MOAT_CARP 'exdata' were refused here until then): see 'stored since 2026-12-10' below
+            { item.MANNEQUIN, 'furnishing' },
             { item.STORAGE_SLIP, 'slip' },
-            { item.MOAT_CARP, 'exdata' },
         }
         for _, c in ipairs(cases) do
             it('refuses item ' .. c[1] .. ' (' .. c[2] .. ') and leaves it alone', function()
@@ -672,6 +679,73 @@ describe('Module: xitrove', function()
                 assert(p:getItemCount(c[1]) == 1, 'item gone')
             end)
         end
+
+        -- (2026-12-10) stored since: everything on the fishing list (fish with their size and weight, a signed ring
+        -- that can be fished up), weapons with weapon skill points, furnishings (not mannequins). Each comes back with
+        -- the very same bytes and signature, also after a relog.
+        local FISH = '0c00' .. '1e00' .. '00' .. string.rep('00', 19) -- size 12, weight 30, not entered in a contest
+        local storedSince =
+        {
+            { item.TINY_GOLDFISH, FISH },
+            { item.MOAT_CARP, nil },
+            { item.SILVER_RING, nil, 'Fishsticks' },
+            { item.MAIN_GAUCHE, nil },
+            { item.OAK_TABLE, nil },
+            { item.BONBORI, nil },
+            { item.FLOWERPOT, nil },
+        }
+        for _, c in ipairs(storedSince) do
+            it('stores item ' .. c[1] .. ' and gives it back unchanged (stored since 2026-12-10)', function()
+                local p      = spawn()
+                local charid = p:getID()
+                p:addItem(c[1])
+                local slot = slotOf(p, c[1])
+                assert(slot, 'fixture: item not given')
+                if c[2] then
+                    XiTroveTest.setInventoryExtraDb(charid, slot, c[2])
+                    p:gotoZone(xi.zone.GM_HOME)
+                    slot = slotOf(p, c[1])
+                end
+                if c[3] then
+                    assert(XiTroveTest.setMemorySignature(p, slot, c[3]), 'fixture: signature')
+                end
+                local original = XiTroveTest.memoryItem(p, slot)
+                assert(c[3] == nil or original.signature == c[3], 'fixture: signature not set')
+
+                local view = XiTroveInvSlot(p, slot)
+                assert(view.ok and view.policy == '', 'policy: ' .. tostring(view.policy))
+                local r = put(p, slot)
+                assert(r.ok, 'put: ' .. tostring(r.code))
+                assert(p:getItemCount(c[1]) == 0, 'still in the inventory')
+                local stored = XiTroveTest.troveRows(accidOf(p))[1]
+                assert(stored.extra == original.extra, 'stored extra differs: ' .. stored.extra .. ' vs ' .. original.extra)
+                assert(stored.signature == original.signature, 'stored signature differs')
+
+                local t = take(p, r.row)
+                assert(t.ok, 'take: ' .. tostring(t.code))
+                local back = XiTroveTest.memoryItem(p, t.slot)
+                assert(back.itemId == c[1] and back.extra == original.extra and back.signature == original.signature, 'withdrawn item differs')
+
+                p:gotoZone(xi.zone.GM_HOME)
+                local relog = XiTroveTest.memoryItem(p, slotOf(p, c[1]))
+                assert(relog and relog.extra == original.extra and relog.signature == original.signature, 'relog differs')
+            end)
+        end
+
+        it('refuses a fish entered in a fishing contest', function()
+            local p      = spawn()
+            local charid = p:getID()
+            p:addItem(item.TINY_GOLDFISH)
+            local slot = slotOf(p, item.TINY_GOLDFISH)
+            XiTroveTest.setInventoryExtraDb(charid, slot, '0c00' .. '1e00' .. '01' .. string.rep('00', 19))
+            p:gotoZone(xi.zone.GM_HOME)
+            slot = slotOf(p, item.TINY_GOLDFISH)
+            local view = XiTroveInvSlot(p, slot)
+            assert(view.policy == 'exdata', 'policy: ' .. tostring(view.policy))
+            local before = snapshot(p)
+            assert(XiTrovePut(p, newReqId(), slot, item.TINY_GOLDFISH, 1, view.fp).code == 'exdata', 'put')
+            assertSame(before, snapshot(p), 'state after a refused contest fish')
+        end)
 
         it('refuses an active Magian trial item', function()
             local p = spawn()
@@ -1403,7 +1477,7 @@ describe('Module: xitrove', function()
             assertSame(dbRows, invRowsOf(charid, item.FIRE_CRYSTAL), 'the logout wrote the inventory')
             -- the logout completes; the test engine cannot log the same character in again afterwards (a real client goes
             -- back through the login server), so the next login is the LoadChar path the relog tests (T12) exercise
-            assert(leftZoneAfterFailClosed('T' .. charid), 'the server did not take the character out of the zone')
+            assert(leftZoneAfterFailClosed(p:getName()), 'the server did not take the character out of the zone')
         end)
 
         it('a memory change that cannot follow a known commit fails closed; logout writes nothing stale (T11)', function()
@@ -1448,7 +1522,7 @@ describe('Module: xitrove', function()
                 end
 
                 assertSame(dbRows, XiTroveTest.inventoryRows(charid), op .. ': the logout wrote the inventory')
-                assert(leftZoneAfterFailClosed('T' .. charid), op .. ': the server did not take the character out of the zone')
+                assert(leftZoneAfterFailClosed(p:getName()), op .. ': the server did not take the character out of the zone')
             end
         end)
 

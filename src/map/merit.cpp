@@ -56,7 +56,7 @@ Merit_t                                                 meritDefaults[kMeritPack
 // a regular or Randomized character gets the later caps of the game's own data/merits.yaml (HP 15, attributes 15, group
 // 2 five each and ten a job, ...) for every merit the era keeps, still earned with merit points. What an upgrade does
 // stays the era's (values, the spells group 2 teaches), merits the era switches off stay off, and the level caps on how
-// many upgrades count are unchanged (10 at 75). Iron, Steel and Silver keep the era caps.
+// many upgrades count are unchanged (10 at 75). Iron, Steel, Silver and Era keep the era caps.
 xi::data::Merits                   expandedData{};
 std::unordered_map<uint16, size_t> expandedIndexById;   // merit id -> its entry in expandedData
 std::unordered_map<uint16, uint16> expandedCategoryMax; // category id -> its later total
@@ -65,7 +65,7 @@ bool                               expandedLoaded = false;
 auto expandedFor(const CCharEntity* PChar) -> bool
 {
     return expandedLoaded && PChar != nullptr && settings::get<uint8>("map.MERIT_CAPS_EXPANDED") != 0 &&
-           !hardcoreutils::isHardcore(hardcoreutils::mode(PChar));
+           !hardcoreutils::isHardcore(hardcoreutils::mode(PChar)) && !hardcoreutils::isEra(hardcoreutils::mode(PChar));
 }
 
 // a merit grants only what it names, so sharing a name with a spell grants nothing

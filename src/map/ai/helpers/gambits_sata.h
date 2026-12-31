@@ -145,6 +145,28 @@ inline auto MayHoldOpenWindow(const int64_t sinceOpening, const int64_t effectMs
     return remaining >= needed;
 }
 
+// ---------------------------------------------------------------- (2026-12-14, Discord Jaymz) weapon skills by rules
+// "She closes without Sneak Attack though it is up": with weapon skills by rules the mate was never counted as a closer, so its
+// weapon skill rule went alone the moment the window opened, a tick after the same rule had asked for the ability. The rule says
+// Sneak Attack first, so here the weapon skill waits for the ability that was asked for, while the close still lands with the
+// safety margin after it (CloserSaStep Use: to 5.2 s); then it goes alone. The rules look again every RuleHoldPassMs meanwhile.
+//   requested  the ability was asked for this same opening and the squad has not dropped the request
+//   blocked    the squad refuses requests now (it could not place the mate)
+constexpr int64_t RuleHoldPassMs = 400;
+
+inline auto RuleCloseWaits(const bool byRules, const bool requested, const bool blocked, const int64_t sinceOpening, const int64_t effectMs,
+                           const int64_t animMs) -> bool
+{
+    return byRules && requested && !blocked && sinceOpening >= CloseWindowDelayMs && CloserSaStep(sinceOpening, effectMs, animMs) == CloseSa::Use;
+}
+
+// The rules run every 2-3 s: the first look at a window could be 3 s late, too late for the ability. One pass at once when the
+// window opens (asked: it had that pass already).
+inline auto RuleClosePassDue(const bool paired, const bool asked, const uint16_t tp, const int64_t sinceOpening, const int64_t effectMs) -> bool
+{
+    return paired && !asked && tp >= 1000 && sinceOpening > CloseWindowDelayMs && sinceOpening < effectMs;
+}
+
 // ---------------------------------------------------------------- (2026-11-23, final batch, from the DEV diagnostics)
 // I-B. A request the rule's own gate made for THIS opening (rules pass, CloserSaStep not TooLate, no earlier rule acted on
 // that pass) is completed on the tick the squad reports the thief in position, instead of waiting 2-3 s for the next rules
@@ -193,6 +215,13 @@ inline auto WithdrawAfterWeaponSkill(const bool managed, const uint32_t pending,
     return managed && pending != 0 && pending == requestedFor && sameOpening && ready == pending && !effectOn;
 }
 
+// (2026-12-14) near enough for a position-free Sneak/Trick Attack: 4 yalms, or as far as the mate's swing reaches when that is
+// more (squad_jobs.lua J.inSwingReach). A character stands at the enemy's hitbox + 0.8 yalms: 4.0 and more from a large monster.
+inline auto InSwingReach(const float distance, const float meleeRange) -> bool
+{
+    return distance < 4.0f || distance <= meleeRange;
+}
+
 // ---------------------------------------------------------------- (2026-12-08, Discord Tetsu / the owner) SA + TA together
 // Sneak Attack AND Trick Attack before the weapon skill. After the first paired ability, on the tick its animation is over
 // (the tick the weapon skill would otherwise start), the OTHER of the two is used when it can be; the weapon skill follows
@@ -201,13 +230,33 @@ inline auto WithdrawAfterWeaponSkill(const bool managed, const uint32_t pending,
 //                  behind the enemy, behind the tank - no stacking there)
 //   tried          the second ability was already tried for this weapon skill
 //   closerOpening  a skillchain opening this mate closes is on the target: the close comes first, one ability at most
+//                  (2026-12-14: with weapon skills by rules only when the second one no longer fits: StackLeavesClose)
 //   otherEffectOn  the other ability's effect is already on; otherKnown the mate has it at its level; otherOnRecast
 //   otherRuleHolds a rule of the mate's set that uses the other ability has its conditions met now
-//   inReach        in melee reach of the enemy (and, for Trick Attack, the enemy is fighting someone)
+//   inReach        in melee reach of the enemy (InSwingReach; and, for Trick Attack, the enemy is fighting someone)
 inline auto MayStack(const bool positionFree, const bool tried, const bool closerOpening, const bool otherEffectOn, const bool otherKnown,
                      const bool otherOnRecast, const bool otherRuleHolds, const bool inReach, const uint16_t tp) -> bool
 {
     return positionFree && !tried && !closerOpening && !otherEffectOn && otherKnown && !otherOnRecast && otherRuleHolds && inReach && tp >= 1000;
+}
+
+// (2026-12-14, the owner: a player uses two abilities much faster, "but not too fast") a character's second ability need not wait
+// for the first one's whole animation: the server lets a player go on as soon as the first has acted. Never sooner than
+// StackMinGapMs after the first was used, so the two are always apart (0.8 s with map ticks of 400 ms). The weapon skill
+// still waits for the last ability's animation (AbilityEndsThisTick).
+//   character     a character (New mate or bot); a Trust keeps the whole animation
+//   completed     the first ability has acted; effectOn its effect is on (paralyzed: nothing to add to)
+constexpr int64_t StackMinGapMs = 700;
+
+inline auto StackDue(const bool character, const bool pairedAbilityState, const bool completed, const bool effectOn, const int64_t msSinceUse) -> bool
+{
+    return character && pairedAbilityState && completed && effectOn && msSinceUse >= StackMinGapMs;
+}
+
+// (2026-12-14) weapon skills by rules: the second ability still fits before the close, with the same safety margin after it
+inline auto StackLeavesClose(const bool byRules, const int64_t sinceOpening, const int64_t effectMs, const int64_t animMs) -> bool
+{
+    return byRules && CloserSaStep(sinceOpening, effectMs, animMs) == CloseSa::Use;
 }
 
 // The mate's normal attacks are paused from the paired ability's use until the weapon skill has gone (or the follow-up
@@ -219,6 +268,26 @@ constexpr uint32_t AttackPauseMs = 6500;
 inline auto AttackPauseOver(const bool paused, const bool followUp, const bool pastLimit) -> bool
 {
     return paused && (!followUp || pastLimit);
+}
+
+// XI: Forever Offline (2026-12-21, Discord Jaymz "SATA WS": "SA > TA > auto > WS", about 1 s) the weapon skill has been asked
+// for, but asking is not starting: a character's request can be reported as used before its state is entered. Until it has
+// started, or the effect is gone (used or worn off), the pause stays. waiting: asked for and not seen starting yet;
+// started: the weapon skill state is the current one; effectOn: Sneak or Trick Attack is on the mate.
+inline auto WeaponSkillAwaitOver(const bool waiting, const bool started, const bool effectOn) -> bool
+{
+    return waiting && (started || !effectOn);
+}
+
+// XI: Forever Offline (2026-12-21, Discord Jaymz "/ra gambit steps on ws gambit": Sneak Attack, then a ranged attack rule, then the
+// weapon skill) while Sneak or Trick Attack is on and its weapon skill is pending (or asked for and not started), no rule acts but
+// the weapon skill rows and the support rules (cures, status cures, buffs): nothing else may come in between or use the effect.
+// pending: a paired ability's weapon skill is pending or asked for; effectOn: Sneak or Trick Attack is on the mate, or the ability
+// was just used by a rule above on the same pass (its effect lands with its state: a ranged attack row started together with it).
+// weaponSkillRule: a weapon skill row, counted only once the effect is on (before that the follow-up starts the weapon skill).
+inline auto OtherRulesWait(const bool pending, const bool effectOn, const bool supportRule, const bool weaponSkillRule) -> bool
+{
+    return pending && effectOn && !supportRule && !weaponSkillRule;
 }
 
 } // namespace gambits::sata

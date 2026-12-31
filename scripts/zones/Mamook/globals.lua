@@ -58,6 +58,31 @@ local function tryLockpick(player, npc, trade)
 end
 
 -----------------------------------
+-- For small groups. Three locked doors stand between the red bell's gate and the battle for the Astral
+-- Candescence. Nobody can carry more than one key, and nothing up there leaves another. On retail every member brings one.
+-- With fewer than three people the key doesn't break on those doors
+-----------------------------------
+local function keyStaysWhole(player, npc)
+    local door = npc:getName()
+    if not xi.besieged.isOn() or door ~= '_1t7' and door ~= '_1t9' and door ~= '_1ta' then
+        return false
+    end
+
+    local people = 0
+    for _, member in pairs(player:getAlliance()) do
+        if
+            member:getZoneID() == player:getZoneID() and
+            member:isPC() and
+            not (type(BotIsBot) == 'function' and BotIsBot(member:getID()))
+        then
+            people = people + 1
+        end
+    end
+
+    return people < 3
+end
+
+-----------------------------------
 -- Trading to attempt to open a locked Ebony Door
 -- lockedSideOfDoor (boolean) true if player is trading from the locked side
 -----------------------------------
@@ -74,6 +99,11 @@ mamookGlobal.onTradeEbonyDoor = function(player, npc, trade, lockedSideOfDoor)
     -- handle the Tanscale Key
     if npcUtil.tradeMatches(trade, { { xi.item.MAMOOK_TANSCALE_KEY, 1 } }) then
         npc:openDoor(15)
+
+        if keyStaysWhole(player, npc) then
+            return
+        end
+
         player:showText(npc, bit.bor(ID.text.KEY_BREAKS, 0x8000), xi.item.MAMOOK_TANSCALE_KEY, 0, 14, 65344, false, false)
         player:tradeComplete()
         return

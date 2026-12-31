@@ -35,6 +35,12 @@ function L.mayUse(mate, abilityId)
     end
 
     local owner = A.ownerOf(mate)
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") whose merits count: a body with the Owner Merits
+    -- perk off its own (squad_ability_rules.lua A.meritHolder)
+    if type(A.meritHolder) == 'function' then
+        owner = A.meritHolder(owner, mate)
+    end
+
     local m = { job = mate:getMainJob(), level = mate:getMainLvl(), subJob = mate:getSubJob() or 0, subLevel = mate:getSubLvl() or 0, owner = owner }
     local why = A.reason(m, abilityId)
     return why == nil, why

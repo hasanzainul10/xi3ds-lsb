@@ -106,6 +106,11 @@ SQUAD_PUPPET = {
         melee = { frame = 'valoredge', maneuvers = { 'fire', 'thunder', 'wind' } },
         harlequin = { frame = 'harlequin', maneuvers = { 'fire', 'wind', 'light' } },
     },
+    FRAMES = { harlequin = { id = 32 }, valoredge = { id = 33 } },
+    HEADS = { harlequin = { id = 1 }, valoredge = { id = 2 } },
+    presetWanted = function(name)
+        return { maneuvers = name == 'melee' and { 1, 5, 3 } or { 1, 3, 7 } }
+    end,
     maneuverAbility = function(e)
         return 140 + e
     end,
@@ -353,6 +358,29 @@ check(#b.spawned == 0 and #b.attacked == 0, 'ruled: no pet called or sent by bot
 b = bot({ job = xi.job.BST, lvl = 30 })
 Pets.fight(b, {}, enemy)
 check(#b.spawned == 1 and #b.attacked == 1, 'not ruled: the pet is called and sent as before')
+do
+    local bst = bot({ job = xi.job.BST, lvl = 30, pet = pet({}), target = enemy })
+    local st, attempts, blocked = {}, 0, true
+    function bst:petAttack(target)
+        attempts = attempts + 1
+        if not blocked then self.pet.target = target end
+    end
+
+    Pets.fight(bst, st, enemy)
+    check(attempts == 1 and not bst.pet.target, 'a blocked petAttack returns normally without engaging')
+    blocked, clock = false, clock + 1
+    Pets.fight(bst, st, enemy)
+    check(attempts == 2 and bst.pet.target == enemy, 'the first free turn retries instead of waiting ten seconds')
+    clock = clock + 1
+    Pets.fight(bst, st, enemy)
+    check(attempts == 2, 'a successful order retains the ordinary resend interval')
+    blocked, bst.target = true, mob(5002)
+    check(not Pets.command(bst, C.FIGHT) and bst.pet.target == enemy, 'a blocked switch must not start a Gambit wait')
+    blocked = false
+    check(Pets.command(bst, C.FIGHT) and bst.pet.target == bst.target, 'the next Fight can switch to the requested target')
+    blocked, bst.pet.target = true, nil
+    check(not Pets.command(bst, C.FIGHT), 'a blocked first Fight must not count as done')
+end
 b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 300 }) }))
 local mark = #abilities
 Pets.fight(b, {}, enemy)
@@ -451,6 +479,39 @@ check(Pets.command(b, C.REWARD) == true and not rewarded(mark) and b.pet.hp > 40
     'Reward: no Pet Food: the pet is tended as before (no Reward)')
 local hpAfter = b.pet.hp
 check(Pets.command(b, C.REWARD) == false and b.pet.hp == hpAfter, 'Reward: no Pet Food: the free tending waits Reward\'s 90 s before the next')
+-- a crystal next to the Pet Food in the bag: only the Pet Food's level is asked (getReqLvl on a crystal crashes the map
+-- server), and the Pet Food is put on for Reward
+b = bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) })
+b.getEquipID = function() return 0 end
+local askedCrystal, equipped = false, nil
+b.getEquipID = function() return equipped or 0 end
+local crystal = { getID = function() return 4096 end, getReqLvl = function() askedCrystal = true return 0 end }
+local food = { getID = function() return 17016 end, getReqLvl = function() return 12 end }
+b.getItems = function() return { crystal, food } end
+b.equipItem = function(_, id) equipped = id end
+mark = #abilities
+check(Pets.command(b, C.REWARD) == true and rewarded(mark) and equipped == 17016, 'Reward: Pet Food found in a bag with a crystal')
+check(not askedCrystal, 'Reward: the crystal\'s level is never asked (getReqLvl is for gear only)')
+do
+    local oldAbility, calls = BotAbility, 0
+    -- equipItem returns no success value. A refused swap leaves the jug in Ammo.
+    equipped = 17860
+    b.equipItem = function() end
+    mark = #abilities
+    check(not Pets.command(b, C.REWARD) and not rewarded(mark), 'Reward waits if the jug stays equipped')
+    check(b.pet.hp == 400 and b:getLocalVar('BOT_PET_TEND_AT') == 0, 'a pending swap gives no free heal')
+    b.equipItem = function(_, id) equipped = id end
+    BotAbility = function() calls = calls + 1 return false end
+    check(not Pets.command(b, C.REWARD) and calls == 1 and equipped == 17016, 'a rejected Reward is still pending')
+    check(b.pet.hp == 400 and b:getLocalVar('BOT_PET_TEND_AT') == 0, 'rejected packets do not grant free healing')
+    BotAbility = oldAbility
+    check(Pets.command(b, C.REWARD) and rewarded(mark), 'Reward retries once food and ability are available')
+    local original, foods = xi.equipment, xi.job_utils.beastmaster.petFoodData
+    foods[17017], equipped = {}, 17017
+    xi.equipment = { getUsableEquipID = function() return equipped == 17017 and 0 or equipped end }
+    check(Pets.command(b, C.REWARD) and equipped == 17016, 'after level sync, replace unusable pet food')
+    xi.equipment, foods[17017] = original, nil
+end
 b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) }))
 b.hasRecast = function() return true end
 mark = #abilities

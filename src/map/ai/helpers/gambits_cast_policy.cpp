@@ -45,11 +45,85 @@ auto IsCompanionCaster(const CBattleEntity* PMember) -> bool
     return PMember->objtype == TYPE_PC && ContainerOf(const_cast<CBattleEntity*>(PMember)) != nullptr;
 }
 
+namespace
+{
+
+// the spell as trust_cast_gate.h weighs it
+auto GateOf(CSpell* PSpell) -> trust::castgate::Buff
+{
+    auto family = static_cast<uint16>(PSpell->getSpellFamily());
+    // (2026-12-26) spells that share a family without doing the same: each -na removes something else, and a Stun does not
+    // stand in for a Bind
+    if (PSpell->isNa() || PSpell->getSpellFamily() == xi::SpellFamily::Status)
+    {
+        family = 0;
+    }
+
+    const auto aoe  = PSpell->getAOE();
+    const bool area = PSpell->getRadius() > 0.0f && (aoe == xi::SpellAoe::Radial || aoe == xi::SpellAoe::Conal || aoe == xi::SpellAoe::Pianissimo);
+    return { .id = static_cast<uint16>(PSpell->getID()), .family = family, .area = area };
+}
+
+} // namespace
+
+auto CoveredByAnother(CCharEntity* PMaster, const CBattleEntity* PTarget, CSpell* PSpell) -> bool
+{
+    if (PMaster == nullptr || PSpell == nullptr)
+    {
+        return false;
+    }
+
+    bool covered = false;
+    // clang-format off
+    PMaster->ForPartyWithTrusts([&](const CBattleEntity* PMember)
+    {
+        if (covered || !IsCompanionCaster(PMember) || !PMember->PAI->IsCurrentState<CMagicState>())
+        {
+            return;
+        }
+
+        auto* PState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
+        auto* PCast  = PState->GetSpell();
+        if (PCast == nullptr)
+        {
+            return;
+        }
+
+        const bool sameTarget = PTarget != nullptr && PTarget == PState->target().resolve();
+        covered = (PSpell->isBuff() && trust::castgate::BuffWaits(GateOf(PSpell), GateOf(PCast), sameTarget)) ||
+                  (PSpell->isDebuff() && trust::castgate::DebuffWaits(GateOf(PSpell), GateOf(PCast), sameTarget)) ||
+                  (PSpell->isCure() && sameTarget && PTarget->GetHPP() > 50);
+    });
+    // clang-format on
+    return covered;
+}
+
+auto AnotherCasts(CCharEntity* PMaster, const CBattleEntity* POwner, const xi::SpellFamily family) -> bool
+{
+    if (PMaster == nullptr)
+    {
+        return false;
+    }
+
+    bool casts = false;
+    // clang-format off
+    PMaster->ForPartyWithTrusts([&](const CBattleEntity* PMember)
+    {
+        if (casts || PMember == POwner || !IsCompanionCaster(PMember) || !PMember->PAI->IsCurrentState<CMagicState>())
+        {
+            return;
+        }
+
+        auto* PCast = static_cast<CMagicState*>(PMember->PAI->GetCurrentState())->GetSpell();
+        casts       = PCast != nullptr && PCast->getSpellFamily() == family;
+    });
+    // clang-format on
+    return casts;
+}
+
 // (moved here unchanged from CTrustController::Cast, 2026-12-05: POwner is any battle entity, PMaster and squadRules are given)
 auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CSpell* PSpell, const bool squadRules) -> std::optional<EntityId>
 {
-    const auto spellid = PSpell->getID();
-
     const auto validTargets = PSpell->getValidTarget();
     const bool songOnSelf   = PSpell->getSpellGroup() == xi::SpellGroup::Song && (validTargets & xi::TargetType::Self) != xi::TargetType::None &&
                               (validTargets & xi::TargetType::Enemy) == xi::TargetType::None && PSpell->getAOE() != xi::SpellAoe::None &&
@@ -77,67 +151,7 @@ auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CS
         }
     }
 
-    const auto PTarget      = castTarget.resolve<CBattleEntity>();
-    const auto PSpellFamily = PSpell->getSpellFamily();
-    bool       canCast      = true;
-
-    // clang-format off
-    PMaster->ForPartyWithTrusts(
-        [&](const CBattleEntity* PMember)
-    {
-        if (IsCompanionCaster(PMember) && PMember->PAI->IsCurrentState<CMagicState>())
-        {
-            const auto MState = static_cast<CMagicState*>(PMember->PAI->GetCurrentState());
-
-            if (MState)
-            {
-                const auto MSpell       = MState->GetSpell();
-                const auto MTarget      = MState->target().resolve();
-                const auto MSpellFamily = MSpell->getSpellFamily();
-                const auto MSpellID     = MSpell->getID();
-
-                if (PSpell->isBuff())
-                {
-                    // (B4, 2026-11-25) trust_cast_gate.h: family 0 is "this spell only", and two mates casting a self-only buff
-                    // each on herself (Blink, Aquaveil) no longer wait for each other
-                    const auto selfOnly = [](const CSpell* S)
-                    {
-                        return S->getValidTarget() == xi::TargetType::Self && S->getAOE() != xi::SpellAoe::Radial && S->getSpellGroup() != xi::SpellGroup::Song;
-                    };
-                    const trust::castgate::Buff want{ .id = static_cast<uint16>(spellid), .family = static_cast<uint16>(PSpellFamily), .selfOnly = selfOnly(PSpell) };
-                    const trust::castgate::Buff other{ .id = static_cast<uint16>(MSpellID), .family = static_cast<uint16>(MSpellFamily), .selfOnly = selfOnly(MSpell) };
-                    if (trust::castgate::BuffWaits(want, other, PTarget != nullptr && PTarget == MTarget))
-                    {
-                        canCast = false;
-                    }
-                }
-                if (PSpell->isCure())
-                {
-                    if (PTarget && PTarget == MTarget && PTarget->GetHPP() > 50)
-                    {
-                        canCast = false;
-                    }
-                }
-                if (PSpell->isDebuff())
-                {
-                    if (PSpellFamily == MSpellFamily && spellid <= MSpellID)
-                    {
-                        canCast = false;
-                    }
-                }
-                if (PSpell->isNa())
-                {
-                    if (PSpellFamily == MSpellFamily && spellid == MSpellID)
-                    {
-                        canCast = false;
-                    }
-                }
-            }
-        }
-    });
-    // clang-format on
-
-    if (!canCast)
+    if (CoveredByAnother(PMaster, castTarget.resolve<CBattleEntity>(), PSpell))
     {
         return std::nullopt;
     }

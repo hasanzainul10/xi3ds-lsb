@@ -280,7 +280,7 @@ end
 check(true, 'first roll: the first five mates are five different races, a sixth a different race and gender (20 squads)')
 -- (2026-11-29) turning the random squad on fills every free squad slot with a new level 1 mate; mates already there stay
 do
-    xi.squad = xi.squad or {}; xi.squad.MAX_SLOTS = 9
+    xi.squad = xi.squad or {}; xi.squad.MAX_SLOTS = 18
     local roster = { { id = 801, slot = 3, name = 'Kept', mjob = 5, sjob = 0, race = 1, face = 0, jobs = {} } }
     local nextId, levels = 900, {}
     GetSquad = function() return roster end
@@ -296,8 +296,8 @@ do
     local slots, names = {}, {}
     for _, r in ipairs(roster) do slots[r.slot] = true; names[r.name] = true end
     local n = 0; for _ in pairs(names) do n = n + 1 end
-    check(#roster == 9 and n == 9, 'random squad on: all 9 slots filled, every name different')
-    for s = 1, 9 do assert(slots[s], 'slot ' .. s .. ' empty') end
+    check(#roster == 18 and n == 18, 'random squad on: all 18 slots filled, every name different')
+    for s = 1, 18 do assert(slots[s], 'slot ' .. s .. ' empty') end
     check(roster[1].name == 'Kept' and roster[1].slot == 3, 'the mate already there is kept in its slot')
     local lv1 = true; for id, v in pairs(levels) do if v[2] ~= 1 then lv1 = false end end
     check(lv1, 'the new mates start at level 1')
@@ -327,18 +327,38 @@ do
         firsts[f] = true
     end
     check(differ, 'every mate in the filled squad starts on a different job')
-    check((fp.vars['[HC]RSFilled'] or 0) == 1, 'the squad is marked filled (it is not made again at log in)')
+    check((fp.vars['[HC]RSFilled'] or 0) == 3, 'the squad is marked filled (it is not made again at log in)')
     -- a new Randomized character that chose the random squad, with no mates yet: its first log in fills the squad
     roster = {}
     GetSquad = function() return roster end
     local lp = newPlayer(151, 'Freshling'); lp.vars['[HC]Mode'] = 4; lp.vars['[HC]RSquad'] = 1
     xi.player.onGameIn(lp, true, false)
     runTimers()
-    check(#roster == 9 and (lp.vars['[HC]RSFilled'] or 0) == 1, 'first log in with the random squad on: 9 new mates')
+    check(#roster == 18 and (lp.vars['[HC]RSFilled'] or 0) == 3, 'first log in with the random squad on: 18 new mates')
     local again = #roster
     roster = {}
     xi.player.onGameIn(lp, false, false); runTimers()
     check(#roster == 0, 'later log ins do not make mates again')
+    -- (2026-12-14, Hurami) a character filled before the top-up (Filled 1) with free slots: its next log in fills them, once
+    roster = {}
+    for i = 1, 3 do roster[i] = { id = 700 + i, slot = i, name = 'Old' .. i, race = 1, face = 0, mjob = 1, sjob = 0 } end
+    local op = newPlayer(152, 'Oldtimer'); op.vars['[HC]Mode'] = 4; op.vars['[HC]RSFilled'] = 1
+    xi.player.onGameIn(op, false, false); runTimers()
+    check(#roster == 18 and (op.vars['[HC]RSFilled'] or 0) == 3, 'one-time top-up: 3 mates become 18 at the next log in')
+    check(roster[1].name == 'Old1' and roster[3].name == 'Old3', 'the mates it had are kept')
+    table.remove(roster, 18)
+    xi.player.onGameIn(op, false, false); runTimers()
+    check(#roster == 17, 'the top-up happens once: a mate let go later is not made again')
+    -- a squad that the earlier top-up (Filled 2) left at 9: the next log in fills the other 9
+    roster = {}
+    for i = 1, 9 do roster[i] = { id = 720 + i, slot = i, name = 'Nine' .. i, race = 1, face = 0, mjob = 1, sjob = 0 } end
+    local np = newPlayer(154, 'Niner'); np.vars['[HC]Mode'] = 4; np.vars['[HC]RSFilled'] = 2
+    xi.player.onGameIn(np, false, false); runTimers()
+    check(#roster == 18 and (np.vars['[HC]RSFilled'] or 0) == 3, 'a squad of 9 from before gets slots 10-18 filled once')
+    local zp = newPlayer(153, 'Zoner'); zp.vars['[HC]Mode'] = 4; zp.vars['[HC]RSFilled'] = 1
+    roster = {}
+    xi.player.onGameIn(zp, false, true); runTimers()
+    check(#roster == 0 and (zp.vars['[HC]RSFilled'] or 0) == 1, 'not when changing areas')
     roster = {}
     SetSquadJob = nil
 end
@@ -376,7 +396,7 @@ do
     SetSquadJob = function() end
     local function mateById(id) for _, mm in ipairs(GetSquad()) do if mm.id == id then return mm end end end
 
-    local kp = newPlayer(160, 'Keeper'); kp.vars['[HC]Mode'] = 4; kp.vars['[HC]RSFilled'] = 1
+    local kp = newPlayer(160, 'Keeper'); kp.vars['[HC]Mode'] = 4; kp.vars['[HC]RSFilled'] = 3
     put(951, 1, 'Dhima', 1, 0); kp.vars['[HC]RSLook951'] = 7 * 1000 + 14 * 10 + 1; kp.vars['[HC]RSJobs951'] = 2
     put(952, 2, 'Newcomer', 1, 0)                                                    -- not rolled yet
     put(953, 3, 'Faurel', 3, 5); kp.vars['[HC]RSLook953'] = 3 * 1000 + 5 * 10 + 2    -- its row is right already
@@ -419,8 +439,8 @@ do
     -- a new squad made by Fate: the rows carry the rolled looks from the start
     rows, writes = {}, {}
     local np = newPlayer(161, 'Fresh'); np.vars['[HC]Mode'] = 4
-    xi.squad = xi.squad or {}; xi.squad.MAX_SLOTS = 9
-    check(H.fillRandomSquad(np) == 9, 'Fate fills a new squad')
+    xi.squad = xi.squad or {}; xi.squad.MAX_SLOTS = 18
+    check(H.fillRandomSquad(np) == 18, 'Fate fills a new squad')
     local same, n = true, 0
     for id, r in pairs(rows) do
         n = n + 1
@@ -428,7 +448,7 @@ do
         if r.race ~= math.floor(look / 1000) or r.face ~= math.floor(look / 10) % 100 or r.race < 1 or r.race > 8 or r.face > 15 then same = false end
         if look % 10 < 1 or look % 10 > 3 then same = false end
     end
-    check(n == 9 and same, 'each new mate\'s row has the race and face that were rolled for it (no placeholder)')
+    check(n == 18 and same, 'each new mate\'s row has the race and face that were rolled for it (no placeholder)')
     before = #writes
     check(H.randomSquadKeepLooks(np) == 0 and #writes == before, 'so there is nothing left to put right at log in')
 

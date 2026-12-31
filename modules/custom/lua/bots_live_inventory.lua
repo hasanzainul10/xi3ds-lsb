@@ -15,7 +15,7 @@
 --
 -- When it runs:
 --   * town: before each gear check (bots.lua town life, job changes), at most once per TOWN_GAP per bot;
---   * field: every FIELD_CHECK seconds, a bot outside town below INV.RESERVE free tidies ('loot': merge, gear to the
+--   * field: roughly every five seconds, a bot outside town below INV.RESERVE free tidies ('loot': merge, gear to the
 --     wardrobes, junk only below HARD_MIN), at most once per LOOT_GAP.
 --   * trade: when a player offers it a trade (C1 addendum) and it has fewer than INV.TRADE_ROOM free, every time.
 --     Town: put away and sell; field: trash known cheap junk (and, with no slot at all, its least valuable item). If it
@@ -47,6 +47,19 @@ L.inventoryInstalled = true
 
 local TOWN_GAP = 300
 local LOOT_GAP = 60
+
+-- (2026-12-15, the owner: mate inventory) asks the recruit kit (squad_recruit_kit.lua) about a squad mate's body: false
+-- without the kit (a free bot player, or a server without squad recruits)
+local function kitSays(bot, what)
+    local R = rawget(xi, 'recruits')
+    local K = type(R) == 'table' and rawget(R, 'kit') or nil
+    if type(K) ~= 'table' or type(K[what]) ~= 'function' then
+        return false
+    end
+
+    local ok, yes = pcall(K[what], bot)
+    return ok and yes == true
+end
 
 -- what its craft uses: bots_craft.lua's own rule (materials of recipes near its craft level, its wanted() :606),
 -- for a bots_craft.lua that doesn't export C.usesMaterial yet (HANDOFF L10 integration 2)
@@ -190,7 +203,7 @@ end
 local upstreamScrollUse = xi.bots.scrollUse
 if type(upstreamScrollUse) == 'function' then
     xi.bots.scrollUse = function(bot, itemId, ...)
-        local scrollsOn = type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn()
+        local scrollsOn = type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn(bot)
         if L.mode('inventory') ~= 'on' or not scrollsOn or type(INV.scrollUse) ~= 'function' then
             return upstreamScrollUse(bot, itemId, ...)
         end
@@ -204,10 +217,8 @@ if type(upstreamScrollUse) == 'function' then
     end
 end
 
--- field: a bag getting full outside town (loot, rewards). A free-slot count per online bot every FIELD_CHECK seconds
+-- field: a bag getting full outside town (loot, rewards). A free-slot count per online bot roughly every five seconds
 -- (no C++ scan): the tidy itself runs only below the reserve, at most once per LOOT_GAP per bot.
-local FIELD_CHECK = 5
-local lastField = 0
 local UPKEEP = 300 -- (seconds between two upkeeps of one bot: dress, learn scrolls; the user: a catch-all every few minutes)
 local SHOP_GAP = 300 -- (seconds between two gear checks of a party bot in town)
 local lastShop = {}
@@ -216,97 +227,70 @@ local withPlayer = INV.withPlayer
 local seenLevel, nextUpkeep = {}, {} -- [botId] = job * 100 + level last seen / os.time() of its next upkeep
 -- (2026-12-02 session A2: a scroll won in the field waited for the next town visit or a full bag) a bot that just got a
 -- spell scroll (bots_live_loot.lua's pool trace calls xi.botsLearnSoon) learns it as soon as it is out of combat
-INV.learnQueue = INV.learnQueue or {} -- [botId] = os.time() it got a scroll
+INV.learnQueue = INV.learnQueue or {} -- [botId] = timestamp when it got a scroll
 xi.botsLearnSoon = function(bot)
-    INV.learnQueue[bot:getID()] = os.time()
+    INV.learnQueue[bot:getID()] = GetSystemTime()
 end
 
-local function fieldTick()
-    if
-        L.mode('inventory') == 'off' or
-        type(BotList) ~= 'function' or
-        os.time() - lastField < FIELD_CHECK
-    then
+local function fieldBot(id, bot)
+    -- (2026-12-02 field review: a bot in a party never runs upstream's gear check) a level or job change -
+    -- a level up, a Level Sync on or off, a new job - may make gear and scrolls it carries usable: it dresses
+    -- and learns soon; and every UPKEEP seconds (spread) the same, for anything else it got in the field
+    -- (a casket, a quest reward, a craft)
+    pcall(function()
+        local now = os.time()
+        local key = bot:getMainJob() * 100 + bot:getMainLvl()
+        nextUpkeep[id] = nextUpkeep[id] or now + math.random(60, UPKEEP)
+        if (seenLevel[id] and seenLevel[id] ~= key) or now >= nextUpkeep[id] then
+            nextUpkeep[id] = now + UPKEEP
+            if type(xi.botsDressSoon) == 'function' then
+                pcall(xi.botsDressSoon, bot)
+            end
+
+            xi.botsLearnSoon(bot)
+        end
+
+        seenLevel[id] = key
+    end)
+    if bot:isEngaged() then
         return
     end
 
-    lastField = os.time()
+    -- (review 3) in town: the full tidy (a bot in a party never runs the town gear check it hangs on)
+    if INV.inTown(bot) then
+        run(bot, 'town', TOWN_GAP, true)
+        -- (2026-12-02, the user: party bots shop in town too - also while they wait there after a death or a
+        -- trip to change jobs) upstream's gear check runs only for bots on their own: a bot in a real
+        -- player's party runs it here, at most every SHOP_GAP seconds (supplies first, then gear)
+        -- (2026-12-03 review: watch must change nothing) the gear check with inventory on; with only the supplies
+        -- features on (ammo, ninjatools), the supplies restock alone
+        -- (2026-12-15, the owner: mate inventory) a squad mate's body at world levels 1 and 2 shops for nothing:
+        -- its outfit, food, supplies and bag are the squad's (squad_recruit_kit.lua K.kitBag). With the "Supplies"
+        -- perk off it still buys its ammunition and ninja tools (no ranged weapon, no scrolls)
+        local mate = kitSays(bot, 'kitBag')
+        if mate and kitSays(bot, 'buysSupplies') and (lastShop[id] or 0) + SHOP_GAP <= os.time() and
+            type(L.restockSupplies) == 'function' and withPlayer(bot)
+        then
+            lastShop[id] = os.time()
+            pcall(L.restockSupplies, bot, { noRanged = true })
+        elseif not mate and withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
+            if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
+                lastShop[id] = os.time()
+                if type(L.buyEssentials) == 'function' then
+                    pcall(L.buyEssentials, bot)
+                end
 
-    for id, at in pairs(INV.learnQueue) do
-        local okB, bot = pcall(GetPlayerByID, id)
-        if not okB or not bot or os.time() - at > 600 or L.mode('inventory') ~= 'on' then
-            INV.learnQueue[id] = nil
-        elseif not bot:isEngaged() and type(INV.learnNow) == 'function' then
-            INV.learnQueue[id] = nil
-            INV.DRY = false
-            pcall(INV.learnNow, bot)
-            -- (2026-12-05) and a Corsair die it looted (spells from scrolls on: bots_party.lua P.learnDice)
-            if type(xi.bots.learnDice) == 'function' then
-                pcall(xi.bots.learnDice, bot)
+                pcall(GR.check, bot, true)
+            elseif
+                (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and
+                type(L.restockSupplies) == 'function'
+            then
+                lastShop[id] = os.time()
+                pcall(L.restockSupplies, bot)
             end
         end
-    end
-
-    for id, row in pairs(BotList() or {}) do
-        if row.online then
-            pcall(function()
-                local bot = GetPlayerByID(id)
-                if not bot then
-                    return
-                end
-
-                -- (2026-12-02 field review: a bot in a party never runs upstream's gear check) a level or job change -
-                -- a level up, a Level Sync on or off, a new job - may make gear and scrolls it carries usable: it dresses
-                -- and learns soon; and every UPKEEP seconds (spread) the same, for anything else it got in the field
-                -- (a casket, a quest reward, a craft)
-                pcall(function()
-                    local now = os.time()
-                    local key = bot:getMainJob() * 100 + bot:getMainLvl()
-                    nextUpkeep[id] = nextUpkeep[id] or now + math.random(60, UPKEEP)
-                    if (seenLevel[id] and seenLevel[id] ~= key) or now >= nextUpkeep[id] then
-                        nextUpkeep[id] = now + UPKEEP
-                        if type(xi.botsDressSoon) == 'function' then
-                            pcall(xi.botsDressSoon, bot)
-                        end
-
-                        xi.botsLearnSoon(bot)
-                    end
-
-                    seenLevel[id] = key
-                end)
-                if bot:isEngaged() then
-                    return
-                end
-
-                -- (review 3) in town: the full tidy (a bot in a party never runs the town gear check it hangs on)
-                if INV.inTown(bot) then
-                    run(bot, 'town', TOWN_GAP, true)
-                    -- (2026-12-02, the user: party bots shop in town too - also while they wait there after a death or a
-                    -- trip to change jobs) upstream's gear check runs only for bots on their own: a bot in a real
-                    -- player's party runs it here, at most every SHOP_GAP seconds (supplies first, then gear)
-                    -- (2026-12-03 review: watch must change nothing) the gear check with inventory on; with only the supplies
-                    -- features on (ammo, ninjatools), the supplies restock alone
-                    if withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
-                        if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
-                            lastShop[id] = os.time()
-                            if type(L.buyEssentials) == 'function' then
-                                pcall(L.buyEssentials, bot)
-                            end
-
-                            pcall(GR.check, bot, true)
-                        elseif
-                            (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and
-                            type(L.restockSupplies) == 'function'
-                        then
-                            lastShop[id] = os.time()
-                            pcall(L.restockSupplies, bot)
-                        end
-                    end
-                elseif bot:getFreeSlotsCount() < INV.RESERVE then
-                    run(bot, 'loot', LOOT_GAP)
-                end
-            end)
-        end
+    elseif bot:getFreeSlotsCount() < INV.RESERVE then
+        run(bot, 'loot', LOOT_GAP)
     end
 end
 
@@ -333,14 +317,7 @@ do
 end
 
 if xi.bots and type(xi.bots.onTick) == 'function' then
-    L.extend(xi.bots, 'onTick', 'inventory', function(onTick, ...)
-        pcall(fieldTick)
-        if next(INV.learning or {}) and type(INV.checkLearning) == 'function' then
-            pcall(INV.checkLearning)
-        end
-
-        return onTick(...)
-    end)
+    require('modules/custom/lua/bots_bag_upkeep').install(L, INV, fieldBot)
 end
 
 -- trade: a player offered it a trade (bots.cpp's hook in the gift open step, about 1.5 s after the request)
@@ -386,8 +363,19 @@ if xi.bots then
                 text = string.format('heads up, I only have room for %d thing%s right now (gil takes a slot too)', free, free == 1 and '' or 's')
             end
 
+            -- (2026-12-18, Discord Tetsu "Squad Chat OFF Sends Tells After Trade") a squadmate's body sends no tell: its
+            -- squad answers a trade in party chat (v2/items.lua)
+            local v2 = rawget(xi, 'v2')
+            local member = type(v2) == 'table' and v2.member or nil
+            local okH, owner = false, nil
+            if type(member) == 'table' and type(member.heldBy) == 'function' then
+                okH, owner = pcall(member.heldBy, bot:getID())
+            end
+
+            local squadBody = okH and owner ~= nil
+
             -- (2026-12-04 review: watch changes nothing the player sees) the tell only when 'on'
-            if mode == 'on' then
+            if mode == 'on' and not squadBody then
                 BotTell(bot:getID(), from, text)
             end
 

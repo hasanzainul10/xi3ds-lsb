@@ -33,6 +33,7 @@
 #include "packets/s2c/0x0b4_config.h"
 #include "enums/chat_message_type.h"
 #include "packets/s2c/0x017_chat_std.h"
+#include "status_effect_container.h"
 #include "utils/charutils.h"
 
 auto GP_CLI_COMMAND_CONFIG::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
@@ -62,16 +63,20 @@ void GP_CLI_COMMAND_CONFIG::process(MapSession* PSession, CCharEntity* PChar) co
     }
 
     // Flag set if the client is away. (/away)
-    // (XI: Forever Offline, 2026-12-01, the user: "take away the /away command") the away mark is the permadeath
-    // Randomized shield now (hardcoreutils::modeMarks): /away is not kept, and the player is told so
-    if (this->AwayFlg && value)
+    // (XI: Forever Offline, 2026-12-18) /away is the game's own again: the permadeath Randomized shield no longer
+    // borrows the away mark (hardcoreutils::modeMarks).
+    if (this->AwayFlg && PChar->playerConfig.AwayFlg != value)
     {
-        PChar->playerConfig.AwayFlg = false;
-        PChar->pushPacket<GP_SERV_COMMAND_CHAT_STD>(PChar, MESSAGE_SYSTEM_3, "/away is not used in XI: Forever Offline.");
+        updated                     = true;
+        PChar->playerConfig.AwayFlg = value;
     }
 
     // Flag set if the client is anon. (/anon)
-    if (this->AnonymityFlg && PChar->playerConfig.AnonymityFlg != value)
+    // Block turning /anon on during Level Sync.
+    // https://www.playonline.com/pcd/verup/ff11/detail/3654/detail.html
+    // https://www.playonline.com/pcd/verup/ff11us/detail/3661/detail.html
+    if (this->AnonymityFlg && PChar->playerConfig.AnonymityFlg != value &&
+        (!value || !PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync)))
     {
         updated                          = true;
         PChar->playerConfig.AnonymityFlg = value;

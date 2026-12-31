@@ -19,6 +19,7 @@
 ===========================================================================
 */
 
+#include "map_progress.h"
 #include "packets/s2c/0x057_weather.h"
 
 #include "data/datasets/zones/mobs/dataset.h"
@@ -33,12 +34,13 @@
 namespace
 {
 
-constexpr std::uint16_t WeatherCycle = 2160;
-
 using ZoneSettingsDataset = xi::data::datasets::zones::settings::Dataset;
 using MobsDataset         = xi::data::datasets::zones::mobs::Dataset;
 using NpcsDataset         = xi::data::datasets::zones::npcs::Dataset;
 using RegionsDataset      = xi::data::datasets::zones::regions::Dataset;
+
+// Weather set by a GM has no roll, so it uses the shortest fade of most retail zones.
+constexpr uint16 kManualWeatherFade = 6;
 
 } // namespace
 
@@ -58,6 +60,8 @@ using RegionsDataset      = xi::data::datasets::zones::regions::Dataset;
 #include <filesystem>
 
 #include "battlefield.h"
+#include "conflict_entry.h"
+#include "conflict_instance.h"
 #include "enums/loot_recast.h"
 #include "ipc_client.h"
 #include "latent_effect_container.h"
@@ -114,12 +118,14 @@ CZone::CZone(Scheduler& scheduler, MapConfig config, const xi::ZoneId ZoneID, co
 
     LoadZoneSettings(settings);
     LoadZoneLines(settings);
-    LoadZoneWeather();
 }
 
 CZone::~CZone()
 {
     TracyZoneScoped;
+
+    // A match's Lua cleanup looks up the zone's NPCs, so it goes before the entity lists.
+    conflict_.reset();
 
     destroy(m_TreasurePool);
     destroy(m_zoneEntities);
@@ -187,6 +193,11 @@ auto CZone::weather() -> WeatherContainer&
 auto CZone::weather() const -> const WeatherContainer&
 {
     return weather_;
+}
+
+auto CZone::weatherPool() const -> xi::WeatherPool
+{
+    return weatherPool_;
 }
 
 auto CZone::spawnHandler() const -> SpawnHandler&
@@ -377,46 +388,6 @@ void CZone::LoadZoneLines(const std::optional<xi::data::ZoneSettings>& settings)
     }
 }
 
-/*************************************************************************
- *                                                                        *
- *  Loads weather for the zone from zone_bweather SQL Table               *
- *                                                                        *
- *  xi::Weather is a rotating pattern of 2160 vanadiel days for each zone.    *
- *  It's stored as a blob of 2160 16-bit values, each representing 1 day  *
- *  starting from day 0 and storing 3 5-bit weather values each.          *
- *                                                                        *
- *              0        00000       00000        00000                   *
- *              ^        ^^^^^       ^^^^^        ^^^^^                   *
- *          padding      normal      common       rare                    *
- *                                                                        *
- *************************************************************************/
-
-void CZone::LoadZoneWeather()
-{
-    TracyZoneScoped;
-
-    const auto rset = db::preparedStmt("SELECT weather "
-                                       "FROM zone_weather "
-                                       "WHERE zone = ? LIMIT 1",
-                                       m_zoneID);
-    FOR_DB_SINGLE_RESULT(rset)
-    {
-        uint16_t weatherBlob[WeatherCycle]{};
-
-        db::extractFromBlob(rset, "weather", weatherBlob);
-        for (uint16 i = 0; i < WeatherCycle; i++)
-        {
-            if (weatherBlob[i])
-            {
-                const auto w_normal = static_cast<xi::Weather>(weatherBlob[i] >> 10);
-                const auto w_common = static_cast<xi::Weather>((weatherBlob[i] >> 5) & 0x1F);
-                const auto w_rare   = static_cast<xi::Weather>(weatherBlob[i] & 0x1F);
-                weather_.addEntry(i, ZoneWeather(w_normal, w_common, w_rare));
-            }
-        }
-    }
-}
-
 void CZone::LoadZoneSettings(const std::optional<xi::data::ZoneSettings>& settings)
 {
     TracyZoneScoped;
@@ -442,6 +413,7 @@ void CZone::LoadZoneSettings(const std::optional<xi::data::ZoneSettings>& settin
             m_zoneMusic.m_bSongM    = settings->Music.BattleParty;
             m_tax                   = static_cast<uint16>(settings->Tax * 100); // tax for bazaar
             m_miscMask              = settings->Misc;
+            weatherPool_            = settings->Weather;
             m_zoneType              = settings->Type;
             navMeshData_            = settings->NavMesh;
         }
@@ -616,6 +588,18 @@ auto CZone::addRoamRegion(std::string name, RoamRegion region) -> const RoamRegi
     return entry->second.get();
 }
 
+auto CZone::conflict() const -> ConflictInstance*
+{
+    return conflict_.get();
+}
+
+void CZone::setConflict(Box<ConflictInstance> conflict)
+{
+    // The old match is torn down before the new one is installed.
+    conflict_.reset();
+    conflict_ = std::move(conflict);
+}
+
 void CZone::LoadXiMesh()
 {
     TracyZoneScoped;
@@ -703,6 +687,15 @@ void CZone::InsertTriggerArea(std::unique_ptr<ITriggerArea>&& triggerArea)
     }
 }
 
+auto CZone::isPointInTriggerArea(const uint32 triggerAreaId, const float x, const float y, const float z) const -> bool
+{
+    return std::ranges::any_of(m_triggerAreaList,
+                               [&](const auto& triggerArea)
+                               {
+                                   return triggerArea->getTriggerAreaID() == triggerAreaId && triggerArea->isPointInside(x, y, z);
+                               });
+}
+
 /************************************************************************
  *                                                                       *
  *  We are looking for a monster for a party. For monsters grouped       *
@@ -727,9 +720,9 @@ void CZone::TransportDepart(const uint16 boundary, const xi::ZoneId prevZoneId, 
     m_zoneEntities->TransportDepart(boundary, prevZoneId, transport);
 }
 
-void CZone::DisembarkAll()
+void CZone::DisembarkAll(const std::string_view transport)
 {
-    m_zoneEntities->DisembarkAll();
+    m_zoneEntities->DisembarkAll(transport);
 }
 
 void CZone::updateCharLevelRestriction(CCharEntity* PChar)
@@ -779,82 +772,81 @@ void CZone::SetWeather(const xi::Weather weather)
         return;
     }
 
-    m_zoneEntities->WeatherChange(weather);
-
-    const auto   cycleTime  = vanadiel_time::now().time_since_epoch() % xi::vanadiel_clock::days(WeatherCycle);
-    const uint32 changeTime = static_cast<uint32>(std::chrono::floor<xi::vanadiel_clock::minutes>(cycleTime).count());
-    weather_.set(weather, changeTime);
-
-    m_zoneEntities->PushPacket(nullptr, CHAR_INZONE, std::make_unique<GP_SERV_COMMAND_WEATHER>(changeTime, weather, xirand::GetRandomNumber(4, 28)));
+    applyWeather({
+        .startMinute = xi::weather::cycleMinute(earth_time::now()),
+        .weather     = weather,
+        .fade        = kManualWeatherFade,
+    });
 }
 
-void CZone::UpdateWeather()
+void CZone::applyWeather(const xi::weather::WeatherChange& change)
+{
+    m_zoneEntities->WeatherChange(change.weather);
+    weather_.set(change);
+    m_zoneEntities->PushPacket(nullptr, CHAR_INZONE, std::make_unique<GP_SERV_COMMAND_WEATHER>(change.startMinute, change.weather, change.fade));
+}
+
+void CZone::StartWeather(const xi::weather::WeatherSchedule& schedule)
 {
     TracyZoneScoped;
 
-    vanadiel_time::time_point CurrentVanaDate   = vanadiel_time::now(); // Current Vanadiel time
-    vanadiel_time::time_point nextVanaMidnight  = vanadiel_time::get_next_midnight(CurrentVanaDate);
-    vanadiel_time::time_point StartFogVanaDate  = nextVanaMidnight - xi::vanadiel_clock::days(1) + xi::vanadiel_clock::hours(2); // Vanadiel timestamp of 2 AM in minutes
-    vanadiel_time::time_point EndFogVanaDate    = StartFogVanaDate + xi::vanadiel_clock::hours(5);                               // Vanadiel timestamp of 7 AM in minutes
-    vanadiel_time::duration   WeatherNextUpdate = 0s;
-    uint32                    WeatherDay        = 0;
-    uint8                     WeatherChance     = 0;
+    const auto minute = xi::weather::cycleMinute(earth_time::now());
+    weather_.set(schedule.before(minute));
+    applyWeather(schedule.at(minute));
+    luautils::OnZoneWeatherChange(GetID(), weather_.current());
 
-    // Random time between 3 minutes and 30 minutes for the next weather change
-    WeatherNextUpdate = std::chrono::seconds(xirand::GetRandomNumber(180, 1801));
+    scheduler_.postToMainThread(followWeather(schedule));
+}
 
-    // Calculate what day we are on since the start of vanadiel time
-    WeatherDay = vanadiel_time::count_days(CurrentVanaDate.time_since_epoch());
+#ifdef XI_LITE
+void CZone::StartWeather(std::shared_ptr<const xi::weather::WeatherSchedule> schedule)
+{
+    TracyZoneScoped;
 
-    // The weather starts over again every 2160 days
-    WeatherDay = WeatherDay % WeatherCycle;
+    weatherSchedule_ = std::move(schedule);
+    weatherAlive_    = std::make_shared<const bool>(true);
 
-    // Get a random number to determine which weather effect we will use
-    WeatherChance = xirand::GetRandomNumber(100);
+    const auto minute = xi::weather::cycleMinute(earth_time::now());
+    weather_.set(weatherSchedule_->before(minute));
+    applyWeather(weatherSchedule_->at(minute));
+    luautils::OnZoneWeatherChange(GetID(), weather_.current());
 
-    const ZoneWeather weatherType = weather_.entryForDay(static_cast<uint16>(WeatherDay));
+    scheduler_.postToMainThread(followPoolWeather(weatherAlive_));
+}
 
-    auto selectedWeather = xi::Weather::None;
-
-    // 15% chance for rare weather, 35% chance for common weather, 50% chance for normal weather
-    // * Percentages were generated from a 6 hour sample and rounded down to closest multiple of 5*
-    if (WeatherChance < 15) // 15% chance to have the weather_rare
+auto CZone::followPoolWeather(std::weak_ptr<const bool> alive) -> Task<void>
+{
+    while (!scheduler_.closeRequested() && !alive.expired())
     {
-        selectedWeather = weatherType.rare;
-    }
-    else if (WeatherChance < 50) // 35% chance to have weather_common
-    {
-        selectedWeather = weatherType.common;
-    }
-    else
-    {
-        selectedWeather = weatherType.normal;
-    }
-
-    // This check is incorrect, fog is not simply a time of day, though it may consistently happen in SOME zones
-    // (Al'Taieu likely has it every morning, while Atohwa Chasm can have it at random any time of day)
-    if ((CurrentVanaDate >= StartFogVanaDate) &&
-        (CurrentVanaDate < EndFogVanaDate) &&
-        (selectedWeather < xi::Weather::HotSpell) &&
-        !((GetTypeMask() & xi::ZoneType::City) != xi::ZoneType::Unknown))
-    {
-        selectedWeather = xi::Weather::Fog;
-        // Force the weather to change by 7 am
-        WeatherNextUpdate = EndFogVanaDate - CurrentVanaDate;
-    }
-
-    SetWeather(selectedWeather);
-    luautils::OnZoneWeatherChange(GetID(), selectedWeather);
-
-    scheduler_.postToMainThread(
-        [this, duration = std::chrono::duration_cast<earth_time::duration>(WeatherNextUpdate)]() -> Task<void>
+        co_await scheduler_.yieldFor(weatherSchedule_->untilNext(earth_time::now()));
+        if (alive.expired())
         {
-            co_await scheduler_.yieldFor(duration);
-            if (!this->weather().isStatic())
-            {
-                this->UpdateWeather();
-            }
-        });
+            co_return;
+        }
+
+        const auto& change = weatherSchedule_->at(xi::weather::cycleMinute(earth_time::now()));
+        if (change != weather_.latest())
+        {
+            applyWeather(change);
+            luautils::OnZoneWeatherChange(GetID(), change.weather);
+        }
+    }
+}
+#endif
+
+auto CZone::followWeather(const xi::weather::WeatherSchedule& schedule) -> Task<void>
+{
+    while (!scheduler_.closeRequested())
+    {
+        co_await scheduler_.yieldFor(schedule.untilNext(earth_time::now()));
+
+        const auto& change = schedule.at(xi::weather::cycleMinute(earth_time::now()));
+        if (change != weather_.latest())
+        {
+            applyWeather(change);
+            luautils::OnZoneWeatherChange(GetID(), change.weather);
+        }
+    }
 }
 
 /************************************************************************
@@ -1030,11 +1022,21 @@ auto CZone::ZoneServer(timer::time_point tick) -> Task<void>
 #endif
 
     co_await m_zoneEntities->ZoneServer(tick);
+    const auto zoneNumber = static_cast<std::uint16_t>(GetID());
 
     if (m_BattlefieldHandler != nullptr)
     {
+        map_progress::mark(map_progress::Step::ZoneBattlefield, zoneNumber);
         m_BattlefieldHandler->HandleBattlefields(tick);
     }
+
+    if (conflict_)
+    {
+        map_progress::mark(map_progress::Step::ZoneConflict, zoneNumber);
+        conflict_->Tick(tick);
+    }
+
+    map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
 
     co_return;
 }
@@ -1159,7 +1161,10 @@ void CZone::createZoneTimers()
         kSpawnHandlerInterval,
         [this]() -> Task<void>
         {
+            const auto zoneNumber = static_cast<std::uint16_t>(GetID());
+            map_progress::mark(map_progress::Step::ZoneSpawn, zoneNumber);
             this->spawnHandler().Tick(timer::now());
+            map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
             co_return;
         });
 
@@ -1180,7 +1185,10 @@ void CZone::createZoneTimers()
 #ifdef XI_LITE
             const zoneutils::ZoneRun run(this);
 #endif
+            const auto zoneNumber = static_cast<std::uint16_t>(GetID());
+            map_progress::mark(map_progress::Step::ZoneTriggers, zoneNumber);
             co_await this->CheckTriggerAreas();
+            map_progress::mark(map_progress::Step::ZoneDone, zoneNumber);
         });
 }
 
@@ -1254,7 +1262,7 @@ void CZone::CharZoneIn(CCharEntity* PChar)
 
     if (!((m_zoneType & xi::ZoneType::Instanced) != xi::ZoneType::Unknown))
     {
-        charutils::ClearTempItems(PChar);
+        charutils::ClearTempItems(PChar, SendUpdate::No);
         PChar->PInstance = nullptr;
     }
 
@@ -1352,12 +1360,24 @@ void CZone::CharZoneIn(CCharEntity* PChar)
         }
     }
 
+    // The mirror of the ZoneOut in CharZoneOut, so a player who zoned or relogged picks the match back up.
+    if (conflict_)
+    {
+        std::ignore = conflict_->TryRejoinPlayer(PChar);
+    }
+
     moduleutils::OnCharZoneIn(PChar);
 }
 
 void CZone::CharZoneOut(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
+    // A Conflict match only speaks for players standing in its zone.
+    if (PChar->conflictEntry != nullptr)
+    {
+        PChar->conflictEntry->ZoneOut();
+    }
 
     for (const auto& triggerArea : m_triggerAreaList)
     {

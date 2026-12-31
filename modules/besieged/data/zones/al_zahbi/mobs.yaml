@@ -1,0 +1,13 @@
+# The gates of Al Zahbi in Besieged. Since January 2026 every hit takes 1 HP. How many they have now isn't known, so these are GUESSES
+
+templates:
+
+  Bastion_Gate:
+    attributes:
+      stats:
+        hp: 100
+
+  City_Gate:
+    attributes:
+      stats:
+        hp: 50

@@ -24,9 +24,6 @@
 #include "ai/ai_container.h"
 #include "ai/states/ability_state.h"
 #include "ai/states/weaponskill_state.h"
-#include "common/database.h"
-#include "common/types/flat_hash_map.h"
-#include "common/types/hash_map.h"
 #include "common/utils.h"
 #include "data/enums/automaton_frame.h"
 #include "data/enums/automaton_head.h"
@@ -38,8 +35,14 @@
 #include "recast_container.h"
 #include "status_effect_container.h"
 #include "utils/battleutils.h"
+#include "utils/dataset_loader.h"
 #include "utils/itemutils.h"
 #include "utils/puppetutils.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -485,6 +488,14 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
         }
     }
 
+    // A distant or unavailable ally must not displace a reachable cure target.
+    const auto canHeal = [&](CBattleEntity* PMember)
+    {
+        return PMember && PMember->isAlive() &&
+               PMember->loc.zone == PAutomaton->loc.zone && PMember->PBattlefield == PAutomaton->PBattlefield &&
+               PMember->GetHPP() <= threshold && distance(PAutomaton->loc.p, PMember->loc.p) < 20.0f;
+    };
+
     // Prioritize hate
     if (haveHate)
     {
@@ -492,14 +503,14 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
         { // Automaton only heals itself when <= 50%
             PCastTarget = PAutomaton;
         }
-        else if (PAutomaton->PMaster->GetHPP() <= threshold && distance(PAutomaton->loc.p, PAutomaton->PMaster->loc.p) < 20)
+        else if (canHeal(PAutomaton->PMaster))
         {
             PCastTarget = PAutomaton->PMaster;
         }
     }
     else
     {
-        if (PAutomaton->PMaster->GetHPP() <= threshold)
+        if (canHeal(PAutomaton->PMaster))
         {
             PCastTarget = PAutomaton->PMaster;
         }
@@ -517,11 +528,10 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
             uint16 highestEnmity = 0;
             partyOwner(PAutomaton->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
             {
-                if (PMember->id != PAutomaton->PMaster->id)
+                if (PMember != PAutomaton->PMaster && canHeal(PMember))
                 {
                     auto enmity_obj = enmityList->find(PMember->id);
-                    if (enmity_obj != enmityList->end() && highestEnmity < enmity_obj->second.CE + enmity_obj->second.VE && PMember->GetHPP() <= threshold &&
-                        distance(PAutomaton->loc.p, PAutomaton->PMaster->loc.p) < 20)
+                    if (enmity_obj != enmityList->end() && highestEnmity < enmity_obj->second.CE + enmity_obj->second.VE)
                     {
                         highestEnmity = enmity_obj->second.CE + enmity_obj->second.VE;
                         PCastTarget   = PMember;
@@ -533,12 +543,9 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
         {
             partyOwner(PAutomaton->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
             {
-                if (PMember->id != PAutomaton->PMaster->id && distance(PAutomaton->loc.p, PAutomaton->PMaster->loc.p) < 20)
+                if (PMember != PAutomaton->PMaster && canHeal(PMember))
                 {
-                    if (PMember->GetHPP() <= threshold)
-                    {
-                        PCastTarget = PMember;
-                    }
+                    PCastTarget = PMember;
                 }
             });
         }
@@ -1554,9 +1561,7 @@ auto CAutomatonController::TryTPMove() -> bool
 
     if (PAutomaton->health.tp >= 1000)
     {
-        const auto& FrameSkills = battleutils::GetMobSkillList(PAutomaton->m_MobSkillList);
-
-        std::vector<CMobSkill*> validSkills;
+        std::vector<std::pair<CMobSkill*, uint16>> validSkills; // skill and the level it needs
 
         // load the skills that the automaton has access to with it's skill
         xi::SkillType skilltype = xi::SkillType::AutomatonMelee;
@@ -1566,31 +1571,35 @@ auto CAutomatonController::TryTPMove() -> bool
             skilltype = xi::SkillType::AutomatonRanged;
         }
 
-        for (auto skillid : FrameSkills)
+        for (const auto& weaponSkill : automaton::GetWeaponSkills())
         {
-            auto* PSkill = battleutils::GetMobSkill(skillid);
-            if (PSkill && PAutomaton->GetSkill(skilltype) >= PSkill->getParam() && PSkill->getParam() != -1 &&
-                distance(PAutomaton->loc.p, PTarget->loc.p) < PSkill->getRadius())
+            if (!std::ranges::contains(weaponSkill.Frames, PAutomaton->frame()) || PAutomaton->GetSkill(skilltype) < weaponSkill.SkillLevel)
             {
-                validSkills.emplace_back(PSkill);
+                continue;
+            }
+
+            auto* PSkill = battleutils::GetMobSkill(weaponSkill.Id);
+            if (PSkill && distance(PAutomaton->loc.p, PTarget->loc.p) < PSkill->getRadius())
+            {
+                validSkills.emplace_back(PSkill, weaponSkill.SkillLevel);
             }
         }
 
-        int16      currentSkill     = -1;
-        CMobSkill* PWSkill          = nullptr;
-        int8       currentManeuvers = -1;
+        uint16     currentSkillLevel = 0;
+        CMobSkill* PWSkill           = nullptr;
+        int8       currentManeuvers  = -1;
 
         // Follows most matching maneuvers, then highest skill requirement, then highest skill ID.
-        auto hasSkillPriority = [&](const CMobSkill* PNewSkill, int8 newManeuvers)
+        auto hasSkillPriority = [&](const CMobSkill* PNewSkill, uint16 newSkillLevel, int8 newManeuvers)
         {
             if (newManeuvers != currentManeuvers)
             {
                 return newManeuvers > currentManeuvers;
             }
 
-            if (PNewSkill->getParam() != currentSkill)
+            if (newSkillLevel != currentSkillLevel)
             {
-                return PNewSkill->getParam() > currentSkill;
+                return newSkillLevel > currentSkillLevel;
             }
 
             return PWSkill && PNewSkill->getID() > PWSkill->getID();
@@ -1626,9 +1635,9 @@ auto CAutomatonController::TryTPMove() -> bool
                     }
                 }
 
-                for (auto* PSkill : validSkills)
+                for (const auto& [PSkill, skillLevel] : validSkills)
                 {
-                    if (hasSkillPriority(PSkill, 1))
+                    if (hasSkillPriority(PSkill, skillLevel, 1))
                     {
                         std::list<xi::SkillchainType> skillProperties;
                         skillProperties.emplace_back(static_cast<xi::SkillchainType>(PSkill->getPrimarySkillchain()));
@@ -1636,9 +1645,9 @@ auto CAutomatonController::TryTPMove() -> bool
                         skillProperties.emplace_back(static_cast<xi::SkillchainType>(PSkill->getTertiarySkillchain()));
                         if (battleutils::FormSkillchain(resonanceProperties, skillProperties) != xi::SkillchainType::None)
                         {
-                            currentManeuvers = 1;
-                            currentSkill     = PSkill->getParam();
-                            PWSkill          = PSkill;
+                            currentManeuvers  = 1;
+                            currentSkillLevel = skillLevel;
+                            PWSkill           = PSkill;
                         }
                     }
                 }
@@ -1647,14 +1656,14 @@ auto CAutomatonController::TryTPMove() -> bool
 
         if (!attemptChain || (currentManeuvers == -1 && PAutomaton->PMaster && PAutomaton->PMaster->health.tp < PAutomaton->getMod(xi::Mod::AUTO_TP_EFFICIENCY)))
         {
-            for (auto* PSkill : validSkills)
+            for (const auto& [PSkill, skillLevel] : validSkills)
             {
                 int8 maneuvers = luautils::OnAutomatonAbilityCheck(PTarget, PAutomaton, PSkill);
-                if (maneuvers > -1 && hasSkillPriority(PSkill, maneuvers))
+                if (maneuvers > -1 && hasSkillPriority(PSkill, skillLevel, maneuvers))
                 {
-                    currentManeuvers = maneuvers;
-                    currentSkill     = PSkill->getParam();
-                    PWSkill          = PSkill;
+                    currentManeuvers  = maneuvers;
+                    currentSkillLevel = skillLevel;
+                    PWSkill           = PSkill;
                 }
             }
         }
@@ -1711,65 +1720,62 @@ namespace automaton
 namespace
 {
 
-FlatHashMap<xi::Spell, AutomatonSpell, EnumClassHash> autoSpellList;
-std::vector<xi::Spell>                                naSpells;
-HashMap<uint16, AutomatonAbility>                     autoAbilityList;
+// Both sorted by id.
+std::vector<xi::data::AutomatonWeaponSkillData> weaponSkills;
+std::vector<xi::data::AutomatonSpellData>       spells;
+
+auto findSpell(const xi::Spell spellId) -> const xi::data::AutomatonSpellData*
+{
+    const auto it = std::ranges::find(spells, spellId, &xi::data::AutomatonSpellData::Id);
+    if (it == spells.end())
+    {
+        return nullptr;
+    }
+
+    return &*it;
+}
 
 } // namespace
 
-void LoadAutomatonSpellList()
+void LoadAutomatonData()
 {
-    const auto rset = db::preparedStmt("SELECT spellid, skilllevel, heads, enfeeble, immunity, removes FROM automaton_spells");
+    auto pets    = xi::data::loadDataset<xi::data::datasets::pets::Dataset>();
+    weaponSkills = std::move(pets.AutomatonWeaponSkills);
+    spells       = std::move(pets.AutomatonSpells);
 
-    FOR_DB_MULTIPLE_RESULTS(rset)
+    for (const auto& entry : sorted_directory_iterator<std::filesystem::directory_iterator>("./scripts/actions/abilities/pets/automaton"))
     {
-        xi::Spell id = rset->get<xi::Spell>("spellid");
-
-        AutomatonSpell PSpell{
-            .skilllevel = rset->get<uint16>("skilllevel"),
-            .heads      = rset->get<uint8>("heads"),
-            .enfeeble   = rset->get<xi::StatusEffect>("enfeeble"),
-            .immunity   = rset->get<xi::Immunity>("immunity"),
-            .removes    = {}, // Will handle in a moment
-        };
-
-        uint32 removes = rset->get<uint32>("removes");
-        while (removes > 0)
+        if (entry.extension() == ".lua")
         {
-            PSpell.removes.emplace_back(static_cast<xi::StatusEffect>(removes & 0xFF));
-            removes = removes >> 8;
+            luautils::LoadLuaObjectFromFile(entry.relative_path().generic_string());
         }
-
-        if (!PSpell.removes.empty())
-        {
-            naSpells.emplace_back(id);
-        }
-
-        autoSpellList[id] = std::move(PSpell);
     }
+}
+
+auto GetWeaponSkills() -> const std::vector<xi::data::AutomatonWeaponSkillData>&
+{
+    return weaponSkills;
 }
 
 auto CanUseSpell(CAutomatonEntity* PCaster, const xi::Spell spellid) -> bool
 {
-    const AutomatonSpell& PSpell = autoSpellList[spellid];
-    return (PCaster->GetSkill(xi::SkillType::AutomatonMagic) >= PSpell.skilllevel) && (PSpell.heads & (1 << (static_cast<uint8>(PCaster->head()) - 1)));
+    const auto* PSpell = findSpell(spellid);
+    return PSpell && PCaster->GetSkill(xi::SkillType::AutomatonMagic) >= PSpell->SkillLevel && std::ranges::contains(PSpell->Heads, PCaster->head());
 }
 
 auto CanUseEnfeeble(CBattleEntity* PTarget, const xi::Spell spell) -> bool
 {
-    const AutomatonSpell& PSpell   = autoSpellList[spell];
-    const auto&           statuses = PTarget->StatusEffectContainer;
-    return (!statuses->HasStatusEffect(PSpell.enfeeble) && !PTarget->hasImmunity(PSpell.immunity));
+    const auto* PSpell = findSpell(spell);
+    return PSpell && !PTarget->StatusEffectContainer->HasStatusEffect(PSpell->Enfeeble) && !PTarget->hasImmunity(PSpell->Immunity);
 }
 
 auto FindNaSpell(const CStatusEffect* PStatus) -> Maybe<xi::Spell>
 {
-    for (auto spell : naSpells)
+    for (const auto& spell : spells)
     {
-        const AutomatonSpell& PSpell = autoSpellList[spell];
-        if (std::ranges::find(PSpell.removes, PStatus->GetStatusID()) != PSpell.removes.end())
+        if (std::ranges::contains(spell.Removes, PStatus->GetStatusID()))
         {
-            return spell;
+            return spell.Id;
         }
     }
 
@@ -1777,33 +1783,8 @@ auto FindNaSpell(const CStatusEffect* PStatus) -> Maybe<xi::Spell>
     {
         return xi::Spell::Erase;
     }
-    else
-    {
-        // TODO: -Wno-maybe-uninitialized - possible false positive (anonymous may be used)
-        return {};
-    }
-}
 
-void LoadAutomatonAbilities()
-{
-    const auto rset = db::preparedStmt("SELECT abilityid, abilityname, reqframe, skilllevel FROM automaton_abilities");
-
-    FOR_DB_MULTIPLE_RESULTS(rset)
-    {
-        uint16 id = rset->get<uint16>("abilityid");
-
-        const AutomatonAbility PAbility{
-            .requiredFrame = rset->get<uint8>("reqframe"),
-            .skillLevel    = rset->get<uint16>("skilllevel"),
-        };
-
-        autoAbilityList[id] = PAbility;
-
-        const auto abilityName = rset->get<std::string>("abilityname");
-
-        const auto filename = fmt::format("./scripts/actions/abilities/pets/automaton/{}.lua", abilityName);
-        luautils::LoadLuaObjectFromFile(filename);
-    }
+    return std::nullopt;
 }
 
 } // namespace automaton

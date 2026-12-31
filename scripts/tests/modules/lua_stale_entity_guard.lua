@@ -8,6 +8,7 @@
 -- A squad mate is the entity used here: it is deleted when it is dismissed, like a character that zones or logs out.
 -----------------------------------
 local squadSlot = 0
+local createdCard
 
 local function squadApi(name)
     local fn = rawget(_G, name)
@@ -25,6 +26,7 @@ local function spawnMate(player)
     squadSlot = squadSlot + 1
     local id = squadApi('SaveSquadMate')(player:getID(), squadSlot, { name = 'Stale' .. squadSlot, race = xi.race.HUME_M, face = 0, nation = 0, mjob = xi.job.WAR, sjob = 0, template = 0 })
     assert(id ~= nil and id > 0, 'no squad record')
+    createdCard = { owner = player:getID(), slot = squadSlot, id = id }
     local mate = squadApi('SpawnSquadMate')(player, { id = id, mjob = xi.job.WAR, sjob = 0, mlevel = 75, slevel = 0, template = 0, race = xi.race.HUME_M, face = 0, equip = {} })
     assert(mate ~= nil, 'the squad mate was not spawned')
     mate:setLocalVar('SQUAD_ID', id)
@@ -43,6 +45,19 @@ local function deleteMates(player)
 end
 
 describe('Stale Lua entity handles', function()
+    after_each(function()
+        if createdCard then
+            for _, mate in ipairs(GetSquad(createdCard.owner)) do
+                if mate.slot == createdCard.slot and mate.id == createdCard.id then
+                    DeleteSquadMate(createdCard.owner, createdCard.slot)
+                    break
+                end
+            end
+
+            createdCard = nil
+        end
+    end)
+
     it('a live handle answers as before', function()
         local player = spawnPlayer()
         local mate   = spawnMate(player)

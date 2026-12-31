@@ -28,7 +28,8 @@ local AI_QUIET   = 300               -- seconds without an AI line before writte
 local IDLE_EVERY = { 300, 600 }      -- seconds between two idle moments (each one: a line or nothing)
 local LINE_GAP   = { ambient = 6 * 3600, event = 1800 }
 
-local ROLE  = { [7] = 'tank', [13] = 'tank', [3] = 'healer', [5] = 'hybrid', [10] = 'support', [17] = 'support' }
+local ROLE  = { [7] = 'tank', [13] = 'tank', [3] = 'healer', [5] = 'hybrid', [10] = 'support', [17] = 'support',
+                [22] = 'tank', [20] = 'healer', [21] = 'support' } -- (2026-12-28) RUN, SCH, GEO
 local RACE  = { 'Hume', 'Hume', 'Elvaan', 'Elvaan', 'Tarutaru', 'Tarutaru', 'Mithra', 'Galka' }
 local SEX   = { 'male', 'female', 'male', 'female', 'male', 'female', 'female', 'male' }
 -- event lines reuse the line used longest ago; ambient ones stay quiet when all were used lately

@@ -8,14 +8,26 @@
 --   * Forge Your Destiny (SAM, Mumeito): era = three Vana'diel days at the forge (about 2.9 hours); short = 1 hour.
 --   * Yomi Okuri (SAM AF2, 2026-12-04): era = the next Japanese midnight after The Sacred Katana; short = a zone.
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
+--     His pause after handing back a second or third stage weapon (2026-12-24, Zellious): era = until the next conquest
+--     tally; short = an hour. He says how long it is either way.
 --   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
 --   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
 --   * Chasing Quotas (DRG AF2, 2026-12-11, Minx): era = Ceraulian waits for Japanese midnight; short = 1 minute.
 --   * Smoke on the Mountain (2026-12-11, koaka_koala): era = the meat cooks for a Vana'diel day; short = 1 minute.
+--   * Sin Hunting (RNG AF1, 2026-12-12, Minx): era = the ??? in Jugner Forest only answers on a full moon; short = a
+--     Vana'diel hour after Alexius sends you there (a full moon still works at once).
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
+--   * Missionary Man and The Missing Piece (2026-12-17, mark devlin): era = Mulaujeant's statue and Charlaimagnat's
+--     study of the tablet wait for Japanese midnight; short = 1 minute.
+--   * 18 more quests that wait for Japanese midnight (2026-12-17, Meli's list; Hurami: "make them all an hour"):
+--     short = an hour. The list and how it is done are at HOUR_WAIT_FILES below.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
+--   * Cosmo-Cleanse (2026-12-21, Sethy): era = 71 hours between two Limbus entries (as Phoenix); short = 1 hour, the
+--     same as Rhapsody in Mauve gives. Sagheera and the alliance entry ask xi.questWaits.cosmoCleanseHours().
+--   * Lamian Fang Key (2026-12-23, Trinn, FalconX51, Albe; Hurami: yes): era = one key from the ??? in Caedarva Mire
+--     per conquest tally; short = one per Vana'diel day, the wait retail has had since March 2012.
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
 require('modules/module_utils')
@@ -32,10 +44,80 @@ local function shortWaits()
     return true -- (no file yet: the default)
 end
 
+-- (2026-12-21, Sethy) Cosmo-Cleanse: hours between two cleanses with short waits on, nil with them off (then the
+-- caller keeps main.COSMO_CLEANSE_WAIT_HOURS). The wait is counted from the last cleanse's time, so the switch applies
+-- at once either way.
+xi.questWaits = xi.questWaits or {}
+xi.questWaits.cosmoCleanseHours = function()
+    if shortWaits() then
+        return 1
+    end
+
+    return nil
+end
+
 -- seconds until the next Vana'diel day starts (a Vana'diel hour = 144 s, a minute = 2.4 s)
 local function toNextVanaDay()
     return math.max(60, math.floor((24 - VanadielHour()) * 144 - VanadielMinute() * 2.4))
 end
+
+-- [jst-short begin]
+-- (2026-12-17, mark devlin, Meli; Hurami: "add them to the short quest waits, make them all an hour") The era modules
+-- of these 18 quests make an NPC wait for the next Japanese midnight (up to a day; retail made most of them a minute in
+-- 2014-2016). Each one asks JstMidnight() for the time at the moment its wait starts, so with short waits those files
+-- get "an hour from now" (never later than the real midnight). Every other caller gets the real time, and with short
+-- waits off nothing changes. A wait that was already running keeps the time it was given (the next midnight at most).
+local HOUR_WAIT_FILES =
+{
+    'ahturhgan/delivering_the_goods',
+    'ahturhgan/got_it_all',
+    'ahturhgan/vanishing_act',
+    'hiddenquests/crafted_corsair_artifact',
+    'hiddenquests/crafted_magus_artifact',
+    'hiddenquests/crafted_puppetry_artifact',
+    'jeuno/apocalypse_nigh',
+    'jeuno/shadows_of_the_departed',
+    'jeuno/storms_of_fate',
+    'jeuno/the_circle_of_time',
+    'jeuno/your_crystal_ball',
+    'otherareas/better_the_demon_you_know',
+    'otherareas/give_a_moogle_a_break',
+    'otherareas/its_raining_mannequins',
+    'otherareas/moogles_in_the_wild',
+    'otherareas/the_moogles_picnic',
+    'windurst/a_greeting_cardian',
+    'windurst/blue_ribbon_blues',
+}
+local SHORT_JST_WAIT = 3600
+
+-- is the function `level` steps up the call stack in one of those files?
+local function jstCallerIsHourWait(level)
+    local info   = debug and debug.getinfo and debug.getinfo(level, 'S')
+    local source = info and type(info.source) == 'string' and info.source:gsub('\\', '/'):lower() or ''
+    for _, name in ipairs(HOUR_WAIT_FILES) do
+        if source:find('modules/era/lua/quests/' .. name .. '.lua', 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the game's own JstMidnight, kept once (so loading this file again never wraps our own wrapper)
+QW_REAL_JST_MIDNIGHT = QW_REAL_JST_MIDNIGHT or JstMidnight
+if type(QW_REAL_JST_MIDNIGHT) == 'function' then
+    JstMidnight = function(...)
+        local midnight = QW_REAL_JST_MIDNIGHT(...)
+        local okShort, short = pcall(shortWaits)
+        -- 3 = whoever called JstMidnight (1 is jstCallerIsHourWait, 2 is this function)
+        if okShort and short and type(midnight) == 'number' and jstCallerIsHourWait(3) then
+            return math.min(midnight, GetSystemTime() + SHORT_JST_WAIT)
+        end
+
+        return midnight
+    end
+end
+-- [jst-short end]
 
 -- every handler of another copy of the same quest (same id), so only `keep` answers; returns how many were taken out
 local function dropOtherCopies(keep)
@@ -229,6 +311,42 @@ m:addOverride('xi.server.onServerStart', function()
         end
     end
 
+    -- (2026-12-12, Minx; Hurami: "put that on the short quest waits, make it an in game hour instead") Sin Hunting
+    -- (RNG AF1): the era module lets the ??? in Jugner Forest answer only on a full moon, which can be days away (retail
+    -- dropped that in June 2014). With short waits the ??? also answers once a Vana'diel hour (144 seconds) has passed
+    -- since Alexius sent you to it; a full moon still works at once. A quest already waiting for the moon when this
+    -- arrives has no time saved, so it is ready. Only touched with short waits: loading the quest again here replaces
+    -- the era copy.
+    if short then
+        local ourSin = nil
+        local okS, errS = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/windurst/RNG_AF1_Sin_Hunting', function(quest)
+            ourSin = quest
+            local jugner     = quest.sections[2][xi.zone.JUGNER_FOREST]
+            local baseFinish = jugner.onEventFinish[10]
+            jugner.onEventFinish[10] = function(player, csid, option, npc)
+                baseFinish(player, csid, option, npc)
+                if quest:getVar(player, 'Prog') == 3 then
+                    quest:setVar(player, 'Wait', GetSystemTime() + 144)
+                end
+            end
+
+            local baseTrigger = jugner['qm2'].onTrigger
+            jugner['qm2'].onTrigger = function(player, npc)
+                if
+                    getVanadielMoonCycle() == xi.moonCycle.FULL_MOON or
+                    quest:getVar(player, 'Wait') <= GetSystemTime()
+                then
+                    return baseTrigger(player, npc)
+                end
+            end
+        end)
+        if not okS then
+            print('[quest_waits] Sin Hunting not changed: ' .. tostring(errS))
+        elseif ourSin then
+            dropOtherCopies(ourSin) -- (the era copy would still ask for a full moon)
+        end
+    end
+
     -- (2026-11-28, arioch) The Road to Aht Urhgan: after paying for or trading for the Boarding Permit the game waits
     -- for the next Vana'diel day (up to about an hour) AND a zone. With short waits only the zone is left: the day set as
     -- the Timer is brought back to today right after the game sets it.
@@ -274,6 +392,31 @@ m:addOverride('xi.server.onServerStart', function()
         end)
         if not okN then
             print('[quest_waits] Navigating the Unfriendly Seas not changed: ' .. tostring(errN))
+        end
+    end
+
+    -- (2026-12-17, mark devlin) The Missing Piece: the era module makes Charlaimagnat study the tablet until the next
+    -- Japanese midnight (retail has waited a minute since July 2014). With short waits it is the minute again, and a
+    -- wait already running on the era clock is over the next time he is spoken to. Only touched with short waits:
+    -- loading the quest again here replaces the era copy.
+    if short then
+        local ourPiece = nil
+        local okP, errP = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/outlands/The_Missing_Piece', function(quest)
+            ourPiece = quest
+            local sandoria = quest.sections[2][xi.zone.NORTHERN_SAN_DORIA]
+            local base = sandoria['Charlaimagnat'].onTrigger
+            sandoria['Charlaimagnat'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Prog') == 3 and quest:getVar(player, 'Wait') > GetSystemTime() + 60 then
+                    quest:setVar(player, 'Wait', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okP then
+            print('[quest_waits] The Missing Piece not changed: ' .. tostring(errP))
+        elseif ourPiece then
+            dropOtherCopies(ourPiece)
         end
     end
 
@@ -353,6 +496,52 @@ m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, np
     return super(player, npc)
 end)
 
+-- (2026-12-23, Trinn, FalconX51, Albe; Hurami: yes) Lamian Fang Key: the era module (modules/era/lua/zones/
+-- caedarva_mire/npcs/qm8.lua) gives one key per conquest tally: a flag of 1 that expires at the tally. With short waits
+-- it is one key per Vana'diel day, as on retail since March 2012: a flag left by an earlier day is cleared before the
+-- era copy looks at it, and the day a key was taken is kept beside it. Off, the flag stands and the era wait holds.
+-- custom/late loads after era/lua, so super() is the era copy.
+local LAMIAN_FLAG, LAMIAN_DAY = '[TIMER]Lamian_Fang_Key', '[QW]Lamian_Fang_Key'
+
+m:addOverride('xi.zones.Caedarva_Mire.npcs.qm8.onTrigger', function(player, npc)
+    if not shortWaits() then
+        return super(player, npc)
+    end
+
+    local today = VanadielUniqueDay()
+    if player:getCharVar(LAMIAN_FLAG) ~= 0 and player:getCharVar(LAMIAN_DAY) ~= today then
+        player:setCharVar(LAMIAN_FLAG, 0)
+    end
+
+    local before = player:getCharVar(LAMIAN_FLAG)
+    local result = super(player, npc)
+    if before == 0 and player:getCharVar(LAMIAN_FLAG) ~= 0 then
+        player:setCharVar(LAMIAN_DAY, today) -- (a key was given just now)
+    end
+
+    return result
+end)
+
+-- (2026-12-17, mark devlin) Missionary Man: the era module (modules/era/lua/zones/northern_san_doria/npcs/
+-- mulaujeant.lua) makes Mulaujeant carve the statue until the next Japanese midnight (retail has waited a minute since
+-- September 2014). With short waits it is the minute again, and a statue already waiting on the era clock is done the
+-- next time he is spoken to. custom/late loads after era/lua, so super() is the era copy.
+m:addOverride('xi.zones.Northern_San_dOria.npcs.Mulaujeant.onEventFinish', function(player, csid, option, npc)
+    super(player, csid, option, npc)
+    if csid == 698 and shortWaits() then
+        player:setCharVar('MissionaryMan_date', GetSystemTime() + 60)
+    end
+end)
+
+m:addOverride('xi.zones.Northern_San_dOria.npcs.Mulaujeant.onTrigger', function(player, npc)
+    if shortWaits() and player:getCharVar('MissionaryManVar') == 3 and
+        player:getCharVar('MissionaryMan_date') > GetSystemTime() + 60 then
+        player:setCharVar('MissionaryMan_date', GetSystemTime())
+    end
+
+    return super(player, npc)
+end)
+
 -- (2026-12-04, Hurami: "use the short quest wait and throw the relics into that one"; Bukk, Pochy, Migrain, Redacted)
 -- Relic weapons at Switchstix. Era (modules/era/lua/.../switchstix.lua): the first upgrade is ready at the next
 -- Japanese midnight, the second after 7 days, the third after 84 hours. With short waits they are today's retail
@@ -388,18 +577,70 @@ m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onTrade', function(
     return result
 end)
 
+-- (2026-12-24, Zellious, shamwow_guy: "can't get the cs to start", "locked out for all final upgrades") After
+-- Switchstix hands back a second or third stage weapon he takes no new commission, for any relic weapon, until the
+-- next conquest tally (RELIC_CONQUEST_WAIT): up to a week in which he only says his usual line. With short waits the
+-- upgrade took an hour or two and then he seemed to stop working for days. With short waits that pause is an hour,
+-- like the other tally waits in this file, and one already running on the era clock ends at the next talk. Either way
+-- he now says how long it is: his own words give no sign of it.
+local RELIC_TALLY_SHORT = 3600
+
+local function relicPauseWords(seconds)
+    if seconds >= 2 * 86400 then
+        return string.format('about %d days', math.floor(seconds / 86400 + 0.5))
+    elseif seconds >= 2 * 3600 then
+        return string.format('about %d hours', math.floor(seconds / 3600 + 0.5))
+    elseif seconds > 90 then
+        return string.format('about %d minutes', math.floor(seconds / 60 + 0.5))
+    end
+
+    return 'about a minute'
+end
+
 -- a weapon already waiting on the era clock when short waits are on: anything more than the longest short wait
 -- away is ready now (it has already waited longer than a short wait would have asked)
 m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onTrigger', function(player, npc)
-    if shortWaits() then
+    local short = shortWaits()
+    if short then
         pcall(function()
             if player:getCharVar('RELIC_DUE_AT') > GetSystemTime() + RELIC_SHORT_MAX then
                 player:setCharVar('RELIC_DUE_AT', GetSystemTime())
             end
+
+            if player:getCharVar('RELIC_CONQUEST_WAIT') > GetSystemTime() + RELIC_TALLY_SHORT then
+                player:setCharVar('RELIC_CONQUEST_WAIT', GetSystemTime())
+            end
         end)
     end
 
-    return super(player, npc)
+    local result = super(player, npc)
+
+    pcall(function()
+        local left = player:getCharVar('RELIC_CONQUEST_WAIT') - GetSystemTime()
+        if left > 0 and player:getCharVar('RELIC_IN_PROGRESS') == 0 then
+            local channel = (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0
+            player:printToPlayer(string.format('Switchstix takes his next relic weapon %sin %s.',
+                short and '' or 'after the next conquest tally, ', relicPauseWords(left)), channel)
+        end
+    end)
+
+    return result
+end)
+
+m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onEventFinish', function(player, csid, option, npc)
+    local before = player:getCharVar('RELIC_CONQUEST_WAIT')
+    local result = super(player, csid, option, npc)
+
+    if shortWaits() then
+        pcall(function()
+            local wait = player:getCharVar('RELIC_CONQUEST_WAIT')
+            if wait ~= before and wait > GetSystemTime() + RELIC_TALLY_SHORT then
+                player:setCharVar('RELIC_CONQUEST_WAIT', GetSystemTime() + RELIC_TALLY_SHORT)
+            end
+        end)
+    end
+
+    return result
 end)
 
 m:addOverride('xi.zones.Sauromugue_Champaign.mobs.Old_Sabertooth.onMobSpawn', function(mob)

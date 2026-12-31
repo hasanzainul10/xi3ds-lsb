@@ -70,6 +70,25 @@ local function processDebuff(player, target, ability, debuff)
     return power
 end
 
+-- XI: Forever Offline: who gets a stolen or despoiled item. A squad mate's goes to its master: a trust has no inventory
+-- (2026-11-28, Discord "squad steal"), and a mate out as a character hands it over as it does the rest of its loot
+-- (2026-12-13, Discord Altair; squad_recruits.lua R.lootOwner). Anyone else keeps it.
+local function receiverOf(player)
+    if player:getObjType() == xi.objType.TRUST then
+        return player:getMaster() or player
+    end
+
+    local recruits = xi.recruits
+    if type(recruits) == 'table' and type(recruits.lootOwner) == 'function' then
+        local ok, owner = pcall(recruits.lootOwner, player)
+        if ok and owner ~= nil then
+            return owner
+        end
+    end
+
+    return player
+end
+
 -----------------------------------
 -- Ability Check Functions
 -----------------------------------
@@ -98,7 +117,7 @@ xi.job_utils.thief.checkDespoil = function(player, target, ability)
             return 1, 0
         end
     else -- Player
-        if player:getFreeSlotsCount() == 0 then
+        if receiverOf(player):getFreeSlotsCount() == 0 then
             return xi.msg.basic.FULL_INVENTORY, 0
         end
     end
@@ -120,13 +139,8 @@ end
 
 xi.job_utils.thief.checkSteal = function(player, target, ability)
     -- XI: Forever Offline (2026-11-30, squad ability checks): a squad mate's Steal goes to its master (useSteal), so the master's
-    -- inventory must have room (a mate has none of its own)
-    local holder = player
-    if player:getObjType() == xi.objType.TRUST and player:getMaster() then
-        holder = player:getMaster()
-    end
-
-    if holder:getFreeSlotsCount() == 0 then
+    -- inventory must have room
+    if receiverOf(player):getFreeSlotsCount() == 0 then
         return xi.msg.basic.FULL_INVENTORY, 0
     else
         -- JP Recast Reduction
@@ -224,6 +238,7 @@ xi.job_utils.thief.useDespoil = function(player, target, ability, action)
     end
 
     local despoiled = target:getDespoilItem()
+    local receiver  = receiverOf(player)
 
     if despoiled ~= 0 then
         local despoiledItem      = GetItemByID(despoiled)
@@ -233,7 +248,7 @@ xi.job_utils.thief.useDespoil = function(player, target, ability, action)
         if
             despoiledItem and
             bit.band(despoiledItemFlags, xi.itemFlag.RARE) ~= 0 and
-            player:hasItem(despoiled)
+            receiver:hasItem(despoiled)
         then
             despoiled = 0 -- Failed to despoil rare item the player already has
         end
@@ -244,12 +259,7 @@ xi.job_utils.thief.useDespoil = function(player, target, ability, action)
         math.randomInt(1, 100) <= despoilChance and
         despoiled ~= 0
     then
-        if player:getObjType() == xi.objType.TRUST then
-            player:getMaster():addItem(despoiled)
-        else
-            player:addItem(despoiled)
-        end
-
+        receiver:addItem(despoiled)
         target:itemDespoiled(true)
 
         -- Attempt to grab the debuff from the DB
@@ -426,9 +436,7 @@ xi.job_utils.thief.useSteal = function(player, target, ability, action)
     local stolen      = action:getParam(target:getID())
     local stealMod    = player:getMod(xi.mod.STEAL)
     local stealChance = 50 + stealMod * 2 + thfLevel - target:getMainLvl()
-    -- XI: Forever Offline (2026-11-28, Discord "squad steal"): a trust's Steal goes to its master, as Despoil does (a trust has
-    -- no inventory: the item was lost); the rare check asks the master too
-    local receiver = (player:getObjType() == xi.objType.TRUST and player:getMaster()) or player
+    local receiver    = receiverOf(player) -- XI: Forever Offline: a squad mate's goes to its master; the rare check asks the master too
 
     if stolen == 0 then
         stolen = target:getStealItem()

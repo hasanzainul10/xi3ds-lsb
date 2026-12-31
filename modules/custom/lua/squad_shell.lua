@@ -11,6 +11,11 @@
 --   !squad ls                      who is on it
 --   !squad ls <slot | all> on      that mate joins        !squad ls <slot | all> off      it leaves
 -- Kept on your character: SQUAD_SHELL_<mate id> = 1 for a member. (SQUAD_LS_... is taken: that is a mate's lockstyle.)
+--
+-- (2026-12-19, Hurami) A squad mate's body takes a real linkpearl too: trade it one (bots_given_ls.lua). It wears your
+-- pearl, so it is on your linkshell for real: it becomes a member here at once (SQUAD_SHELL_<mate id> = 1), the lines go
+-- to that linkshell (SQUAD_SHELL_LSID = its id; nothing is said while you do not wear it), and while it is out with you
+-- its AI answers are said by the body itself on the linkshell, where the bots on it hear them and may answer.
 -----------------------------------
 local S = {}
 
@@ -28,6 +33,7 @@ local kindByJob =
     [1] = 'fighter', [2] = 'fighter', [3] = 'healer', [4] = 'mage', [5] = 'mage', [6] = 'rogue', [7] = 'fighter', [8] = 'fighter',
     [9] = 'ranger', [10] = 'bard', [11] = 'ranger', [12] = 'fighter', [13] = 'rogue', [14] = 'fighter', [15] = 'mage',
     [16] = 'mage', [17] = 'rogue', [18] = 'ranger',
+    [19] = 'rogue', [20] = 'mage', [21] = 'mage', [22] = 'fighter', -- (2026-12-28) DNC, SCH, GEO, RUN
 }
 
 -- {town} = where it says it is, {master} = you. Edit freely.
@@ -76,8 +82,28 @@ S.isMember = function(player, mate)
     return player:getCharVar(S.memberVar(mate.id)) == 1
 end
 
+-- (2026-12-19) the linkshell your squad mates wear a pearl of, 0 = none (the first one you wear, as before)
+S.lsId = function(player)
+    return player:getCharVar('SQUAD_SHELL_LSID')
+end
+
 -- the linkshell chat the lines go to: the first linkshell you wear, nil when you wear none
+-- (2026-12-19) the one your squad mates wear a pearl of, when they do: nil while you do not wear that one
 S.channel = function(player)
+    local ls = S.lsId(player)
+    if ls ~= 0 and type(WornLinkshells) == 'function' then
+        local okW, w = pcall(WornLinkshells, player:getID())
+        if okW and type(w) == 'table' then
+            if w.ls1 == ls then
+                return CH_LS1
+            elseif w.ls2 == ls then
+                return CH_LS2
+            end
+
+            return nil
+        end
+    end
+
     local ok, first = pcall(function()
         return player:getEquippedItem(SLOT_LINK1)
     end)
@@ -111,17 +137,36 @@ S.members = function(player)
     return out
 end
 
--- { [mate id] = true } for the mates out with you now (squad.lua fills this in: xi.squad.outIds)
-local function outNow(player)
+-- The Classic list contains Trust IDs. New squadmates use their card names in squad chat,
+-- even when the character wearing a pearl had to take a different name.
+local function outNow(player, members)
+    local out = {}
     local f = xi and xi.squad and xi.squad.outIds
     if type(f) == 'function' then
         local ok, t = pcall(f, player)
         if ok and type(t) == 'table' then
-            return t
+            out = t
         end
     end
 
-    return {}
+    local recruits = xi and rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local ok, names = pcall(recruits.matesOut, player)
+        if ok and type(names) == 'table' then
+            local present = {}
+            for _, name in ipairs(names) do
+                present[name] = true
+            end
+
+            for _, mate in ipairs(members) do
+                if present[mate.name] then
+                    out[mate.id] = true
+                end
+            end
+        end
+    end
+
+    return out
 end
 
 local function fill(text, player, mate)
@@ -208,7 +253,7 @@ S.onPlayerChat = function(player, text)
     end
 
     player:setLocalVar('SQUAD_SHELL_LAST', os.time())
-    local out = outNow(player)
+    local out = outNow(player, members)
     local outMembers, awayMembers = {}, {}
     for _, mate in ipairs(members) do
         if out[mate.id] then
@@ -245,6 +290,125 @@ S.onPlayerChat = function(player, text)
     end)
 end
 
+-----------------------------------
+-- (2026-12-19) a squad mate's body wearing your pearl (bots_given_ls.lua calls these through xi.v2.party.shell)
+-----------------------------------
+local function cardOf(botId)
+    local member = rawget(xi, 'v2') and rawget(xi.v2, 'member')
+    if type(member) ~= 'table' or type(member.cardOf) ~= 'function' then
+        return nil
+    end
+
+    local ok, mateId, ownerId = pcall(member.cardOf, botId)
+    if ok and mateId and ownerId then
+        return mateId, ownerId
+    end
+
+    return nil
+end
+
+-- it took a pearl of this linkshell: its owner's squad member on the linkshell now. -> true for a squad mate's body
+S.bodyTookPearl = function(botId, ls)
+    local mateId, ownerId = cardOf(botId)
+    local owner = ownerId and GetPlayerByID(ownerId) or nil
+    if not owner then
+        return false
+    end
+
+    local wasMember = owner:getCharVar(S.memberVar(mateId)) == 1
+    owner:setCharVar(S.memberVar(mateId), 1)
+    owner:setCharVar('SQUAD_SHELL_LSID', ls)
+    if not wasMember then
+        S.start(owner, false)
+    end
+
+    return true
+end
+
+-- it took that pearl off
+S.bodyLeftPearl = function(botId, ls)
+    local mateId, ownerId = cardOf(botId)
+    local owner = ownerId and GetPlayerByID(ownerId) or nil
+    if owner and (S.lsId(owner) == 0 or S.lsId(owner) == ls) then
+        owner:setCharVar(S.memberVar(mateId), 0)
+    end
+end
+
+-- a squad mate always takes your pearl (bots_given_ls.lua asks before it weighs one up as a bot player would)
+S.takesPearl = function(botId)
+    return cardOf(botId) ~= nil
+end
+
+-- the squad answers for this bot on your linkshell (it is the body of one of your mates on it)
+S.speaksFor = function(player, botId)
+    local mateId, ownerId = cardOf(botId)
+    return ownerId == player:getID() and player:getCharVar(S.memberVar(mateId)) == 1
+end
+
+-- a line of bots_given_ls.lua in the squad's voice, for a squad mate's body (nil: any other bot)
+S.pearlLines =
+{
+    joined    = { 'Thank you, {giver}. Hello, everyone.', 'Hello all. {giver} has brought me along.', 'Glad to be here. Hello!' },
+    welcome   = { 'Welcome, {name}.', 'Good to have you, {name}.', 'Hello, {name}!' },
+    bye       = { 'I am taking the pearl off. Farewell, all.', 'I must go. Take care, everyone.' },
+    byeBack   = { 'Farewell, {name}.', 'Take care, {name}.' },
+    tellLeave = { 'As you wish. I will take it off.', 'Understood. The pearl comes off.' },
+    tellAsk_friend = { 'Gladly. Trade me a pearl and I will wear it.', 'Of course. Hand me a pearl.' },
+    tellNone  = { 'I am not wearing a pearl of yours.' },
+    already   = { 'I already wear that one.' },
+}
+
+S.pearlLine = function(botId, kind, vars)
+    if not cardOf(botId) then
+        return nil
+    end
+
+    local text = pick(S.pearlLines[kind] or {})
+    return text and (text:gsub('{(%w+)}', function(k) return tostring((vars or {})[k] or '') end)) or nil
+end
+
+-- a line you said on this linkshell is one for your squad on it (0: not known, as before)
+S.heardOn = function(player, ls)
+    local mine = S.lsId(player)
+    return ls == nil or ls == 0 or mine == 0 or mine == ls
+end
+
+-- squad.lua's chatRead: an AI answer of a mate that is out goes on the linkshell through its body, when the body wears
+-- the pearl (a real linkshell line: everyone on it sees it, and the bots there may answer). -> true when it was said
+S.sayReal = function(player, mateName, text)
+    local ls = S.lsId(player)
+    if ls == 0 or not (xi.bots and type(xi.bots.lsSay) == 'function') or type(BotIsBot) ~= 'function' then
+        return false
+    end
+
+    local ids = {}
+    for _, mate in ipairs(squadOf(player)) do
+        if mate.name == mateName then
+            ids[mate.id] = true
+        end
+    end
+
+    for _, member in pairs(player:getParty() or {}) do
+        if member:getObjType() == xi.objType.PC and BotIsBot(member:getID()) then
+            local mateId, ownerId = cardOf(member:getID())
+            if ownerId == player:getID() and ids[mateId] then
+                if xi.bots.lsSay(member:getID(), ls, text) then
+                    player:setLocalVar('SQUAD_SHELL_LAST', os.time())
+                    if type(xi.bots.lsOverheard) == 'function' then
+                        pcall(xi.bots.lsOverheard, member:getID(), ls, text)
+                    end
+
+                    return true
+                end
+
+                return false
+            end
+        end
+    end
+
+    return false
+end
+
 -- squad.lua's chatRead: where an AI line of this mate goes. The linkshell, while an answer to your linkshell line is
 -- awaited and the mate is a member; nil = party chat as always.
 S.channelForReply = function(player, mateName)
@@ -270,8 +434,9 @@ local function idleLook(player, stamp)
     local wait = rnd(S.IDLE_MIN, S.IDLE_MAX)
     local away = {}
     if S.channel(player) ~= nil and os.time() - player:getLocalVar('SQUAD_SHELL_LAST') >= S.QUIET_AFTER_YOU then
-        local out = outNow(player)
-        for _, mate in ipairs(S.members(player)) do
+        local members = S.members(player)
+        local out = outNow(player, members)
+        for _, mate in ipairs(members) do
             if not out[mate.id] then
                 away[#away + 1] = mate
             end

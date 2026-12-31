@@ -24,10 +24,12 @@
 #include "common/cbasetypes.h"
 #include "data_loader.h"
 
+#include "compatibility/search_layout.h"
+
 class CSearchListPacket
 {
 public:
-    CSearchListPacket(uint32 Total);
+    CSearchListPacket(uint32 Total, const compatibility::SearchLayout& layout = compatibility::todaysSearchLayout());
 
     auto AddPlayer(const SearchEntity& player) -> bool;
     void SetFinal();
@@ -36,6 +38,7 @@ public:
     auto GetSize() const -> uint16;
 
 private:
-    uint32 m_offset{};
-    uint8  m_data[1024]{};
+    uint32                             m_offset{};
+    uint8                              m_data[1024]{};
+    const compatibility::SearchLayout* m_layout{ &compatibility::todaysSearchLayout() };
 };

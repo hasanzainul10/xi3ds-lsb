@@ -12,6 +12,10 @@ zoneObject.onZoneIn = function(player, prevZone)
     return xi.moghouse.onMoghouseZoneEvent(player, prevZone)
 end
 
+zoneObject.onZoneOut = function(player)
+    xi.siege.onZoneOut(player)
+end
+
 zoneObject.onTriggerAreaEnter = function(player, triggerArea)
 end
 

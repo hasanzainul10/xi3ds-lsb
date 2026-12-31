@@ -41,18 +41,29 @@
 # YAML - ORDER MATTERS, keep above every other line since any phoenix/* or era/* line also enables that module's data folder
 era/data
 phoenix/data
-
-# Reverts WotG-era changes while ENABLE_WOTG = 0. Remove this line when ENABLE_WOTG = 1.
-era/data/wotg
 era/data/rov
 era/data/soa
+era/data/abyssea
+# Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
+era/data/abyssea/pieujes_decision
+era/data/wotg
+
+# WotG-era notorious monsters in older areas (Nov 2009): a data patch that loads them while ENABLE_WOTG is off
+# (modules/custom/tools/wotg_nms_list.txt). Off by default; the launcher's Rules > Expansions switch uncomments it
+# and sets main.ENABLE_WOTG_NMS for their recipes (custom/sql/wotg_nms_recipes.sql).
+# custom/data/wotg_nms
+# Optional jobs (2026-12-25): Scholar and Dancer (main.ENABLE_SCH_DNC), Geomancer and Rune Fencer (main.ENABLE_GEO_RUN).
+# The patch only moves their abilities, traits and spells to content tags of their own, so it is always listed: with
+# both settings 0 nothing of the four jobs loads, as before.
+custom/data/optional_jobs
+# their level 75 gear (Geomancer's and Rune Fencer's artifact, +1 and relic armour; modules/custom/tools/gen_optional_jobs_gear.py)
+custom/sql/optional_jobs_gear.sql
 
 # Sql
 phoenix/sql
 era/sql/rov
 era/sql/abyssea
 era/sql/soa
-era/sql/wotg
 
 # CPP
 custom/cpp/ah_pagination.cpp
@@ -70,9 +81,10 @@ era/lua
 phoenix/cpp
 phoenix/lua
 
-phoenix_ac/cpp
-phoenix_ac/lua
-phoenix_ac/sql
+# phoenix_ac is Phoenix's own staff module, an empty folder in this project: listed, it is three errors at every start.
+# phoenix_ac/cpp
+# phoenix_ac/lua
+# phoenix_ac/sql
 
 # Dynamis
 phoenix/dynamis/lua/
@@ -141,6 +153,7 @@ custom/lua/squad_sandbox.lua
 # (2026-11-30, Tetsu) squad mates wait while you ride a mount and come back when you get off (!squad mount on | off)
 custom/lua/squad_mount.lua
 custom/lua/squad_idle.lua
+custom/lua/squad_town.lua
 custom/lua/squad_actions.lua
 custom/lua/squad_bard_walk.lua
 # (2026-12-03, from Levi Masterson's squad_puppet.lua) a squad Puppetmaster's own automaton: frame, head, attachments,
@@ -168,6 +181,8 @@ custom/lua/gambit_status.lua
 
 # Era experience tables
 custom/lua/era_exp.lua
+# Era Aquaveil (2026-12-18): a flat 25% cut in spell interruption for the whole duration, not one blocked interruption (needs the rebuilt map server)
+custom/lua/era_aquaveil.lua
 
 # Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
@@ -184,6 +199,24 @@ custom/lua/starlight_smilebringers.lua
 # Doll Festival (Feb 23 - Mar 14): festival moogles and rice cakes, decorations, the 2007 delivery (!dollpeek checks the decorations)
 custom/lua/doll_festival.lua
 
+# (2026-12-23, Hurami: "replace our New Year event with Phoenix's") Phoenix's 2007 New Year event runs instead
+# (modules/phoenix/lua/events/new_year_2007.lua, loaded with phoenix/lua; custom/late/new_year_phoenix.lua gives it the
+# launcher's switches and !newyear). Our own New Year, kept here switched off:
+# New Year (Dec 31 - Jan 15): the year's zodiac family, built in phases (!newyear shows it, the launcher's New Year switch)
+# custom/lua/new_year.lua
+# New Year phase 1: the year's lucky creature family walks each of the 25 field zones; trade it anything (!newyear where)
+# custom/lua/new_year_creatures.lua
+# New Year phase 2: a New Year's Gift to Jeanparmand, Bunta or Pyru-Copyru for a Battledore; Dilauriome's Hoary Spire
+# custom/lua/new_year_gifts.lua
+# New Year phase 3: the Tenshodo card hunt (Overturned Soil, Goblin Riders, card moogles in the three nations; !newyear soil)
+# custom/lua/new_year_cards.lua
+# New Year phase 4: the towns (New Year stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah's cowbells)
+# custom/lua/new_year_towns.lua
+# New Year phase 5: town talk, squad mates, bot players, the chat AIs and a New Year's Day package
+# custom/lua/new_year_world.lua
+# New Year phase 6: the Snake's tokens and the town decorations (!newyear peek)
+# custom/lua/new_year_extras.lua
+
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
 
@@ -196,6 +229,8 @@ custom/lua/no_voidwatch.lua
 
 # Crystal Boy: Gobbiebag quests give the Crystal Boy and cartridges (+ GM !cbfame)
 custom/lua/crystalboy_quests.lua
+# Duel Recollection (8110): a one-time thank-you copy in the delivery box of every character that already exists
+custom/lua/duel_recollection_gift.lua
 
 # Tetra Master: card matches against the computer (!tm; the tetramaster addon draws the board). Art: Nalfey
 custom/lua/tetramaster.lua
@@ -211,6 +246,8 @@ custom/sql/casket_costume_models.sql
 custom/sql/forever_beta_shirt.sql
 custom/lua/forever_beta_shirt.lua
 custom/lua/chocobo_egg_gift.lua
+# Anniversary Ring for every character that has none (Dec 13 2026), once, by delivery box
+custom/lua/anniversary_ring_gift.lua
 # Chocobo Companion: your chocobo follows you, talk to it to ride (Dallan's idea, on Phoenix Chocobo Raising)
 custom/lua/chocobo_companion.lua
 # Mounts: retail /mount with every mount earned in classic content (drops, milestones, battlefields); !mounts
@@ -246,8 +283,15 @@ custom/sql/foxi_polo.sql
 # Shelved gear comes off every squad (the FOXI Polo, 2026-11-29)
 custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
+# WotG-era NM recipes: tagged WOTG_NMS, so main.ENABLE_WOTG_NMS (launcher, Rules > Expansions) opens them
+custom/sql/wotg_nms_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
+# Cosmetic pieces get the stats their item text promises: DEF, Poroggo Coat +1's rain bonus and a few more (2026-12-17)
+custom/sql/cosmetic_item_stats.sql
+# 44 weapons below level 75 whose added effect did nothing (2026-12-12): the SQL marks them, the Lua has the effects
+custom/sql/weapon_added_effects.sql
+custom/lua/weapon_added_effects.lua
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
@@ -290,6 +334,15 @@ custom/cpp/squad_body.cpp
 custom/sql/squad_body.sql
 custom/lua/squad_recruits.lua
 custom/lua/squad_recruit_merits.lua
+# (2026-12-19) your invited bot players stay in your party over a log out or a restart (char vars [Keep]Bot1-5); needs custom/lua/bots.lua above
+custom/lua/bots_party_keep.lua
+# (2026-12-15) XIFO app: change your gear and your squad mates' gear from the Me tab; the game carries it out (needs custom/lua/squad.lua above)
+custom/lua/app_gear.lua
+# Gambits in the XIFO app (2026-12-18): the lines of the app's Gambits page reach gambits_squad.lua and squad.lua through this
+# (the same code a typed line reaches); needs custom/lua/gambits_squad.lua and custom/lua/squad.lua above
+custom/lua/app_gambits.lua
+# Paired XIFO stable. Uses the server raising rules and the active raising pace.
+custom/lua/app_stable.lua
 custom/lua/squad_recruit_kit.lua
 # Squadmates V2 step 3 (2026-12-11): the body. Its exp is paid into its squad row by the squad's rules (custom/v2/body.lua,
 # after custom/lua/squad.lua above); what a perk gives is laid over in memory, never written (v2_body.cpp: a rebuilt map
@@ -300,6 +353,24 @@ custom/v2/body.lua
 custom/v2/rest.lua
 # Squadmates V2 (2026-12-11, Gambits on bot bodies B): a squad mate's WS gear set worn by its body (the gambit engine calls it)
 custom/v2/wsset.lua
+# Squadmates V2 (2026-12-16, Discord Yurial): "Best" weapon skill by estimated damage; the gambit engine asks it when a bot's
+# weapon skill list is built (custom/lua/squad_ws_data.lua is read with require, not listed)
+custom/v2/wsrank.lua
+# Squadmates V2 (2026-12-12): every usable item can be unlocked for the squad by trading one (custom/v2/items.lua; after the
+# bot files above: it wraps xi.bots.onGift for a squad mate's body, and the Ex trade needs the rebuilt map server)
+custom/v2/items.lua
+# Alliances (2026-12-13): up to three parties of squadmates and bots under one player. alliance.lua holds the shared state
+# (xi.alliance) and loads first; the others use it. After the bot and recruit files above; all Lua, no rebuild for these lines
+custom/lua/alliance.lua
+custom/lua/alliance_form.lua
+custom/lua/alliance_marks.lua
+custom/lua/alliance_calls.lua
+custom/lua/alliance_stand.lua
+custom/lua/alliance_plans.lua
+custom/lua/alliance_members.lua
+# the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)
+custom/lua/alliance_record.lua
+custom/lua/alliance_entry.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.
@@ -307,6 +378,28 @@ custom/lua/squad_reload.lua
 
 # Weddings (2009 wedding service, out of era on purpose; ported from KiplingFFXI). Dev launcher: Era > Out-of-era content
 wedding
+
+# Pankration (Sept 2007, in era): The Colosseum's Pit (modules/pankration/README.md). Launcher: Rules > Expansions
+pankration
+
+# Ballista and Brenner (2026-12-21): !pvp, matches against bot players that real players can join, scheduled matches
+# on the hub, and the points shops (modules/ballista/README.md).
+# Needs custom/lua/bots.lua above and the match engine (scripts/globals/conflict). The order matters.
+ballista/lua/ballista_data.lua
+ballista/lua/ballista_match.lua
+ballista/lua/ballista_game.lua
+ballista/lua/ballista_bots.lua
+ballista/lua/brenner_data.lua
+ballista/lua/brenner_game.lua
+ballista/lua/brenner_bots.lua
+ballista/lua/ballista_shop.lua
+ballista/lua/ballista_schedule.lua
+ballista/lua/ballista_menu.lua
+
+# Besieged and the Astral Candescence (Ranyxia). Includes zone data, battlefield SQL and the region map.
+besieged/cpp/besieged_map.cpp
+besieged/sql/candescence.sql
+besieged/lua/besieged.lua
 
 # Loaded LAST: overrides here win over the era/phoenix folders above (fast travel, always on)
 custom/late

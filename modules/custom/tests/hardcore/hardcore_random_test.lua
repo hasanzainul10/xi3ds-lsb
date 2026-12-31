@@ -102,4 +102,49 @@ local items = H.randomCasket(r, { 1001, 1002, 0, 0 })
 check(items[1] ~= 0 and items[2] ~= 0 and items[1] ~= items[2] and items[3] == 0, 'casket: two different area items, empty slots stay empty')
 local same = H.randomCasket(plain, { 1001, 0, 0, 0 })
 check(same[1] == 1001, 'a regular casket is left alone')
+-- (2026-12-23, datadecay, Altair) the game's own caskets: an item casket's rolls are swapped, a temporary one's are not
+local function casketNpc(lootType) local v = { ['[caskets]LOOT_TYPE'] = lootType }; return { getLocalVar = function(_, k) return v[k] or 0 end } end
+local baseTrigger = getfenv(xi.caskets.onTrigger).super
+local rolled
+getfenv(xi.caskets.onTrigger).super = function(p, npc) rolled = xi.itemUtils.pickItemRandom({ 1001 }); return 'casket' end
+xi.itemUtils = xi.itemUtils or {}
+local basePick = xi.itemUtils.pickItemRandom
+xi.itemUtils.pickItemRandom = function(t) return t[1] end
+check(xi.caskets.onTrigger(r, casketNpc(2)) == 'casket' and (rolled == 1002 or rolled == 1003), 'the game\'s item casket: a Randomized roll is an item of the area')
+check(xi.caskets.onTrigger(r, casketNpc(1)) == 'casket' and rolled == 1001, 'the game\'s temporary-item casket keeps its own temporary items')
+check(xi.caskets.onTrigger(plain, casketNpc(2)) == 'casket' and rolled == 1001, 'a regular character\'s casket rolls are left alone')
+xi.itemUtils.pickItemRandom = basePick
+getfenv(xi.caskets.onTrigger).super = baseTrigger
+-- (2026-12-17, Hurami) the fifth job: a permadeath character, once all four jobs have reached 75
+local function jobsOf(p) local n = 0; for j = 1, 18 do if bit.band(p:getCharVar('[HC]Jobs'), bit.lshift(1, j)) ~= 0 then n = n + 1 end end; return n end
+local function eachJob(p, fn) for j = 1, 18 do if bit.band(p:getCharVar('[HC]Jobs'), bit.lshift(1, j)) ~= 0 then fn(j) end end end
+eachJob(r, function(j) r.jobs[j] = 75 end)
+H.randomGrants(r)
+check(jobsOf(r) == 4 and r:getCharVar('[HC]Grants') == 3, 'four jobs at 75 without permadeath: no fifth job')
+r:setCharVar('[HC]Perma', 1)
+local last; eachJob(r, function(j) last = j end)
+r.jobs[last] = 74
+H.randomGrants(r)
+check(jobsOf(r) == 4 and not H.randomFifthDue(r), 'permadeath, three jobs at 75 and one at 74: not yet')
+r:setCharVar('[HC]Safe' .. last, 1)
+check(H.randomFifthDue(r), 'a job that reached 75 before counts by its mark (a level sync does not hold it back)')
+r:setCharVar('[HC]Safe' .. last, 0); r.jobs[last] = 75; r.msgs = {}; area = {}
+local before = r:getCharVar('[HC]Jobs')
+xi.player.onPlayerLevelUp(r)
+local fifth; eachJob(r, function(j) if bit.band(before, bit.lshift(1, j)) == 0 then fifth = j end end)
+check(jobsOf(r) == 5 and r:getCharVar('[HC]Grants') == 4 and fifth ~= nil, 'all four at 75: a fifth job')
+check(r.jobs[fifth] == 1 and bit.band(r.unlocked, bit.lshift(1, fifth)) ~= 0, 'the fifth job is open, at level 1')
+local told = false; for _, t in ipairs(r.msgs) do if t:find('one more path', 1, true) and t:find('not safe', 1, true) then told = true end end
+check(told, 'the character is told, and that the new job is not safe until 75')
+check(not H.jobSafe(r, fifth), 'the fifth job is not safe from the permadeath penalty yet')
+xi.player.onPlayerLevelUp(r); H.randomGrants(r)
+check(jobsOf(r) == 5, 'the fifth comes once')
+r.jobs[fifth] = 75; xi.player.onPlayerLevelUp(r); H.randomGrants(r)
+check(jobsOf(r) == 5 and r:getCharVar('[HC]Grants') == 4, 'five jobs at 75: no sixth')
+-- a character whose four jobs were 75 already has no level up left: it gets the fifth when it logs in
+r:setCharVar('[HC]Jobs', before); r:setCharVar('[HC]Grants', 3); r.jobs[fifth] = 1
+xi.player.onGameIn(r, false, true); runTimers(); runTimers()
+check(jobsOf(r) == 4, 'changing areas does not look for it')
+xi.player.onGameIn(r, false, false); runTimers(); runTimers()
+check(jobsOf(r) == 5 and r:getCharVar('[HC]Grants') == 4, 'four jobs already at 75: the fifth comes at log in')
 print('RANDOM PASSED')

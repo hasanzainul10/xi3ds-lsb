@@ -25,13 +25,16 @@
 #include "common/ipp.h"
 #include "common/utils.h"
 #include "lua/luautils.h"
+#include "zoneutils.h"
 
 #include <common/types/hash_map.h>
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
+#include <string_view>
 
 #include <fmt/ranges.h>
 
@@ -582,11 +585,27 @@ void TryApplyRemainingLuaModules()
 
 void ReportLuaModuleUsage()
 {
+    // XI: Forever Offline: a zone that waits until somebody enters it gets its overrides then (zoneutils::LoadZones)
+    std::set<std::string> waiting;
+    for (const auto& [zoneId, zoneName] : zoneutils::GetManagedZones())
+    {
+        if (zoneutils::GetZone(zoneId) == nullptr)
+        {
+            waiting.insert(zoneName);
+        }
+    }
+
+    const auto isWaiting = [&](const std::string& name)
+    {
+        constexpr std::string_view prefix = "xi.zones.";
+        return name.starts_with(prefix) && waiting.contains(name.substr(prefix.size(), name.find('.', prefix.size()) - prefix.size()));
+    };
+
     for (const auto& [_, keyOverrides] : overrides)
     {
         for (const auto& override : keyOverrides)
         {
-            if (override.enabled && !override.applied)
+            if (override.enabled && !override.applied && !isWaiting(override.overrideName))
             {
                 ShowErrorFmt("Override not applied: {} (module {}, {})", override.overrideName, override.moduleName, override.filename);
             }

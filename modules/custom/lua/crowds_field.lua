@@ -12,8 +12,8 @@
 --   * after a fight the mages rest (/heal) when their MP is low; then the next pull
 --   * they can die; when the tank and the healer are both down, or fewer than two stand, the party is over
 -- Bots are monsters on your side (like Garrison soldiers: server group "Garrison" in GM Home), with a player look.
--- Monsters they kill give nobody anything and respawn normally. They never take a monster that is fighting you,
--- your squad or Kurami, or one within 40 yalms of a player, and they never camp near you.
+-- Monsters they kill give nobody anything and respawn normally. They yield to a nearby player fight or squad
+-- camp after their own fight ends. A spectator can still watch them pull.
 -----------------------------------
 local F = {}
 local unpack = unpack or table.unpack
@@ -23,6 +23,7 @@ local env                      -- from crowds.lua: cfg, data, makeName, makeLook
 local PLAYER_SPACE   = 40      -- yalms: no monster this close to a player is taken
 local CAMP_SPACE     = 50      -- yalms: no camp this close to a player
 local PULL_RANGE     = 45      -- yalms: monsters this far from camp can be pulled
+local MOVE_WAIT      = 180     -- seconds before reconsidering a spot given up to players or moving an idle camp
 local SAY_RANGE      = 25      -- yalms: party talk is heard this close
 local BRAIN_FIGHT    = 1500    -- ms between decisions in a fight or a pull
 local BRAIN_IDLE     = 3000    -- ms between decisions while resting
@@ -166,13 +167,63 @@ local function wsList(job, lvl)
 end
 
 
-local function playersOf(zone)
+local function playersOf(zone, camp, humans)
     local list = {}
-    for _, p in ipairs(realPlayers(zone)) do
-        list[#list + 1] = p:getPos()
+    for _, p in ipairs(humans or realPlayers(zone)) do
+        local pos = p:getPos()
+        if not camp or d2(pos, camp) > 30 * 30 then
+            list[#list + 1] = pos
+        end
     end
 
     return list
+end
+
+-- A claim can precede engagement. Include a player watching from inside the spectator radius.
+function F.hasPlayerClaim(mob, humans)
+    for _, player in ipairs(humans) do
+        if player:hasClaim(mob) then
+            return true
+        end
+    end
+
+    return false
+end
+
+function F.campTaken(camp, humans)
+    local v2 = rawget(xi, 'v2')
+    local service = v2 and v2.party or rawget(xi, 'squad')
+    local campInfo = service and service.campInfo
+    local space = CAMP_SPACE * CAMP_SPACE
+    for _, player in ipairs(humans) do
+        local pos = player:getPos()
+        local distance = d2(pos, camp)
+        if distance <= 4 * space and player:isAlive() then
+            if distance <= space then
+                if player:isEngaged() then
+                    return true
+                end
+
+                -- A spell or ranged pull can claim a monster without drawing a weapon.
+                for _, mob in pairs(player:getNotorietyList()) do
+                    if alive(mob) and player:hasClaim(mob) then
+                        return true
+                    end
+                end
+            end
+
+            -- Set Camp starts paused. A one-off pull or an abandoned camp does not reserve the spot.
+            if campInfo then
+                local ok, spot = pcall(campInfo, player)
+                if ok and spot and not spot.temp and spot.zone == player:getZoneID() and
+                    d2(spot, camp) <= space and d2(spot, pos) <= space then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
 end
 
 local function nearAnyPlayer(pos, players, range)
@@ -253,14 +304,26 @@ local function bracketOf(lvl)
     return 75
 end
 
-local function findCamp(zone, players)
+local function findCamp(zone, players, level)
     -- a random free monster far from you; the camp goes 15-28 yalms from it, on walkable ground
     local mobs = zone:getMobs()
     local candidates = {}
+    local closed = parties[zone:getID()].closed
+    local avoid = {}
+    for pos, untilTime in pairs(closed) do
+        if untilTime > now() then
+            avoid[#avoid + 1] = pos
+        else
+            closed[pos] = nil
+        end
+    end
+
     for _, mob in ipairs(mobs) do
         if free(mob, players) then
             local pos = mob:getPos()
-            if not nearAnyPlayer(pos, players, CAMP_SPACE + 20) then
+            local inRange = not level or (mob:getMainLvl() > level and mob:getMainLvl() <= level + 8)
+            if inRange and not nearAnyPlayer(pos, players, CAMP_SPACE + 20) and
+                not nearAnyPlayer(pos, avoid, CAMP_SPACE) then
                 candidates[#candidates + 1] = mob
             end
         end
@@ -277,7 +340,8 @@ local function findCamp(zone, players)
             local a = math.random() * 2 * math.pi
             local r = 15 + math.random() * 13
             local camp = { x = mp.x + r * math.cos(a), y = mp.y, z = mp.z + r * math.sin(a) }
-            if zone:isNavigablePoint(camp) and not nearAnyPlayer(camp, players, CAMP_SPACE) then
+            if zone:isNavigablePoint(camp) and not nearAnyPlayer(camp, players, CAMP_SPACE) and
+                not nearAnyPlayer(camp, avoid, CAMP_SPACE + PULL_RANGE) then
                 local lvl = math.max(5, math.min(75, m:getMainLvl() - rnd(3, 6)))
                 return camp, lvl
             end
@@ -310,8 +374,9 @@ local function spawnMember(zone, party, r, idx)
         z                     = z,
         rotation              = rnd(0, 255),
         look                  = env.makeLook(race, rnd(0, 15), r.job, bracketOf(party.lvl)),
-        groupId               = 1,
-        groupZoneId           = xi.zone.GM_HOME,
+        -- (2026-12-27) the Garrison template of GM Home (data/zones/gm_home/mobs.yaml; mob group 1 of that zone before)
+        template              = 'Garrison',
+        templateZone          = xi.zone.GM_HOME,
         minLevel              = party.lvl,
         maxLevel              = party.lvl,
         releaseIdOnDisappear  = true,
@@ -523,24 +588,40 @@ local function startFight(party, target)
         party.voke = now()
     end
 
-    -- melee join once the tank holds it
-    te = te or memberEntity(aliveMembers(party)[1])
-    if te then
-        local targetId = party.targetId
-        te:timer(2500, function()
-            local target = fightTarget(party)
-            if party.over or party.targetId ~= targetId or not alive(target) then
-                return
-            end
+    -- Schedule the assist on the party. A timer on the tank is lost when it dies.
+    party.assistAt = party.fightStart + 3
+end
 
-            for _, m in ipairs(party.members) do
-                local e = memberEntity(m)
-                if e and (m.role == 'dd' or m.role == 'tank' or (m.role == 'support' and m.job ~= 'BRD' and party.lvl < 30)) then
-                    e:addEnmity(target, 1, 1)
-                end
-            end
-        end)
+local function assist(party, target)
+    if now() < party.assistAt then
+        return
     end
+
+    party.assistAt = now() + 3
+    for _, m in ipairs(party.members) do
+        if m.role == 'dd' or m.role == 'tank' or (m.role == 'support' and m.job ~= 'BRD' and party.lvl < 30) then
+            local e = memberEntity(m)
+            if e and not e:getTarget() then
+                e:addEnmity(target, 1, 1)
+            end
+        end
+    end
+end
+
+local function yieldClaim(party, target)
+    -- A player can claim an enemy after our pull. Only remove the links
+    -- between these field actors and this one target.
+    for _, m in ipairs(party.members) do
+        local e = memberEntity(m)
+        if e then
+            target:clearEnmityForEntity(e)
+            e:clearEnmityForEntity(target)
+        end
+    end
+
+    party.state = 'rest'
+    party.target, party.targetId, party.sc = nil, nil, nil
+    party.nextPullAt = now() + rnd(3, 10)
 end
 
 local function healerTurn(party, healer)
@@ -818,7 +899,7 @@ local function nukerTurn(party, nuker)
     end
 end
 
-local function checkAdds(party, zone)
+local function checkAdds(party, zone, humans)
     if now() - (party.addCheck or 0) < 3 then
         return
     end
@@ -834,7 +915,7 @@ local function checkAdds(party, zone)
     for _, mob in ipairs(zone:getMobs()) do
         if isEnemy(mob) and alive(mob) and mob:getID() ~= party.targetId and not party.adds[mob:getID()] then
             local ok, tgt = pcall(function() return mob:getTarget() end)
-            if ok and tgt and ids[tgt:getID()] then
+            if ok and tgt and ids[tgt:getID()] and not F.hasPlayerClaim(mob, humans) then
                 party.adds[mob:getID()] = true
                 local sleeper
                 for _, m in ipairs(party.members) do
@@ -861,11 +942,11 @@ local function checkAdds(party, zone)
     end
 end
 
-local function nextTarget(party)
+local function nextTarget(party, humans)
     for id in pairs(party.adds) do
         party.adds[id] = nil
         local mob = GetMobByID(id)
-        if mob and alive(mob) then
+        if mob and alive(mob) and not F.hasPlayerClaim(mob, humans) then
             return mob
         end
     end
@@ -901,15 +982,8 @@ local function restTick(party)
     return need
 end
 
-local function choosePull(party, zone)
-    -- you standing at (or next to) their camp to watch does not stop them pulling their own monsters
-    local players = {}
-    for _, pp in ipairs(playersOf(zone)) do
-        if d2(pp, party.camp) > 30 * 30 then
-            players[#players + 1] = pp
-        end
-    end
-
+local function choosePull(party, zone, humans)
+    local players = playersOf(zone, party.camp, humans)
     local best, bestD
     for _, mob in ipairs(zone:getMobs()) do
         if free(mob, players) then
@@ -928,7 +1002,7 @@ local function choosePull(party, zone)
                     end
                 end
 
-                if not taken then
+                if not taken and not F.hasPlayerClaim(mob, humans) then
                     best, bestD = mob, dd
                 end
             end
@@ -936,6 +1010,27 @@ local function choosePull(party, zone)
     end
 
     return best
+end
+
+local function moveCamp(party, camp)
+    party.camp = camp
+    party.idleSince = nil
+    local members = aliveMembers(party)
+    local line = party.walkUntil and 'moving camp' or pick({ 'moving camp', 'no pop here, moving', 'lets move' })
+    say(party, members[1], line)
+    for i, m in ipairs(members) do
+        local e = memberEntity(m)
+        local a = (i / 6) * 2 * math.pi
+        local x, z = camp.x + 2.5 * math.cos(a), camp.z + 2.5 * math.sin(a)
+        e:setAnimation(0)
+        m.resting = false
+        e:setSpawn(x, camp.y, z, 0)
+        if xi.navguard then
+            xi.navguard.pathTo(e, x, camp.y, z)
+        else
+            e:pathTo(x, camp.y, z)
+        end
+    end
 end
 
 brain = function(party)
@@ -973,7 +1068,8 @@ brain = function(party)
     end
 
     local wait = BRAIN_FIGHT
-    if #realPlayers(zone) == 0 then
+    local humans = realPlayers(zone)
+    if #humans == 0 then
         zp.emptySince = zp.emptySince or now()
         if now() - zp.emptySince >= EMPTY_DESPAWN then
             endParty(party, 'empty')
@@ -990,7 +1086,30 @@ brain = function(party)
         return
     end
 
-    if party.state == 'rest' then
+    -- Remember even a short player fight while finishing a pull we have already tagged.
+    if not party.moveAfterFight and F.campTaken(party.camp, humans) then
+        party.moveAfterFight = true
+    end
+
+    if party.moveAfterFight and (party.state == 'rest' or (party.state == 'pull' and not party.pulled)) then
+        zp.closed[party.camp] = now() + MOVE_WAIT
+        local camp = findCamp(zone, playersOf(zone, nil, humans), party.lvl)
+        if not camp then
+            endParty(party, 'yield')
+            return
+        end
+
+        party.state = 'rest'
+        party.pullingId, party.pullerM, party.moveAfterFight = nil, nil, nil
+        party.walkUntil = now() + 60
+        moveCamp(party, camp)
+    elseif party.walkUntil and d2(leaderE:getPos(), party.camp) > 5 * 5 then
+        if now() >= party.walkUntil then
+            endParty(party, 'yield')
+            return
+        end
+    elseif party.state == 'rest' then
+        party.walkUntil = nil
         wait = BRAIN_IDLE
         local need = restTick(party)
         if need then
@@ -1000,7 +1119,7 @@ brain = function(party)
                 say(party, healer, pick({ 'resting', 'mp', 'need to rest, sec', 'MP ' .. rnd(20, 45) .. '%', 'resting for mp' }))
             end
         elseif now() >= (party.nextPullAt or 0) then
-            local target = choosePull(party, zone)
+            local target = choosePull(party, zone, humans)
             local p = puller(party)
             local pe = p and memberEntity(p)
             if target and pe then
@@ -1019,20 +1138,11 @@ brain = function(party)
             else
                 party.nextPullAt = now() + 10 -- nothing free right now (respawns)
                 party.idleSince = party.idleSince or now()
-                if now() - party.idleSince > 180 then
+                if now() - party.idleSince > MOVE_WAIT then
                     -- nothing left here: move camp, like a party would
                     local camp = findCamp(zone, playersOf(zone))
                     if camp then
-                        party.camp = camp
-                        party.idleSince = nil
-                        say(party, aliveMembers(party)[1], pick({ 'moving camp', 'no pop here, moving', 'lets move' }))
-                        for i, m in ipairs(aliveMembers(party)) do
-                            local e = memberEntity(m)
-                            local a = (i / 6) * 2 * math.pi
-                            e:setAnimation(0)
-                            m.resting = false
-                            if xi.navguard then xi.navguard.pathTo(e, camp.x + 2.5 * math.cos(a), camp.y, camp.z + 2.5 * math.sin(a)) else e:pathTo(camp.x + 2.5 * math.cos(a), camp.y, camp.z + 2.5 * math.sin(a)) end
-                        end
+                        moveCamp(party, camp)
                     end
                 end
             end
@@ -1041,11 +1151,18 @@ brain = function(party)
         local target = GetMobByID(party.pullingId or 0)
         local p = party.pullerM
         local pe = p and memberEntity(p)
-        if not target or not alive(target) or not pe or now() - party.pullStart > 45 then
+        local valid = alive(target)
+        local claimed = valid and F.hasPlayerClaim(target, humans)
+        local timedOut = now() - party.pullStart > 45
+        if not valid or not pe or timedOut or claimed then
+            if claimed and party.pulled and pe then
+                target:clearEnmityForEntity(pe)
+            end
+
             party.state = 'rest'
             party.pullingId = nil
             party.pulled = nil
-            if target and alive(target) and party.pulled == nil and pe and now() - party.pullStart > 45 then
+            if valid and pe and timedOut and not claimed then
                 party.badPull = party.badPull or {}
                 party.badPull[target:getID()] = now() -- could not get it (out of reach): leave it alone for a while
             end
@@ -1054,14 +1171,15 @@ brain = function(party)
             end
         elseif not party.pulled then
             local tp, pp = target:getPos(), pe:getPos()
-            if d2(tp, pp) <= 15 * 15 then
+            -- Recheck before adding hate, including the tick on which the puller reaches the mob.
+            if not free(target, playersOf(zone, party.camp, humans)) then
+                party.state = 'rest'
+                party.pullingId = nil
+                if xi.navguard then xi.navguard.pathTo(pe, party.camp.x, party.camp.y, party.camp.z) else pe:pathTo(party.camp.x, party.camp.y, party.camp.z) end
+            elseif d2(tp, pp) <= 15 * 15 then
                 party.pulled = true
                 target:addEnmity(pe, 1, 1) -- (a ranged attack / Provoke from the puller)
                 pe:clearPath()
-                if xi.navguard then xi.navguard.pathTo(pe, party.camp.x, party.camp.y, party.camp.z) else pe:pathTo(party.camp.x, party.camp.y, party.camp.z) end
-            elseif not free(target, playersOf(zone)) then
-                party.state = 'rest' -- someone else got it, or it wandered near you
-                party.pullingId = nil
                 if xi.navguard then xi.navguard.pathTo(pe, party.camp.x, party.camp.y, party.camp.z) else pe:pathTo(party.camp.x, party.camp.y, party.camp.z) end
             end
         else
@@ -1077,7 +1195,7 @@ brain = function(party)
         local target = fightTarget(party)
         if not alive(target) then
             party.kills = party.kills + 1
-            local nxt = nextTarget(party)
+            local nxt = nextTarget(party, humans)
             if nxt then
                 startFight(party, nxt)
             else
@@ -1095,8 +1213,11 @@ brain = function(party)
                     if xi.navguard then xi.navguard.pathTo(e, party.camp.x + 2.5 * math.cos(a), party.camp.y, party.camp.z + 2.5 * math.sin(a)) else e:pathTo(party.camp.x + 2.5 * math.cos(a), party.camp.y, party.camp.z + 2.5 * math.sin(a)) end
                 end
             end
+        elseif F.hasPlayerClaim(target, humans) then
+            yieldClaim(party, target)
         else
-            checkAdds(party, zone)
+            assist(party, target)
+            checkAdds(party, zone, humans)
             local healer = byRole(party, 'healer')
             if healer then
                 healerTurn(party, healer)
@@ -1156,7 +1277,7 @@ function F.ensure(zone, force)
 
     local zp = parties[zoneId]
     if not zp then
-        zp = { list = {}, nextAt = 0 }
+        zp = { list = {}, nextAt = 0, closed = {} }
         parties[zoneId] = zp
     end
 

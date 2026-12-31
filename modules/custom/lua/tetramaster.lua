@@ -18,11 +18,15 @@
 -- New players get a free starter deck from Luto Mewrilah (Upper Jeuno), once per character (TM_STARTER).
 -- Winning pays gil (no cards change hands for now). Cards are bought from the tavern card traders (40 starter cards,
 -- 30 in each shop), dropped by monsters of their family and notorious monsters, and found in treasure caskets.
+-- Cards 251 and up are monster cards of Vana'diel: each drops only from the monsters with its look
+-- (tetramaster_monster_cards.lua), never from shops or caskets.
 -- Tiers, prices and drop chances: tetramaster_data.lua; the launcher's multipliers on top (settings/main.lua TM_*). Card traders: tetramaster_shops.lua (written by !tmshop).
 --
 -- Replies to the addon are lines starting with "tetramaster:" (the addon hides them from the chat log).
 -- Cards are saved in character variables starting with TM_ (they travel with the character on a passport):
 --   TM_N = how many cards;  TM_A<i> = id + 256 * arrows + 65536 * class (0 P, 1 M, 2 X, 3 A);
+--   for ids above 255 (the monster cards, 2026-12-12): the id's low 8 bits stay where they were and
+--   262144 * floor(id / 256) is added on top, so cards saved before read the same as ever;
 --   TM_B<i> = hidden attack + 256 * physical defence + 65536 * magical defence;  TM_D1..TM_D5 = the deck (card numbers)
 -----------------------------------
 require('modules/module_utils')
@@ -31,6 +35,12 @@ local R     = require('modules/custom/lua/tetramaster_rules')
 local AI    = require('modules/custom/lua/tetramaster_ai')
 local Cards = require('modules/custom/lua/tetramaster_cards')
 local D     = require('modules/custom/lua/tetramaster_data')
+local okLooks, lookData = pcall(require, 'modules/custom/lua/tetramaster_monster_cards')
+if not okLooks or type(lookData) ~= 'table' then
+    lookData = {}
+end
+local LOOKS       = lookData.cards or {}  -- [monster name] = its monster card
+local LOOK_BOSSES = lookData.bosses or {} -- [monster name] = true: the boss a card is named after
 
 local m = Module:new('tetramaster')
 
@@ -72,7 +82,7 @@ end
 -- The collection
 -----------------------------------
 local function packA(c)
-    return c.id + 256 * c.arrows + 65536 * (TYPE_CODE[c.type] or 0)
+    return (c.id % 256) + 256 * c.arrows + 65536 * (TYPE_CODE[c.type] or 0) + 262144 * math.floor(c.id / 256)
 end
 
 local function packB(c)
@@ -84,7 +94,7 @@ local function unpackCard(a, b, index)
         return nil
     end
 
-    local id = a % 256
+    local id = a % 256 + 256 * math.floor(a / 262144)
     if Cards.get(id) == nil then
         return nil
     end
@@ -739,6 +749,8 @@ local function familyIds(key)
     return out
 end
 
+local rollFamilyCard
+
 -- The card a kill gives, or nil
 local function rollMonsterCard(mob)
     local mult = rate('TM_CARD_DROP_RATE')
@@ -758,6 +770,42 @@ local function rollMonsterCard(mob)
         return nil
     end
 
+    -- one roll per kill: the card of its family (a PlayOnline card) or the monster card of its look.
+    -- A monster with both (a Goblin) rolls one or the other, so it gives cards as often as before.
+    local look = LOOKS[mob:getName()]
+    if look ~= nil and Cards.get(look) == nil then
+        look = nil
+    end
+
+    local hasFamily = #familyIds(familyOf(mob)) > 0
+    if hasFamily and (look == nil or math.random() < 0.5) then
+        return rollFamilyCard(mob, mult)
+    end
+
+    if look == nil then
+        return nil
+    end
+
+    local chance
+    if mob:isNM() or LOOK_BOSSES[mob:getName()] then
+        chance = D.NM_LOOK_CHANCE
+    else
+        local t = D.tier(look)
+        if t == 3 and mob:getMainLvl() < D.RARE_MIN_LEVEL then
+            return nil
+        end
+        chance = D.LOOK_CHANCE[t] or 0
+    end
+
+    if math.random() < chance * mult then
+        return look
+    end
+
+    return nil
+end
+
+-- The card of the monster's family (the PlayOnline cards that match a Vana'diel family), or nil
+rollFamilyCard = function(mob, mult)
     local key = familyOf(mob)
     local ids = familyIds(key)
     if #ids == 0 then
@@ -816,7 +864,7 @@ local function rollCasketCard(level)
             for _, id in ipairs(D.idsByName(v[1])) do skip[id] = true end
         end
         casketPool = { {}, {}, {}, {}, {} }
-        for id = 1, Cards.COUNT do
+        for id = 1, Cards.POL_COUNT do -- monster cards (above POL_COUNT) come from their monsters only
             if not skip[id] then
                 table.insert(casketPool[D.tier(id)], id)
             end
@@ -1090,9 +1138,11 @@ m:addOverride('xi.mob.onMobDeathEx', function(mob, player, isKiller, isWeaponSki
 end)
 
 -- a treasure casket is opened for the first time
-m:addOverride('xi.caskets.onTrigger', function(player, npc)
-    super(player, npc)
-
+-- (2026-12-26) late/casket_take_all.lua calls this too. Its Take all / Choose menu answers the touch before it gets
+-- here and hands the items over itself, so since v0.5.8 an unlocked casket never came through the override below
+-- and held no card.
+xi.caskets = xi.caskets or {}
+xi.caskets.rollCard = function(player, npc)
     local ok, err = pcall(function()
         if npc:getLocalVar('[caskets]SPAWNSTATUS') ~= 2 or npc:getLocalVar('TM_ROLLED') == 1 or not player:isPC() then
             return
@@ -1106,6 +1156,11 @@ m:addOverride('xi.caskets.onTrigger', function(player, npc)
     if not ok then
         print('[tetramaster] casket: ' .. tostring(err))
     end
+end
+
+m:addOverride('xi.caskets.onTrigger', function(player, npc)
+    super(player, npc)
+    xi.caskets.rollCard(player, npc)
 end)
 
 return m

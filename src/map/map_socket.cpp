@@ -21,6 +21,8 @@
 
 #include "map_socket.h"
 
+#include "map_progress.h"
+
 #include <common/logging.h>
 #include <common/scheduler/scheduler.h>
 #include <common/tracy.h>
@@ -290,6 +292,7 @@ void MapSocket::Impl::drainIngress()
 {
     TracyZoneScopedN("MapSocket::drainIngress");
 
+    map_progress::mark(map_progress::Step::Ingress);
     ingressDrainScheduled_.store(false, std::memory_order_release);
 
     int64 drained = 0;
@@ -304,6 +307,7 @@ void MapSocket::Impl::drainIngress()
     }
 
     // The drain is unbounded and runs on the main thread, so a deep backlog here is a stalled tick.
+    map_progress::mark(map_progress::Step::IngressDone);
     TracyReportGraphNumber("Ingress Drained Per Pass", drained);
 }
 

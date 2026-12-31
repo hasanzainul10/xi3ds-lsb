@@ -1,6 +1,6 @@
 -----------------------------------
--- XI: Forever Offline: the look of a squad mate is sent again a few seconds after it comes out (squad.lua callMate ->
--- SquadRefreshLook in modules/custom/cpp/squad.cpp). That entity update (0x00E) announces position, claim, general data and
+-- The legacy Trust packet path still needs a whole entity update when a look is refreshed directly.
+-- V2 does not create Trusts via !squad call. The update (0x00E) announces position, claim, general data and
 -- the look (send flags 0x57), so all of them have to be in it.
 --
 -- (2026-11-24, Ricc: "they disappear entirely when you set camp here") with the look alone in the server's mask, a mate that
@@ -59,17 +59,6 @@ local function spawnMate(player, job)
     xi.test.world:skipTime(2)
 
     return mate
-end
-
-local function squadMates(player)
-    local out = {}
-    for _, member in ipairs(player:getPartyWithTrusts()) do
-        if member:isTrust() and member:getLocalVar('SQUAD_ID') > 0 then
-            out[#out + 1] = member
-        end
-    end
-
-    return out
 end
 
 local function u16(data, at)
@@ -251,60 +240,41 @@ describe('Squad look refresh', function()
         assert(looks[1].hpp < 100, 'the HP in the packet is not the mate\'s')
     end)
 
-    it('a called mate gets the refresh about 4 and 10 seconds after it comes out, each one whole', function()
-        local player   = spawnPlayer()
-        local _, slot  = saveMate(player, xi.job.WAR)
-        local command  = squadCommand()
-        assert(command and type(command.onTrigger) == 'function', 'the !squad command is not registered')
-
-        command.onTrigger(player, 'call', tostring(slot))
-        xi.test.world:tickEntity(player)
-
-        local mates = squadMates(player)
-        assert(#mates == 1, string.format('!squad call %d brought %d mates', slot, #mates))
-        local mate = mates[1]
-
-        -- one second at a time, by the server's own clock; the queue is emptied each second so every update is its own packet
-        local calledAt = xi.test.world:getSteadyTime()
-        local seen     = {}
-        local looks    = {}
-        for _ = 1, 16 do
+    it('repeated refreshes of a legacy mate stay whole', function()
+        local player = spawnPlayer()
+        local mate   = spawnMate(player, xi.job.WAR)
+        local looks  = {}
+        for _, wait in ipairs({ 2, 5 }) do
+            xi.test.world:skipTime(wait)
             player.packets:clear()
+            assert(refresh(mate), 'a delayed refresh was refused')
             xi.test.world:skipTime(1)
-            local elapsed = xi.test.world:getSteadyTime() - calledAt
-            for _, update in ipairs(withLook(updatesFor(player, mate))) do
-                if elapsed > 2 then -- (before that: the spawn itself)
-                    seen[#seen + 1]   = string.format('%.1f', elapsed)
-                    looks[#looks + 1] = update
-                    assertWhole(update, mate, 'refresh at ' .. seen[#seen] .. ' s')
-                end
-            end
+            local updates = withLook(updatesFor(player, mate))
+            assert(#updates == 1, 'expected one update per refresh')
+            assertWhole(updates[1], mate, 'delayed refresh')
+            looks[#looks + 1] = updates[1]
         end
 
-        local list = table.concat(seen, ', ')
-        assert(#seen == 2, string.format('expected the two refreshes (4 s and 10 s), saw %d at [%s] s', #seen, list))
-        assert(tonumber(seen[1]) >= 4 and tonumber(seen[1]) <= 6, 'the first refresh is not at about 4 s: ' .. list)
-        assert(tonumber(seen[2]) >= 10 and tonumber(seen[2]) <= 12, 'the second refresh is not at about 10 s: ' .. list)
         assert(looks[1].look == looks[2].look and looks[1].name == mate:getPacketName() and looks[2].name == mate:getPacketName(), 'the two refreshes differ')
         assert(looks[1].size == 0x58 and looks[1].look:sub(1, 4) == '0100', 'the refresh is not the long equipped layout')
     end)
 
-    it('a called mate at a camp keeps its place through both refreshes', function()
-        local player   = spawnPlayer()
-        local _, slot  = saveMate(player, xi.job.WAR)
-        local command  = squadCommand()
-
-        command.onTrigger(player, 'camp') -- camp here
-        command.onTrigger(player, 'call', tostring(slot))
+    it('a legacy mate at a camp keeps its place through both refreshes', function()
+        local player  = spawnPlayer()
+        local mate    = spawnMate(player, xi.job.WAR)
+        local command = squadCommand()
+        assert(command and type(command.onTrigger) == 'function', 'the !squad command is not registered')
+        command.onTrigger(player, 'camp')
         xi.test.world:tickEntity(player)
-
-        local mate = squadMates(player)[1]
-        assert(mate ~= nil, 'the mate did not come')
         assert(mate:getLocalVar('SQUAD_CAMP') == 1, 'the mate does not hold the camp')
 
         local refreshes = 0
         for second = 1, 14 do
             player.packets:clear()
+            if second == 4 or second == 10 then
+                assert(refresh(mate), 'a camp refresh was refused')
+            end
+
             xi.test.world:skipTime(1)
             for _, update in ipairs(updatesFor(player, mate)) do
                 -- no update of any kind may put the mate at the zone origin
@@ -322,8 +292,9 @@ describe('Squad look refresh', function()
 
     it('an ordinary trust is not refreshed and its updates are unchanged', function()
         local player = spawnPlayer(xi.job.SMN)
-        player:addSpell(xi.magic.spell.NAJI)
-        player.actions:useSpell(player, xi.magic.spell.NAJI)
+        -- Exercise ordinary Trust update packets independently of spell availability
+        -- and player casting state. Use the same native spawn as xi.trust.spawn.
+        player:spawnTrust(xi.magic.spell.NAJI)
         xi.test.world:tickEntity(player)
         xi.test.world:skipTime(10)
 

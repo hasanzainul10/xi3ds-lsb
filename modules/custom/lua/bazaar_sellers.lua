@@ -151,7 +151,7 @@ end
 local function blocked(player)
     if xi.hardcore and type(xi.hardcore.mode) == 'function' then
         local ok, mode = pcall(xi.hardcore.mode, player)
-        return ok and mode ~= nil and mode >= 1 and mode <= 3
+        return ok and mode ~= nil and ((mode >= 1 and mode <= 3) or mode == xi.hardcore.ERA)
     end
 
     return false

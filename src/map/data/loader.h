@@ -24,6 +24,7 @@
 #include "common/enum_traits.h"
 #include "common/logging.h"
 #include "data/enums/zone.h"
+#include "data/enums/zone_overlay.h"
 #include "data/yaml/merge.h"
 #include "data/yaml/read.h"
 
@@ -38,6 +39,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifdef XI_3DS
 extern "C" long xi3ds_heap_free_kb(void);
@@ -46,21 +48,59 @@ extern "C" long xi3ds_heap_free_kb(void);
 namespace xi::data
 {
 
-inline auto zoneDataName(const xi::ZoneId zoneId, const std::string_view name) -> std::string
+inline auto zoneDataName(const xi::ZoneId zoneId, const std::string_view name, const xi::ZoneOverlay overlay = xi::ZoneOverlay::None) -> std::string
 {
+    if (overlay != xi::ZoneOverlay::None)
+    {
+        return fmt::format("zones/{}/overlays/{}/{}", EnumTraits<xi::ZoneId>::toName(zoneId), EnumTraits<xi::ZoneOverlay>::toName(overlay), name);
+    }
+
     return fmt::format("zones/{}/{}", EnumTraits<xi::ZoneId>::toName(zoneId), name);
 }
 
-inline auto zoneFilePath(const xi::ZoneId zoneId, const std::string_view name) -> std::string
+inline auto zoneFilePath(const xi::ZoneId zoneId, const std::string_view name, const xi::ZoneOverlay overlay = xi::ZoneOverlay::None) -> std::string
 {
-    return fmt::format("data/{}.yaml", zoneDataName(zoneId, name));
+    return fmt::format("data/{}.yaml", zoneDataName(zoneId, name, overlay));
+}
+
+// An overlay has ids and templates of its own, kept under its number instead of the zone's.
+inline auto entityZone(const xi::ZoneId zoneId, const xi::ZoneOverlay overlay) -> xi::ZoneId
+{
+    if (overlay != xi::ZoneOverlay::None)
+    {
+        return static_cast<xi::ZoneId>(overlay);
+    }
+
+    return zoneId;
+}
+
+// The overlays a zone has files for.
+inline auto zoneOverlays(const xi::ZoneId zoneId) -> std::vector<xi::ZoneOverlay>
+{
+    std::vector<xi::ZoneOverlay> overlays;
+
+    const auto directory = fmt::format("data/zones/{}/overlays", EnumTraits<xi::ZoneId>::toName(zoneId));
+    if (std::filesystem::is_directory(directory))
+    {
+        for (const auto& entry : std::filesystem::directory_iterator(directory))
+        {
+            if (!entry.is_directory())
+            {
+                continue;
+            }
+
+            overlays.emplace_back(EnumTraits<xi::ZoneOverlay>::fromName(entry.path().filename().string()));
+        }
+    }
+
+    return overlays;
 }
 
 // Per-zone data file. No core file means the zone declares none of this kind.
 template <class Dataset>
-auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Records>
+auto decodeZoneFile(const xi::ZoneId zoneId, const xi::ZoneOverlay overlay) -> std::optional<typename Dataset::Records>
 {
-    const auto path = zoneFilePath(zoneId, Dataset::kDataPath);
+    const auto path = zoneFilePath(zoneId, Dataset::kDataPath, overlay);
 #ifdef XI_LITE
     const auto noted = yaml::snapshot::lookup(path);
     if (noted && !noted->present)
@@ -77,7 +117,7 @@ auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::
             {
                 if constexpr (requires { Dataset::verifyZone(*records, zoneId); })
                 {
-                    Dataset::verifyZone(*records, zoneId);
+                    Dataset::verifyZone(*records, entityZone(zoneId, overlay));
                 }
                 return records;
             }
@@ -91,7 +131,7 @@ auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::
             return std::nullopt;
         }
 
-        const auto modules = getDataModulePaths(zoneDataName(zoneId, Dataset::kDataPath), ".yaml");
+        const auto modules = getDataModulePaths(zoneDataName(zoneId, Dataset::kDataPath, overlay), ".yaml");
         const auto text    = loadMergedYaml(path, modules);
         auto       records = Dataset::decode(text);
 #ifdef XI_LITE
@@ -99,7 +139,7 @@ auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::
 #endif
         if constexpr (requires { Dataset::verifyZone(records, zoneId); })
         {
-            Dataset::verifyZone(records, zoneId);
+            Dataset::verifyZone(records, entityZone(zoneId, overlay));
         }
 
         return records;
@@ -124,7 +164,7 @@ auto decodeZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::
 }
 
 template <class Dataset>
-auto loadZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Records>
+auto loadZoneFile(const xi::ZoneId zoneId, const xi::ZoneOverlay overlay = xi::ZoneOverlay::None) -> std::optional<typename Dataset::Records>
 {
 #ifdef XI_LITE
     // On the 3DS the map, world and connect servers share one process, and
@@ -132,6 +172,11 @@ auto loadZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Re
     // again in play. Each file is decoded once and kept, as they are small.
     if constexpr (Dataset::kDataPath == std::string_view{ "zone" })
     {
+        if (overlay != xi::ZoneOverlay::None)
+        {
+            return decodeZoneFile<Dataset>(zoneId, overlay);
+        }
+
         static std::mutex                                                               mutex;
         static std::unordered_map<xi::ZoneId, std::optional<typename Dataset::Records>> kept;
 
@@ -140,10 +185,10 @@ auto loadZoneFile(const xi::ZoneId zoneId) -> std::optional<typename Dataset::Re
         {
             return found->second;
         }
-        return kept.emplace(zoneId, decodeZoneFile<Dataset>(zoneId)).first->second;
+        return kept.emplace(zoneId, decodeZoneFile<Dataset>(zoneId, overlay)).first->second;
     }
 #endif
-    return decodeZoneFile<Dataset>(zoneId);
+    return decodeZoneFile<Dataset>(zoneId, overlay);
 }
 
 } // namespace xi::data

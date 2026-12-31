@@ -35,6 +35,14 @@ local STEP10 = { [xi.zone.BASTOK_MARKETS] = 715, [xi.zone.SOUTHERN_SAN_DORIA] = 
 local STEP11 = { [xi.zone.BASTOK_MARKETS] = 717, [xi.zone.SOUTHERN_SAN_DORIA] = 3660, [xi.zone.WINDURST_WOODS] = 1008 }
 
 local function hasSquadMate(player)
+    -- (2026-12-13, Discord Ryusajin) a mate that is out as a character (New) counts too; an invited bot does not
+    if xi.squad and type(xi.squad.bodies) == 'function' then
+        local okB, bodies = pcall(xi.squad.bodies, player)
+        if okB and type(bodies) == 'table' and #bodies > 0 then
+            return true
+        end
+    end
+
     local ok, party = pcall(function()
         return player:getPartyWithTrusts()
     end)

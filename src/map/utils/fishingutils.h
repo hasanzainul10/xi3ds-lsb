@@ -867,7 +867,6 @@ class CMobEntity;
 namespace fishingutils
 {
 
-using SendUpdate              = xi::Flag<struct SendUpdateTag>;
 using Legendary               = xi::Flag<struct LegendaryTag>;
 using IsNM                    = xi::Flag<struct IsNMTag>;
 using RemoveFly               = xi::Flag<struct RemoveFlyTag>;
@@ -959,7 +958,6 @@ void LoadFishingMessages();
 void LoadFishingAreas();
 void LoadFishItems();
 void LoadFishMobs();
-void LoadChests();
 void LoadFishingRods();
 void LoadFishingBaits();
 void LoadFishingBaitAffinities();

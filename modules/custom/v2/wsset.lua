@@ -20,6 +20,7 @@
 -- none, so nothing changes for it. Only bots: the player's own character (!gambits) is never dressed by the server.
 -----------------------------------
 require('modules/custom/v2/member')
+pcall(require, 'modules/custom/v2/gearswap') -- (2026-12-14, gear swaps stage 3: the layers; see WS.tick)
 
 xi = xi or {}
 xi.v2 = xi.v2 or {}
@@ -161,6 +162,16 @@ function WS.tick(bot)
     local r = worn[bot:getID()]
     if r ~= nil and os.time() - r.at >= WS.HOLD_SECONDS then
         WS.after(bot)
+    end
+
+    -- (2026-12-14, gear swaps stage 3) a squad mate's body: a rule's gear set comes off when its action is over, and its
+    -- mode's set (Fighting, Idle, Resting) goes on when the mode changes: modules/custom/v2/gearswap.lua
+    local swap = rawget(xi.v2, 'gearswap')
+    if type(swap) == 'table' and type(swap.tick) == 'function' then
+        local okS, whyS = pcall(swap.tick, bot)
+        if not okS then
+            print('[gearswap] tick: ' .. tostring(whyS))
+        end
     end
 end
 

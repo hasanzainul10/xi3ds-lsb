@@ -36,7 +36,7 @@ xi.magic = { spellFamily = familyIds, spell = spellIds }
 rawset(xi, 'jobAbility', nil)
 dofile(JA_ENUM)
 local jaName = {}
-for name, id in pairs(xi.ja or {}) do jaName[id] = name end
+for name, id in pairs(xi.jobAbility or {}) do jaName[id] = name end
 SquadOwnerMerit = function() return 0 end
 xi.effect = registry(1)
 xi.effectFlag = { ERASABLE = 1 }

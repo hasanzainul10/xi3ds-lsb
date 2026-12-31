@@ -17,6 +17,7 @@ local prefix = base:sub(1, cut):gsub('__SQUAD_TEST = {}\n', "rawset(xi, 'squad',
 
 local body = [==[
 do
+xi.recruits = {} -- The Classic panel has no recruit module. Its optional fields must be nil.
 local function trust(id, name)
     local vars = { SQUAD_ID = id }
     local t = { name = name, vars = vars }

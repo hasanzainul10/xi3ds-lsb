@@ -257,6 +257,99 @@ partyUp(A, B)
 override(A, npc); pick(A, 'certificates'); advance(1)
 ok(certificateCalls == 5, 'Marriage certificates opens the retail event')
 
+-- 11. (2026-12-23, found in the Squadmates V2 check) a ceremony with your engaged squad mate. A New squad mate is out as
+-- its character: no Trust carries its squad id, so the partner was never found and the ceremony was called off, without
+-- a word, the moment it should begin. Its character is found as the romance finds it (wedding_romance.lua R.recruitMate).
+W.state[ZONE] = nil
+queue = {}
+local function squadReady(e, locals)
+    e.locals = locals or {}
+    function e:getPartyWithTrusts() return self.party end
+    function e:getLocalVar(k) return self.locals[k] or 0 end
+    return e
+end
+local realIsBot = BotIsBot
+BotIsBot = function(id) return id == 5000 or id >= 16000000 end
+local married, engagedNow = {}, nil
+xi.romance = {
+    engagedPartner = function() return engagedNow end,
+    say = function(player, partner, text) lines[#lines + 1] = partner.name .. ': ' .. text end,
+    marry = function(a, romance) married[#married + 1] = { a = a.name, id = romance.id, entity = romance.entity } end,
+    vow = function() return 'I do.' end,
+    -- this player's enlisted squad mate, out as its character (the stand-in keeps the squad id and the owner on it)
+    recruitMate = function(player, entity)
+        if entity.mateId and entity.ownerId == player:getID() then
+            return { kind = 'mate', id = entity.mateId, name = entity.name, key = 'M' .. entity.mateId, entity = entity }
+        end
+        return nil
+    end,
+}
+local Y = squadReady(newEntity('Yurami', { rings = { [13] = 15848 } }))
+local body = squadReady(newEntity('DonQuixote', { id = 16000301 }))
+body.mateId, body.ownerId = 54, Y.id
+local stranger = squadReady(newEntity('Ryoshu', { id = 16000302 })) -- another player's squad mate with the same squad id
+stranger.mateId, stranger.ownerId = 54, 999
+players = { A, B, bot, Y, body, stranger }
+partyUp(Y, stranger, body)
+
+local function ceremony(player, label)
+    lines, worldLines = {}, {}
+    override(player, npc)
+    local offered = pick(player, label or 'now')
+    advance(20)
+    local vowed = pick(player, 'I do')
+    advance(40)
+    return offered, vowed
+end
+
+engagedNow = xi.romance.recruitMate(Y, body)
+local offered, vowed = ceremony(Y, 'Hold our wedding ceremony now')
+ok(offered and has(lines, 'DonQuixote: Now? Yes'), 'engaged to a New squad mate: the Wedding Master offers the ceremony, and it says yes')
+ok(vowed, 'the ceremony begins, and you are asked for your vow (before: called off without a word)')
+ok(#married == 1 and married[1].a == 'Yurami' and married[1].id == 54 and married[1].entity == body,
+    'the ceremony ends, and you are married to your squad mate: its own character stood beside you')
+ok(has(worldLines, 'Yurami and DonQuixote were married'), 'the world is told')
+ok(W.state[ZONE] == nil, 'the Master is free again')
+ok(body.pos.x ~= 0 or body.pos.z ~= 0, 'its character was placed before the Master (not another player\'s squad mate with the same squad id)')
+ok(stranger.pos.x == 0 and stranger.pos.z == 0, 'the other player\'s squad mate stayed where it was')
+
+-- a Classic squad mate (a Trust with its squad id) still marries as before
+married, queue = {}, {}
+local trust = squadReady(newEntity('Selh', { id = 700, pc = false }), { SQUAD_ID = 7 })
+players = { A, B, bot, Y, trust }
+partyUp(Y, trust)
+engagedNow = { kind = 'mate', id = 7, name = 'Selh', key = 'M7', entity = trust }
+offered, vowed = ceremony(Y, 'Hold our wedding ceremony now')
+ok(offered and vowed and #married == 1 and married[1].id == 7 and married[1].entity == trust, 'a Classic squad mate (a Trust): married as before')
+
+-- its character left the party before the ceremony: called off, as for a Classic mate that was dismissed
+married, queue = {}, {}
+players = { A, B, bot, Y, body }
+partyUp(Y, body)
+engagedNow = xi.romance.recruitMate(Y, body)
+lines = {}
+override(Y, npc)
+partyUp(Y)
+ok(pick(Y, 'Hold our wedding ceremony now'), 'offered while it stood there')
+advance(60)
+ok(#married == 0 and W.state[ZONE] == nil, 'its character gone before the ceremony begins: no ceremony, the Master is free')
+
+-- an older romance module (no R.recruitMate): no error, the ceremony cannot find a New squad mate, as before
+married, queue = {}, {}
+partyUp(Y, body)
+engagedNow = xi.romance.recruitMate(Y, body)
+local keepRecruitMate = xi.romance.recruitMate
+xi.romance.recruitMate = nil
+lines = {}
+override(Y, npc)
+ok(pick(Y, 'Hold our wedding ceremony now'), 'an older romance module: still offered')
+advance(60)
+ok(#married == 0 and W.state[ZONE] == nil, '... and called off without an error')
+xi.romance.recruitMate = keepRecruitMate
+xi.romance = nil
+BotIsBot = realIsBot
+players = { A, B, bot }
+
 os.remove(tmp)
 print(string.format('test_wedding_ceremony: %d checks, %d failed', checks, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -429,6 +429,13 @@ local function getDrops(npc, dropType, zoneId)
     end
 end
 
+-- Bot-only groups open without a player event. Use the same one-time roll as onTrigger.
+xi.caskets.prepareTemporaryDrops = function(npc, zoneId)
+    if npc:getLocalVar('[caskets]LOOT_TYPE') == casketInfo.dropTypes.TEMP then
+        getDrops(npc, casketInfo.dropTypes.TEMP, zoneId)
+    end
+end
+
 -----------------------------------
 -- Temp item functions
 -----------------------------------
@@ -477,7 +484,7 @@ local function giveTempItem(player, npc, tempNum, subOption)
     -- 2 = "do not obtain"
     -- 1 = "obtain"
     -- 0 = "None of them"
-    if subOption == 2 or subOption == 0 then
+    if subOption ~= 1 then
         return
     end
 
@@ -489,9 +496,11 @@ local function giveTempItem(player, npc, tempNum, subOption)
             return player:messageSpecial(ID.text.ALREADY_POSSESS_TEMP)
         else
             if player:addTempItem(tempID) then
-                messageChest(player, 'PLAYER_OBTAINS_TEMP_ITEM', tempID, 0, 0, 0)
                 npc:setLocalVar(tempQuery, 0)
                 checkTempChestIsEmpty(npc)
+                messageChest(player, 'PLAYER_OBTAINS_TEMP_ITEM', tempID, 0, 0, 0)
+            else
+                player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, tempID)
             end
         end
     end
@@ -516,6 +525,15 @@ local function getChestItem(npc, slot)
 end
 
 -----------------------------------
+-- XI: Forever Offline (2026-12-26, Nyssara Veylith): a casket's item goes to the opener's XITrove when their Auto-store
+-- drops choice takes it, as the same drop from a monster does (modules/custom/cpp/xitrove.cpp, XiTroveLoot).
+-- false: nothing was stored, and it goes to the inventory as always.
+-----------------------------------
+xi.caskets.storeLoot = function(player, itemID, quantity)
+    return type(XiTroveLoot) == 'function' and XiTroveLoot(player, itemID, quantity or 1) == true
+end
+
+-----------------------------------
 -- Desc: Gives the player the item from a casket based on the selection of the csid
 -----------------------------------
 local function giveItem(player, npc, itemNum, subOption)
@@ -532,7 +550,7 @@ local function giveItem(player, npc, itemNum, subOption)
     -- 2 = "do not obtain"
     -- 1 = "obtain"
     -- 0 = "None of them"
-    if subOption == 2 or subOption == 0 then
+    if subOption ~= 1 then
         return
     end
 
@@ -540,7 +558,12 @@ local function giveItem(player, npc, itemNum, subOption)
         player:messageSpecial(ID.text.UNABLE_TO_OBTAIN_ITEM)
         return
     else
-        if player:getFreeSlotsCount() == 0 then
+        if xi.caskets.storeLoot(player, itemID, casketInfo.multipleItems[itemID] and 33 or 1) then
+            -- Retire a committed award before any party notification can interrupt delivery.
+            npc:setLocalVar(itemQuery, 0)
+            checkItemChestIsEmpty(npc)
+            messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
+        elseif player:getFreeSlotsCount() == 0 then
             player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, itemID)
             return
         elseif player:getFreeSlotsCount() > 0 then
@@ -552,9 +575,9 @@ local function giveItem(player, npc, itemNum, subOption)
 
                 if player:addItem(itemID, quantity) then
                     -- TODO is the message supposed to give some indication if quantity > 1?
-                    messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
                     npc:setLocalVar(itemQuery, 0)
                     checkItemChestIsEmpty(npc)
+                    messageChest(player, 'PLAYER_OBTAINS_ITEM', itemID, 0, 0, 0)
                 end
             end
         end
@@ -734,6 +757,10 @@ xi.caskets.onEventFinish = function(player, csid, option, npc)
     -- Basic chest var's
     -----------------------------------
     local chestObj          = player:getEventTarget()
+    if not chestObj then
+        return
+    end
+
     local spawnStatus       = chestObj:getLocalVar('[caskets]SPAWNSTATUS')
     local locked            = chestObj:getLocalVar('[caskets]LOCKED')
     local dropType          = chestObj:getLocalVar('[caskets]LOOT_TYPE')

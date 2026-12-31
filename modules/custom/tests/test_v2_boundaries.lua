@@ -94,6 +94,7 @@ check(P.campInfo == nil, 'the squad module gone again: nil, no error')
 -- ---------------------------------------------------------------- 2. the list is real and outside V1
 local squadSrc = assert(read('modules/custom/lua/squad.lua'), 'squad.lua')
 local requestsSrc = assert(read('modules/custom/lua/squad_requests.lua'), 'squad_requests.lua')
+local townSrc = assert(read('modules/custom/lua/squad_town.lua'), 'squad_town.lua') -- (2026-12-12: no V1 part in it)
 local squadLines = {}
 for line in (squadSrc .. '\n'):gmatch('(.-)\r?\n') do squadLines[#squadLines + 1] = line end
 
@@ -126,8 +127,9 @@ for name in pairs(SHARED) do
     for i, line in ipairs(squadLines) do
         if line:match('^%s*xi%.squad%.' .. name .. '%s*=[^=]') then where = i end
     end
-    local inRequests = requestsSrc:find('\nxi%.squad%.' .. name .. '%s*=') ~= nil
-    check(where ~= nil or inRequests, 'the shared service xi.squad.' .. name .. ' is defined in squad.lua or squad_requests.lua')
+    local inRequests = requestsSrc:find('\nxi%.squad%.' .. name .. '%s*=') ~= nil or
+        townSrc:find('\nxi%.squad%.' .. name .. '%s*=') ~= nil
+    check(where ~= nil or inRequests, 'the shared service xi.squad.' .. name .. ' is defined in squad.lua, squad_requests.lua or squad_town.lua')
     check(where == nil or not inV1[where], 'the shared service xi.squad.' .. name .. ' is not inside a closed V1 block')
 end
 -- what a shared service is built from must be outside V1 too (xi.squad.spawnRules = squadSpawn, a local)

@@ -4,13 +4,14 @@
 //   A hardcore character carries the char var "[HC]Mode": 1 = Iron, 2 = Steel, 3 = Silver
 //   (src/map/utils/hardcoreutils.h; the rules and the rates are in modules/custom/late/hardcore.lua).
 //
-//   Here, for every mode:
+//   Here, for Iron, Steel and Silver:
 //     * no auction house (packet 0x04E), no buying from bazaars (0x106)
-//     * no trades with other characters (0x032 request, 0x033 accepting), either way round
+//     * only gifts to your own squad and receiving a requested free bot linkpearl (0x032 request, 0x033 accepting)
 //     * no delivery box sending (0x04D), neither from a hardcore character nor to one. Items the server sends (the
 //       milestone rewards) still arrive: they do not come through this packet.
-//   And the party rule, with a message: Iron parties with anyone; Steel and Silver only with hardcore characters
-//   (0x06E invite, 0x074 accepting). The core refuses any other way in (party.cpp AddMember).
+//   And the party rule, with a message: Iron parties with anyone; Steel and Silver only with hardcore characters; Era
+//   only with Era characters (0x06E invite, 0x074 accepting). The core refuses any other way in (party.cpp AddMember).
+//   Bot players join every party.
 //
 //   Lua:
 //     HardcoreResetJob(charId) -> bool   Steel: the main job back to level 1 with 0 exp (an online character)
@@ -21,11 +22,19 @@
 //     HardcoreLootTable(zoneId)         Randomized (round 4): the area's drops with their weight and level
 //     HardcoreNMTable()                 Randomized (round 4): every NM's drops with weight, level and the NM's level
 //
-//   Randomized characters (mode 4) are not hardcore: none of the blocks below apply to them, and they party with anyone.
+//   Randomized characters (mode 4) are not hardcore: they can trade with Era, but cannot join an Era party.
+//
+//   Era characters (mode 6, 2026-12-14, "Era rules"; Era+ is an Era character with [HC]Plus) are not hardcore either,
+//   but the bazaar and delivery box blocks apply to them (hardcoreutils::noTrading; 2026-12-18: the auction house is
+//   open to them and they trade with Era, Era+, Randomized and world bots, eraTrade below), and (2026-12-17) they party only
+//   with other Era characters and bot players (hardcoreutils::canGroup).
+//   NOT TESTED IN THE GAME YET.
 //
 //   GMs are held to the same rules (step the character down to test without them).
 //
 
+#include "bot_pearl_trade.h"
+#include "bot_search_invite.h"
 #include "map/utils/moduleutils.h"
 
 #include "common/database.h"
@@ -48,6 +57,7 @@
 #include "map/entities/mob_entity.h"
 #include "map/items/item_equipment.h"
 #include "map/items/item_weapon.h"
+#include "map/items/transactions/player_trade.h"
 #include "map/utils/itemutils.h"
 #include "map/zone.h"
 #include "map/party.h"
@@ -75,6 +85,8 @@ namespace
                 return "Silver";
             case 4:
                 return "Randomized";
+            case hardcoreutils::EraMode:
+                return "Era";
             default:
                 return "normal";
         }
@@ -114,13 +126,84 @@ namespace
         return hardcoreutils::modeOf(charId);
     }
 
+    // (2026-12-14, Discord Zerikferil: "Unable to trade food to V2 squadmates while on hardcore") the player this character is a
+    // squad mate of (New: a character of its own), 0 = nobody's. Lua knows (modules/custom/v2/items.lua SquadBodyOwnerId).
+    auto squadOwnerOf(uint32 charId) -> uint32
+    {
+        if (!hardcoreutils::isBotPlayerId(charId))
+        {
+            return 0;
+        }
+
+        sol::object fn = ::lua["SquadBodyOwnerId"];
+        if (fn.get_type() != sol::type::function)
+        {
+            return 0;
+        }
+
+        auto result = fn.as<sol::protected_function>()(charId);
+        return result.valid() && result.get_type() == sol::type::number ? result.get<uint32>() : 0;
+    }
+
+    // the mode as a message names it: "Iron hardcore", "Era"
+    auto modeLabel(int32 mode) -> std::string
+    {
+        if (hardcoreutils::isHardcore(mode))
+        {
+            return fmt::format("{} hardcore", modeName(mode));
+        }
+
+        return modeName(mode);
+    }
+
     auto exempt(const CCharEntity* PChar) -> bool
     {
         return PChar == nullptr;
     }
 
+    // Both Era variants use mode 6. Direct trades have a wider partner list than parties.
+    // Randomized uses mode 4 even with permadeath. A squad body follows its own gift rules.
+    auto eraTrade(int32 mine, int32 theirs, bool worldBot) -> bool
+    {
+        if (hardcoreutils::isHardcore(mine) || hardcoreutils::isHardcore(theirs))
+        {
+            return false;
+        }
+
+        return (hardcoreutils::isEra(mine) && (hardcoreutils::isEra(theirs) || theirs == 4 || worldBot)) ||
+               (hardcoreutils::isEra(theirs) && (mine == 4 || worldBot));
+    }
+
+    // a mode whose characters party only with some others (Steel, Silver, Era)
+    auto picky(int32 mode) -> bool
+    {
+        return hardcoreutils::isEra(mode) || mode == 2 || mode == 3;
+    }
+
+    // who a mode's characters party with, as a sentence
+    auto partyRule(int32 mode) -> std::string
+    {
+        if (hardcoreutils::isEra(mode))
+        {
+            return "Era characters only party with other Era characters and bot players.";
+        }
+
+        return fmt::format("{} characters only party with Iron, Steel, Silver and Randomized characters and bot players.", modeName(mode));
+    }
+
+    // why mine and theirs can't share a party: the rule of whichever of the two is picky (mine first)
+    auto whyNot(int32 mine, int32 theirs) -> std::string
+    {
+        if (picky(mine))
+        {
+            return partyRule(mine);
+        }
+
+        return partyRule(theirs);
+    }
+
     // true when PChar may join the party PLeader is in (or start one with PLeader); else names who is in the way
-    auto partyAllows(const CCharEntity* PChar, CCharEntity* PLeader, std::string& blocker) -> bool
+    auto partyAllows(const CCharEntity* PChar, CCharEntity* PLeader, std::string& blocker, int32& blockerMode) -> bool
     {
         const int32 mine = hardcoreutils::mode(PChar);
         // (2026-12-10) a bot player parties with anyone, and anyone with it (hardcoreutils::isBotPlayer)
@@ -133,7 +216,8 @@ namespace
         {
             if (!hardcoreutils::isBotPlayer(PLeader) && !hardcoreutils::canGroup(mine, hardcoreutils::mode(PLeader)))
             {
-                blocker = PLeader->getName();
+                blocker     = PLeader->getName();
+                blockerMode = hardcoreutils::mode(PLeader);
                 return false;
             }
 
@@ -145,7 +229,8 @@ namespace
             if (const auto* POther = dynamic_cast<const CCharEntity*>(PMember); POther != nullptr && POther != PChar &&
                                                                                !hardcoreutils::isBotPlayer(POther) && !hardcoreutils::canGroup(mine, hardcoreutils::mode(POther)))
             {
-                blocker = POther->getName();
+                blocker     = POther->getName();
+                blockerMode = hardcoreutils::mode(POther);
                 return false;
             }
         }
@@ -489,7 +574,7 @@ class HardcoreModule : public CPPModule
                                return result;
                            });
 
-        ShowInfo("[hardcore] hardcore modes loaded (Iron / Steel / Silver / Randomized)");
+        ShowInfo("[hardcore] hardcore modes loaded (Iron / Steel / Silver / Randomized / Era)");
     }
 
     auto OnIncomingPacket(MapSession* session, CCharEntity* PChar, CBasicPacket& packet) -> bool override
@@ -502,7 +587,7 @@ class HardcoreModule : public CPPModule
         const uint16 type = packet.getType();
         const int32  mine = hardcoreutils::mode(PChar);
 
-        // auction house
+        // auction house (2026-12-18, the user: "it should be open on both era and era plus": only Iron, Steel and Silver are kept out)
         if (type == 0x04E && hardcoreutils::isHardcore(mine))
         {
             const auto* auc = packet.as<GP_CLI_COMMAND_AUC>();
@@ -517,7 +602,7 @@ class HardcoreModule : public CPPModule
         }
 
         // buying from a bazaar
-        if (type == 0x106 && hardcoreutils::isHardcore(mine))
+        if (type == 0x106 && hardcoreutils::noTrading(mine))
         {
             tell(PChar, fmt::format("{} characters can't buy from bazaars.", modeName(mine)));
             return true;
@@ -526,22 +611,82 @@ class HardcoreModule : public CPPModule
         // trading with another character
         if (type == 0x032)
         {
-            const auto* req     = packet.as<GP_CLI_COMMAND_TRADE_REQ>();
-            const int32 theirs  = modeById(req->UniqueNo);
-            if (hardcoreutils::isHardcore(mine) || hardcoreutils::isHardcore(theirs))
+            const auto*  req     = packet.as<GP_CLI_COMMAND_TRADE_REQ>();
+            const int32  theirs  = modeById(req->UniqueNo);
+            const uint32 ownerId = squadOwnerOf(req->UniqueNo);
+            // (2026-12-14) your own squad mates can be given things in every mode; a hardcore character's squad mates take
+            // nothing from anybody else (what they are given unlocks for that character's whole squad)
+            if (ownerId != 0)
             {
-                tell(PChar, hardcoreutils::isHardcore(mine) ? fmt::format("{} characters can't trade with other characters.", modeName(mine))
-                                     : fmt::format("That character is {} hardcore and can't trade with anyone.", modeName(theirs)));
+                if (ownerId == PChar->id)
+                {
+                    return false;
+                }
+
+                if (const int32 owners = modeById(ownerId); hardcoreutils::noTrading(owners))
+                {
+                    tell(PChar, fmt::format("That squad mate belongs to a {} character and can't trade with anyone else.", modeLabel(owners)));
+                    return true;
+                }
+            }
+
+            if (hardcoreutils::isEra(mine) || hardcoreutils::isEra(theirs))
+            {
+                const bool withBot = hardcoreutils::isBotPlayerId(req->UniqueNo) || hardcoreutils::isBotPlayer(PChar);
+                if (ownerId == 0 && (!withBot || squadOwnerOf(PChar->id) == 0) && eraTrade(mine, theirs, withBot))
+                {
+                    return false;
+                }
+
+                tell(PChar, "Era and Era+ characters can trade with Era, Era+, Randomized and bot players.");
+                return true;
+            }
+
+            if (hardcoreutils::noTrading(mine))
+            {
+                tell(PChar, fmt::format("{} characters can't trade with other characters.", modeName(mine)));
+                return true;
+            }
+
+            if (hardcoreutils::noTrading(theirs))
+            {
+                tell(PChar, fmt::format("That character is {} and can't trade with anyone.", modeLabel(theirs)));
                 return true;
             }
 
             return false;
         }
 
-        if (type == 0x033 && hardcoreutils::isHardcore(mine))
+        if (type == 0x033 && hardcoreutils::noTrading(mine))
         {
+            if (botpearl::handleResponse && botpearl::handleResponse(session, PChar, packet))
+            {
+                return true;
+            }
+
             const auto* res  = packet.as<GP_CLI_COMMAND_TRADE_RES>();
             const auto  kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind);
+            // Recheck the actual partner at acceptance and confirmation. Keep squad gifts one-way.
+            if (const CCharEntity* PPartner = PChar->tradePartner(); PPartner != nullptr && hardcoreutils::isEra(mine))
+            {
+                const bool withBot = hardcoreutils::isBotPlayer(PPartner);
+                if ((!withBot || squadOwnerOf(PPartner->id) == 0) && eraTrade(mine, hardcoreutils::mode(PPartner), withBot))
+                {
+                    return false;
+                }
+            }
+
+            // (2026-12-14) OK on a trade to your own squad mate, as long as it gives nothing back
+            if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
+            {
+                const CCharEntity* PMate       = PChar->tradePartner();
+                const auto*        transaction = PChar->activePlayerTradeTransaction();
+                if (PMate != nullptr && transaction != nullptr && squadOwnerOf(PMate->id) == PChar->id && transaction->offered(PMate).empty())
+                {
+                    return false;
+                }
+            }
+
             if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Start || kind == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
             {
                 tell(PChar, fmt::format("{} characters can't trade with other characters. Cancel the trade.", modeName(mine)));
@@ -561,16 +706,16 @@ class HardcoreModule : public CPPModule
                 return false;
             }
 
-            if (hardcoreutils::isHardcore(mine))
+            if (hardcoreutils::noTrading(mine))
             {
                 tell(PChar, fmt::format("{} characters can't send items through the delivery box.", modeName(mine)));
                 return true;
             }
 
             std::string target(reinterpret_cast<const char*>(pbx->TargetName), strnlen(reinterpret_cast<const char*>(pbx->TargetName), sizeof(pbx->TargetName)));
-            if (const int32 theirs = modeByName(target); hardcoreutils::isHardcore(theirs))
+            if (const int32 theirs = modeByName(target); hardcoreutils::noTrading(theirs))
             {
-                tell(PChar, fmt::format("{} is a {} hardcore character and can't receive items from other characters.", target, modeName(theirs)));
+                tell(PChar, fmt::format("{} is a {} character and can't receive items from other characters.", target, modeLabel(theirs)));
                 return true;
             }
 
@@ -580,14 +725,26 @@ class HardcoreModule : public CPPModule
         // party invite: the inviter's party (or the inviter) and the one invited
         if (type == 0x06E)
         {
-            const auto* inv    = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
+            auto* inv = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
+            if (botinvite::resolve && !botinvite::resolve(session, PChar, *inv))
+            {
+                return true;
+            }
+
             const int32 theirs = modeById(inv->UniqueNo);
             // (2026-12-10) a bot player on either side parties with anyone
             const bool withBot = hardcoreutils::isBotPlayerId(inv->UniqueNo) || hardcoreutils::isBotPlayer(PChar);
             if (!withBot && !hardcoreutils::canGroup(mine, theirs))
             {
-                tell(PChar, theirs >= 2 ? fmt::format("That character is {} hardcore: they only party with Iron, Steel and Silver characters.", modeName(theirs))
-                                        : fmt::format("{} characters only party with Iron, Steel and Silver characters.", modeName(mine)));
+                if (picky(mine))
+                {
+                    tell(PChar, whyNot(mine, theirs));
+                }
+                else
+                {
+                    tell(PChar, "That character can't join you. " + whyNot(mine, theirs));
+                }
+
                 return true;
             }
 
@@ -598,7 +755,8 @@ class HardcoreModule : public CPPModule
                     if (const auto* POther = dynamic_cast<const CCharEntity*>(PMember); POther != nullptr && POther != PChar &&
                                                                                        !hardcoreutils::isBotPlayer(POther) && !hardcoreutils::canGroup(theirs, hardcoreutils::mode(POther)))
                     {
-                        tell(PChar, fmt::format("That character is {} hardcore and can't share a party with {}.", modeName(theirs), POther->getName()));
+                        tell(PChar, fmt::format("That character can't share a party with {}. {}", POther->getName(),
+                                                whyNot(theirs, hardcoreutils::mode(POther))));
                         return true;
                     }
                 }
@@ -618,11 +776,12 @@ class HardcoreModule : public CPPModule
 
             CCharEntity* PInviter = zoneutils::GetCharFromWorld(PChar->InvitePending.entity.UniqueNo, PChar->InvitePending.entity.ActIndex);
             std::string  blocker;
-            if (PInviter != nullptr && !partyAllows(PChar, PInviter, blocker))
+            int32        blockerMode = 0;
+            if (PInviter != nullptr && !partyAllows(PChar, PInviter, blocker, blockerMode))
             {
-                tell(PChar, mine >= 2 ? fmt::format("{} characters only party with Iron, Steel and Silver characters ({} is not one).", modeName(mine), blocker)
-                                      : fmt::format("{} is a Steel or Silver hardcore character: they only party with hardcore characters.", blocker));
-                tell(PInviter, fmt::format("{} could not join: Steel and Silver characters only party with hardcore characters.", PChar->getName()));
+                const std::string why = whyNot(mine, blockerMode);
+                tell(PChar, fmt::format("You can't join because of {}. {}", blocker, why));
+                tell(PInviter, fmt::format("{} could not join. {}", PChar->getName(), why));
                 PChar->InvitePending.clean();
                 return true;
             }

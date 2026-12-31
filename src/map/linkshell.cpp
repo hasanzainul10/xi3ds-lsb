@@ -42,7 +42,6 @@
 #include "packets/s2c/0x0cc_linkshell_message.h"
 #include "utils/charutils.h"
 #include "utils/itemutils.h"
-#include "utils/jailutils.h"
 
 CLinkshell::CLinkshell(uint32 id)
 : m_postRights(GP_CLI_COMMAND_SET_LSMSG_WRITELEVEL::Linkshell)
@@ -360,7 +359,7 @@ void CLinkshell::PushPacket(uint32 senderID, const std::unique_ptr<CBasicPacket>
 {
     for (auto& member : members)
     {
-        if (member->id != senderID && member->status != xi::Status::Disappear && !jailutils::InPrison(member))
+        if (member->id != senderID && member->status != xi::Status::Disappear && !member->isJailed())
         {
             auto newPacket = packet->copy();
             if (member->PLinkshell2 == this)
@@ -421,7 +420,8 @@ auto LoadLinkshell(uint32 id) -> CLinkshell*
         char EncodedName[LinkshellStringLength] = {};
 
         EncodeStringLinkshell(name.c_str(), EncodedName);
-        PLinkshell->setName(EncodedName);
+        // (XI: Forever Offline, 2026-12-24) the packed name can hold a zero byte in the middle: keep the whole field
+        PLinkshell->setName(std::string(EncodedName, sizeof(EncodedName)));
         PLinkshell->setPostRights(postrights);
 
         LinkshellList[id] = std::move(PLinkshell);
@@ -465,6 +465,23 @@ auto AddOnlineMember(CCharEntity* PChar, CItemLinkshell* PItemLinkshell, uint8 l
         }
     }
     return false;
+}
+
+void Unequip(CCharEntity* PChar, CItemLinkshell* PItemLinkshell, const uint8 linkshellId)
+{
+    DelOnlineMember(PChar, PItemLinkshell);
+    PChar->clearEquip(SLOT_BACK + linkshellId);
+    if (linkshellId == 1)
+    {
+        PChar->updatemask |= UPDATE_HP;
+    }
+
+    PChar->pushPacket<GP_SERV_COMMAND_ITEM_LIST>(PItemLinkshell, ItemLockFlg::Linkshell);
+    charutils::SaveCharStats(PChar);
+    charutils::SaveCharEquip(PChar);
+
+    PChar->pushPacket<GP_SERV_COMMAND_GROUP_COMLINK>(PChar, linkshellId);
+    PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PItemLinkshell, static_cast<xi::Container>(PItemLinkshell->getLocationID()), PItemLinkshell->getSlotID());
 }
 
 // remove online member so we don't try to send messages to them

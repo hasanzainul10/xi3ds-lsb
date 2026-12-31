@@ -752,10 +752,13 @@ function M.travelBlock(player)
         return 'ZONE'
     end
 
-    -- XI: Forever Offline (2026-11-23): Steel and Silver hardcore characters never fast travel (custom/late/hardcore.lua)
+    -- XI: Forever Offline (2026-11-23): Steel, Silver and Era characters never fast travel (custom/late/hardcore.lua)
     if xi.hardcore and xi.hardcore.noFastTravel and xi.hardcore.noFastTravel(player) then
         pcall(function()
-            player:printToPlayer('Steel and Silver hardcore characters can\'t fast travel.', M.config.messageChannel)
+            -- (2026-12-17) the character's own mode, not always "Steel and Silver" (an Era character was told that)
+            local names = xi.hardcore.NAMES or {}
+            local name  = xi.hardcore.mode and names[xi.hardcore.mode(player)] or 'Hardcore'
+            player:printToPlayer(string.format('%s characters can\'t fast travel.', name), M.config.messageChannel)
         end)
         return 'ZONE'
     end
@@ -1203,7 +1206,7 @@ local function finishError(player, s, rid, code, now)
     safeSend(player, frames)
 end
 
-local UNSURE_NOTICE = 'FFXIPort: travel failed on the server and the payment status could not be confirmed. ' ..
+local UNSURE_NOTICE = 'Port: travel failed on the server and the payment status could not be confirmed. ' ..
     'The server operator has been notified; please check your balance.'
 
 -- After a raising setPos: true = the move took effect or zoning to the
@@ -1243,14 +1246,14 @@ function M.executeGo(player, s, rid, plan, now)
 
     if outcome == 'not_charged' then
         finishError(player, s, rid, 'INTERNAL', now)
-        notice(player, 'FFXIPort: travel failed on the server; nothing was charged.')
+        notice(player, 'Port: travel failed on the server; nothing was charged.')
         return 'not_charged'
     elseif outcome == 'partial' then
         if taken > 0 then
             local confirmed, obs, rerr = refundConfirmed(player, cur, taken, before)
             if confirmed then
                 finishError(player, s, rid, 'INTERNAL', now)
-                notice(player, 'FFXIPort: travel failed on the server; the amount taken was refunded.')
+                notice(player, 'Port: travel failed on the server; the amount taken was refunded.')
                 return 'refunded'
             end
 
@@ -1328,8 +1331,8 @@ function M.executeGo(player, s, rid, plan, now)
     if confirmed then
         s.goUntil = 0
         finishError(player, s, rid, 'INTERNAL', now)
-        notice(player, price > 0 and 'FFXIPort: travel failed on the server; your payment was refunded.'
-            or 'FFXIPort: travel failed on the server; nothing was charged.')
+        notice(player, price > 0 and 'Port: travel failed on the server; your payment was refunded.'
+            or 'Port: travel failed on the server; nothing was charged.')
         return price > 0 and 'refunded' or 'not_charged'
     end
 

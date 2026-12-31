@@ -362,6 +362,13 @@ local function buyStep(e, o, players, speak)
         return
     end
 
+    -- (2026-12-14, Era mode step P1) bot players buy nothing from an Era character's bazaar (late/hardcore.lua). Not
+    -- tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(p) == xi.hardcore.ERA then
+        o.target, o.goingSince = nil, nil
+        return
+    end
+
     if dist(e, p) > BUY_RANGE then
         if now() - (o.goingSince or now()) > WALK_GIVEUP then
             o.target, o.goingSince = nil, nil

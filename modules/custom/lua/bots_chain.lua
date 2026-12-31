@@ -40,7 +40,7 @@ local NUKE_OF = { fire = 'fire', ice = 'blizzard', wind = 'aero', earth = 'stone
 local TIERS = { '_iv', '_iii', '_ii', '' }
 
 -- 2-hours by main job: id, when (see S.twoHourWhen)
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local TWO_HOUR = {
     WAR = { 16, 'attack' }, MNK = { 17, 'attack' }, WHM = { 18, 'heal' }, BLM = { 19, 'magic' }, RDM = { 20, 'magic' },
     THF = { 21, 'self' }, PLD = { 22, 'self' }, DRK = { 23, 'attack' }, BRD = { 25, 'party' }, SAM = { 27, 'attack' },
@@ -267,7 +267,7 @@ function C.badFight(members, foes, held, target, size)
             end
 
             local job = JOB_NAMES[m:getMainJob()]
-            if (job == 'WHM' or job == 'RDM') and m:getMaxMP() > 0 then
+            if (job == 'WHM' or job == 'RDM' or job == 'SCH') and m:getMaxMP() > 0 then
                 healMP = math.max(healMP or 0, m:getMPP())
             end
         end
@@ -279,9 +279,12 @@ function C.badFight(members, foes, held, target, size)
         return members[1] ~= nil and members[1]:getHPP() < 25 and target ~= nil and target:getHPP() > 50
     end
 
+    -- (2026-12-11, the 15:22 session: 208 2-hours in 54 minutes, every member at once each time; one party burned
+    -- Mighty Strikes and Manafont on two goblins nobody could even reach) a member down or two monsters awake on the
+    -- party is a bad fight only once it hurts: someone under 35%. Players saved their 2-hours for that.
     local awake = #foes - (held or 0)
-    return down > 0 or low >= 2 or (healMP ~= nil and healMP < 15 and low >= 1) or
-        (awake >= 2 and target ~= nil and target:getHPP() > 50)
+    return low >= 2 or (low >= 1 and (down > 0 or (healMP ~= nil and healMP < 15) or
+        (awake >= 2 and target ~= nil and target:getHPP() > 50)))
 end
 
 -----------------------------------

@@ -19,7 +19,7 @@ return {
     ['Leodarion']        = { event = 89 },
     ['Maryoh_Comyujah']  = { event = 43 },
     ['Quwi_Orihbhe']     = { event = 143 },
-    ['Rahi_Fohlatti']    = { event = 71 },
+    ['Rahi_Fohlatti']    = { event = 71, preferFallback = true },
     ['Rudolfo']          = { event = 125 },
     ['Shupah_Mujuuk']    = { event = 1010 },
     ['Skeea']            = { event = 48 },

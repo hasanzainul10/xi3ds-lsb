@@ -77,6 +77,20 @@ local function buildList()
         add(itemId)
     end
 
+    -- (2026-12-21) the cosmetics that only the Ballista and Brenner shops sell (modules/ballista/lua/ballista_shop.lua)
+    if xi.ballista and xi.ballista.shop then
+        for _, itemId in ipairs(xi.ballista.shop.cosmetics()) do
+            add(itemId)
+        end
+    end
+
+    -- the looks that only the HELM shop sells (custom/late/helm_shop.lua)
+    if xi.helmSkills and xi.helmSkills.cosmetics then
+        for _, itemId in ipairs(xi.helmSkills.cosmetics()) do
+            add(itemId)
+        end
+    end
+
     -- (2026-12-07, Jaymz: the Gil Nabber Shirt and Onion Cap would not go in) every costume a casket can give
     -- (casket_loot_custom.lua, cosmetics) goes in too
     local okLoot, loot = pcall(require, 'modules/custom/lua/casket_loot_custom')

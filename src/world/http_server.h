@@ -27,6 +27,8 @@
 
 #include "map/zone.h"
 
+#include <functional>
+
 #ifdef XI_3DS
 // The 3DS build serves no HTTP status API.
 class Scheduler;
@@ -34,7 +36,11 @@ class Scheduler;
 class HTTPServer
 {
 public:
-    explicit HTTPServer(Scheduler&)
+    explicit HTTPServer(Scheduler&, std::function<void(uint32 charId, xi::ZoneId zoneId)> = {})
+    {
+    }
+
+    void stop()
     {
     }
 
@@ -48,15 +54,20 @@ public:
 class HTTPServer
 {
 public:
-    HTTPServer(Scheduler& scheduler);
+    // announceArrival: tells the map server of a zone that a character the PlayOnline lobby admitted is on its
+    // way (lobby_api.h). Called on the main thread.
+    explicit HTTPServer(Scheduler& scheduler, std::function<void(uint32 charId, xi::ZoneId zoneId)> announceArrival = {});
     ~HTTPServer();
 
     DISALLOW_COPY_AND_MOVE(HTTPServer);
+    // Makes the blocking listen() on the worker thread return. Safe to call more than once.
+    void stop();
 
     void LockingUpdate();
 
 private:
     Scheduler&                     scheduler_;
+    std::function<void(uint32, xi::ZoneId)> announceArrival_;
     httplib::Server                httpServer_;
     std::atomic<timer::time_point> lastUpdate_;
 

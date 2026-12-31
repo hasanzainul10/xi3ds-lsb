@@ -58,6 +58,12 @@ public:
     auto keepNear(const std::vector<position_t>& positions) -> void override;
 #endif
 
+    // The mesh itself, for searches of a module's own.
+    auto detour() const -> const dtNavMesh*
+    {
+        return navMesh_;
+    }
+
 private:
 #ifdef XI_3DS
     // A field zone's mesh is 7 to 11 MB, too much for the heap the game

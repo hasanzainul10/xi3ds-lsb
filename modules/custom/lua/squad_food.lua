@@ -22,6 +22,7 @@ food.roleByJob =
     [1] = 'attack', [2] = 'attack', [3] = 'healer', [4] = 'mage', [5] = 'mage', [6] = 'attack', [7] = 'tank', [8] = 'attack',
     [9] = 'attack', [10] = 'mage', [11] = 'ranged', [12] = 'attack', [13] = 'attack', [14] = 'attack', [15] = 'mage',
     [16] = 'attack', [17] = 'ranged', [18] = 'attack', -- BLU, COR, PUP
+    [19] = 'attack', [20] = 'mage', [21] = 'mage', [22] = 'tank', -- (2026-12-28) DNC, SCH, GEO, RUN: without a row a mate never ate by itself
 }
 
 -- Level ranges, and the food each kind of job eats in each range
@@ -56,7 +57,7 @@ food.foods =
     ['melon_pie'] = { name = "Melon Pie", id = 4421, duration = 1800, kind = 'mage', price = 500, mods = { { 'FOOD_MP', 25 }, { 'AGI', -1 }, { 'INT', 4 } } },
     ['mushroom_crepe'] = { name = "Mushroom Crepe", id = 5773, duration = 1800, kind = 'healer', price = 2000, mods = { { 'MND', 2 }, { 'FOOD_MPP', 10 }, { 'FOOD_MP_CAP', 30 }, { 'MACC', 10 }, { 'MDEF', 5 } } }, -- no auction price
     ['nopales_salad'] = { name = "Nopales Salad", id = 5701, duration = 10800, kind = 'ranged', price = 3000, mods = { { 'STR', 1 }, { 'AGI', 6 }, { 'RACC', 20 }, { 'RATT', 10 } } }, -- no auction price
-    ['pear_crepe'] = { name = "Pear Crepe", id = 5777, duration = 1800, kind = 'healer', price = 2000, mods = { { 'INT', 2 }, { 'FOOD_MACCP', 20 }, { 'FOOD_MACC_CAP', 45 }, { 'MDEF', 1 }, { 'MPHEAL', 2 } } }, -- no auction price
+    ['pear_crepe'] = { name = "Pear Crepe", id = 5777, duration = 1800, kind = 'mage', price = 2000, mods = { { 'INT', 2 }, { 'FOOD_MACCP', 20 }, { 'FOOD_MACC_CAP', 45 }, { 'MDEF', 1 }, { 'MPHEAL', 2 } } }, -- no auction price
     ['piece_of_cascade_candy'] = { name = "Piece of Cascade Candy", id = 5942, duration = 1800, kind = 'healer', price = 1000, mods = { { 'MND', 4 }, { 'CHR', 4 } } }, -- no auction price
     ['plate_of_bream_sushi'] = { name = "Bream Sushi", id = 5176, duration = 1800, kind = 'attack', price = 1200, mods = { { 'DEX', 6 }, { 'VIT', 5 }, { 'FOOD_ACCP', 16 }, { 'FOOD_ACC_CAP', 76 }, { 'FOOD_RACCP', 16 }, { 'FOOD_RACC_CAP', 76 }, { 'SLEEPRES', 1 } } },
     ['plate_of_crab_sushi'] = { name = "Crab Sushi", id = 5721, duration = 1800, kind = 'tank', price = 2000, mods = { { 'VIT', 1 }, { 'DEF', 10 }, { 'FOOD_ACCP', 13 }, { 'FOOD_ACC_CAP', 64 }, { 'SLEEPRES', 1 } } }, -- no auction price
@@ -66,6 +67,8 @@ food.foods =
     ['pumpkin_pie'] = { name = "Pumpkin Pie", id = 4446, duration = 1800, kind = 'mage', price = 800, mods = { { 'FOOD_MP', 40 }, { 'AGI', -1 }, { 'INT', 3 }, { 'CHR', -2 } } },
     ['rice_dumpling'] = { name = "Rice Dumpling", id = 4271, duration = 1800, kind = 'attack', price = 690, mods = { { 'FOOD_HP', 17 }, { 'STR', 3 }, { 'VIT', 2 }, { 'AGI', 1 }, { 'FOOD_ATTP', 20 }, { 'FOOD_ATT_CAP', 45 }, { 'FOOD_RATTP', 30 }, { 'FOOD_RATT_CAP', 45 }, { 'HPHEAL', 2 }, { 'MPHEAL', 2 }, { 'ACC', 5 }, { 'PARALYZERES', 4 } } },
     ['roast_pipira'] = { name = "Roast Pipira", id = 4538, duration = 1800, kind = 'ranged', price = 300, mods = { { 'DEX', 3 }, { 'MND', -1 }, { 'FOOD_ATTP', 14 }, { 'FOOD_ATT_CAP', 75 }, { 'FOOD_RATTP', 14 }, { 'FOOD_RATT_CAP', 75 } } },
+    -- (2026-12-15, Discord Jaymz) MND, MP and less enmity: a healer's food (Pear Crepe, INT and magic accuracy, is a mage's)
+    ['roast_mushroom'] = { name = "Roast Mushroom", id = 4410, duration = 1800, kind = 'healer', price = 300, mods = { { 'FOOD_MP', 10 }, { 'STR', -1 }, { 'MND', 3 }, { 'ENMITY', -1 }, { 'MPHEAL', 2 } } }, -- no auction price
     ['rolanberry_pie'] = { name = "Rolanberry Pie", id = 4414, duration = 1800, kind = 'mage', price = 1000, mods = { { 'FOOD_MP', 50 }, { 'AGI', -1 }, { 'INT', 2 } } },
     ['serving_of_bavarois'] = { name = "Serving of Bavarois", id = 5729, duration = 10800, kind = 'mage', price = 2000, mods = { { 'FOOD_HP', 20 }, { 'INT', 3 }, { 'HPHEAL', 3 } } }, -- no auction price
     ['serving_of_bison_steak'] = { name = "Bison Steak", id = 5142, duration = 10800, kind = 'attack', price = 7000, mods = { { 'STR', 6 }, { 'AGI', 1 }, { 'INT', -3 }, { 'FOOD_ATTP', 18 }, { 'FOOD_ATT_CAP', 90 }, { 'FOOD_RATTP', 18 }, { 'FOOD_RATT_CAP', 90 }, { 'LIZARD_KILLER', 5 } } },
@@ -75,7 +78,7 @@ food.foods =
     ['serving_of_vermillion_jelly'] = { name = "Vermillion Jelly", id = 5158, duration = 14400, kind = 'mage', price = 30000, mods = { { 'FOOD_MPP', 12 }, { 'FOOD_MP_CAP', 90 }, { 'INT', 6 }, { 'MPHEAL', 2 } } },
     ['slice_of_grilled_hare'] = { name = "Slice of Grilled Hare", id = 4371, duration = 10800, kind = 'attack', price = 800, mods = { { 'STR', 2 }, { 'INT', -1 }, { 'FOOD_ATTP', 30 }, { 'FOOD_ATT_CAP', 15 } } },
     ['slice_of_roast_mutton'] = { name = "Slice of Roast Mutton", id = 4437, duration = 10800, kind = 'attack', price = 1000, mods = { { 'STR', 3 }, { 'INT', -1 }, { 'FOOD_ATTP', 27 }, { 'FOOD_ATT_CAP', 30 } } },
-    ['tavnazian_salad'] = { name = "Tavnazian Salad", id = 4279, duration = 10800, kind = 'ranged', price = 6000, mods = { { 'FOOD_HP', 20 }, { 'FOOD_MP', 20 }, { 'DEX', 4 }, { 'AGI', 4 }, { 'VIT', 6 }, { 'CHR', 4 }, { 'FOOD_DEFP', 25 }, { 'FOOD_DEF_CAP', 150 } } },
+    ['tavnazian_salad'] = { name = "Tavnazian Salad", id = 4279, duration = 10800, kind = 'tank', price = 6000, mods = { { 'FOOD_HP', 20 }, { 'FOOD_MP', 20 }, { 'DEX', 4 }, { 'AGI', 4 }, { 'VIT', 6 }, { 'CHR', 4 }, { 'FOOD_DEFP', 25 }, { 'FOOD_DEF_CAP', 150 } } },
     ['tavnazian_taco'] = { name = "Tavnazian Taco", id = 5174, duration = 1800, kind = 'tank', price = 2000, mods = { { 'FOOD_HP', 20 }, { 'FOOD_MP', 20 }, { 'DEX', 4 }, { 'AGI', 4 }, { 'VIT', 6 }, { 'CHR', 4 }, { 'FOOD_DEFP', 25 }, { 'FOOD_DEF_CAP', 150 }, { 'HPHEAL', 1 }, { 'MPHEAL', 1 } } },
 }
 

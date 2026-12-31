@@ -20,6 +20,9 @@ local content = BattlefieldMission:new({
     exitNpcs              = { '_1l1', '_1l2', '_1l3' },
     missionArea           = xi.mission.log_id.TOAU,
     mission               = xi.mission.id.toau.LEGACY_OF_THE_LOST,
+    -- (XI: Forever Offline, 2026-12-14, kentutan85: the Rock Slab would not open with the Percipient Eye) the status was
+    -- read from the nation's mission log, so anyone in the middle of a nation mission could never enter
+    missionStatusArea     = xi.mission.log_id.TOAU,
     requiredMissionStatus = 0,
 
     title = xi.title.GESSHOS_MERCY,

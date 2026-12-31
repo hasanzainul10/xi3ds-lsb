@@ -74,6 +74,9 @@ constexpr uint8 kValidationSamples = 64;
 // how far a snap may move a point before it counts as a different point
 constexpr float kSnapTolerance = 2.5f;
 
+// how far above or below the region's surface counts as off it. nearly every spawn point lands closer than this
+constexpr float kSurfaceGap = 15.0f;
+
 // retail's 10th percentile leg
 constexpr float kMinStep = 2.0f;
 
@@ -275,6 +278,39 @@ auto RoamRegion::distanceOutside(const position_t& position) const -> float
     const auto closest = closestPoint(position);
 
     return std::hypot(closest.x - position.x, closest.z - position.z);
+}
+
+auto RoamRegion::isOffRegionSurface(const position_t& position) const -> bool
+{
+    if (position.x < boundsX_.min || position.x > boundsX_.max || position.z < boundsZ_.min || position.z > boundsZ_.max)
+    {
+        return false;
+    }
+
+    const Vector3 point{ .x = position.x, .y = 0.0f, .z = position.z };
+    for (const auto& triangle : triangles_)
+    {
+        const auto& a    = vertices_[triangle.a];
+        const auto& b    = vertices_[triangle.b];
+        const auto& c    = vertices_[triangle.c];
+        const auto  area = signedArea(a, b, c);
+        if (area == 0.0f)
+        {
+            continue;
+        }
+
+        // barycentric weights of the point, which blend the corner heights into the surface height under it
+        const auto weightA = signedArea(b, c, point) / area;
+        const auto weightB = signedArea(c, a, point) / area;
+        const auto weightC = signedArea(a, b, point) / area;
+        if (weightA >= 0.0f && weightB >= 0.0f && weightC >= 0.0f)
+        {
+            const auto surfaceY = weightA * a.y + weightB * b.y + weightC * c.y;
+            return std::abs(position.y - surfaceY) > kSurfaceGap;
+        }
+    }
+
+    return false;
 }
 
 auto RoamRegion::clampToRegion(const position_t& from, const Vector3& direction, const float distance) const -> float

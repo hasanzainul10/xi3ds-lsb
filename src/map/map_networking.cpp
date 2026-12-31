@@ -25,9 +25,16 @@
 #include <common/md52.h>
 #include <common/tracy.h>
 
+#include <limits>
+#include <optional>
+#include <vector>
+
 #include "entities/char_entity.h"
 #include "enums/packet_s2c.h"
 
+#include "compatibility/cutscene.h"
+#include "compatibility/guards.h"
+#include "compatibility/profile.h"
 #include "packets/basic.h"
 #include "packets/s2c/0x00b_logout.h"
 
@@ -139,6 +146,7 @@ void MapNetworking::handle_incoming_packet(ByteSpan buffer, const IPP& ipp)
     int32 decryptCount = recv_parse(PBuff.data(), &size, PSession, ipp);
     if (PSession == nullptr)
     {
+        compatibility::guards::onUnknownAddress(ipp, mapSessions_.getSessionsByIP(ipp.getIP()));
         return;
     }
 
@@ -366,6 +374,44 @@ auto MapNetworking::recv_parse(uint8* buff, size_t* buffsize, MapSession*& PSess
             ShowWarningFmt("recv_parse: 0x00A retry for charid {} (seq {}, client state {}, recv status {:08X})", packetCharID, loginSeq, loginPacket.unknown00, loginPacket.unknown01);
         }
 
+        // Which client this is, and the profile that translates for it (compatibility/client.h). A session the
+        // PlayOnline lobby wrote carries the client's version; one from xi_connect carries none and is today's client.
+        {
+            std::string build;
+            uint32      expansions = 0;
+            if (const auto rsetBuild = db::preparedStmt("SELECT client_version, client_expansions FROM accounts_sessions WHERE charid = ? LIMIT 1", packetCharID);
+                rsetBuild && rsetBuild->rowsCount() != 0 && rsetBuild->next())
+            {
+                build      = rsetBuild->get<std::string>("client_version");
+                expansions = rsetBuild->get<uint32>("client_expansions");
+            }
+
+            PSession->client = compatibility::identify(loginPacket.sPlatform, loginPacket.Ver, build, expansions);
+            if (PSession->client.translated() || PSession->client.console())
+            {
+                ShowInfoFmt("recv_parse: charid {} from {}: client {}", packetCharID, ipp.toString(), PSession->client.describe());
+            }
+        }
+
+        // A character saved in a zone an older client's install has no files for starts at its home point instead
+        // (charutils::SendToZone does the same for zone changes)
+        if (PSession->client.translated())
+        {
+            if (const auto rsetZone = db::preparedStmt("SELECT pos_zone, home_zone FROM chars WHERE charid = ? LIMIT 1", packetCharID);
+                rsetZone && rsetZone->rowsCount() != 0 && rsetZone->next())
+            {
+                const auto zone = rsetZone->get<uint16>("pos_zone");
+                const auto home = rsetZone->get<uint16>("home_zone");
+                if (!compatibility::zoneAvailable(PSession, zone) && compatibility::zoneAvailable(PSession, home))
+                {
+                    ShowInfoFmt("recv_parse: charid {} is in zone {}, which this client has no data for; starting at home point zone {}", packetCharID, zone, home);
+                    db::preparedStmt("UPDATE chars SET pos_zone = home_zone, pos_prevzone = home_zone, pos_rot = home_rot, "
+                                     "pos_x = home_x, pos_y = home_y, pos_z = home_z, moghouse = 0, boundary = 0 WHERE charid = ?",
+                                     packetCharID);
+                }
+            }
+        }
+
         // We can only get here if an 0x00A (not encrypted) packet was here.
         // If we were pending zones, delete our old char
         if (PSession->blowfish.status == BLOWFISH_PENDING_ZONE)
@@ -555,7 +601,8 @@ auto MapNetworking::parse(uint8* buff, size_t* buffsize, MapSession* PSession) -
         SmallPD_Size = (ref<uint8>(SmallPD_ptr, 1) & 0x0FE);
         SmallPD_Type = (ref<uint16>(SmallPD_ptr, 0) & 0x1FF);
 
-        if ((ref<uint16>(SmallPD_ptr, 2) <= PSession->client_packet_id) || (ref<uint16>(SmallPD_ptr, 2) > SmallPD_Code))
+        const auto subPacketSync = ref<uint16>(SmallPD_ptr, 2);
+        if (!isNewerSync(subPacketSync, PSession->client_packet_id) || isNewerSync(subPacketSync, SmallPD_Code))
         {
             continue;
         }
@@ -593,8 +640,29 @@ auto MapNetworking::parse(uint8* buff, size_t* buffsize, MapSession* PSession) -
             const auto subPacketSize = static_cast<std::size_t>(SmallPD_Size) * 2;
             std::memcpy(&parseScratchPacket_.ref<uint8>(0), SmallPD_ptr, subPacketSize);
             std::memset(&parseScratchPacket_.ref<uint8>(subPacketSize), 0, PACKET_SIZE - subPacketSize);
-            ShowTraceFmt("map::parse: Char: {} ({}): {}", PChar->getName(), PChar->id, hex16ToString(parseScratchPacket_.getType()));
-            packetSystem_.dispatch(SmallPD_Type, PSession, PChar, parseScratchPacket_);
+
+            // An older client's packet is put into today's layout first (compatibility/profile.h). It also waits
+            // forever on some requests if nothing answers them (compatibility/guards.h). Today's clients skip all of it.
+            const bool translated = PSession->client.translated();
+            const bool dropped    = translated && compatibility::translateC2S(PSession, parseScratchPacket_) == compatibility::Result::Drop;
+            if (translated)
+            {
+                compatibility::guards::beforeDispatch(PSession, PChar, parseScratchPacket_);
+                compatibility::cutscene::beforeDispatch(PSession, PChar, parseScratchPacket_);
+            }
+            const size_t queued = PChar->getPacketList().size();
+
+            if (!dropped)
+            {
+                ShowTraceFmt("map::parse: Char: {} ({}): {}", PChar->getName(), PChar->id, hex16ToString(parseScratchPacket_.getType()));
+                packetSystem_.dispatch(SmallPD_Type, PSession, PChar, parseScratchPacket_);
+            }
+
+            if (translated)
+            {
+                compatibility::guards::afterDispatch(PSession, PChar, parseScratchPacket_, queued, dropped);
+                compatibility::cutscene::afterDispatch(PSession, PChar, queued);
+            }
         }
     }
 
@@ -627,6 +695,11 @@ auto MapNetworking::parse(uint8* buff, size_t* buffsize, MapSession* PSession) -
 
     if (ref<uint16>(buff, 2) != PSession->server_packet_id)
     {
+        if (PSession->client.translated() && compatibility::tracing())
+        {
+            ShowInfoFmt("compat trace: client acked {}, server is at {}: resending the last datagram", ref<uint16>(buff, 2), PSession->server_packet_id);
+        }
+
         // If the client and server have become out of sync, then caching takes place. However, caching
         // zone packets will result in the client never properly connecting. Ignore those specifically.
         if (isLoginDatagram)
@@ -642,11 +715,13 @@ auto MapNetworking::parse(uint8* buff, size_t* buffsize, MapSession* PSession) -
 
         std::memcpy(PSession->server_packet_data.data(), buff, *buffsize);
 
+        compatibility::guards::onResend(PSession);
         return -1;
     }
 
     // GT: increase the number of the sent packet only if new data is sent
 
+    compatibility::guards::onNewDatagram(PSession);
     PSession->server_packet_id += 1;
 
     return 0;
@@ -688,49 +763,109 @@ auto MapNetworking::send_parse(uint8* buff, size_t* buffsize, MapSession* PSessi
 
     *buffsize = FFXI_HEADER_SIZE;
 
-    // Estimate each packet's encoded size, as the client's send queue does, and stop before the batch passes the limit
-    for (const auto& PSmallPacket : PChar->getPacketList())
+    // An older client gets every packet in its own layout, and gets none of the packets it has no handler for
+    const bool translated = PSession->client.translated();
+    uint8      consumed   = 0; // taken off the queue: what goes in the datagram, plus what a translation dropped
+
+    // Estimate each packet's encoded size, as the client's send queue does, and stop before the batch passes the limit.
+    // By index: a translator can queue a packet, and that keeps a deque's elements in place but not its iterators.
+    const auto& packetList = PChar->getPacketList();
+    for (std::size_t i = 0; i < packetList.size(); ++i)
     {
-        if (packets >= kMaxPacketPerCompression)
+        auto* PQueued = packetList[i].get();
+
+        if (packets >= kMaxPacketPerCompression || consumed == std::numeric_limits<uint8>::max())
         {
             break;
         }
 
+        const auto queuedType = PQueued->getType();
+
         // Until C2S 0x00C everything else waits in order, 0x00B and entity spawns included
-        if (!PSession->hasLoadedZone() && !isSentBeforeGameOk(static_cast<PacketS2C>(PSmallPacket->getType()), loginReplyQueued))
+        if (!PSession->hasLoadedZone() && !isSentBeforeGameOk(static_cast<PacketS2C>(queuedType), loginReplyQueued))
         {
             break;
         }
 
         // Hold 0x00B until the client decrypts with the current key and has settled after loading
-        if (PSmallPacket->getType() == static_cast<uint16>(PacketS2C::GP_SERV_COMMAND_LOGOUT) && (!PSession->hasDecryptedPacket || !PSession->canZoneOut()))
+        if (queuedType == static_cast<uint16>(PacketS2C::GP_SERV_COMMAND_LOGOUT) && (!PSession->hasDecryptedPacket || !PSession->canZoneOut()))
         {
             break;
         }
 
         // The sequence is part of the encoded bytes, so set it before measuring
-        PSmallPacket->setSequence(PSession->server_packet_id);
+        PQueued->setSequence(PSession->server_packet_id);
 
-        const auto size        = PSmallPacket->getSize();
-        const auto encodedNext = huffman_encoded_size({ static_cast<const uint8*>(*PSmallPacket), size });
-        if (*buffsize + size >= kMaxBufferSize || encodedSize + encodedNext > kMaxEncodedSize)
+        // Translate a copy (compatibility/profile.h): a packet that does not fit this datagram stays queued as it is
+        CBasicPacket*                   PSmallPacket = PQueued;
+        std::optional<CBasicPacket>     translatedPacket;
+        std::vector<std::vector<uint8>> emitted; // a translator can split a packet in two (emitS2C)
+        if (translated)
         {
-            break;
+            translatedPacket.emplace(*PQueued);
+            const auto result = compatibility::translateS2C(PSession, *translatedPacket);
+            emitted           = compatibility::takeEmittedS2C();
+            if (result == compatibility::Result::Drop)
+            {
+                // The client has no use for it. It still leaves the queue, or it would be met again every tick.
+                ++consumed;
+                continue;
+            }
+            PSmallPacket = &*translatedPacket;
         }
 
-        if (PSmallPacket->getType() == 0x00B)
+        const auto size        = PSmallPacket->getSize();
+        auto       encodedNext = huffman_encoded_size({ static_cast<const uint8*>(*PSmallPacket), size });
+
+        std::size_t emittedSize    = 0;
+        std::size_t emittedEncoded = 0;
+        for (auto& extra : emitted)
         {
-            PZoneOutPacket = PSmallPacket.get();
+            if (extra.size() < 4)
+            {
+                extra.clear();
+                continue;
+            }
+            ref<uint16>(extra.data(), 2) = PSmallPacket->getSequence();
+            emittedSize += extra.size();
+            emittedEncoded += huffman_encoded_size({ extra.data(), extra.size() });
+        }
+
+        if (*buffsize + size + emittedSize >= kMaxBufferSize || encodedSize + encodedNext + emittedEncoded > kMaxEncodedSize)
+        {
+            // A packet always fits a datagram of its own, but not always with what its translator added. Then the
+            // packet goes alone, so the queue cannot stall behind it.
+            if (packets != 0 || emittedSize == 0 || *buffsize + size >= kMaxBufferSize || encodedSize + encodedNext > kMaxEncodedSize)
+            {
+                break;
+            }
+            ShowWarningFmt("send_parse: charid {}: packet {:#05x} and the {} byte(s) its translation added do not fit one datagram; sending the packet alone", PSession->charID, queuedType, emittedSize);
+            emitted.clear();
+            emittedEncoded = 0;
+        }
+
+        if (queuedType == static_cast<uint16>(PacketS2C::GP_SERV_COMMAND_LOGOUT))
+        {
+            PZoneOutPacket = PQueued;
         }
 
         std::memcpy(buff + *buffsize, *PSmallPacket, size);
         *buffsize += size;
-        encodedSize += encodedNext;
+        for (const auto& extra : emitted)
+        {
+            if (!extra.empty())
+            {
+                std::memcpy(buff + *buffsize, extra.data(), extra.size());
+                *buffsize += extra.size();
+            }
+        }
+        encodedSize += encodedNext + emittedEncoded;
 
         packets++;
+        consumed++;
 
         // Retail ends the datagram with 0x00A, and the equip list follows in the next one
-        if (PSmallPacket->getType() == static_cast<uint16>(PacketS2C::GP_SERV_COMMAND_LOGIN))
+        if (queuedType == static_cast<uint16>(PacketS2C::GP_SERV_COMMAND_LOGIN))
         {
             break;
         }
@@ -775,7 +910,7 @@ auto MapNetworking::send_parse(uint8* buff, size_t* buffsize, MapSession* PSessi
         }
     }
 
-    PChar->erasePackets(packets);
+    PChar->erasePackets(consumed);
 
     mapStatistics_.increment(MapStatistics::Key::TotalPacketsSentPerTick, static_cast<uint32>(packets));
     TracyZoneString(fmt::format("Sending {} packets", packets));

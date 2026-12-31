@@ -229,6 +229,12 @@ end
 function CBaseEntity:sendDebugPacket(packetData)
 end
 
+-- Points the next event's handlers at the zone script. An event started without an NPC otherwise
+-- inherits whichever script the player last spoke to.
+---@return nil
+function CBaseEntity:prepareEventForZone()
+end
+
 ---@param EventID integer
 ---@param paramTable table
 ---@return nil
@@ -393,6 +399,26 @@ end
 ---@nodiscard
 ---@return boolean
 function CBaseEntity:isPC()
+end
+
+---@nodiscard
+---@param version string
+---@param inclusive boolean?
+---@return boolean
+function CBaseEntity:isClientVersionBefore(version, inclusive)
+end
+
+---@nodiscard
+---@param version string
+---@return boolean
+function CBaseEntity:isClientVersion(version)
+end
+
+---@nodiscard
+---@param version string
+---@param inclusive boolean?
+---@return boolean
+function CBaseEntity:isClientVersionAfter(version, inclusive)
 end
 
 ---@nodiscard
@@ -2135,7 +2161,7 @@ function CBaseEntity:setGil(amount)
 end
 
 ---@param gil integer
----@return nil
+---@return boolean
 function CBaseEntity:delGil(gil)
 end
 
@@ -2649,9 +2675,10 @@ end
 function CBaseEntity:setInstance(PLuaInstance)
 end
 
----@param instanceID integer
+---@param zoneId xi.zone
+---@param name string
 ---@return nil
-function CBaseEntity:createInstance(instanceID)
+function CBaseEntity:createInstance(zoneId, name)
 end
 
 ---@param PLuaBaseEntity CBaseEntity
@@ -2672,6 +2699,22 @@ end
 ---@param targetID integer
 ---@return integer
 function CBaseEntity:copyConfrontationEffect(targetID)
+end
+
+-- Uses an item from temporary storage only.
+---@param itemId integer
+---@return boolean
+function CBaseEntity:useTempItem(itemId)
+end
+
+---@nodiscard
+---@return boolean
+function CBaseEntity:isInConflict()
+end
+
+---@nodiscard
+---@return CConflictEntry?
+function CBaseEntity:getConflictEntry()
 end
 
 ---@nodiscard
@@ -3500,12 +3543,12 @@ end
 function CBaseEntity:handleSevereDamage(damage, isPhysical)
 end
 
----@param arg0 integer? Optional Pet ID
+---@param arg0 xi.petId?
 ---@return nil
 function CBaseEntity:spawnPet(arg0)
 end
 
----@param petId integer
+---@param petId xi.petId
 ---@return nil
 function CBaseEntity:setPetStats(petId)
 end
@@ -3526,6 +3569,11 @@ end
 ---@nodiscard
 ---@return integer
 function CBaseEntity:getTrustID()
+end
+
+---@nodiscard
+---@return integer?
+function CBaseEntity:getTrustMessagePage()
 end
 
 ---@param messageId integer
@@ -3628,11 +3676,10 @@ end
 function CBaseEntity:getPetName()
 end
 
----@param pType integer
----@param value integer
----@param arg2 integer?
+---@param petType xi.petType
+---@param nameId integer
 ---@return nil
-function CBaseEntity:setPetName(pType, value, arg2)
+function CBaseEntity:setPetName(petType, nameId)
 end
 
 ---@param chocobo { color: xi.chocoboRaising.color?, largeBeak: boolean?, fullTail: boolean?, largeTalons: boolean?, speed: integer?, minutes: integer?, ability1: integer?, ability2: integer?, strength: integer?, endurance: integer?, discernment: integer?, receptivity: integer?, weather: integer?, silksSpeedBonus: integer? }
@@ -3965,11 +4012,6 @@ end
 function CBaseEntity:getSpawnSlotMobs()
 end
 
----@param groupID integer
----@return nil
-function CBaseEntity:instantiateMob(groupID)
-end
-
 ---@nodiscard
 ---@param traitID integer
 ---@return boolean
@@ -4049,7 +4091,7 @@ function CBaseEntity:setDamage(damage, slot)
 end
 
 ---@nodiscard
----@return integer
+---@return xi.mobSpellList
 function CBaseEntity:getSpellListId()
 end
 
@@ -4058,7 +4100,7 @@ end
 function CBaseEntity:hasSpellList()
 end
 
----@param spellListId integer
+---@param spellListId xi.mobSpellList
 ---@return nil
 function CBaseEntity:setSpellList(spellListId)
 end
@@ -4088,7 +4130,7 @@ end
 function CBaseEntity:setMobAbilityEnabled(state)
 end
 
----@param listId integer
+---@param listId xi.mobSkillList
 ---@return nil
 function CBaseEntity:setMobSkillAttack(listId)
 end
@@ -4278,16 +4320,6 @@ end
 ---@nodiscard
 ---@return integer
 function CBaseEntity:getPool()
-end
-
----@nodiscard
----@return integer
-function CBaseEntity:getDropID()
-end
-
----@param dropID integer
----@return nil
-function CBaseEntity:setDropID(dropID)
 end
 
 ---@param itemID integer

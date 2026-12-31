@@ -13,7 +13,7 @@ return {
     ['Katsunaga']        = { event = 190 },
     ['Kotan-Purutan']    = { event = 140 },
     ['Kupupu']           = { event = 800 },
-    ['Lacia']            = { event = 10021 },
+    ['Lacia']            = { event = 10021, preferFallback = true },
     ['Lakom-Lukom']      = { event = 600 },
     ['Mathele']          = { event = 304 },
     ['Maximin']          = { event = 12 },

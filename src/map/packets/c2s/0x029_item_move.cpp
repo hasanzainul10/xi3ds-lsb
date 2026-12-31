@@ -27,6 +27,7 @@
 #include "items.h"
 #include "items/transactions/item_claim.h"
 #include "packets/c2s/validation.h"
+#include "packets/s2c/0x01c_item_max.h"
 #include "packets/s2c/0x01d_item_same.h"
 #include "packets/s2c/0x020_item_attr.h"
 #include "utils/charutils.h"
@@ -193,7 +194,10 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
         return;
     }
 
-    if (const uint32 newQty = PItem->getQuantity() - this->ItemNum; newQty != 0) // split item stack
+    // A partial move can target a specific stack. Splitting into a new slot
+    // ignores that choice and fails outright when the destination is full.
+    const bool targetStack = this->ItemIndex2 < 82 && PChar->getStorage(toContainer)->GetItem(this->ItemIndex2) != nullptr;
+    if (this->ItemNum < PItem->getQuantity() && !targetStack)
     {
         if (!transaction->claimSlot(fromContainer, this->ItemIndex1))
         {
@@ -203,6 +207,12 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
         if (!transaction->split(fromContainer, this->ItemIndex1, toContainer, this->ItemNum) || !transaction->commit())
         {
             ShowErrorFmt("GP_CLI_COMMAND_ITEM_MOVE: {} could not split item {}", PChar->getName(), PItem->getID());
+            if (toContainer == xi::Container::Storage)
+            {
+                // Restore the source stack before reporting capacity and completing the inventory update.
+                transaction.reset();
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
+            }
         }
     }
     else // move stack / combine items into stack
@@ -212,6 +222,16 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
             ShowDebug("GP_CLI_COMMAND_ITEM_MOVE: Trying to unite items", this->Category1, this->ItemIndex1);
             const CItem* PItem2 = PChar->getStorage(toContainer)->GetItem(this->ItemIndex2);
 
+            // A slot can change between selecting it and receiving the move.
+            // Release any claims before refreshing the two slots and completing the request.
+            const auto refuseMerge = [&]()
+            {
+                transaction.reset();
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PChar->getStorage(fromContainer)->GetItem(this->ItemIndex1), fromContainer, this->ItemIndex1);
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PChar->getStorage(toContainer)->GetItem(this->ItemIndex2), toContainer, this->ItemIndex2);
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+            };
+
             if (!PItem2 || PItem2->getID() != PItem->getID() ||
                 PItem2->isBusy())
             {
@@ -219,24 +239,17 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
                             PItem2 ? PItem2->getID() : 0,
                             this->Category2,
                             this->ItemIndex2);
+                refuseMerge();
                 return;
             }
 
             if (PItem2->getQuantity() < PItem2->getStackSize())
             {
-                const uint32 totalQty = PItem->getQuantity() + PItem2->getQuantity();
-                uint32       moveQty  = 0;
-
-                if (totalQty >= PItem2->getStackSize())
-                {
-                    moveQty = PItem2->getStackSize() - PItem2->getQuantity();
-                }
-                else
-                {
-                    moveQty = PItem->getQuantity();
-                }
+                const uint32 room    = PItem2->getStackSize() - PItem2->getQuantity();
+                const uint32 moveQty = std::min<uint32>(this->ItemNum, room);
                 if (!transaction->claimSlot(fromContainer, this->ItemIndex1) || !transaction->claimSlot(toContainer, this->ItemIndex2))
                 {
+                    refuseMerge();
                     return;
                 }
 
@@ -246,6 +259,9 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
                 }
             }
 
+            // Finish merges just like moves to an empty slot, after releasing both claims.
+            transaction.reset();
+            PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
             return;
         }
 
@@ -275,6 +291,11 @@ void GP_CLI_COMMAND_ITEM_MOVE::process(MapSession* PSession, CCharEntity* PChar)
         {
             // Client assumed the location was not full when it is
             // Resend the packets to inform the client of the storage sizes
+            if (toContainer == xi::Container::Storage)
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_MAX>(PChar);
+            }
+
             const uint8 size = PChar->getStorage(toContainer)->GetSize();
             for (uint8 slotID = 0; slotID <= size; ++slotID)
             {

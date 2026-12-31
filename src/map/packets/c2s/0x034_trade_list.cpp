@@ -26,6 +26,7 @@
 #include "items.h"
 #include "items/item_linkshell.h"
 #include "items/transactions/player_trade.h"
+#include "map_session.h"
 #include "packets/c2s/validation.h"
 
 namespace
@@ -55,6 +56,12 @@ auto GP_CLI_COMMAND_TRADE_LIST::validate(MapSession* PSession, const CCharEntity
         .range("TradeIndex", this->TradeIndex, 0, 8)
         .custom([&](PacketValidator& v)
                 {
+                    // An older client takes an item off the trade with a count of 0 and whatever its slot held
+                    if (this->ItemNum == 0 && PSession->client.translated())
+                    {
+                        return;
+                    }
+
                     v.mustEqual(this->ItemNo == static_cast<uint16>(ITEMID::GIL),
                                 this->TradeIndex == PlayerTradeTransaction::GilSlot,
                                 "Gil belongs in the gil trade slot");

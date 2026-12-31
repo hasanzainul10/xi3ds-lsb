@@ -36,6 +36,15 @@ local BLUE_GIL  = { 10, 20 }
 local BROWN_GIL = { 15, 30 }                       -- brown (locked) caskets pay half as much again
 local SUPER_GIL = { 30, 60 }
 local GIL_SCALE = 1.0                              -- multiplies everything (2.0 = double)
+
+-- (2026-12-23, Hurami: "add some potions in there, 10% of the time an appropriate potion") a potion on top of the rest
+local POTION_CHANCE = 0.10                         -- 0.10 = 1 casket in 10
+local POTIONS =                                    -- by the monster's level: up to this level, this potion
+{
+    { 25, xi.item.POTION },
+    { 50, xi.item.HI_POTION },
+    { 99, xi.item.X_POTION },
+}
 -----------------------------------------------------------------------------
 
 local ITEM_LOOT_TYPE = 2 -- the game's own "items" chest type (1 = temporary items)
@@ -112,6 +121,38 @@ local function fillChest(npc, items, gil)
     npc:setLocalVar('[caskets]GIL', gil)
 end
 
+-- Potions: rolled when a casket appears, handed to whoever opens it (extra_caskets.lua uses the same two)
+xi.caskets.rollPotion = function(level)
+    if math.randomFloat(0, 1) >= POTION_CHANCE then
+        return 0
+    end
+
+    for _, tier in ipairs(POTIONS) do
+        if level <= tier[1] then
+            return tier[2]
+        end
+    end
+
+    return POTIONS[#POTIONS][2]
+end
+
+xi.caskets.givePotion = function(player, npc, itemId)
+    if itemId == nil or itemId == 0 then
+        return
+    end
+
+    -- (2026-12-26) to the opener's XITrove, when their Auto-store drops takes it
+    if xi.caskets.storeLoot(player, itemId, 1) then
+        player:messageSpecial(zones[player:getZoneID()].text.ITEM_OBTAINED, itemId)
+        return
+    end
+
+    -- into the bag of whoever opened it; with a full bag it goes to the treasure pool, so it is never lost
+    if player:getFreeSlotsCount() == 0 or not npcUtil.giveItem(player, itemId) then
+        player:addTreasure(itemId, npc)
+    end
+end
+
 -- (2026-11-23) a Randomized character's casket holds random items of the area instead (custom/late/hardcore.lua)
 local function randomized(player, items)
     if xi.hardcore and type(xi.hardcore.randomCasket) == 'function' then
@@ -126,16 +167,79 @@ end
 
 -- (2026-12-01, Hasuko: "Golden caskets dropping dupe items") a super casket's costume piece is one you don't own yet
 -- (Rare: you couldn't take a second one). nil when you own them all: then it is an ordinary casket.
-local function newCosmeticFor(player)
+-- (2026-12-14, Jaymz: a golden casket held an Aldo Unity shirt he already had in Wardrobe 8, and opening it gave him
+-- nothing) the piece was picked against whoever landed the killing blow, which can be a squadmate, so it is now picked
+-- against every real player in the killer's party, and checked again against whoever opens the casket.
+local isCosmetic = {}
+for _, itemId in ipairs(loot.cosmetics) do
+    isCosmetic[itemId] = true
+end
+
+local function owns(player, itemId)
+    local ok, has = pcall(function() return player:hasItem(itemId) end)
+    return ok and has
+end
+
+local function isBot(entity)
+    return type(BotIsBot) == 'function' and BotIsBot(entity:getID()) and true or false
+end
+
+-- The real players who can open the killer's casket; the killer alone in a group of bots
+local function openersOf(killer)
+    local people = {}
+    local ok, alliance = pcall(function() return killer:getAlliance() end)
+    for _, member in pairs(ok and alliance or {}) do
+        if member:getObjType() == xi.objType.PC and not isBot(member) then
+            people[#people + 1] = member
+        end
+    end
+
+    if #people == 0 then
+        people[1] = killer
+    end
+
+    return people
+end
+
+local function newCosmeticFor(players)
     local fresh = {}
     for _, itemId in ipairs(loot.cosmetics) do
-        local ok, has = pcall(function() return player:hasItem(itemId) end)
-        if not (ok and has) then
+        local ownedBy = false
+        for _, player in ipairs(players) do
+            if owns(player, itemId) then
+                ownedBy = true
+                break
+            end
+        end
+
+        if not ownedBy then
             fresh[#fresh + 1] = itemId
         end
     end
 
     return #fresh > 0 and utils.randomEntry(fresh) or nil
+end
+
+-- Swaps a costume piece the opener already owns for one they don't, or empties the slot when they own them all
+local function checkCosmeticFor(player, npc)
+    local query  = '[caskets]ITEM1'
+    local itemId = npc:getLocalVar(query)
+    if itemId == 0 or not isCosmetic[itemId] or not owns(player, itemId) then
+        return
+    end
+
+    local channel = (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0
+    local swapped = newCosmeticFor({ player })
+    npc:setLocalVar(query, swapped or 0)
+    if not swapped then
+        player:printToPlayer('You already own every costume piece, so this casket holds only gil.', channel)
+    end
+end
+
+-- (2026-12-21) the launcher's RULES > Comforts "Blue caskets hold everyday items" (main.BLUE_CASKET_ITEMS, off = the era)
+local function blueEveryday()
+    local main = xi.settings and xi.settings.main
+    return main ~= nil and (tonumber(main.BLUE_CASKET_ITEMS) or 0) == 1
 end
 
 local function tweakNewCaskets(player, zone, since)
@@ -148,9 +252,10 @@ local function tweakNewCaskets(player, zone, since)
             npc:setLocalVar('[caskets]TWEAKED', 1)
 
             local level  = npc:getLocalVar('[caskets]MOBLVL')
+            npc:setLocalVar('[caskets]POTION', xi.caskets.rollPotion(level))
             local locked = npc:getLocalVar('[caskets]LOCKED') == 1
 
-            local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(player)
+            local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(openersOf(player))
             if cosmetic then
                 npc:setModelId(SUPER_MODEL)
                 npc:setLocalVar('[caskets]LOCKED', 0)
@@ -162,8 +267,12 @@ local function tweakNewCaskets(player, zone, since)
                 -- and armour for a Randomized character too: they are already a random pick at the monster's level.
                 -- Only blue caskets swap their items for the area's (randomized() below).
                 fillChest(npc, rollItems(poolFor(loot.brown, level), BROWN_COUNTS), rollGil(level, BROWN_GIL))
-            else
+            elseif blueEveryday() then
                 fillChest(npc, randomized(player, rollItems(poolFor(loot.blue, level), BLUE_COUNTS)), rollGil(level, BLUE_GIL))
+            else
+                -- (2026-12-21, Xombie; Hurami: yes) "Blue caskets hold everyday items" off = the era: the game's own
+                -- temporary items of the area stay in it; only the gil is added
+                npc:setLocalVar('[caskets]GIL', rollGil(level, BLUE_GIL))
             end
         end
     end
@@ -176,10 +285,15 @@ m:addOverride('xi.caskets.spawnCasket', function(player, mob, x, y, z, r)
     tweakNewCaskets(player, mob:getZone(), since)
 end)
 
--- The casket was touched: after the game has handled it, pay out the gil the first time it is open
-m:addOverride('xi.caskets.onTrigger', function(player, npc)
-    super(player, npc)
+-- Before a casket's items are shown or handed over: a golden casket's costume piece is one the opener doesn't own
+xi.caskets.checkContents = function(player, npc)
+    if npc:getLocalVar('[caskets]SUPER') == 1 and player:getLeaderID() == npc:getLocalVar('[caskets]PARTYID') then
+        checkCosmeticFor(player, npc)
+    end
+end
 
+-- The gil and the potion, paid once, when the casket is open (late/casket_take_all.lua calls it too)
+xi.caskets.payExtras = function(player, npc)
     if
         npc:getLocalVar('[caskets]SPAWNSTATUS') == STATUS_OPEN and
         npc:getLocalVar('[caskets]GIL_PAID') == 0 and
@@ -193,7 +307,16 @@ m:addOverride('xi.caskets.onTrigger', function(player, npc)
             local channel = (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0
             player:printToPlayer(string.format('You find %d gil inside.', gil), channel)
         end
+
+        xi.caskets.givePotion(player, npc, npc:getLocalVar('[caskets]POTION'))
     end
+end
+
+-- The casket was touched: after the game has handled it, pay out the gil the first time it is open
+m:addOverride('xi.caskets.onTrigger', function(player, npc)
+    xi.caskets.checkContents(player, npc)
+    super(player, npc)
+    xi.caskets.payExtras(player, npc)
 end)
 
 return m

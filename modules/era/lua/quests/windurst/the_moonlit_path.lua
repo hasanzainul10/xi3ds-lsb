@@ -26,5 +26,15 @@ m:addOverride('xi.server.onServerStart', function()
 
             return action
         end
+
+        -- Reject an unavailable mount on confirmation too. The player keeps the whisper.
+        for _, event in ipairs({ 846, 850 }) do
+            local baseFinish = waters.onEventFinish[event]
+            waters.onEventFinish[event] = function(player, csid, option, npc)
+                if option ~= 8 then
+                    return baseFinish(player, csid, option, npc)
+                end
+            end
+        end
     end)
 end)

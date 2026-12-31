@@ -48,3 +48,12 @@ lua/festival_now.txt
 lua/squad_recruits_state.lua
 lua/squad_recruit_merits_sheet.txt
 lua/squad_recruit_merits_wishes.txt
+# launcher mods (launcher_mods.py): which mods are on this session, rewritten at every PLAY
+lua/mods_state.lua
+# (2026-12-15) the XIFO app's gear changes (app_gear.lua): this world only
+lua/app_gear_sheet.txt
+lua/app_gear_wishes.txt
+# (2026-12-18) Gambits in the XIFO app (app_gambits.lua): this world only
+lua/app_gambits_asks.txt
+lua/app_gambits_answers.txt
+lua/bots_renames.txt

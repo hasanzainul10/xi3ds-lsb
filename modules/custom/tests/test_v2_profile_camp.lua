@@ -140,6 +140,49 @@ do
     package.loaded['modules/custom/lua/core_spell_data'] = nil
 end
 
+section('Profile sheet: a called Corsair learns its rolls from dice')
+do
+    local oldJob, oldParty, oldLogic = xi.job, package.loaded['modules/custom/lua/bots_party'], SQ_LOGIC
+    local COR, ja = 17, xi.jobAbility
+    xi.job = { COR = COR, WAR = WAR }
+    package.loaded['modules/custom/lua/core_spell_data'] = dofile(LUA .. '/core_spell_data.lua')
+    local on = true
+    package.loaded['modules/custom/lua/bots_party'] = {
+        scrollsOn = function(bot) return bot == nil and on end,
+        rolls = function() return {
+            { ability = ja.NINJA_ROLL, die = 5489, lvl = 8 },
+            { ability = ja.CHAOS_ROLL, die = 5484, lvl = 14 },
+        } end,
+    }
+    local c = character(BODY_ID, 'Mira')
+    local main, sub, level = COR, WAR, 10
+    function c:getMainJob() return main end
+    function c:getSubJob() return sub end
+    function c:getSubLvl() return level end
+    local learned = { [ja.NINJA_ROLL] = true }
+    function c:hasLearnedAbility(id) return learned[id] == true end
+    local function sheet() return run(world({ c }), 'sheet', '1') end
+    local t = sheet()
+    check(has(t, 'squadsheet:ability|ninja_roll|8') and not has(t, 'lockedroll|ninja_roll|'), 'learned roll is available')
+    check(has(t, 'squadsheet:ability|phantom_roll|5') and has(t, 'squadsheet:ability|double_up|5'), 'ordinary abilities need no die')
+    check(has(t, 'squadsheet:lockedroll|chaos_roll|14|dark_knight_die') and not has(t, 'ability|chaos_roll|'), 'missing roll shows its die only')
+    learned[ja.CHAOS_ROLL] = true
+    t = sheet()
+    check(has(t, 'ability|chaos_roll|14') and not has(t, 'lockedroll|chaos_roll|'), 'after learning, the next sheet lists the roll once')
+    learned[ja.CHAOS_ROLL] = nil
+    main, sub = WAR, COR
+    check(not has(sheet(), '|chaos_roll|'), 'a roll above the support level is absent')
+    level = 14
+    check(has(sheet(), 'lockedroll|chaos_roll|14|dark_knight_die'), 'support job at the required level needs the same die')
+    SQ_LOGIC = { mayUse = function(_, id) return id ~= ja.CHAOS_ROLL end }
+    check(not has(sheet(), '|chaos_roll|'), 'a blocked roll appears in neither list')
+    SQ_LOGIC = oldLogic
+    on = false
+    check(has(sheet(), 'ability|chaos_roll|14'), 'automatic rolls are available with the world switch off')
+    xi.job, package.loaded['modules/custom/lua/bots_party'] = oldJob, oldParty
+    package.loaded['modules/custom/lua/core_spell_data'] = nil
+end
+
 section('Camp puller (bug 4): a mate\'s body is listed once, and !squad pull <slot> works')
 do
     local p = world({ character(BODY_ID, 'Mira'), character(OTHER_BOT, 'Zed') })
@@ -155,6 +198,57 @@ do
     check(has(t, 'Call that mate first'), 'pull 2: Bran is not out: the old answer')
     t = run(p, 'pull', 'zed')
     check(has(t, 'Zed pulls'), 'pull zed: an invited bot still pulls by name')
+end
+
+section('Camp puller (soak 12-17): a member of party 2 or 3 of my alliance pulls too')
+do
+    local mira, zed, away = character(BODY_ID, 'Mira'), character(OTHER_BOT, 'Zed'), character(21000003, 'Far')
+    function away:getZoneID() return 117 end
+    local p = world({})
+    local before, on = rawget(xi, 'alliance'), xi.squad.alliancesOn
+    rawset(xi, 'alliance', { all = function() return { mira, zed, away } end })
+    xi.squad.alliancesOn = function() return true end
+    local t = run(p, 'pull', '1')
+    check(has(t, 'Mira pulls') and not has(t, 'Call that mate first'), 'pull 1: Mira in party 2 pulls: ' .. t)
+    check(has(run(p, 'pull', 'mira'), 'Mira pulls'), 'pull mira, by name')
+    check(has(run(p, 'pull', 'zed'), 'Zed pulls'), 'pull zed: a bot player in party 3')
+    t = run(p, 'panel')
+    check(has(t, 'squadpanel:campbots|Zed|Zed'), 'the menu lists Zed, and as the puller: ' .. (t:match('squadpanel:campbots|[^\n]*') or 'none'))
+    check(has(run(p, 'pull', 'far'), 'Call that mate first'), 'one in another area: the old answer')
+    -- (review) 17 of them: every name arrives, no line longer than the game takes, the first as the menu of v0.4.30 reads it
+    for _, letters in ipairs({ 3, 9, 15 }) do
+        local many, want = {}, {}
+        for n = 1, 17 do
+            want[n] = string.format('%s%s', string.char(64 + n), string.rep('x', letters - 1))
+            many[n] = character(21000100 + n, want[n])
+        end
+
+        local q = world({ many[1], many[2], many[3], many[4], many[5] })
+        rawset(xi, 'alliance', { all = function() return many end })
+        run(q, 'pull', string.lower(want[17]))
+        t = run(q, 'panel')
+        local got, most, puller = {}, 0, nil
+        for line in t:gmatch('squadpanel:(campbots[^\n]*)') do
+            most = math.max(most, #line + #'squadpanel:')
+            local first, pulls = line:match('^campbots|([^|]*)|([^|]*)$')
+            if first ~= nil then
+                got, puller = {}, pulls
+            end
+
+            for name in (first or line:match('^campbotsmore|([^|]*)$') or ''):gmatch('[^,]+') do
+                got[#got + 1] = name
+            end
+        end
+
+        check(table.concat(got, ',') == table.concat(want, ',') and puller == want[17] and most <= 138,
+            string.format('17 bot players of %d letters: all in the Puller list, party 1 first (%d names, the longest line %d)', letters, #got, most))
+    end
+
+    rawset(xi, 'alliance', { all = function() return { mira, zed, away } end })
+    xi.squad.alliancesOn = function() return false end
+    check(has(run(p, 'pull', '1'), 'Call that mate first'), 'alliances off: the party alone, as the release')
+    rawset(xi, 'alliance', before)
+    xi.squad.alliancesOn = on
 end
 end
 

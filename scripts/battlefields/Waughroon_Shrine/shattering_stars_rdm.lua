@@ -20,7 +20,8 @@ local content = Battlefield:new({
 })
 
 function content:entryRequirement(player, npc, isRegistrant, trade)
-    local jobRequirement   = player:getMainJob() == xi.job.RDM
+    -- XI: Forever Offline (optional jobs): an optional job takes this trial too (LB05_1_Shattering_Stars.lua xi.maatTrial)
+    local jobRequirement   = player:getMainJob() == xi.job.RDM or (xi.maatTrial ~= nil and xi.maatTrial.fits(player, xi.job.RDM))
     local levelRequirement = player:getMainLvl() >= 66
     local questStatus      = player:getQuestStatus(xi.questLog.JEUNO, xi.quest.id.jeuno.SHATTERING_STARS)
     local questRequirement = questStatus == xi.questStatus.QUEST_COMPLETED or (questStatus == xi.questStatus.QUEST_ACCEPTED and player:getCharVar('Quest[3][132]tradedTestimony') == 1)

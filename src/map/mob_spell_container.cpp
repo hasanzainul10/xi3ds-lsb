@@ -168,9 +168,31 @@ auto CMobSpellContainer::GetAvailable(xi::Spell spellId) -> Maybe<xi::Spell>
     return spellId;
 }
 
-// Used in Gambits to see if the Trust can cast the spell
-auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family) -> Maybe<xi::Spell>
+// The Prime avatars have a low resistance rank even for the element they always absorb.
+auto CMobSpellContainer::ElementalAbsorption(const CBattleEntity* target, xi::Element element) -> int16
 {
+    if (element < xi::Element::Fire || element > xi::Element::Dark)
+    {
+        return 0;
+    }
+
+    static constexpr std::array<xi::Mod, 8> absorbs{
+        xi::Mod::FIRE_ABSORB, xi::Mod::ICE_ABSORB, xi::Mod::WIND_ABSORB, xi::Mod::EARTH_ABSORB,
+        xi::Mod::LTNG_ABSORB, xi::Mod::WATER_ABSORB, xi::Mod::LIGHT_ABSORB, xi::Mod::DARK_ABSORB,
+    };
+    return target->getMod(absorbs[static_cast<std::size_t>(element) - 1]);
+}
+
+// Only automatic damage choices pass a target. Explicit spell and family requests keep their usual behavior.
+auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family, const CBattleEntity* damageTarget) -> Maybe<xi::Spell>
+{
+    // XI: Forever Offline (2026-12-27, the owner on DEV: Protect IV on one member, Protect III on the next) a lasting buff
+    // waits for its highest tier. The best one the caster has the MP for is remembered whether or not it is on recast;
+    // when that one is on recast nothing is answered, so the rule waits the few seconds instead of going down a tier
+    // that the member then keeps for half an hour. Cures and nukes still take the best one that is ready.
+    const bool             waitsForBest = family == xi::SpellFamily::Protect || family == xi::SpellFamily::Shell ||
+                                          family == xi::SpellFamily::Protectra || family == xi::SpellFamily::Shellra;
+    Maybe<xi::Spell>       bestWithMP   = std::nullopt;
     std::vector<xi::Spell> matches;
     auto                   searchInList = [&](std::vector<xi::Spell>& list)
     {
@@ -183,9 +205,15 @@ auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family) -> Maybe<xi::S
                                   spell->getSkillType() == xi::SkillType::Singing ||
                                   spell->getSkillType() == xi::SkillType::WindInstrument ||
                                   spell->getSkillType() == xi::SkillType::StringInstrument ||
-                                  spell->getSkillType() == xi::SkillType::Geomancy;
+                                  spell->getSkillType() == xi::SkillType::Geomancy ||
+                                  m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Manafont); // (as GetAvailable)
             bool  isNotInRecast = !m_POwner->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(id));
-            if (sameFamily && enoughMP && isNotInRecast)
+            if (waitsForBest && sameFamily && enoughMP)
+            {
+                bestWithMP = id;
+            }
+
+            if (sameFamily && enoughMP && isNotInRecast && (damageTarget == nullptr || ElementalAbsorption(damageTarget, spell->getElement()) < 100))
             {
                 matches.emplace_back(id);
             }
@@ -213,6 +241,11 @@ auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family) -> Maybe<xi::S
     if (matches.empty())
     {
         return std::nullopt;
+    }
+
+    if (waitsForBest && bestWithMP.has_value() && bestWithMP.value() != matches.back())
+    {
+        return std::nullopt; // (the highest tier is on recast: wait for it)
     }
 
     return matches.back();
@@ -415,11 +448,10 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi
             std::ranges::stable_partition(order, [weak](const std::size_t i) { return i == weak; });
         }
     }
-    {
-        constexpr std::array<xi::Mod, 8> absorbs{ xi::Mod::FIRE_ABSORB, xi::Mod::ICE_ABSORB, xi::Mod::WIND_ABSORB, xi::Mod::EARTH_ABSORB,
-                                                  xi::Mod::LTNG_ABSORB, xi::Mod::WATER_ABSORB, xi::Mod::LIGHT_ABSORB, xi::Mod::DARK_ABSORB };
-        std::ranges::stable_partition(order, [PTarget, &absorbs](const std::size_t i) { return PTarget->getMod(absorbs[i]) <= 0; });
-    }
+    std::ranges::stable_partition(order, [PTarget](const std::size_t i)
+                                  {
+                                      return ElementalAbsorption(PTarget, static_cast<xi::Element>(i + 1)) <= 0;
+                                  });
 
     const auto divineMain = m_POwner->GetMJob() == xi::Job::WHM || m_POwner->GetMJob() == xi::Job::PLD;
     Maybe<xi::Spell> choice = std::nullopt;
@@ -436,7 +468,7 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi
             return spellId;
         }
 
-        choice = GetBestAvailable(families[index]);
+        choice = GetBestAvailable(families[index], PTarget);
         if (choice)
         {
             break;
@@ -451,7 +483,7 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi
         uint16 bestCost = 0;
         for (const auto family : { xi::SpellFamily::Thunder, xi::SpellFamily::Blizzard, xi::SpellFamily::Fire, xi::SpellFamily::Aero, xi::SpellFamily::Water, xi::SpellFamily::Stone })
         {
-            const auto nuke = GetBestAvailable(family);
+            const auto nuke = GetBestAvailable(family, PTarget);
             if (!nuke)
             {
                 continue;
@@ -468,7 +500,7 @@ auto CMobSpellContainer::GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi
     // If all else fails, just cast the best you have!
     if (!choice)
     {
-        return GetBestAvailable(xi::SpellFamily::None);
+        return GetBestAvailable(xi::SpellFamily::None, PTarget);
     }
 
     return choice;

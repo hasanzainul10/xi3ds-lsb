@@ -33,7 +33,10 @@
 //    "any other family-0 buff": a mate's Blink held back another mate's Aquaveil. Family 0 now means "this spell only".
 //  - A spell that only lands on its caster (valid target "self", single target) cannot double up on anyone: each mate's Blink is
 //    on herself. Two such casts by two mates no longer wait for each other. The same spell on the same target still does.
-// Party-wide buffs (Protectra, the Bar-ra spells: an area around the caster) and targeted buffs (Haste, Protect) are unchanged.
+//
+// (2026-12-26) The same for spells cast on someone (Haste, Refresh, Protect, the -na spells) and for the enfeebles: they wait only
+// when both go to the same target. Before, a Silena on the tank held back another healer's Poisona on somebody else, and a Sleep
+// on one add another mage's Sleep on the next. Spells that spread (Protectra, the Bar-ra spells, songs) wait as before.
 //
 // Free of engine types so it can be unit tested on its own (src/test/tests/trust_cast_gate_tests.cpp).
 namespace trust::castgate
@@ -41,9 +44,9 @@ namespace trust::castgate
 
 struct Buff
 {
-    uint16_t id       = 0;
-    uint16_t family   = 0;
-    bool     selfOnly = false; // valid target "self" only and no area: it can only ever land on its caster
+    uint16_t id     = 0;
+    uint16_t family = 0;     // (0 = this spell only: no family in the data, a -na spell, Stun / Bind / Break)
+    bool     area   = false; // it spreads around its caster or its target
 };
 
 // the same spell line: the same family, or for a spell without one, the same spell
@@ -60,17 +63,23 @@ constexpr auto SameLine(const Buff& a, const Buff& b) -> bool
 // true when `want` must wait because another trust is casting `casting`; sameTarget: both casts land on the same entity
 constexpr auto BuffWaits(const Buff& want, const Buff& casting, const bool sameTarget) -> bool
 {
-    if (!SameLine(want, casting) || want.id > casting.id)
+    if (!sameTarget && !(want.area && casting.area))
     {
         return false;
     }
 
-    if (want.selfOnly && casting.selfOnly && !sameTarget)
+    return SameLine(want, casting) && want.id <= casting.id;
+}
+
+// ... and the same for a spell on an enemy: another mate's area sleep may reach this monster too, so that one is waited for
+constexpr auto DebuffWaits(const Buff& want, const Buff& casting, const bool sameTarget) -> bool
+{
+    if (!sameTarget && !casting.area)
     {
         return false;
     }
 
-    return true;
+    return SameLine(want, casting) && want.id <= casting.id;
 }
 
 } // namespace trust::castgate

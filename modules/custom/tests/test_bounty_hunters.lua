@@ -21,6 +21,7 @@ local serverVars = {}
 GetServerVariable = function(name)
     return serverVars[name] or 0
 end
+
 SetServerVariable = function(name, value)
     serverVars[name] = value
 end
@@ -31,12 +32,15 @@ local function mob(id, name, zone, t)
     function e:getID()
         return self.id
     end
+
     function e:getName()
         return self.name
     end
+
     function e:isSpawned()
         return self.spawned
     end
+
     function e:isEngaged()
         return self.engaged
     end
@@ -48,12 +52,15 @@ end
 DisallowRespawn = function(id, value)
     mobs[id].noRespawn = value
 end
+
 DespawnMob = function(id)
     mobs[id].spawned = false
 end
+
 SpawnMob = function(id)
     mobs[id].spawned = true
 end
+
 GetZone = function(zoneId)
     return { getMobs = function()
         local list = {}
@@ -79,9 +86,11 @@ package.preload['modules/module_utils'] = function()
 
     return true
 end
+
 xi.module.registerCommand = function(name, t)
     commands[name] = t
 end
+
 local supers = {}
 local function call(target, ...)
     local fn = assert(overrides[target], target)
@@ -89,8 +98,10 @@ local function call(target, ...)
     setfenv(fn, setmetatable({ super = function()
         supers[target] = supers[target] + 1
     end }, { __index = _G }))
+
     return fn(...)
 end
+
 package.preload['scripts/globals/goblin_bounty_hunter'] = function()
     return true
 end
@@ -99,6 +110,7 @@ local said = {}
 local player = { printToPlayer = function(_, text)
     said[#said + 1] = text
 end }
+
 local function lastSaid()
     return said[#said] or ''
 end
@@ -123,6 +135,7 @@ for target in pairs(overrides) do
         zoneHooks = zoneHooks + 1
     end
 end
+
 check(zoneHooks == 6, string.format('six zone start hooks (%d)', zoneHooks))
 check(overrides['xi.goblinBountyHunter.patrol'] ~= nil and overrides['xi.goblinBountyHunter.onMobSpawn'] ~= nil,
     'patrol and spawn hooks')
@@ -180,6 +193,34 @@ check(h1.spawned and not h1.noRespawn and h2.spawned and h3.spawned and h4.spawn
 check(lastSaid():find('back on their routes', 1, true) ~= nil, 'on: said')
 cmd.onTrigger(player, 'maybe')
 check(lastSaid():find('Usage', 1, true) ~= nil, 'an unknown word: usage')
+
+-- 6. the launcher's switch (settings main.BOUNTY_HUNTERS): the last change wins
+local function start(setting)
+    xi.settings = { main = { BOUNTY_HUNTERS = setting } }
+    overrides, commands = {}, {}
+    dofile(server .. '/modules/custom/lua/bounty_hunters.lua')
+    cmd = commands.bountyhunters
+    return xi.bountyHunters.isOff()
+end
+
+serverVars = {}
+check(not start(nil) and serverVars.XIFO_BOUNTY_HUNTERS_SWITCH == nil, 'switch: a server without the setting: on, nothing saved')
+check(not start(1), 'switch: on at the first start')
+check(start(0) and serverVars.XIFO_BOUNTY_HUNTERS_OFF == 1, 'switch: moved to off')
+h1.spawned, h1.noRespawn = true, false
+call('xi.zones.Valkurm_Dunes.Zone.onInitialize', {})
+check(not h1.spawned and h1.noRespawn, 'switch off: the zone starts without its hunters')
+check(start(0), 'switch: still off at the next start')
+cmd.onTrigger(player, 'on')
+check(not start(0), 'the command after the switch wins, over a restart too')
+check(not start(1), 'switch: moved back to on')
+cmd.onTrigger(player, 'off')
+check(start(1), 'the command off holds while the switch stays on')
+check(start(0) and not start(1), 'switch: off then on brings them back')
+serverVars = { XIFO_BOUNTY_HUNTERS_OFF = 1 }
+check(start(1), 'an off saved before the switch existed is kept')
+serverVars = {}
+check(start(0), 'switch off at the very first start counts')
 
 io.write(string.format('test_bounty_hunters: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

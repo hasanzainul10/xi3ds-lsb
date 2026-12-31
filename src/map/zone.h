@@ -26,6 +26,7 @@
 #include <common/mmo.h>
 #include <common/scheduler/scheduler.h>
 #include <common/timer.h>
+#include <common/types/box.h>
 #include <common/types/maybe.h>
 #include <common/vana_time.h>
 
@@ -41,7 +42,7 @@
 #include "spawn_slot.h"
 #include "trigger_area.h"
 
-#include <map/weather_container.h>
+#include <map/weather/container.h>
 
 #include <map/navmesh/navmesh.h>
 #include <map/navmesh/navmesh_config.h>
@@ -62,6 +63,7 @@
 #include "data/enums/nation.h"
 #include "data/enums/region.h"
 #include "data/enums/weather.h"
+#include "data/enums/weather_pool.h"
 #include "data/enums/zone.h"
 #include "data/enums/zone_misc.h"
 #include "data/enums/zone_type.h"
@@ -146,6 +148,7 @@ class CNpcEntity;
 class CPetEntity;
 class CBattleEntity;
 class CTrustEntity;
+class ConflictInstance;
 class CTreasurePool;
 class CZoneEntities;
 class NominateManager;
@@ -177,6 +180,7 @@ public:
 
     auto weather() -> WeatherContainer&;
     auto weather() const -> const WeatherContainer&;
+    auto weatherPool() const -> xi::WeatherPool;
 
     auto getName() -> const std::string&;
     auto GetZoneLine(uint32 zoneLineID) -> zoneLine_t*;
@@ -206,7 +210,11 @@ public:
 
     auto CanUseMisc(xi::ZoneMisc misc) const -> bool;
     void SetWeather(xi::Weather weather);
-    void UpdateWeather();
+    void StartWeather(const xi::weather::WeatherSchedule& schedule);
+#ifdef XI_LITE
+    // The zone keeps its pool's schedule, which goes once no zone has it.
+    void StartWeather(std::shared_ptr<const xi::weather::WeatherSchedule> schedule);
+#endif
 
 #ifdef XI_LITE
     // True when no player has been in the zone for the given time.
@@ -241,11 +249,12 @@ public:
     virtual void onEntityMoved(CBaseEntity* PEntity);
 
     virtual void TransportDepart(uint16 boundary, xi::ZoneId prevZoneId, std::string_view transport); // Collect passengers if ship/boat is departing
-    virtual void DisembarkAll();                                                                      // Put whoever is still riding through this zone ashore
+    virtual void DisembarkAll(std::string_view transport);                                            // Put whoever is still riding through this zone ashore
 
     virtual void updateCharLevelRestriction(CCharEntity* PChar); // Removes the character's level restriction. If the zone has a level restriction, it is applied after it is removed.
 
     void InsertTriggerArea(std::unique_ptr<ITriggerArea>&& triggerArea); // Add an active area to the zone
+    auto isPointInTriggerArea(uint32 triggerAreaId, float x, float y, float z) const -> bool;
 
     virtual void TOTDChange(vanadiel_time::TOTD TOTD);
     virtual void PushPacket(CBaseEntity*, GLOBAL_MESSAGE_TYPE, const std::unique_ptr<CBasicPacket>&);
@@ -276,6 +285,9 @@ public:
     auto nominateManager() const -> NominateManager&;
     auto campaignHandler() const -> CCampaignHandler*;
     auto battlefieldHandler() const -> CBattlefieldHandler*;
+
+    auto conflict() const -> ConflictInstance*; // The Conflict (Ballista) match running in this zone, if any
+    void setConflict(Box<ConflictInstance> conflict);
 
     auto navMesh() const -> NavMesh*;
     auto xiMesh() const -> XiMesh*;
@@ -310,7 +322,11 @@ private:
     void LoadZoneSettings(const std::optional<xi::data::ZoneSettings>& settings);
     void applyNavMeshOverrides(NavMeshConfig& config) const;
     void LoadZoneLines(const std::optional<xi::data::ZoneSettings>& settings);
-    void LoadZoneWeather();
+    void applyWeather(const xi::weather::WeatherChange& change);
+    auto followWeather(const xi::weather::WeatherSchedule& schedule) -> Task<void>;
+#ifdef XI_LITE
+    auto followPoolWeather(std::weak_ptr<const bool> alive) -> Task<void>;
+#endif
 
     std::unique_ptr<NavMesh> navMesh_;
     std::unique_ptr<XiMesh>  xiMesh_;
@@ -326,7 +342,14 @@ private:
     uint16        m_zonePort{};
     uint32        m_zoneIP{};
 
+    xi::WeatherPool  weatherPool_{};
     WeatherContainer weather_;
+#ifdef XI_LITE
+    std::shared_ptr<const xi::weather::WeatherSchedule> weatherSchedule_;
+    // An idle zone is freed while the server runs. Its weather task holds
+    // this weakly and stops once the zone is gone.
+    std::shared_ptr<const bool> weatherAlive_;
+#endif
 
     CZoneEntities* m_zoneEntities;
 
@@ -344,9 +367,10 @@ private:
     HashMap<std::string, QueryByNameResult_t> m_queryByNameResults;
 
     CBattlefieldHandler*             m_BattlefieldHandler{}; // BCNM Instances in this zone
-    CCampaignHandler*                m_CampaignHandler;      // WOTG campaign information for this zone
-    std::unique_ptr<SpawnHandler>    m_spawnHandler;         // Handles mob respawns
-    std::unique_ptr<NominateManager> nominateManager_;       // Active /nominate proposals in this zone
+    Box<ConflictInstance>            conflict_;
+    CCampaignHandler*                m_CampaignHandler; // WOTG campaign information for this zone
+    std::unique_ptr<SpawnHandler>    m_spawnHandler;    // Handles mob respawns
+    std::unique_ptr<NominateManager> nominateManager_;  // Active /nominate proposals in this zone
 
     timer::time_point m_LoadedAt; // The time the zone was loaded
 };

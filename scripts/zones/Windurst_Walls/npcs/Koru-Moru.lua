@@ -51,8 +51,7 @@ entity.onTrigger = function(player, npc)
     -- Carbuncle Debacle
     if
         carbuncleDebacle == xi.questStatus.QUEST_ACCEPTED and
-        carbuncleDebacleProgress == 1 or
-        carbuncleDebacleProgress == 2
+        (carbuncleDebacleProgress == 1 or carbuncleDebacleProgress == 2)
     then
         player:startEvent(416) -- go and see Ripapa
     elseif

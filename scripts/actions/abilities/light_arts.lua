@@ -35,6 +35,14 @@ abilityObject.onUseAbility = function(player, target, ability)
 
     if player:getMainJob() == xi.job.SCH and player:getMainLvl() >= 20 then
         regenbonus = 3 * math.floor((player:getMainLvl() - 10) / 10)
+
+        -- XI: Forever Offline (2026-12-25, optional jobs) at the level 75 cap, with Scholar open without Wings of the
+        -- Goddess (main.ENABLE_SCH_DNC): 1 per ten levels, not 3. Regen III is then 26 a tick for 72 s (was 38 for 96 s;
+        -- a White Mage's is 20 for 60 s). The bonus also sets the extra duration (effects/light_arts.lua).
+        local mainSettings = xi.settings.main
+        if mainSettings.ENABLE_SCH_DNC == 1 or mainSettings.ENABLE_SCH_DNC == true then
+            regenbonus = math.floor((player:getMainLvl() - 10) / 10)
+        end
     end
 
     player:addStatusEffect(xi.effect.LIGHT_ARTS, { power = effectbonus, duration = 7200, origin = player, subPower = regenbonus })

@@ -4,7 +4,7 @@
 -- The launcher's Rules page, "NPC sell prices" (main.NPC_SELL_RATE): multiplies the gil an NPC shop pays for an item.
 -- Guild shops too (2026-11-30).
 -- 1 = retail. The price shown when you pick the item and the gil you get both come from xi.shop.onSellPriceCheck,
--- so they always agree. Iron / Steel / Silver characters always sell at 1x (their rates are locked).
+-- so they always agree. Iron / Steel / Silver and Era characters always sell at 1x (their rates are locked).
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -17,7 +17,7 @@ local function rateFor(player)
     end
 
     local mode = player and player:getCharVar('[HC]Mode') or 0
-    if mode >= 1 and mode <= 3 then
+    if (mode >= 1 and mode <= 3) or (xi.hardcore and mode == xi.hardcore.ERA) then
         return 1
     end
 

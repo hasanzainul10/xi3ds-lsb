@@ -21,6 +21,8 @@
 
 #include "time_server.h"
 
+#include "map_progress.h"
+
 #include "common/logging.h"
 #include "common/vana_time.h"
 
@@ -30,6 +32,7 @@
 #include "roe.h"
 #include "spawn_handler.h"
 #include "timetriggers.h"
+#include "utils/conflictutils.h"
 #include "utils/guildutils.h"
 #include "utils/instanceutils.h"
 #include "utils/moduleutils.h"
@@ -39,11 +42,15 @@ auto time_server(Scheduler& scheduler, MapConfig config) -> Task<void>
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::TimeServer);
     auto tick = timer::now();
 
     // Track elapsed ticks.
     static auto tickNum = 0;
     ++tickNum;
+
+    // A no-op unless Ballista is enabled and this process hosts a Ballista zone.
+    conflictutils::Tick(tick);
 
     // Earth-based ticks.
     // Uses the JST equivalent of the current timer tick. (steady_clock -> system_clock)
@@ -158,6 +165,7 @@ auto time_server(Scheduler& scheduler, MapConfig config) -> Task<void>
                         });
                 });
 
+            map_progress::mark(map_progress::Step::DaySave);
             zoneutils::SavePlayTime();
         }
 
@@ -185,12 +193,17 @@ auto time_server(Scheduler& scheduler, MapConfig config) -> Task<void>
         nextVHourlyUpdate = std::chrono::ceil<xi::vanadiel_clock::hours>(vanaTime);
     }
 
+    map_progress::mark(map_progress::Step::Timers);
     CTriggerHandler::getInstance()->triggerTimer();
     co_await instanceutils::CheckInstance(scheduler, config);
     co_await zoneutils::ProcessLoadQueue(scheduler, config);
+    map_progress::mark(map_progress::Step::TimeLua);
     luautils::OnTimeServerTick();
+    map_progress::mark(map_progress::Step::Reload);
     luautils::TryReloadFilewatchList();
+    map_progress::mark(map_progress::Step::TimeModules);
     moduleutils::OnTimeServerTick();
 
+    map_progress::mark(map_progress::Step::TimeDone);
     TracyFrameMark;
 }

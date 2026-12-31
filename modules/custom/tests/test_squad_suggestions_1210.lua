@@ -139,7 +139,10 @@ do
     -- (the owner, 2026-12-10) a smart pick with nothing to cast on one member tries the next (Remove ailment, Erase, Cure to fit)
     local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
     local at = gc:find('"Remove ailment" only ever cleansed the player', 1, true)
-    check(at ~= nil and gc:find('action.select == G_SELECT::SQUAD_PICK && !SquadPickSpell(potentialTarget, action.select_arg)', at, true) ~= nil,
+    -- (alliances, fix 5: the pick is kept for the Cure-coming check, so the test is written in two steps there)
+    check(at ~= nil and (gc:find('action.select == G_SELECT::SQUAD_PICK && !SquadPickSpell(potentialTarget, action.select_arg)', at, true) ~= nil or
+        (gc:find('if (action.select == G_SELECT::SQUAD_PICK)', at, true) ~= nil and
+         gc:find('SquadPickSpell(potentialTarget, action.select_arg);\n', at, true) ~= nil and gc:find('targetMatchAllPredicates = picked.has_value();', at, true) ~= nil)),
         'the engine tries the next member when the smart pick has nothing for this one')
     check(sq:find("kind == 'erase'", 1, true) ~= nil and sq:find('ai.s.SQUAD_PICK, smart.arg(smart.KIND.ERASE, mask)', 1, true) ~= nil,
         'Erase goes through the same SQUAD_PICK, so it gets the same fix')

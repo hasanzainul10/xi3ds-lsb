@@ -28,9 +28,9 @@ local JA_RECAST   = 60     -- seconds before a job ability the server refused is
 local JA_RETRY    = 5      -- (2026-11-28) seconds after a use before its recast is looked at (it starts when the ability goes)
 local RANGE       = 20     -- yalms: party members it helps
 
-local NO_MELEE = { [3] = true, [4] = true, [10] = true, [15] = true } -- WHM, BLM, BRD, SMN
-local TANKS = { [1] = true, [7] = true, [13] = true }                 -- WAR, PLD, NIN
-local CASTERS = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true }
+local NO_MELEE = { [3] = true, [4] = true, [10] = true, [15] = true, [20] = true, [21] = true } -- WHM, BLM, BRD, SMN, SCH, GEO
+local TANKS = { [1] = true, [7] = true, [13] = true, [22] = true }    -- WAR, PLD, NIN, RUN
+local CASTERS = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true }
 
 local profiles = {}        -- ['job:lvl:sub:sublvl'] = gambit list
 local families             -- [family id] = { spell ids, best last }
@@ -80,7 +80,11 @@ end
 local function squadRange(bot)
     local leaderId = bot:getLocalVar('GAMBIT_LEADER')
     local leader = leaderId ~= 0 and bot:getGambitsEnabled() and GetPlayerByID(leaderId) or nil
-    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. settingsId(bot, leader)) or 0
+    -- (2026-12-16, plans) a Range a tactic or an order holds for it now goes first (alliance_calls.lua C.planValue)
+    local alliance = rawget(xi, 'alliance')
+    local calls = type(alliance) == 'table' and rawget(alliance, 'calls') or nil
+    local planned = leader ~= nil and type(calls) == 'table' and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'range') or nil
+    local choice = planned or (leader and leader:getCharVar('SQUAD_RANGE_' .. settingsId(bot, leader))) or 0
     if choice == 0 or SQUAD_RANGE_SPEC == nil then
         return nil
     end
@@ -233,9 +237,17 @@ local function rulesetsMod()
     return (ok and type(R) == 'table') and R or nil
 end
 
+-- (alliances, 2026-12-13) or in the owner's alliance: the settings and Rule Set a player gave a bot hold in party 2 and 3
+-- too (outside an alliance getAlliance is the party)
 inPartyOf = function(bot, ownerId)
+    -- Do not let an old temporary bot setting override a visiting squadmate's Gambits.
+    local visitor = xi.v2.member.visitorOwner and xi.v2.member.visitorOwner(bot:getID())
+    if visitor and visitor ~= ownerId then
+        return false
+    end
+
     local ok, party = pcall(function()
-        return bot:getParty()
+        return xi.v2.party.alliancesOn() and bot:getAlliance() or bot:getParty() -- (the party alone with alliances switched off)
     end)
     if ok and type(party) == 'table' then
         for _, m in pairs(party) do
@@ -243,6 +255,15 @@ inPartyOf = function(bot, ownerId)
                 return true
             end
         end
+    end
+
+    -- (alliances, step A6) a member the owner controls in another party of its alliance keeps the Rule Set and the
+    -- settings chosen for it (alliance.lua; nothing changes without an alliance)
+    local alliance = rawget(xi, 'alliance')
+    local owner = type(alliance) == 'table' and type(alliance.controls) == 'function' and GetPlayerByID(ownerId) or nil
+    if owner ~= nil then
+        local okC, controls = pcall(alliance.controls, owner, bot)
+        return okC and controls == true and alliance.partyOf(bot) ~= 1
     end
 
     return false
@@ -333,6 +354,12 @@ function P.setTemp(player, bot, num)
             player:setCharVar(Rs.hashVarName(bot:getID(), bot:getMainJob()), 0)
         end
 
+        -- (fix 10, the owner) and its place in the plan in use, while the plan's sets are in force (plans.handChoice)
+        local plansOff = rawget(xi, 'alliance') and rawget(xi.alliance, 'plans') or nil
+        if type(plansOff) == 'table' and type(plansOff.handChoice) == 'function' then
+            plansOff.handChoice(player, bot:getName(), 'auto')
+        end
+
         return true, bot:getName() .. ' is back on its own job rules.'
     end
 
@@ -355,6 +382,11 @@ function P.setTemp(player, bot, num)
         return false, string.format('%s can use none of the rules of Rule Set %d at level %d.', bot:getName(), num, bot:getMainLvl())
     end
     remember(player, bot, '[BotRS]', num * 100 + bot:getMainJob())
+    -- (fix 10, the owner) and its place in the plan in use, while the plan's sets are in force (plans.handChoice)
+    local plansOn = rawget(xi, 'alliance') and rawget(xi.alliance, 'plans') or nil
+    if type(plansOn) == 'table' and type(plansOn.handChoice) == 'function' then
+        plansOn.handChoice(player, bot:getName(), { num = set.num, hash = R.idHash(set.id), job = set.job, name = set.name })
+    end
 
     local text = string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
     -- (2026-11-30, Discord SprinklesAK) say which rules a bot cannot use, instead of leaving them silently unused
@@ -613,6 +645,10 @@ end
 function P.engineStop(bot)
     engineKeys[bot:getID()] = nil
     bot:setLocalVar('GAMBIT_LEADER', 0)
+    if type(rawget(_G, 'BotAutoAttack')) == 'function' then
+        BotAutoAttack(bot:getID(), true) -- (2026-12-12) its normal attacks are its own again (gambits_member.lua M.autoAttack)
+    end
+
     -- (2026-12-06 review) what the squad's rule build set on it goes with the engine (the old Lua path reads its own)
     bot:setLocalVar('SQUAD_PACT_RULES', 0)
     bot:setLocalVar('SQUAD_SATA_MANAGED', 0)
@@ -1099,6 +1135,27 @@ end
 local SCROLL_LEVEL = 18
 local SCROLL_ITEM  = 4608   -- scroll item id = 4608 + spell id
 local BLU          = 16
+-- (2026-12-27, the owner: "what about the launcher's choice that needs a scroll?") The spells only the optional jobs
+-- cast (helices, storms, Klimaform; every Indi and Geo spell; Foil) have no scroll in this world: a player learns them
+-- at their level (optional_jobs_unlock.lua). A squad mate's character never logs in, so with "spells from scrolls" on
+-- a squad Geomancer knew 8 of its 60 spells and a Scholar no helix at all. They come by level for a mate too.
+local OWN -- [job] = { [spell id] = true }
+local function ownSpell(job, id)
+    if OWN == nil then
+        OWN = {}
+        local ok, data = pcall(require, 'modules/custom/lua/optional_jobs_spells_data')
+        for j, list in pairs(ok and type(data) == 'table' and data or {}) do
+            OWN[j] = {}
+            for _, row in ipairs(list) do
+                OWN[j][row[2]] = true
+            end
+        end
+    end
+
+    return OWN[job] ~= nil and OWN[job][id] == true
+end
+
+P.ownSpell = ownSpell
 -- is there a scroll for this spell? (2026-11-19, Paturu: a level 9 white mage bot never cast Protectra) this used to ask
 -- GetItemByID, which does not work from Lua on this server, so since 0.1.45 a bot learned no white/black magic, songs
 -- or ninjutsu at all beyond what it already knew. SquadScrollSpell (squad.cpp) answers from the item table.
@@ -1111,17 +1168,47 @@ local function hasScroll(id)
     return ok and found ~= nil
 end
 
-local scrollsCache, scrollsAt = false, 0
-function P.scrollsOn()
-    if os.time() >= scrollsAt then
-        scrollsAt = os.time() + 60
-        local ok, on = pcall(function()
-            return squadScrollsOn ~= nil and squadScrollsOn() or false
-        end)
-        scrollsCache = ok and on == true
+-- (2026-12-14, Discord Zerikferil: V2 mates knew every spell of their level on Hardcore) the player a squad mate's character
+-- belongs to -> is it one, that player (nil while it is not in the world: between two areas)
+local function mateOwner(bot)
+    local member = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'member') or nil
+    if bot == nil or type(member) ~= 'table' or type(member.heldBy) ~= 'function' then
+        return false, nil
     end
 
-    return scrollsCache
+    local ok, ownerId = pcall(member.heldBy, bot)
+    ownerId = ok and tonumber(ownerId) or 0
+    if ownerId == 0 then
+        return false, nil
+    end
+
+    return true, GetPlayerByID(ownerId)
+end
+
+-- bot (optional): a squad mate's character follows its player's own rule, as a Classic mate does (a Hardcore or Randomized
+-- character's mode). Any other bot, and no bot: the world's switch.
+local scrollsSeen = {} -- [player id, 0 = the world] = { on, asked again at }
+function P.scrollsOn(bot, refresh)
+    local _, owner = mateOwner(bot)
+    local key = owner and owner:getID() or 0
+    local seen = scrollsSeen[key]
+    if refresh or not seen or os.time() >= seen[2] then
+        local ok, on = pcall(function()
+            if squadScrollsOn ~= nil then
+                return squadScrollsOn(owner)
+            end
+
+            return nil
+        end)
+        if refresh and (not ok or type(on) ~= 'boolean') then
+            return nil
+        end
+
+        seen = { ok and on == true, os.time() + 60 }
+        scrollsSeen[key] = seen
+    end
+
+    return seen[1]
 end
 
 xi.bots = xi.bots or {}
@@ -1147,8 +1234,35 @@ end
 -- summoning (ids below 512), and blue magic (512-767) for a Blue Mage.
 local learnedKey = {}
 function P.learn(bot)
-    local on = P.scrollsOn()
-    local key = string.format('%d:%d:%d:%d:%s', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), tostring(on))
+    local isMate, owner = mateOwner(bot)
+    if isMate and owner == nil then
+        return -- (its player is between two areas: whose rule it is, is not known now, and a spell taught stays)
+    end
+
+    -- A level or job change can teach permanent spells. Do not reuse a different level's
+    -- cached owner rule. A failed lookup leaves the level eligible for a retry.
+    local levels = string.format('%d:%d:%d:%d:%d:', owner and owner:getID() or 0, bot:getMainJob(), bot:getMainLvl(),
+        bot:getSubJob(), bot:getSubLvl())
+    local previous = learnedKey[bot:getID()] or ''
+    local on = P.scrollsOn(bot, isMate and previous:sub(1, #levels) ~= levels)
+    if on == nil then
+        return
+    end
+
+    -- (switch on) a squad mate has the avatars its player has a pact with, as a Classic one (squad.lua xi.squad.avatarHas)
+    local pacts = {}
+    for id = 297, 307 do
+        if on and isMate then
+            local okP, has = pcall(owner.hasSpell, owner, id)
+            pacts[id] = okP and has == true or nil
+        end
+    end
+
+    local key = string.format('%s%s', levels, tostring(on))
+    for id = 297, 307 do
+        key = key .. (pacts[id] and '1' or '0')
+    end
+
     if learnedKey[bot:getID()] == key then
         return
     end
@@ -1156,7 +1270,15 @@ function P.learn(bot)
     learnedKey[bot:getID()] = key
     local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     local last = (main == BLU or sub == BLU) and 767 or 511
-    for id = 1, last do
+    -- (2026-12-25, optional jobs) a Geomancer's spells (Indi and Geo 768-827, the -ra spells 828-839) and a Rune
+    -- Fencer's Foil (840) lie above blue magic: without this range a squad Geomancer knew no Geomancy at all
+    local ranges = { { 1, last } }
+    if main == 21 or main == 22 or sub == 21 or sub == 22 then
+        ranges[2] = { 768, 900 }
+    end
+
+    for _, range in ipairs(ranges) do
+    for id = range[1], range[2] do
         local ok, need = pcall(function()
             local sp = GetSpell(id)
             if not sp then
@@ -1164,21 +1286,23 @@ function P.learn(bot)
             end
 
             -- (switch on) avatars other than Carbuncle come from their fights (bots_pets.lua), not by level
-            if on and id >= 297 and id <= 307 then
+            if on and id >= 297 and id <= 307 and not pacts[id] then
                 return false
             end
 
             -- a spell players learn comes on a scroll (item 4608 + id): one without is a monster's (Diaga II).
             -- Summons (288-310) and blue magic (512+) don't come on scrolls.
+            -- (2026-12-27) a spell an optional job learns at its level (optional_jobs_spells_data.lua) needs no scroll:
+            -- Anemohelix has none in the item table, so a Scholar never learned it
             if id < 288 or (id > 310 and id < 512) then
-                if not hasScroll(id) then
+                if not hasScroll(id) and not ownSpell(main, id) and not ownSpell(sub, id) then
                     return false
                 end
             end
 
             local a, b = learnLevel(sp, main), learnLevel(sp, sub)
-            return (a ~= nil and a <= mlvl and (not on or a < SCROLL_LEVEL)) or
-                (b ~= nil and b <= slvl and (not on or b < SCROLL_LEVEL))
+            return (a ~= nil and a <= mlvl and (not on or a < SCROLL_LEVEL or ownSpell(main, id))) or
+                (b ~= nil and b <= slvl and (not on or b < SCROLL_LEVEL or ownSpell(sub, id)))
         end)
 
         if ok and need and not bot:hasSpell(id) then
@@ -1187,15 +1311,17 @@ function P.learn(bot)
             end)
         end
     end
+    end
 
     -- (2026-12-05) Corsair rolls are learned abilities: the server lets a player roll only after using the die. A bot
     -- never used one, so a COR bot (or /COR) had Phantom Roll and no roll to use with it. With the switch off it knows
     -- every roll of its level, as it knows its spells; with it on, it buys or loots the dice (P.buyScrolls, P.learnDice).
     -- (a stand-in server without job ids, as in the squad tests, learns no rolls)
+    -- (2026-12-14) the rolls keep to the world's switch, also for a squad mate: they come from dice, not from scrolls
     local okLvl, corLvl = pcall(P.corLevel, bot)
-    if not on and okLvl and corLvl > 0 then
+    if not P.scrollsOn() and okLvl and corLvl > 0 then
         for _, r in ipairs(P.rolls()) do
-            if r.lvl <= corLvl then
+            if P.rollReady(bot, r, corLvl) then
                 pcall(function()
                     if not bot:hasLearnedAbility(r.ability) then
                         bot:addLearnedAbility(r.ability)
@@ -1208,6 +1334,9 @@ end
 
 -- (2026-12-05) the Corsair rolls: { ability, die item, level } (levels from sql/abilities.sql, dice from
 -- scripts/items/*_die.lua). Built on first use, when the enums are loaded.
+-- (2026-12-27, Rin and shamwow_guy, squad-bugs) the era data the server always loads
+-- (modules/era/data/abyssea/abilities.yaml) moves Drachen Roll to 52 and Puppet Roll to 23, as in 2007; the list had
+-- retail's 23 and 52. P.rollReady asks the game itself where it can.
 local ROLLS
 function P.rolls()
     if ROLLS then
@@ -1218,10 +1347,10 @@ function P.rolls()
     local list = {
         { 'CORSAIRS_ROLL', 'CORSAIR_DIE', 5 }, { 'NINJA_ROLL', 'NINJA_DIE', 8 }, { 'HUNTERS_ROLL', 'RANGER_DIE', 11 },
         { 'CHAOS_ROLL', 'DARK_KNIGHT_DIE', 14 }, { 'MAGUSS_ROLL', 'BLUE_MAGE_DIE', 17 }, { 'HEALERS_ROLL', 'WHITE_MAGE_DIE', 20 },
-        { 'DRACHEN_ROLL', 'DRAGOON_DIE', 23 }, { 'CHORAL_ROLL', 'BARD_DIE', 26 }, { 'MONKS_ROLL', 'MONK_DIE', 31 },
+        { 'PUPPET_ROLL', 'PUPPETMASTER_DIE', 23 }, { 'CHORAL_ROLL', 'BARD_DIE', 26 }, { 'MONKS_ROLL', 'MONK_DIE', 31 },
         { 'BEAST_ROLL', 'BEASTMASTER_DIE', 34 }, { 'SAMURAI_ROLL', 'SAMURAI_DIE', 37 }, { 'EVOKERS_ROLL', 'SUMMONER_DIE', 40 },
         { 'ROGUES_ROLL', 'THIEF_DIE', 43 }, { 'WARLOCKS_ROLL', 'RED_MAGE_DIE', 46 }, { 'FIGHTERS_ROLL', 'WARRIOR_DIE', 49 },
-        { 'PUPPET_ROLL', 'PUPPETMASTER_DIE', 52 }, { 'GALLANTS_ROLL', 'PALADIN_DIE', 55 }, { 'WIZARDS_ROLL', 'BLACK_MAGE_DIE', 58 },
+        { 'DRACHEN_ROLL', 'DRAGOON_DIE', 52 }, { 'GALLANTS_ROLL', 'PALADIN_DIE', 55 }, { 'WIZARDS_ROLL', 'BLACK_MAGE_DIE', 58 },
         { 'DANCERS_ROLL', 'DANCER_DIE', 61 }, { 'SCHOLARS_ROLL', 'SCHOLAR_DIE', 64 }, { 'NATURALISTS_ROLL', 'GEOMANCER_DIE', 67 },
         { 'RUNEISTS_ROLL', 'RUNE_FENCER_DIE', 70 }, { 'BOLTERS_ROLL', 'BOLTERS_DIE', 76 }, { 'CASTERS_ROLL', 'CASTERS_DIE', 79 },
         { 'COURSERS_ROLL', 'COURSERS_DIE', 81 }, { 'BLITZERS_ROLL', 'BLITZERS_DIE', 83 }, { 'TACTICIANS_ROLL', 'TACTICIANS_DIE', 86 },
@@ -1252,6 +1381,21 @@ function P.corLevel(bot)
     return lvl
 end
 
+-- (2026-12-27) can it learn this roll now: the game's own check where the bot has one (canLearnAbility: 0 = it can,
+-- 443 = not at its job and level, 444 = it knows it), else the list's level (a stand-in server in the tests).
+-- BotUseItem only sends the use and the die's own check refuses it later, so without this a Corsair from 23 to 51
+-- tried its Dragoon Die on every pass and never reached a die after it.
+function P.rollReady(bot, r, corLvl)
+    local ok, msg = pcall(function()
+        return bot:canLearnAbility(r.ability)
+    end)
+    if ok and type(msg) == 'number' then
+        return msg == 0
+    end
+
+    return r.lvl <= corLvl
+end
+
 -- (2026-12-05, switch on) a die in its bag teaches the roll, as a player uses it: with BotUseItem (bots.cpp) the game
 -- uses the die and its item script teaches the roll; without it the die is used up and the roll added here. One per
 -- call (a use takes a moment). Returns the ability id it learned or started to learn, else nil.
@@ -1267,7 +1411,7 @@ function P.learnDice(bot)
 
     for _, r in ipairs(P.rolls()) do
         if
-            r.lvl <= corLvl and
+            P.rollReady(bot, r, corLvl) and
             not bot:hasLearnedAbility(r.ability) and
             bot:hasItem(r.die, xi.inv.INVENTORY)
         then
@@ -1298,6 +1442,8 @@ xi.bots.learnDice = P.learnDice
 
 -- (2026-12-05) is this die worth keeping (switch on, a roll it does not know, at its Corsair level or within 10 levels)?
 -- The sell guard asks it (bots_live_fixes.lua), so a looted die is not sold before it is used.
+-- (2026-12-27) and any die of a roll up to level 75, the era's cap: the Dragoon Die (Drachen Roll at 52) given to a
+-- Corsair at 35 waits in its bag for 52 instead of going to the shop
 function P.dieUse(bot, itemId)
     if not P.scrollsOn() then
         return false
@@ -1306,7 +1452,7 @@ function P.dieUse(bot, itemId)
     local corLvl = P.corLevel(bot)
     for _, r in ipairs(P.rolls()) do
         if r.die == itemId then
-            return corLvl > 0 and r.lvl <= corLvl + 10 and not bot:hasLearnedAbility(r.ability)
+            return corLvl > 0 and r.lvl <= math.max(corLvl + 10, 75) and not bot:hasLearnedAbility(r.ability)
         end
     end
 
@@ -1323,7 +1469,7 @@ xi.bots.dieUse = P.dieUse
 local SCROLL_LATER = 10
 function P.scrollUse(bot, itemId)
     local id = itemId - SCROLL_ITEM
-    if id < 1 or id >= 512 or not P.scrollsOn() then
+    if id < 1 or id >= 512 or not P.scrollsOn(bot) then
         return nil
     end
 
@@ -1398,7 +1544,7 @@ function P.buyScrolls(bot)
     local corLvl = P.corLevel(bot)
     for _, r in ipairs(corLvl > 0 and P.rolls() or {}) do
         if
-            r.lvl <= corLvl and
+            P.rollReady(bot, r, corLvl) and
             not bot:hasLearnedAbility(r.ability) and
             not bot:hasItem(r.die)
         then
@@ -1443,14 +1589,32 @@ end
 -- A Blue Mage bot sets its blue magic the way a player does in the Set Spells menu (BotSetBlueSpells, bots.cpp):
 -- the spells its job rules use first (heals, Cocoon, the physical damage spells), then the rest of what it knows,
 -- strongest first, while it has the slots and points. Done again when its level, job or known spells change.
-local BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'JET_STREAM',
-    'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT', 'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
+local BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'DISSEVERMENT',
+    'HYSTERIC_BARRAGE', 'FRENETIC_RIP', 'JET_STREAM', 'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT',
+    'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
 function P.setBlue(bot, st)
-    if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) or os.time() < (st.bluSetAt or 0) then
+    if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) then
         return
     end
 
+    -- (2026-12-12, Discord blitz) a squad mate's character uses the set its owner chose (!squad blu); changed: at once
+    if os.time() < (st.bluSetAt or 0) and bot:getLocalVar('SQUAD_BLU_AGAIN') ~= 1 then
+        return
+    end
+
+    bot:setLocalVar('SQUAD_BLU_AGAIN', 0)
     st.bluSetAt = os.time() + 60
+    local chosen = nil
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    if mateId then
+        local owner = GetPlayerByID(ownerId)
+        if owner == nil then
+            return -- (its owner is not in the world: what is set stays)
+        end
+
+        chosen = xi.v2.party.blueSet and xi.v2.party.blueSet(owner, mateId) or nil
+    end
+
     local known = {}
     for id = 512, 767 do
         if bot:hasSpell(id) then
@@ -1458,12 +1622,18 @@ function P.setBlue(bot, st)
         end
     end
 
-    local key = string.format('%d:%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), #known)
+    local key = string.format('%d:%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), #known) ..
+        (chosen and (':' .. table.concat(chosen, ',')) or '')
     if st.bluSetKey == key then
         return
     end
 
     st.bluSetKey = key
+    if chosen then
+        pcall(BotSetBlueSpells, bot:getID(), chosen) -- (what it knows and has room for, and nothing else)
+        return
+    end
+
     local order, seen = {}, {}
     for _, name in ipairs(BLUE_PREFER) do
         local id = xi.magic and xi.magic.spell and xi.magic.spell[name]
@@ -1495,6 +1665,29 @@ function P.setBlue(bot, st)
     pcall(BotSetBlueSpells, bot:getID(), order)
 end
 
+-- (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") a squad mate's character shows the look its owner chose
+-- (!squad lockstyle), looked at every 5 seconds: a new choice, other gear or a new area needs no new call. An invited bot, or a
+-- character that is no mate's any more, shows what it wears. Needs the rebuilt server (SquadBodyLook).
+function P.setLook(bot, st)
+    if not rawget(_G, 'SquadBodyLook') or os.time() < (st.lookAt or 0) then
+        return
+    end
+
+    st.lookAt = os.time() + 5
+    local looks = nil
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    if mateId then
+        local owner = GetPlayerByID(ownerId)
+        if owner == nil then
+            return -- (its owner is not in the world: it stays as it is)
+        end
+
+        looks = xi.v2.party.lookOf and xi.v2.party.lookOf(owner, bot, mateId) or nil
+    end
+
+    SquadBodyLook(bot, looks)
+end
+
 -- (spells from scrolls) a Blue Mage bot learns blue magic (18+) from what it defeats, 15% per spell, like a squad
 -- Blue Mage. The listener is added again after each zone change (they do not follow the entity across areas).
 function P.hookBlue(bot, st)
@@ -1504,7 +1697,16 @@ function P.hookBlue(bot, st)
 
     st.bluHookZone = bot:getZoneID()
     bot:addListener('DEFEATED_MOB', 'BOT_BLU_LEARN', function(mob)
-        if mob == nil or bot:getMainJob() ~= BLU or not P.scrollsOn() then
+        if mob == nil or bot:getMainJob() ~= BLU then
+            return
+        end
+
+        -- (2026-12-12, Discord blitz) a squad mate's character with the perk "spells" learns for its owner's whole squad
+        if xi.v2.member.perk(bot, 'spells') and xi.v2.party.blueLearn and xi.v2.party.blueLearn(bot, mob) then
+            return
+        end
+
+        if not P.scrollsOn(bot) then
             return
         end
 
@@ -1530,6 +1732,26 @@ end
 -- Use item rules).
 -- (2026-12-08, items like mates) HP potions and ethers only through a "Use item" rule, as for a mate: no automatic use.
 P.UPKEEP_EVERY = 4
+-- (Squadmates V2, 2026-12-12, the owner: "medicine and juice need a Gambits rule, for now") false: a squad mate's body uses no
+-- medicine and no juice by itself; only its "Use item" rules do (gambits_member.lua). Food stays automatic. A bot that is no
+-- squad mate (no card: in your party or on its own) keeps using them by itself (the owner: a bot with a juice in its bag drinks
+-- it). true: the automatic medicine and juice for squad mates' bodies too, as before.
+P.AUTO_MEDS_JUICE = false
+
+-- may this bot use medicine and juice by itself?
+function P.autoMedsJuice(bot)
+    if P.AUTO_MEDS_JUICE then
+        return true
+    end
+
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and rawget(v2, 'member') or nil
+    local ok, mateId = pcall(function()
+        return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(bot) or nil
+    end)
+
+    return not (ok and mateId ~= nil)
+end
 local function carried(bot, want)
     local ok, items = pcall(function()
         return bot:getItems(xi.inv.INVENTORY)
@@ -1589,6 +1811,10 @@ end
 -- the one with the most MP it carries. True when it drank. Also asked by bots.lua before the bot sits down to rest, as a mate
 -- drinks when its MP runs low.
 function P.juice(bot, st)
+    if not P.autoMedsJuice(bot) then
+        return false
+    end
+
     local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
     local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
         bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
@@ -1610,6 +1836,12 @@ function P.upkeep(bot, st, leader)
 
     st.upkeepAt = now() + P.UPKEEP_EVERY
 
+    -- (!squad puppet off) the automaton that is out goes away, as a Classic squadmate's does
+    local pets = require('modules/custom/lua/bots_pets')
+    if pets.automatonOff(bot) and bot:getPet() ~= nil then
+        bot:despawnPet()
+    end
+
     if P.juice(bot, st) then
         return
     end
@@ -1627,7 +1859,7 @@ function P.upkeep(bot, st, leader)
     -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it. As a squad mate
     -- (squad_meds.lua): with a healer near who can cure it, it waits GRACE_SECS first; Doom never waits.
     st.medSince = st.medSince or {}
-    for id, med in pairs(meds) do
+    for id, med in pairs(P.autoMedsJuice(bot) and meds or {}) do
         for _, name in ipairs(med.cures or {}) do
             local effect = xi.effect[name]
             if effect and bot:hasStatusEffect(effect) then
@@ -1648,86 +1880,73 @@ function P.upkeep(bot, st, leader)
         end
     end
 
-    -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
-    -- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
-    -- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
-    -- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot
-    local meal = nil
-    if not bot:hasStatusEffect(xi.effect.FOOD) then
-        local okR, rule = pcall(function()
-            return type(P.foodRule) == 'function' and P.foodRule(bot) or nil
-        end)
-        rule = okR and type(rule) == 'table' and rule or nil
-        local pick = rule and (tonumber(rule.pick) or 0) or 0
-        if not (rule and rule.mode == 2) then
-            if pick ~= 0 then
-                meal = carried(bot, function(have)
-                    return have == pick and 1 or nil
-                end)
-            end
-
-            if meal == nil and not (rule and rule.mode == 1 and pick ~= 0) then
-                meal = carriedKind(bot, 'food', function(have)
-                    local e = consume[have]
-                    return e and e[1] == 'food' and e[3] or nil
-                end)
-            end
-        end
-    end
-
-    if meal and useCarried(bot, meal) then
-        return
-    end
-
-    pcall(P.maneuvers, bot)
+    P.eat(bot)
 end
 
--- (2026-12-06, parity audit: Puppetmaster) a Puppetmaster bot keeps three maneuvers up while its automaton fights, as a squad
--- Puppetmaster does (squad_puppet.lua: its next-maneuver choice, overload cap and shared 10 s recast); the elements by frame
--- (a melee frame Fire / Thunder / Wind, Sharpshot Wind / Thunder / Fire, Stormwaker Light / Light / Dark)
-P.MANEUVERS = { [0x20] = { 1, 5, 3 }, [0x21] = { 1, 5, 3 }, [0x22] = { 3, 5, 1 }, [0x23] = { 7, 7, 8 } } -- (PU.ELEMENTS: 1 fire, 3 wind, 5 thunder, 7 light, 8 dark)
-function P.maneuvers(bot)
-    local pet = bot:getPet()
-    local okP, PU = pcall(require, 'modules/custom/lua/squad_puppet')
-    if
-        bot:getMainJob() ~= xi.job.PUP or
-        pet == nil or
-        not pet:isAlive() or
-        not okP or
-        type(PU) ~= 'table' or
-        bot:hasStatusEffect(xi.effect.OVERLOAD) or
-        os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT')
-    then
-        return
+-- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
+-- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
+-- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
+-- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot. -> the bag row, or nil
+function P.mealFor(bot)
+    if bot:hasStatusEffect(xi.effect.FOOD) then
+        return nil
     end
 
-    local okF, frame = pcall(function()
-        return pet:getAutomatonFrame()
+    local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
+    consume = okC and type(consume) == 'table' and consume or {}
+    local okR, rule = pcall(function()
+        return type(P.foodRule) == 'function' and P.foodRule(bot) or nil
+    end)
+    rule = okR and type(rule) == 'table' and rule or nil
+    local pick = rule and (tonumber(rule.pick) or 0) or 0
+    if rule and rule.mode == 2 then
+        return nil
+    end
+
+    local meal = nil
+    if pick ~= 0 then
+        meal = carried(bot, function(have)
+            return have == pick and 1 or nil
+        end)
+    end
+
+    if meal == nil and not (rule and rule.mode == 1 and pick ~= 0) then
+        meal = carriedKind(bot, 'food', function(have)
+            local e = consume[have]
+            return e and e[1] == 'food' and e[3] or nil
+        end)
+    end
+
+    return meal
+end
+
+-- (2026-12-15, Discord tealeah) eat now: in a fight by itself (P.upkeep), and when the player asks ("food" in party chat,
+-- v2/requests.lua), in or out of a fight, as a Classic squad mate does. -> true when it started to eat
+function P.eat(bot)
+    local meal = P.mealFor(bot)
+    return meal ~= nil and useCarried(bot, meal) == true
+end
+
+-- (2026-12-18, Discord Kupo Nut "Drink with (wake)") a squad mate's body eats before it sits down to rest, when it has no food
+-- on (P.mealFor: its food settings decide what, or nothing). Not a bot that is no squad mate, not while an item use is under
+-- way. -> true when it started to eat (it sits once the meal is down)
+function P.eatBeforeRest(bot, st)
+    if st.resting or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5 then
+        return false
+    end
+
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and rawget(v2, 'member') or nil
+    local ok, mateId = pcall(function()
+        return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(bot) or nil
     end)
 
-    local wanted = P.MANEUVERS[okF and frame or 0] or P.MANEUVERS[0x20]
-    local have = {}
-    for e = 1, 8 do
-        local effect = xi.effect[string.upper(PU.ELEMENTS[e]) .. '_MANEUVER']
-        have[e] = effect and bot:countEffect(effect) or 0
+    if not (ok and mateId ~= nil) then
+        return false
     end
 
-    local e = PU.nextManeuver(wanted, have)
-    if e == nil then
-        return
-    end
-
-    local okC, chance = pcall(function()
-        return bot:getOverloadChance(e - 1)
-    end)
-
-    if okC and type(chance) == 'number' and chance > PU.OVERLOAD_CAP then
-        bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + 3)
-        return
-    end
-
-    bot:setLocalVar('BOT_PUP_MAN_NEXT', os.time() + PU.MANEUVER_SECS)
-    BotAbility(bot:getID(), PU.maneuverAbility(e), bot)
+    local okE, ate = pcall(P.eat, bot)
+    return okE and ate == true
 end
 
 function P.act(bot, st, leader, mob)
@@ -1879,16 +2098,37 @@ local function provokeReady(bot)
     return level >= 5 and not (recastId ~= nil and bot:hasRecast(xi.recast.ABILITY, recastId))
 end
 
+-- what it is doing now (xi.action.category), or 0
+local function doing(bot)
+    local ok, action = pcall(bot.getCurrentAction, bot)
+    return ok and tonumber(action) or 0
+end
+
+-- the server's own line of sight test, which refuses a shot or a spell (no answer: seen, the server decides)
+local function inSight(bot, mob)
+    local ok, seen = pcall(bot.canSee, bot, mob)
+    return not ok or seen ~= false
+end
+
+local CASTING, SHOOTING = 30, 12 -- (xi.action.category MAGIC_CASTING, RANGED_START)
+local PULL_CLOSER_S = 2          -- seconds it walks closer after an opener the server refused
+
 function P.pullOpen(bot, leader, mob, p)
     local id, t = bot:getID(), os.time()
     local away = bot:checkDistance(mob)
-    if away > PULL_SHOOT_RANGE or xi.bots.isCasting(bot) then
-        return xi.bots.isCasting(bot) -- (casting its opener: it stands; farther: it walks on)
+    if xi.bots.isCasting(bot) or doing(bot) == SHOOTING then
+        return true -- (its opener is under way: it stands)
+    end
+
+    -- (2026-12-13, Discord Jaymz: it stood still behind a tree, then went in and swung) the monster out of sight: the server
+    -- refuses every opener, so it walks on until it sees it, and no try is used up. The same for a moment after a refusal.
+    if away > PULL_SHOOT_RANGE or t < (p.closerTill or 0) or not inSight(bot, mob) then
+        return false
     end
 
     local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. settingsId(bot, leader))
     local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
-    local useProvoke = choice == 3 and provokeReady(bot)
+    local useProvoke = choice == 3 and provokeReady(bot) and (p.provokes or 0) < 3 -- (refused each time: as Auto)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3
     local useShot = not useProvoke and shoot and not (choice == 2 and spell ~= nil) and (p.shots or 0) < 3
 
@@ -1910,22 +2150,41 @@ function P.pullOpen(bot, leader, mob, p)
         bot:lookAt(mob:getPos())
     end)
 
-    p.tryAt = t + PULL_TRY_S
+    -- (2026-12-13) only an opener that really began counts as one of the 3 tries; refused: closer, then again
+    local began = true
     if useProvoke then
-        BotAbility(id, xi.jobAbility.PROVOKE, mob)
+        -- BotAbility returns false when the action packet was rejected.
+        -- Only submitted attempts get a wait and count toward the fallback.
+        began = BotAbility(id, xi.jobAbility.PROVOKE, mob)
+        if began then
+            p.provokes = (p.provokes or 0) + 1
+        end
     elseif useSpell and away <= PULL_CAST_RANGE then
-        -- (at most 3 tries at one monster, as shots: out of sight, or refused, it then walks in and swings, as before)
-        p.casts = (p.casts or 0) + 1
+        -- (at most 3 at one monster, as shots: when none of them brought it, it walks in and swings, as before)
         BotCast(id, spell, mob)
+        began = doing(bot) == CASTING
+        p.casts = (p.casts or 0) + (began and 1 or 0)
     else
-        p.shots = (p.shots or 0) + 1
         BotShoot(id, mob)
+        began = doing(bot) == SHOOTING
+        p.shots = (p.shots or 0) + (began and 1 or 0)
     end
 
+    if not began then
+        p.closerTill = t + PULL_CLOSER_S
+        return false
+    end
+
+    p.tryAt = t + PULL_TRY_S
     return true
 end
 
 -- for the tests
 P._check = check
+
+-- (2026-12-09) a bot party's party roles and its few rule changes (bots_gambit_roles.lua; a party with a real player: as it is)
+pcall(function()
+    require('modules/custom/lua/bots_gambit_roles').hook(P)
+end)
 
 return P

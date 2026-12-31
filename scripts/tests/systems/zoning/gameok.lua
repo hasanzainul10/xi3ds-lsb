@@ -77,6 +77,24 @@ describe('GAMEOK', function()
         assert(player:getZoneID() == xi.zone.WEST_RONFAURE)
     end)
 
+    it('runs afterZoneIn once when the first login reply is dropped', function()
+        local calls = 0
+        stub('InteractionGlobal.afterZoneIn', function(entity)
+            if entity:getID() == player:getID() then
+                calls = calls + 1
+            end
+        end)
+
+        assert(not player.network:login({ dropReply = true }))
+        assert(player.network:login())
+        player.network:finishLoading()
+        xi.test.world:skipTime(5)
+        xi.test.world:tick()
+
+        assert(player.network:mode() == 'ingame')
+        assert(calls == 1, string.format('Expected one arrival callback, got %d', calls))
+    end)
+
     it('keeps a warp requested during the load across a C2S 0x00A retry', function()
         assert(not player.network:login({ dropReply = true }))
 

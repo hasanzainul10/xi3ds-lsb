@@ -138,6 +138,6 @@ void MapSession::tapLastUpdate()
 {
     if (!forceLinkDead)
     {
-        last_update = earth_time::now();
+        last_update = timer::now();
     }
 }

@@ -27,7 +27,6 @@
 #include "entities/char_entity.h"
 #include "packets/c2s/validation.h"
 #include "utils/auctionutils.h"
-#include "utils/jailutils.h"
 
 auto GP_CLI_COMMAND_AUC::validate(MapSession* PSession, const CCharEntity* PChar) const -> PacketValidationResult
 {
@@ -42,7 +41,7 @@ auto GP_CLI_COMMAND_AUC::validate(MapSession* PSession, const CCharEntity* PChar
     }
 
     pv
-        .mustEqual(jailutils::InPrison(PChar), false, "Character in jail")
+        .mustEqual(PChar->isJailed(), false, "Character in jail")
         .oneOf<GP_CLI_COMMAND_AUC_COMMAND>(this->Command)
         .mustEqual(this->Result, 0, "Result not 0")
         .mustEqual(this->ResultStatus, 0, "Result status");

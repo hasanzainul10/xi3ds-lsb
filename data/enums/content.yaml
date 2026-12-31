@@ -23,3 +23,6 @@ values:
   survival_guide: 15
   daily_tally:    16
   trust_quests:   17
+  # XI: Forever Offline (2026-12-25) optional jobs, each pair a switch of its own (modules/custom/data/optional_jobs)
+  sch_dnc:        18 # Scholar and Dancer without Wings of the Goddess (main.ENABLE_SCH_DNC)
+  geo_run:        19 # Geomancer and Rune Fencer without Seekers of Adoulin (main.ENABLE_GEO_RUN)

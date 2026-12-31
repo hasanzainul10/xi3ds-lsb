@@ -9,6 +9,58 @@ local ruludeID = zones[xi.zone.RULUDE_GARDENS]
 
 local quest = Quest:new(xi.questLog.JEUNO, xi.quest.id.jeuno.SHATTERING_STARS)
 
+-- XI: Forever Offline (2026-12-28, optional jobs; the owner: "Maat") Dancer, Scholar, Geomancer and Rune Fencer had no
+-- way past level 70 on their own job: this quest took jobs 1-15 only and their own limit break quests are not in this
+-- world. While its switch is on, each of the four takes the trial of the era job nearest to it: the same testimony,
+-- the same burning circle, the same Maat. xi.maatTrial is asked by the four battlefields too.
+xi.maatTrial = xi.maatTrial or {}
+xi.maatTrial.OPTIONAL =
+{
+    [xi.job.DNC] = xi.job.THF, -- Waughroon Shrine
+    [xi.job.SCH] = xi.job.BLM, -- Horlais Peak
+    [xi.job.GEO] = xi.job.RDM, -- Waughroon Shrine
+    [xi.job.RUN] = xi.job.PLD, -- Qu'Bia Arena
+}
+
+-- the era job (1-15) whose trial this job takes; nil = none (Blue Mage, Corsair and Puppetmaster have quests of their own)
+xi.maatTrial.jobFor = function(job)
+    if job >= 1 and job <= 15 then
+        return job
+    end
+
+    local as = xi.maatTrial.OPTIONAL[job]
+    if as == nil then
+        return nil
+    end
+
+    local ok, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+    if ok and type(optionalJobs) == 'table' and optionalJobs.open(job) then
+        return as
+    end
+
+    return nil
+end
+
+-- may this player enter the Maat fight of `trialJob` (a battlefield's own job)?
+xi.maatTrial.fits = function(player, trialJob)
+    return xi.maatTrial.jobFor(player:getMainJob()) == trialJob
+end
+
+local trialNames = { [xi.job.THF] = 'Thief', [xi.job.BLM] = 'Black Mage', [xi.job.RDM] = 'Red Mage', [xi.job.PLD] = 'Paladin' }
+
+local function trialJob(player)
+    return xi.maatTrial.jobFor(player:getMainJob())
+end
+
+-- one line for a player on an optional job: which testimony Maat takes
+local function tellTrial(player)
+    local job = player:getMainJob()
+    local as  = xi.maatTrial.OPTIONAL[job]
+    if as ~= nil and trialJob(player) == as then
+        player:printToPlayer(string.format('Maat tests you as he tests a %s: bring him a %s\'s Testimony.', trialNames[as], trialNames[as]), xi.msg.channel.SYSTEM_3)
+    end
+end
+
 quest.reward =
 {
     title    = xi.title.STAR_BREAKER,
@@ -57,7 +109,7 @@ quest.sections =
     {
         check = function(player, status, vars)
             return status == xi.questStatus.QUEST_AVAILABLE and
-                player:getMainJob() <= 15 and -- Only the "old" jobs may start this quest.
+                trialJob(player) ~= nil and -- Only the "old" jobs may start this quest (and the optional jobs, see xi.maatTrial).
                 player:getMainLvl() >= 66 and
                 player:getLevelCap() == 70 and
                 xi.settings.main.MAX_LEVEL >= 75
@@ -68,7 +120,8 @@ quest.sections =
             ['Maat'] =
             {
                 onTrigger = function(player, npc)
-                    return quest:progressEvent(92, player:getMainJob())
+                    tellTrial(player)
+                    return quest:progressEvent(92, trialJob(player))
                 end,
             },
 
@@ -85,7 +138,7 @@ quest.sections =
     {
         check = function(player, status, vars)
             return status == xi.questStatus.QUEST_ACCEPTED and
-                player:getMainJob() <= 15 and
+                trialJob(player) ~= nil and
                 player:getMainLvl() >= 66
         end,
 
@@ -94,7 +147,7 @@ quest.sections =
             ['Maat'] =
             {
                 onTrade = function(player, npc, trade)
-                    local playerJob       = player:getMainJob()
+                    local playerJob       = trialJob(player)
                     local properTestimony = xi.item.WARRIORS_TESTIMONY + playerJob - 1
 
                     if
@@ -106,11 +159,12 @@ quest.sections =
                 end,
 
                 onTrigger = function(player, npc)
-                    local playerJob = player:getMainJob()
+                    local playerJob = trialJob(player)
 
                     if quest:getVar(player, 'Prog') >= 1 then
                         return quest:progressEvent(93) -- Complete quest.
                     elseif quest:getVar(player, 'tradedTestimony') == 0 then
+                        tellTrial(player)
                         return quest:event(91, playerJob) -- Testimony never traded.
                     else
                         return quest:event(63, playerJob) -- Testimony traded at least once.
@@ -125,7 +179,7 @@ quest.sections =
 
                     -- Accept teleport.
                     if option == 1 then
-                        local mJob = player:getMainJob()
+                        local mJob = trialJob(player)
                         if mJob == xi.job.MNK or mJob == xi.job.WHM or mJob == xi.job.SMN then
                             player:setPos(299.316, -123.591, 353.760, 66, 146)
                         elseif mJob == xi.job.WAR or mJob == xi.job.BLM or mJob == xi.job.RNG then
@@ -153,7 +207,7 @@ quest.sections =
     {
         check = function(player, status, vars)
             return status >= xi.questStatus.QUEST_ACCEPTED and
-                player:getMainJob() <= 15 and
+                trialJob(player) ~= nil and
                 player:getMainLvl() >= 66
         end,
 

@@ -83,8 +83,18 @@ M.foodScript = function(itemId)
 
     local text = f:read('*a')
     f:close()
-    if not text:find('xi.effect.FOOD', 1, true) then
+    if not text:find('addStatusEffect(xi.effect.FOOD', 1, true) then
         return nil
+    end
+
+    -- (2026-12-15, Discord Jaymz) used on an enemy only (Bottle of Yellow Liquid, on a Mammet): no food. The game's targets
+    -- from bots.cpp BotItemUseInfo; without them, as before.
+    if type(rawget(_G, 'BotItemUseInfo')) == 'function' then
+        local okInfo, info = pcall(BotItemUseInfo, itemId)
+        local self = (xi.targetType and xi.targetType.SELF) or 1
+        if okInfo and type(info) == 'table' and info.targets and bit.band(info.targets, self) == 0 then
+            return nil
+        end
     end
 
     local duration = tonumber(text:match('xi%.effect%.FOOD%s*,%s*{[^}]-duration%s*=%s*(%d+)'))

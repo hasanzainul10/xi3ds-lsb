@@ -111,6 +111,12 @@ auto PlayerTradeTransaction::start(CCharEntity* initiator, CCharEntity* target) 
 
 void PlayerTradeTransaction::cancel(CCharEntity* leaving)
 {
+    // An older client keeps its trade window open until it is told the trade is off (compatibility/client.h)
+    if (leaving->PSession != nullptr && leaving->PSession->client.translated())
+    {
+        leaving->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_RES>(leaving, GP_ITEM_TRADE_RES_KIND::Cancell);
+    }
+
     if (auto* transaction = leaving->activePlayerTradeTransaction())
     {
         transaction->abort(leaving);
@@ -166,6 +172,29 @@ auto PlayerTradeTransaction::partnerOf(const CCharEntity* who) const -> CCharEnt
     }
 
     return nullptr;
+}
+
+auto PlayerTradeTransaction::offered(const CCharEntity* who) const -> std::vector<Offer>
+{
+    std::vector<Offer> offers;
+    for (const auto& side : this->sides_)
+    {
+        if (!who || !(side.who == who))
+        {
+            continue;
+        }
+
+        for (uint8 slotIdx = 0; slotIdx < MaxSlots; ++slotIdx)
+        {
+            const auto& slot = side.slots[slotIdx];
+            if (slot.staged.isSet())
+            {
+                offers.push_back({ .transactionSlot = slotIdx, .itemId = slot.staged.itemId, .qty = slot.qty });
+            }
+        }
+    }
+
+    return offers;
 }
 
 auto PlayerTradeTransaction::accept(const CCharEntity* who) -> bool
@@ -265,7 +294,8 @@ auto PlayerTradeTransaction::setSlot(CCharEntity* who, const uint8 transactionSl
     auto* item = who->getStorage(xi::Container::Inventory)->GetItem(inventorySlot);
 
     const bool wrongItem     = !item || item->getID() != expectedItemId;
-    const bool exclusiveItem = item && item->hasFlag(xi::ItemFlag::Exclusive);
+    // (XI Forever Offline, 2026-12-12) unless a module lets it through for this partner (AllowExclusive, player_trade.h)
+    const bool exclusiveItem = item && item->hasFlag(xi::ItemFlag::Exclusive) && !(AllowExclusive && AllowExclusive(who, other, item));
     const bool qtyExceeds    = item && qty > item->getQuantity();
     const bool rareOnPartner = item && item->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(other, item->getID());
 

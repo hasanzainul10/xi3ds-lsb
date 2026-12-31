@@ -1,0 +1,18 @@
+# XI: Forever Offline (2026-12-28, the owner: "they should have merits"). Written by hand, not by gen_optional_jobs_data.py.
+# The era patch (modules/era/data/merits.yaml) closes the Geomancer's and Rune Fencer's job merits (max_upgrades: 0): the
+# jobs are not of the era. This world has the two jobs behind main.ENABLE_GEO_RUN, so their groups get the limits the
+# other jobs have at level 75: 10 upgrades in group 1 and 6 in group 2. With the switch off nobody is on these jobs.
+
+merits:
+  categories:
+    geo_group_1:
+      max_upgrades: 10
+
+    geo_group_2:
+      max_upgrades: 6
+
+    run_group_1:
+      max_upgrades: 10
+
+    run_group_2:
+      max_upgrades: 6

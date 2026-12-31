@@ -52,6 +52,12 @@ local function readTable()
     package.loaded[A.DATA_MODULE] = nil
     local ok, data = pcall(require, A.DATA_MODULE)
     package.loaded[A.DATA_MODULE] = nil
+    -- (2026-12-25) this world's levels for the optional jobs (Curing Waltz III at 50)
+    local okOpt, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+    if ok and okOpt and type(optionalJobs) == 'table' then
+        optionalJobs.patchAbilities(data)
+    end
+
     local problem = nil
     if not ok then
         problem = 'squad_ja_jobs_data.lua is missing or unreadable (' .. tostring(data) .. ')'
@@ -78,14 +84,14 @@ function A.reload()
     abilities, lastProblem, logged = nil, nil, {}
 end
 
--- The id of a job ability name (xi.ja), or nil
+-- The id of a job ability name (xi.jobAbility; xi.ja up to v0.4.29), or nil
 function A.idOf(name)
-    local jaIds = type(xi) == 'table' and rawget(xi, 'ja') or nil
+    local jaIds = type(xi) == 'table' and (rawget(xi, 'jobAbility') or rawget(xi, 'ja')) or nil
     return type(jaIds) == 'table' and type(name) == 'string' and jaIds[name] or nil
 end
 
 local function nameOf(id)
-    local jaIds = type(xi) == 'table' and rawget(xi, 'ja') or nil
+    local jaIds = type(xi) == 'table' and (rawget(xi, 'jobAbility') or rawget(xi, 'ja')) or nil
     if type(jaIds) == 'table' then
         for name, value in pairs(jaIds) do
             if value == id then
@@ -133,6 +139,50 @@ function A.ownerMerit(owner, meritId)
     end
 
     return count
+end
+
+-- (2026-12-18, Discord blitz "New squadmate merit abilities...") Whose merits count for a mate's merit ability: a V2
+-- mate's body (a character, not a trust) with the "Merits: yours replace its own" perk off has its own merits (it bought
+-- them with !recruit merit); a Classic mate, a body with the perk on, or anything that cannot be told: its owner's, as
+-- before. body: the mate itself, a trust or a character (the stand-in of gambits_member.lua: its .entity).
+function A.meritHolder(owner, body)
+    if type(body) == 'table' and rawget(body, 'entity') ~= nil then
+        body = rawget(body, 'entity')
+    end
+
+    if body == nil or type(body) == 'number' or type(body) == 'boolean' then
+        return owner
+    end
+
+    local v2 = type(xi) == 'table' and rawget(xi, 'v2') or nil
+    local M = type(v2) == 'table' and v2.member or package.loaded['modules/custom/v2/member']
+    local objType = type(xi) == 'table' and rawget(xi, 'objType') or nil
+    if type(M) ~= 'table' or type(M.heldBy) ~= 'function' or type(M.perk) ~= 'function' or objType == nil then
+        return owner
+    end
+
+    local okT, kind = pcall(function() return body:getObjType() end)
+    if not okT or kind ~= objType.PC then
+        return owner
+    end
+
+    local okH, held = pcall(M.heldBy, body)
+    if not okH or held == nil then
+        return owner
+    end
+
+    local okP, on = pcall(M.perk, body, 'ownerMerits')
+    if not okP or on == true then
+        -- (a body asked directly, as the profile and party chat do, has no master: its owner by id)
+        if owner == nil and okP and type(GetPlayerByID) == 'function' then
+            local okO, who = pcall(GetPlayerByID, held)
+            return okO and who or nil
+        end
+
+        return owner
+    end
+
+    return body
 end
 
 -- Why a mate cannot use a job ability, or nil when it can.
@@ -215,8 +265,10 @@ function A.allowGambit(mob, abilityId)
         return true
     end
 
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") owner = whose merits count (A.meritHolder): a body
+    -- with the Owner Merits perk off its own
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0,
-                subLevel = mob:getSubLvl() or 0, owner = owner }
+                subLevel = mob:getSubLvl() or 0, owner = A.meritHolder(owner, mob) }
     local why = A.reason(m, abilityId)
     if why == nil then
         return true

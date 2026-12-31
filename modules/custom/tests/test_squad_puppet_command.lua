@@ -28,6 +28,7 @@ end
 xi = { module = { registerCommand = function() end }, objType = { PC = 1, TRUST = 2, MOB = 3 },
        animation = { NONE = 0, ATTACK = 1, HEALING = 33 }, settings = { map = { EXP_RATE = 1, SUBJOB_RATIO = 1 }, main = { RESTRICT_CONTENT = 1, ENABLE_SOA = 0 } } }
 setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
+xi.recruits = {} -- the optional recruits module is absent in this fixture
 xi.mobMod = { TRUST_DISTANCE = 77 }
 xi.trust = { movementType = { NO_MOVE = -1, NON_COMBAT = -2, MELEE = 0, MID_RANGE = 6, LONG_RANGE = 12 } }
 xi.magic = { spellFamily = registry(1), spell = registry(1) }

@@ -371,7 +371,9 @@ void GP_CLI_COMMAND_MAPRECT::process(MapSession* PSession, CCharEntity* PChar) c
                 // mount now goes on through like the chocobo wherever the next area allows riding; only into a town (or
                 // anywhere riding isn't allowed) does it stop, as below
                 if (const auto* PMounted = PChar->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Mounted);
-                    PMounted != nullptr && PMounted->GetPower() != static_cast<uint16>(xi::Mount::Chocobo) &&
+                    // (2026-12-15, Discord Josh: "enter a dungeon while mounted, it does not kick you off") a chocobo of your own
+                    // (/mount, not a rental: sub power not 0) passed both checks; only the rental is left to the check above
+                    PMounted != nullptr && !isRidingRentalChocobo(PChar) &&
                     // (XI: Forever Offline skateboard, 2026-12-03) the skateboard rides on into towns and dungeons too
                     // (zoneutils::CanZoneRide; every other mount as before), but never into a Mog House
                     (!zoneutils::CanZoneRide(PZoneLine->destinationZoneId, PMounted->GetPower()) ||

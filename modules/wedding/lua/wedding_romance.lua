@@ -117,6 +117,7 @@ R.LINES =
 
 -- the written lines (wedding_romance_lines.lua; R.LINES above stays as a fallback)
 local okLines, WRITTEN = pcall(require, 'modules/wedding/lua/wedding_romance_lines')
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 if not okLines or type(WRITTEN) ~= 'table' then
     WRITTEN = {}
 end
@@ -257,7 +258,8 @@ local function partnerOf(player, entity)
             return asMate
         end
 
-        return { kind = 'bot', id = entity:getID(), name = entity:getName(), key = 'B' .. entity:getID(), entity = entity }
+        return { kind = 'bot', id = entity:getID(), name = entity:getName(), key = 'B' .. entity:getID(), entity = entity,
+            born = okBorn and BORN.of(entity) or nil } -- (2026-12-16: its nature and tastes come from the name it was born with)
     end
 
     return nil
@@ -286,7 +288,7 @@ local function setVar(player, name, p, value)
 end
 
 R.nature = function(p)
-    local roll = hash(p.name) % 100
+    local roll = hash(p.born or p.name) % 100
     if roll < 20 then
         return 'quick'
     elseif roll < 65 then
@@ -303,7 +305,7 @@ R.tastes = function(p)
     local kinds = {}
     for _, k in ipairs(KINDS) do
         if not (p.kind == 'mate' and k == 'sweets') then
-            kinds[#kinds + 1] = { k, hash(p.name .. '#' .. k) }
+            kinds[#kinds + 1] = { k, hash(string.format('%s#%s', p.born or p.name, k)) }
         end
     end
 
@@ -431,6 +433,19 @@ local function sidecarOffset()
 end
 
 -- what the AIs know about the two of you: a LOVE line to the squad sidecar, a row in romance_bots.txt for the bot AI
+-- romance_bots.txt from R.botRows (the bot AI reads it for every tell it answers)
+local function writeBotRows()
+    local handle = io.open(BOT_STATE_FILE, 'w')
+    if handle then
+        handle:write('# bot\tstage\tnature\tloves\tdates\tmoments\tplayer (written by modules/wedding/lua/wedding_romance.lua)\n')
+        for _, row in pairs(R.botRows) do
+            handle:write(row, '\n')
+        end
+
+        handle:close()
+    end
+end
+
 R.pushState = function(player, p)
     local stage = R.stage(player, p)
     local fields = { p.name, stage, R.nature(p), lovedKnown(player, p), var(player, 'N', p),
@@ -450,14 +465,27 @@ R.pushState = function(player, p)
     end
 
     R.botRows[p.name .. '|' .. player:getName()] = table.concat(fields, '\t')
-    local handle = io.open(BOT_STATE_FILE, 'w')
-    if handle then
-        handle:write('# bot\tstage\tnature\tloves\tdates\tmoments\tplayer (written by modules/wedding/lua/wedding_romance.lua)\n')
-        for _, row in pairs(R.botRows) do
-            handle:write(row, '\n')
-        end
+    writeBotRows()
+end
 
-        handle:close()
+-- (2026-12-16) a bot that gave its name to a squad mate's character (squad_recruits.lua R.giveWay): its rows for the bot
+-- AI follow its new name (everything else here is kept by its id: [Love]..'B'..id, WeddingSpouse)
+R.renameBot = function(old, new)
+    local moved = {}
+    for key, row in pairs(R.botRows) do
+        local bot, player = string.match(key, '^([^|]+)|(.+)$')
+        if bot == old then
+            moved[key] = string.format('%s|%s', new, player)
+        end
+    end
+
+    for key, to in pairs(moved) do
+        R.botRows[to] = string.gsub(R.botRows[key], '^[^\t]*', new, 1)
+        R.botRows[key] = nil
+    end
+
+    if next(moved) then
+        writeBotRows()
     end
 end
 
@@ -1028,7 +1056,8 @@ m:addOverride('xi.bots.onGift', function(bot, t)
     end
 
     -- (2026-12-10, recruits) a gift to an enlisted squad mate is a gift to that mate
-    local p = R.recruitMate(player, bot) or { kind = 'bot', id = bot:getID(), name = bot:getName(), key = 'B' .. bot:getID(), entity = bot }
+    local p = R.recruitMate(player, bot) or { kind = 'bot', id = bot:getID(), name = bot:getName(), key = 'B' .. bot:getID(), entity = bot,
+        born = okBorn and BORN.of(bot) or nil } -- (2026-12-16: as partnerOf, its tastes come from the name it was born with)
     for _, row in ipairs(t.items) do
         if R.giftable(p, row.id) then
             R.gift(player, p, row.id)

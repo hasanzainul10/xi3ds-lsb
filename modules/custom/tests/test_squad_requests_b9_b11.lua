@@ -34,7 +34,7 @@ end
 local RESULT = 'cast' -- what SquadCastSpell answers next
 local CASTS = {}
 SquadCastSpell = function(player, mate, id, named)
-    CASTS[#CASTS + 1] = { mate = mate.name, id = id }
+    CASTS[#CASTS + 1] = { mate = mate.name, id = id, named = named and named.name or nil }
     return RESULT
 end
 
@@ -228,5 +228,23 @@ do
     check(#REPORTS == 1 and REPORTS[1].result == 'cast', 'in reach: cast and answered at once, as before')
 end
 
+-- ================================================================= 2026-12-11 plain "raise" on a fallen squad mate
+section('2026-12-11: "raise" with nobody named takes a fallen squad mate when no player is down')
+do
+    world()
+    rdm.dead = true
+    R.pre(player, 'raise', false)
+    check(not has(table.concat(player.said, '\n'), 'Nobody is down'), 'not "Nobody is down" while a mate lies dead: ' .. tostring(lastSaid()))
+    check(#CASTS >= 1 and CASTS[1].mate == 'Shiva' and CASTS[1].named == 'Ayame', 'Shiva raises Ayame (' .. tostring(CASTS[1] and CASTS[1].named) .. ')')
+
+    world()
+    rdm.dead, momo.dead = true, true
+    R.pre(player, 'raise', false)
+    check(#CASTS >= 1 and CASTS[1].named == 'Momo', 'a fallen player still comes first (Momo before Ayame)')
+
+    world()
+    R.pre(player, 'raise', false)
+    check(has(lastSaid(), 'Nobody is down') or has(lastSaid(), 'no Raise needed'), 'nobody down: the old answer: ' .. tostring(lastSaid()))
+end
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

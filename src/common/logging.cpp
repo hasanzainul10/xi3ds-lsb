@@ -51,7 +51,7 @@ std::string ServerName;
 
 // Split so bulk trace breadcrumbs cannot evict errors. Capacities must stay powers of two.
 NoDestructor<CircularBuffer<logging::BacktraceEntry>> TraceBuffer(512);
-NoDestructor<CircularBuffer<logging::BacktraceEntry>> EventBuffer(64);
+NoDestructor<CircularBuffer<logging::BacktraceEntry>> EventBuffer(256);
 
 // Shared across both rings so a merged read can put the entries back in real order.
 std::atomic<std::uint64_t> BacktraceSequence{ 0 };

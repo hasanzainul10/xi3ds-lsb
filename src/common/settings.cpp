@@ -241,6 +241,14 @@ void init()
 
     fillMissingKeys(defaultSettings, lua["xi"]["settings"].get<sol::table>(), 0);
 
+    // Pre-v0.5.8 worlds replace the network table without this field. Give the environment
+    // pass a key to visit, leaving the operator's network.lua and any explicit value alone.
+    if (auto network = lua["xi"]["settings"]["network"].get<sol::optional<sol::table>>();
+        network && !network->get<sol::object>("LOBBY_API_KEY").valid())
+    {
+        network->set("LOBBY_API_KEY", "");
+    }
+
     // Scrape user settings into cpp's settingsMap
     // This will overwrite the defaults, if user settings exist. Otherwise the
     // defaults will be left intact.
@@ -282,7 +290,8 @@ void init()
                 // If we don't convert the PORTS to doubles (or ints), then the LUA
                 // doesn't interpret them correctly and it breaks everything.
                 // Therefor we need to check if the value is a number.
-                if (isNumber(value))
+                // A lobby key is text even when it contains only digits.
+                if (key != "network.LOBBY_API_KEY" && isNumber(value))
                 {
                     settingsMap[key] = std::stod(value);
                 }

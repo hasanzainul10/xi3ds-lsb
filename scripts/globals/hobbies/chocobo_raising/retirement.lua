@@ -26,6 +26,7 @@ retirement.heldItem =
 {
     CARD   = 0x1,
     PLAQUE = 0x2,
+    FINISH = 0x4, -- Rewards already issued but the raising row could not be removed.
 }
 
 -- The hand-over event at each stable.
@@ -50,7 +51,11 @@ local function handOverItem(player, held, heldBit, itemId, exdata)
 
     player:setCharVar(retirement.heldItemsVar, bit.band(held, bit.bnot(heldBit)))
 
-    player:addItem({ id = itemId, exdata = exdata })
+    if not player:addItem({ id = itemId, exdata = exdata }) then
+        player:setCharVar(retirement.heldItemsVar, held)
+        return false
+    end
+
     player:messageSpecial(ID.text.ITEM_OBTAINED, itemId)
 
     return true
@@ -72,6 +77,11 @@ retirement.handOver = function(player)
     local chocoState = player:getChocoboRaisingInfo()
     local held       = player:getCharVar(retirement.heldItemsVar)
 
+    local hadRewards = held ~= 0
+    if not chocoState and hadRewards and held ~= retirement.heldItem.FINISH then
+        return
+    end
+
     if chocoState and bit.band(held, retirement.heldItem.CARD) ~= 0 then
         if not handOverItem(player, held, retirement.heldItem.CARD, xi.item.VCS_REGISTRATION_CARD, xi.chocoboRaising.chocoStateToCard(player, chocoState)) then
             return
@@ -86,8 +96,15 @@ retirement.handOver = function(player)
         end
     end
 
+    if not player:deleteRaisedChocobo() then
+        if hadRewards then
+            player:setCharVar(retirement.heldItemsVar, retirement.heldItem.FINISH)
+        end
+
+        return
+    end
+
     player:setCharVar(retirement.heldItemsVar, 0)
-    player:deleteRaisedChocobo()
     xi.chocoboRaising.chocoState[player:getID()] = nil
 end
 

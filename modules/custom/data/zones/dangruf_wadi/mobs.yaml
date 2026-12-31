@@ -1,0 +1,24 @@
+# XI: Forever Offline (2026-12-14, Nyssara Veylith: "Grounds Tome page 3 ... I have to kill 2 Wadi Leeches ... I couldn't
+# find them") Phoenix's era layout gives the six Wadi Leeches the script "Stickpin", which does not exist, so they ran
+# no script at all: their deaths never reached the Grounds of Valor page (Wadi_Leech.lua checks it). They get the
+# Wadi Leech script back. Their era levels (7-9) and places (regions s_110 and s_118) stay as Phoenix has them.
+
+spawns:
+
+  17559666:
+    script: Wadi_Leech
+
+  17559667:
+    script: Wadi_Leech
+
+  17559668:
+    script: Wadi_Leech
+
+  17559674:
+    script: Wadi_Leech
+
+  17559675:
+    script: Wadi_Leech
+
+  17559676:
+    script: Wadi_Leech

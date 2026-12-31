@@ -27,6 +27,9 @@
 #include "common/database.h"
 #include "common/lua.h"
 
+#include "squad_body_row.h"
+#include "squad_gearsets.h" // (2026-12-14, gear swaps stage 3) the named gear sets; made and registered in OnInit below
+
 #include <stdexcept>
 #include <string>
 
@@ -67,20 +70,17 @@ auto makeTable() -> bool
                             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci") != nullptr;
 }
 
-auto number(const sol::table& entry, const char* key) -> uint32
-{
-    const sol::optional<double> value = entry[key].get<sol::optional<double>>();
-    return value && *value > 0 ? static_cast<uint32>(*value) : 0;
-}
-
-auto text(const sol::table& entry, const char* key) -> std::string
-{
-    const sol::optional<std::string> value = entry[key].get<sol::optional<std::string>>();
-    return value ? *value : std::string();
-}
+// Leave the bindings present on a bad schema. A nil read blocks conversion
+// instead of making the Lua loader fall back to old file-based ownership.
+bool ownershipReady = false;
 
 auto getSquadBodies() -> sol::object
 {
+    if (!ownershipReady)
+    {
+        return sol::make_object(::lua, sol::lua_nil);
+    }
+
     const auto rset = db::preparedStmt("SELECT body_charid, owner_charid, recruited_at, called, name, mjob, mlvl, sjob, slvl, "
                                        "weaponskills, mate_id, built, set_aside, snapshot, guest, owner_seen, mate_look, owner_name, "
                                        "mate_name, strip, bag, give_back, give_to, recruited FROM squad_body");
@@ -126,6 +126,11 @@ auto getSquadBodies() -> sol::object
 
 auto saveSquadBodies(const sol::table& entries) -> bool
 {
+    if (!ownershipReady)
+    {
+        return false;
+    }
+
     return db::transaction(
         [&]()
         {
@@ -143,37 +148,7 @@ auto saveSquadBodies(const sol::table& entries) -> bool
                 }
 
                 const sol::table e = value.as<sol::table>();
-                if (!db::preparedStmt("INSERT INTO squad_body (body_charid, owner_charid, recruited_at, called, name, mjob, mlvl, sjob, "
-                                      "slvl, weaponskills, mate_id, built, set_aside, snapshot, guest, owner_seen, mate_look, owner_name, "
-                                      "mate_name, strip, bag, give_back, give_to, recruited) "
-                                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                                      static_cast<uint32>(*id),
-                                      number(e, "owner"),
-                                      number(e, "at"),
-                                      number(e, "out"),
-                                      text(e, "name"),
-                                      number(e, "mj"),
-                                      number(e, "ml"),
-                                      number(e, "sj"),
-                                      number(e, "sl"),
-                                      text(e, "ws"),
-                                      number(e, "mate"),
-                                      number(e, "built"),
-                                      number(e, "off"),
-                                      text(e, "snap"),
-                                      number(e, "g"),
-                                      number(e, "seen"),
-                                      number(e, "lk"),
-                                      text(e, "on"),
-                                      text(e, "mn"),
-                                      number(e, "strip"),
-                                      number(e, "bag"),
-                                      number(e, "give"),
-                                      number(e, "gto"),
-                                      number(e, "rec")))
-                {
-                    throw std::runtime_error("squad_body: a row could not be written");
-                }
+                squadbody::insert(static_cast<uint32>(*id), e);
             }
         });
 }
@@ -325,9 +300,16 @@ class SquadBodyModule : public CPPModule
     {
         TracyZoneScoped;
 
-        if (!makeTable())
+        if (makeTable())
         {
-            ShowError("[squad_body] the table squad_body could not be made");
+            const auto table = db::preparedStmt("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() "
+                                                "AND table_name = 'squad_body' AND engine = 'InnoDB'");
+            ownershipReady = table && table->next();
+        }
+
+        if (!ownershipReady)
+        {
+            ShowError("[squad_body] InnoDB squad_body storage is required. Check the table and restart the map server.");
         }
 
         // (squad_mate comes from custom/sql/squad.sql; a world without it has no squads to order)
@@ -348,6 +330,14 @@ class SquadBodyModule : public CPPModule
         ::lua.set_function("GetSquadBodies", getSquadBodies);
         ::lua.set_function("SaveSquadBodies", saveSquadBodies);
         ::lua.set_function("SquadBodyEngine", []() -> int32 { return 1; });
+
+        // (2026-12-14, gear swaps stage 3) the named gear sets of a player and job: squad_gearsets.h
+        if (!squadgearsets::makeTables())
+        {
+            ShowError("[squad_gearsets] the tables squad_gear_set and squad_gear_set_item could not be made");
+        }
+
+        squadgearsets::registerFunctions();
     }
 };
 

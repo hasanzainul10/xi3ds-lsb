@@ -17,6 +17,7 @@
 --     listings below the fair price - yours too: if a bot buys your item, the gil reaches you as with any sale.
 -----------------------------------
 local C = {}
+local ECO = require('modules/custom/lua/bots_economy') -- (2026-12-23) the launcher's bot market settings
 
 local DATA_PATH = 'modules/custom/lua/bots_craft_data'
 
@@ -55,7 +56,8 @@ local PLAYER_SPACE  = 40
 
 local HELM_TYPES = { 'MINING', 'LOGGING', 'HARVESTING', 'EXCAVATION' }
 local HELM_NPC = { MINING = 'Mining_Point', LOGGING = 'Logging_Point', HARVESTING = 'Harvesting_Point', EXCAVATION = 'Excavation_Point' }
--- era gathering areas and the level a bot wants before going there
+-- era gathering areas and the level a bot wants before going there (a first gate: each gathering point is then checked
+-- for the monsters around it, safePoints)
 local HELM_ZONES = {
     MINING     = { { 172, 1 }, { 143, 12 }, { 142, 20 }, { 196, 22 }, { 11, 35 }, { 12, 45 }, { 205, 55 } },  -- Zeruhn, Palborough, Yughott, Gusgen, Oldton, Newton, Ifrit's
     LOGGING    = { { 101, 1 }, { 140, 8 }, { 104, 15 }, { 118, 18 }, { 123, 30 }, { 124, 35 } },             -- East Ronfaure, Ghelsba, Jugner, Buburimu, Yuhtunga, Yhoator
@@ -190,13 +192,18 @@ end
 
 -- how many more listings it may put up now
 local function listRoom(bot)
+    local rate = ECO.listRate()
+    if rate <= 0 then
+        return 0
+    end
+
     local m = marketNow()
     local up = BotAucCount(bot:getID())
     if m.sim then
-        return MAX_LISTINGS - up
+        return ECO.scaled(MAX_LISTINGS, rate) - up
     end
 
-    return math.min(QUIET_LISTINGS - up, QUIET_TOTAL - m.total)
+    return math.min(ECO.scaled(QUIET_LISTINGS, rate) - up, ECO.scaled(QUIET_TOTAL, rate) - m.total)
 end
 
 -- its gil from sales: the server puts it in the delivery box (bots.cpp BotCollectSales takes it out). Items whose
@@ -312,6 +319,7 @@ function C.choose(bot)
 
     if not C.hasSellables(bot) then
         weights.market = math.floor(weights.market / 4)
+        weights.market = math.floor(weights.market * ECO.buyRate() + 0.5) -- (nothing to sell: this visit is to buy)
     elseif bot:getFreeSlotsCount() <= 2 then
         return 'market' -- (its bag is full: it sells before anything else)
     end
@@ -595,7 +603,7 @@ local function sellPlan(bot, keep, mode)
                 -- not listed again: an item whose listing came back unsold lately; simulator off, a third copy (the
                 -- bazaar offers both: a player at its stall may want them)
                 local listable = mode == 'bazaar' or
-                    (bot:getCharVar(string.format('[Bot]NoBuyer%d', id)) == 0 and (m.sim or (m.perItem[id] or 0) < QUIET_PER_ITEM))
+                    (bot:getCharVar(string.format('[Bot]NoBuyer%d', id)) == 0 and (m.sim or (m.perItem[id] or 0) < math.max(QUIET_PER_ITEM, ECO.scaled(QUIET_PER_ITEM, ECO.listRate()))))
                 if id ~= ROD and worth and ahOk and worth >= MIN_AH and worth >= vendor * NPC_MARGIN and listable then
                     -- what it crafts with and crystals go last (it sells those only above its reserve anyway)
                     r.rank = (full and 0 or 1) + ((isCrystal(id) or keep[id]) and 2 or 0)
@@ -737,7 +745,8 @@ local function chooseRecipe(bot, craft, lvl)
     return nil
 end
 
--- buys what is missing for n syntheses: cheap auction listings first, else from a guild or vendor (gil)
+-- buys what is missing for n syntheses: auction listings at about the usual price first (bots_economy.lua), else from a
+-- guild or vendor (gil). With "Bots buy only what is for sale" on, only what an NPC shop sells comes from there.
 local function buyMaterials(bot, r, n)
     local id = bot:getID()
     local need = {}
@@ -774,10 +783,33 @@ local function buyMaterials(bot, r, n)
         return false
     end
 
+    local spent, listings = ECO.buyListed(bot, missing, priceOf, npcCap, 300)
+    if listings > 0 then
+        note(string.format('%s buys materials at the auction house: %d listing%s for %d gil', bot:getName(), listings, listings > 1 and 's' or '', spent))
+    end
+
+    -- (what is still short is checked again: listings may have cost a little more than the usual price)
+    local rest = 0
     for item, qty in pairs(missing) do
-        local single = priceOf(item) or 100
-        bot:delGil(single * qty)
-        bot:addItem(item, qty)
+        if qty > 0 then
+            if ECO.only() and not npcCap(item) then
+                return false -- (nobody sells it: it crafts something else, and keeps what it bought for another day)
+            end
+
+            rest = rest + (priceOf(item) or 100) * qty
+        end
+    end
+
+    if bot:getGil() < rest then
+        return false
+    end
+
+    for item, qty in pairs(missing) do
+        if qty > 0 then
+            local single = priceOf(item) or 100
+            bot:delGil(single * qty)
+            bot:addItem(item, qty)
+        end
     end
 
     return true
@@ -980,7 +1012,7 @@ local function marketStep(bot, task)
     -- 3. one auction listing, while it may put one up (listRoom: the AH simulator setting and the caps)
     local listed = false
     if #ah > 0 and listRoom(bot) > 0 then
-        local mood = 0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05
+        local mood = (0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05) * ECO.askRate()
         for _, r in ipairs(ah) do
             local stack = r.stack > 1 and r.qty >= r.stack
             local price = math.max(MIN_AH, math.floor(r.price * mood))
@@ -1003,14 +1035,15 @@ local function marketStep(bot, task)
         end
     end
 
-    if listed or tight or task.bought >= 2 then
+    local buyRate, payRate = ECO.buyRate(), ECO.payRate()
+    if listed or tight or task.bought >= ECO.scaled(2, buyRate) then
         return -- (no shopping while it is still making room)
     end
 
     -- 4. buy: a material its craft needs (at about the fair price), else now and then a bargain
     local budget = bot:getGil() * 0.3
     local listings = BotAucListings(id, 200) or {}
-    for _ = 1, 20 do
+    for _ = 1, ECO.scaled(20, buyRate) do
         if #listings == 0 then
             break
         end
@@ -1020,7 +1053,7 @@ local function marketStep(bot, task)
         local fair = l.stack and stackPrice or single
         if fair and fair > 0 and l.price <= budget then
             local need = needs(bot, l.id, have[l.id], keep)
-            local limit = need and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)
+            local limit = (need and fair * 1.05 or fair * (0.85 - (task.thrift - 1) * 0.1)) * payRate
             local cap = npcCap(l.id)
             if cap then
                 -- never more than an NPC shop asks (materials at 1.05 x fair could go above it)
@@ -1028,7 +1061,7 @@ local function marketStep(bot, task)
             end
 
             -- a bargain only if it is worth reselling: not something it would just sell to a shop again
-            local bargain = not need and math.random() < 0.4 and fair >= MIN_AH and not isCrystal(l.id) and not keep[l.id]
+            local bargain = not need and math.random() < math.min(0.95, 0.4 * buyRate) and fair >= MIN_AH and not isCrystal(l.id) and not keep[l.id]
             if l.price <= limit and (need or bargain) then
                 if BotAucBuy(id, l.id, l.price, l.stack) then
                     note(string.format('%s bids %d gil for item %d%s (seller %d)', bot:getName(), l.price, l.id, l.stack and ' (stack)' or '', l.seller))
@@ -1045,7 +1078,7 @@ end
 -- Returns its free places and what it did ({ shopped, shopGil, sold, learned }).
 function C.sellNow(bot, steps)
     local p = C.personality(bot)
-    local task = { kind = 'market', sold = 0, bought = 2, steps = 0, thrift = p.thrift, craft = p.craft } -- (bought 2: no buying)
+    local task = { kind = 'market', sold = 0, bought = math.huge, steps = 0, thrift = p.thrift, craft = p.craft } -- (bought: no buying)
     for _ = 1, steps or 8 do
         marketStep(bot, task)
         if bot:getFreeSlotsCount() >= ROOMY then
@@ -1069,6 +1102,29 @@ function C.sellNow(bot, steps)
     end
 
     return bot:getFreeSlotsCount(), task
+end
+
+-- (2026-12-15, Discord Syfin: "No shop would take what I have, and my auction listings are full" from a mate whose bag was
+-- its own gear) why a sell trip sold nothing: 'listings' (something is worth a listing and it may put up no more), 'kept'
+-- (nothing it carries may go: gear and reserves it keeps, worn things, Ex/Rare and what no one pays for), or nil
+function C.unsoldReason(bot)
+    local ok, ah, shop, _, _, learn = pcall(sellPlan, bot, wanted(bot, craftOfBot(bot)), 'bazaar')
+    if not ok or type(ah) ~= 'table' or type(shop) ~= 'table' then
+        return nil
+    end
+
+    if #ah == 0 and #shop == 0 and #(learn or {}) == 0 then
+        return 'kept'
+    end
+
+    if #ah > 0 and type(BotAucCount) == 'function' then
+        local okR, room = pcall(listRoom, bot)
+        if okR and (tonumber(room) or 0) <= 0 then
+            return 'listings'
+        end
+    end
+
+    return nil
 end
 
 local function thinkMarket(bot, st)
@@ -1116,10 +1172,12 @@ local function helmInfo(kind)
     return ok and info or nil
 end
 
-local function gatherZone(bot, kind)
+-- the areas open to its level, in the order it tries them: one of the two highest first, then down (2026-12-11: each one
+-- is checked for safe points, safePoints; was: one of the two highest, unchecked)
+local function gatherZones(bot, kind)
     local info = helmInfo(kind)
     if not info or not info.zone then
-        return nil
+        return {}
     end
 
     local lvl, options = bot:getMainLvl(), {}
@@ -1129,7 +1187,16 @@ local function gatherZone(bot, kind)
         end
     end
 
-    return #options > 0 and options[#options - math.min(#options - 1, rnd(0, 1))] or nil
+    local out = {}
+    for k = #options, 1, -1 do
+        out[#out + 1] = options[k]
+    end
+
+    if #out >= 2 and math.random() < 0.5 then
+        out[1], out[2] = out[2], out[1]
+    end
+
+    return out
 end
 
 local function realPlayersIn(zone)
@@ -1174,16 +1241,120 @@ local function freePoints(zone, kind, botId)
     return out
 end
 
+-- (2026-12-11) the free points no monster around would kill it at (bots_hunt.lua nodeRisk); and why the others
+-- are not (the first reason, for the log)
+-- (2026-12-12, the 17:32 session: Poltergeists roam most of north-east Tahrongi, far past their spawn area, and killed
+-- three gatherers there) a gatherer killed at its work closes that zone's points
+-- for DEATH_BLOCK seconds to gatherers up to its level or its killer's, the higher; C.deaths[zoneId] = { {lvl, untilT, why} }
+C.DEATH_BLOCK = 60 * 60
+C.REST_MAX = 6 * 60 -- seconds: a gatherer's rest never lasts longer
+C.deaths = C.deaths or {}
+function C.noteDeath(zoneId, lvl, killer, killerLvl)
+    local list = C.deaths[zoneId] or {}
+    C.deaths[zoneId] = list
+    list[#list + 1] = { math.max(lvl or 0, killerLvl or 0), now() + C.DEATH_BLOCK,
+        string.format('a Lv%d gatherer died here%s', lvl or 0, killer and string.format(' to %s Lv%d', killer, killerLvl or 0) or '') }
+end
+
+function C.deathRisk(zoneId, lvl)
+    local list = C.deaths[zoneId]
+    if not list then
+        return nil
+    end
+
+    local t, why = now(), nil
+    for i = #list, 1, -1 do
+        if list[i][2] <= t then
+            table.remove(list, i)
+        elseif lvl <= list[i][1] and not why then
+            why = string.format('%s %d min ago', list[i][3], math.floor((t - (list[i][2] - C.DEATH_BLOCK)) / 60))
+        end
+    end
+
+    return why
+end
+
+local function safePoints(zone, points, lvl, opts)
+    if not hunt or not hunt.nodeRisk then
+        return points, nil
+    end
+
+    local dead = zone and C.deathRisk(zone:getID(), lvl)
+    if dead then
+        return {}, dead
+    end
+
+    local out, why = {}, nil
+    for _, npc in ipairs(points) do
+        local okR, risk = pcall(hunt.nodeRisk, zone, npc:getPos(), lvl, opts)
+        if not okR or risk == nil then
+            out[#out + 1] = npc
+        else
+            why = why or risk
+        end
+    end
+
+    return out, why
+end
+
+C.safePoints = safePoints
+
+-- (2026-12-12) the node check's options for this bot: a caster (it fights back with spells), the watch at its point
+function C.riskOpts(bot, watch)
+    local caster, cap = false, nil
+    pcall(function()
+        caster = hunt and hunt.usesMP and hunt.usesMP(bot) and true or false
+        -- (2026-12-12) a weak job (WHM, BLM, BRD, SMN) alone: nothing tougher than easy prey near (bots_hunt.lua nodeRisk)
+        if hunt and hunt.SOLO_WEAK_JOBS and hunt.SOLO_WEAK_JOBS[bot:getMainJob()] and bot:getMainLvl() >= 5 then
+            cap = hunt.SOLO_CHECK_WEAK
+        end
+    end)
+    return { caster = caster, watch = watch, cap = cap, bot = cap and bot or nil }
+end
+
+-- (2026-12-11) how many items its bag holds (the gather lines: what a trip brought)
+function C.bagCount(bot)
+    local n = 0
+    for _, q in pairs(inventory(bot)) do
+        n = n + q
+    end
+
+    return n
+end
+
 local function startGather(bot, st, p)
     local kind = p.helm
-    local zoneId = gatherZone(bot, kind)
-    if not zoneId then
+    local zones = gatherZones(bot, kind)
+    if #zones == 0 then
         kind = 'LOGGING' -- every nation has an easy logging area nearby
-        zoneId = gatherZone(bot, kind)
+        zones = gatherZones(bot, kind)
     end
 
     local info = helmInfo(kind)
-    if not zoneId or not info then
+    if #zones == 0 or not info then
+        note(string.format('%s would go %s, but there is no area for it', bot:getName(), string.lower(tostring(kind))))
+        return false
+    end
+
+    -- the first area with a free point it can survive at
+    local zoneId, zone, points, allFree = nil, nil, {}, 0
+    local refused = {}
+    for _, zid in ipairs(zones) do
+        local z = GetZone(zid)
+        local free = z and freePoints(z, kind, bot:getID()) or {}
+        local safe, why = safePoints(z, free, bot:getMainLvl(), C.riskOpts(bot))
+        if #safe > 0 then
+            zoneId, zone, points, allFree = zid, z, safe, #free
+            break
+        end
+
+        refused[#refused + 1] = string.format('%s (%s)', z and z:getName() or tostring(zid),
+            #free == 0 and 'every point taken or seen by a player' or ('no point safe: ' .. (why or '?')))
+    end
+
+    if not zoneId then
+        note(string.format('%s would go %s, but finds no place it would live through: %s', bot:getName(), string.lower(kind),
+            table.concat(refused, '; ')))
         return false
     end
 
@@ -1193,6 +1364,8 @@ local function startGather(bot, st, p)
         local n = rnd(TOOLS_BUY[1], TOOLS_BUY[2])
         local price = TOOL_PRICE[tool] or 300
         if bot:getGil() < price * n + 200 or bot:getFreeSlotsCount() < 3 then
+            note(string.format('%s would go %s, but %s', bot:getName(), string.lower(kind),
+                bot:getFreeSlotsCount() < 3 and 'its bag is full' or string.format('it cannot pay %d gil for tools (it has %d)', price * n, bot:getGil())))
             return false
         end
 
@@ -1200,17 +1373,15 @@ local function startGather(bot, st, p)
         bot:addItem(tool, n)
     end
 
-    local zone = GetZone(zoneId)
-    local points = zone and freePoints(zone, kind, bot:getID()) or {}
-    if #points == 0 then
-        return false
-    end
-
     local npc = pick(points)
     local np = npc:getPos()
     st.task = { kind = 'gather', helm = kind, tool = tool, zone = zoneId, point = npc:getID(), tries = rnd(GATHER_TRIES[1], GATHER_TRIES[2]),
                 at = now() + 4, untilT = now() + rnd(GATHER_MIN[1], GATHER_MIN[2]) * 60, lastHP = 100 }
     busyPoint[npc:getID()] = bot:getID()
+    st.task.trades, st.task.items0, st.task.since = 0, C.bagCount(bot), now()
+    note(string.format('%s goes %s in %s (%d points free there, %d safe for its Lv%d%s, %d tools)', bot:getName(), string.lower(kind),
+        zone:getName(), allFree, #points, bot:getMainLvl(), #refused > 0 and (', passed over: ' .. table.concat(refused, '; ')) or '',
+        (inventory(bot)[tool] or 0)))
     BotHeal(bot:getID(), false)
     st.life = nil
     local a = math.random() * 2 * math.pi
@@ -1223,10 +1394,17 @@ local function startGather(bot, st, p)
     return true
 end
 
-local function endGather(bot, st)
+local function endGather(bot, st, why)
     local task = st.task
     if task and task.point and busyPoint[task.point] == bot:getID() then
         busyPoint[task.point] = nil
+    end
+
+    -- (2026-12-11)
+    if task then
+        note(string.format('%s stops %s after %d min: %s | %d tries, %d items more in its bag', bot:getName(),
+            string.lower(tostring(task.helm)), math.floor((now() - (task.since or now())) / 60), why or '?', task.trades or 0,
+            C.bagCount(bot) - (task.items0 or C.bagCount(bot))))
     end
 
     st.task = nil
@@ -1243,7 +1421,19 @@ local function thinkGather(bot, st)
     end
 
     if bot:isDead() then
-        endGather(bot, st)
+        -- (2026-12-12) its killer: the monster it was fighting back (bots_hunt.lua defend)
+        local killer, killerLvl = nil, nil
+        pcall(function()
+            local mob = st.defend and st.defend.target and GetMobByID(st.defend.target)
+            if mob then
+                killer, killerLvl = mob:getName(), mob:getMainLvl()
+            end
+        end)
+        C.noteDeath(task.zone, bot:getMainLvl(), killer, killerLvl)
+        note(string.format('%s: %s gathering closed for an hour to gatherers up to Lv%d', bot:getName(), zone:getName(),
+            math.max(bot:getMainLvl(), killerLvl or 0)))
+        st.defend = nil
+        endGather(bot, st, 'it was killed' .. (killer and string.format(' by %s Lv%d', killer, killerLvl or 0) or ''))
         return 'dead'
     end
 
@@ -1255,11 +1445,60 @@ local function thinkGather(bot, st)
 
     task.lastHP = hp
     if task.fighting then
+        task.resting = nil -- (it rests again from the end of this fight)
         return
     end
 
     if t >= task.untilT then
-        return endGather(bot, st)
+        return endGather(bot, st, 'its time is up')
+    end
+
+    -- (2026-12-12) every half minute: its point still safe? (night monsters about to spawn there, H.nightRisk; or a
+    -- strong one come near) another safe point, else home
+    if hunt and hunt.nodeRisk and t >= (task.watchAt or 0) then
+        task.watchAt = t + 30
+        local here = GetNPCByID and GetNPCByID(task.point) or nil
+        local okR, risk = pcall(hunt.nodeRisk, zone, here and here:getPos() or bot:getPos(), bot:getMainLvl(), C.riskOpts(bot, true))
+        if okR and risk then
+            busyPoint[task.point] = nil
+            local points = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl(), C.riskOpts(bot))
+            if #points == 0 then
+                return endGather(bot, st, 'its point is no longer safe (' .. risk .. ') and no other is')
+            end
+
+            local npc = pick(points)
+            note(string.format('%s leaves its %s point: %s; another one', bot:getName(), string.lower(tostring(task.helm)), risk))
+            task.point, task.tries = npc:getID(), rnd(GATHER_TRIES[1], GATHER_TRIES[2])
+            busyPoint[task.point] = id
+            local np = npc:getPos()
+            BotMoveTo(id, np.x, np.y, np.z)
+            task.at = t + 2
+            task.resting = nil
+            return
+        end
+    end
+
+    -- (2026-12-12, the 17:32 session: a Lv21 White Mage won against a Ghost with 1 MP left and dug on; a Poltergeist
+    -- killed it 40 s later) hurt or low on MP: it rests to full first, the rule of a
+    -- bot hunting alone (bots_hunt.lua needsRest / rested: from under 95%, up to 100%, and while poisoned)
+    if hunt and hunt.needsRest and hunt.rested then
+        if not task.resting and hunt.needsRest(bot, { bot }) then
+            task.resting = t
+            note(string.format('%s rests at its %s point (HP %d%%, MP %d%%)', bot:getName(), string.lower(tostring(task.helm)),
+                bot:getHPP(), bot:getMPP()))
+        end
+
+        if task.resting then
+            if hunt.rested({ bot }) or t - task.resting >= C.REST_MAX then
+                task.resting = nil
+                BotHeal(id, false)
+                task.at = t + 2
+            else
+                BotHeal(id, true)
+            end
+
+            return
+        end
     end
 
     if BotIsMoving(id) or t < task.at then
@@ -1268,20 +1507,20 @@ local function thinkGather(bot, st)
 
     local count = inventory(bot)
     if (count[task.tool] or 0) == 0 then
-        return endGather(bot, st) -- out of tools: home to sell what it found
+        return endGather(bot, st, 'out of tools') -- out of tools: home to sell what it found
     end
 
     if bot:getFreeSlotsCount() == 0 then
-        return endGather(bot, st)
+        return endGather(bot, st, 'its bag is full')
     end
 
     local npc = GetNPCByID and GetNPCByID(task.point) or nil
     if not npc or task.tries <= 0 then
         -- the next point
         busyPoint[task.point] = nil
-        local points = freePoints(zone, task.helm, id)
+        local points, why = safePoints(zone, freePoints(zone, task.helm, id), bot:getMainLvl(), C.riskOpts(bot))
         if #points == 0 then
-            return endGather(bot, st)
+            return endGather(bot, st, why and ('no safe point left (' .. why .. ')') or 'no free point left')
         end
 
         npc = pick(points)
@@ -1301,6 +1540,7 @@ local function thinkGather(bot, st)
     end
 
     BotTrade(id, npc, task.tool, 1)
+    task.trades = (task.trades or 0) + 1
     task.tries = task.tries - 1
     task.at = t + rnd(5, 9)
 end

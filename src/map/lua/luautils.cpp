@@ -44,6 +44,8 @@
 #include <map/lua/lua_base_entity.h>
 #include <map/lua/lua_battlefield.h>
 #include <map/lua/lua_cache.h>
+#include <map/lua/lua_conflict.h>
+#include <map/lua/lua_conflictentry.h>
 #include <map/lua/lua_instance.h>
 #include <map/lua/lua_item.h>
 #include <map/lua/lua_item_puppet.h>
@@ -52,6 +54,7 @@
 #include <map/lua/lua_petskill.h>
 #include <map/lua/lua_spell.h>
 #include <map/lua/lua_statuseffect.h>
+#include <map/lua/lua_timeline.h>
 #include <map/lua/lua_trade_container.h>
 #include <map/lua/lua_trait.h>
 #include <map/lua/lua_treasure_pool.h>
@@ -79,7 +82,9 @@
 #include "persist_batch.h"
 #include "utils/battleutils.h"
 
+#include "conflict_timeline.h"
 #include "utils/charutils.h"
+#include "utils/conflictutils.h"
 #include "utils/instanceutils.h"
 #include "utils/itemutils.h"
 #include "utils/mobutils.h"
@@ -93,6 +98,7 @@
 #include "action/action.h"
 #include "battlefield.h"
 #include "besieged_system.h"
+#include "conflict_instance.h"
 #include "conquest_system.h"
 #include "daily_system.h"
 #include "data/datasets/zones/mobs/dataset.h"
@@ -120,6 +126,7 @@
 #include "status_effect_container.h"
 #include "trade_container.h"
 #include "transports/elevator_handler.h"
+#include "transports/ship_handler.h"
 #include "weapon_skill.h"
 #include "zone.h"
 #include "zone_entities.h"
@@ -932,6 +939,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("SetTimeOffset", &luautils::SetTimeOffset);
     lua.set_function("RunElevator", &luautils::StartElevator);
     lua.set_function("GetElevatorState", &luautils::GetElevatorState);
+    lua.set_function("GetVoyageDeparture", &luautils::GetVoyageDeparture);
     lua.set_function("GetServerVariable", &luautils::GetServerVariable);
     lua.set_function("SetServerVariable", &luautils::SetServerVariable);
     lua.set_function("GetVolatileServerVariable", &luautils::GetVolatileServerVariable);
@@ -968,6 +976,11 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("LoadExpDifficultyCurves", &luautils::LoadExpDifficultyCurves);
     lua.set_function("ReloadExperienceData", &charutils::LoadExpTable);
 
+    // Conflict (Ballista) Functions
+    auto conflictTable = lua["xi"].get_or_create<sol::table>()["conflict"].get_or_create<sol::table>();
+
+    conflictTable.set_function("getNextBallistaInfo", &luautils::GetNextBallistaInfo);
+
     // Fishing Contest Functions
     lua.set_function("GetFishingContest", &luautils::GetFishingContest);
     lua.set_function("InitNewFishingContest", &luautils::InitNewFishingContest);
@@ -1001,6 +1014,9 @@ void init(IPP mapIPP, bool isRunningInCI)
     CLuaAttack::Register();
     CLuaBaseEntity::Register();
     CLuaBattlefield::Register();
+    CLuaConflict::Register();
+    CLuaConflictEntry::Register();
+    CLuaTimeline::Register();
     CLuaInstance::Register();
     CLuaLootContainer::Register();
     CLuaMobSkill::Register();
@@ -1348,7 +1364,12 @@ void TryReloadFilewatchList()
 
     for (const auto& [filename, action] : changedFiles)
     {
-        const auto pathStr = filename.generic_string();
+        const auto pathStr = filename.lexically_normal().generic_string();
+        if (pathStr.starts_with("scripts/tests/"))
+        {
+            continue;
+        }
+
         if (action == Filewatcher::Action::Add || action == Filewatcher::Action::Modified)
         {
             ShowInfo("[FileWatcher] %s", pathStr.c_str());
@@ -1599,6 +1620,11 @@ auto getEffectCachedFunction(const std::string& effectName, const std::string& f
 }
 
 } // namespace
+
+auto GetZoneScriptPath(const std::string_view zoneName) -> std::string
+{
+    return fmt::format("./scripts/zones/{}/Zone.lua", zoneName);
+}
 
 // Assumes filename in the form "./scripts/folder0/folder1/folder2/mob_name.lua"
 // Loads (compiles + runs) that script and stores the object it returns into the Lua state at:
@@ -2032,91 +2058,6 @@ auto CalculateExperiencePoints(CCharEntity* PMember, CMobEntity* PMob, const Cal
 namespace
 {
 
-using IDLookup = HashMap<std::string, std::vector<uint32>>;
-
-// Load all Name/ID pairs from mobs and npcs
-auto readIDLookup(const xi::ZoneId zoneId, const ZoneEntityRecords& preloaded) -> IDLookup
-{
-    IDLookup lookup;
-
-    std::vector<uint16> effectiveZones;
-    effectiveZones.push_back(static_cast<uint16>(zoneId));
-
-    const auto overlayRset = db::preparedStmt("SELECT overlay_id FROM instance_list "
-                                              "WHERE instance_zone = ? AND overlay_id IS NOT NULL AND overlay_id != 0",
-                                              zoneId);
-    FOR_DB_MULTIPLE_RESULTS(overlayRset)
-    {
-        effectiveZones.push_back(overlayRset->get<uint16>("overlay_id"));
-    }
-
-    for (auto effectiveZone : effectiveZones)
-    {
-        const auto zone = static_cast<xi::ZoneId>(effectiveZone);
-
-        // startup and reloads pass no records, so they read the files
-        const auto handedIn = zone == zoneId;
-
-        const auto fallbackMobs = [&]() -> std::optional<xi::data::Mobs>
-        {
-            if (handedIn && preloaded.Mobs)
-            {
-                return std::nullopt;
-            }
-
-            return xi::data::loadZoneFile<xi::data::datasets::zones::mobs::Dataset>(zone);
-        }();
-
-        const auto fallbackNpcs = [&]() -> std::optional<xi::data::Npcs>
-        {
-            if (handedIn && preloaded.Npcs)
-            {
-                return std::nullopt;
-            }
-
-            return xi::data::loadZoneFile<xi::data::datasets::zones::npcs::Dataset>(zone);
-        }();
-
-        const auto* mobs = [&]() -> const xi::data::Mobs*
-        {
-            if (fallbackMobs)
-            {
-                return &*fallbackMobs;
-            }
-
-            return handedIn ? preloaded.Mobs : nullptr;
-        }();
-
-        const auto* npcs = [&]() -> const xi::data::Npcs*
-        {
-            if (fallbackNpcs)
-            {
-                return &*fallbackNpcs;
-            }
-
-            return handedIn ? preloaded.Npcs : nullptr;
-        }();
-
-        if (mobs)
-        {
-            for (const auto& spawn : mobs->Spawns)
-            {
-                lookup[spawn.Script].emplace_back(spawn.Id);
-            }
-        }
-
-        if (npcs)
-        {
-            for (const auto& npc : *npcs)
-            {
-                lookup[npc.Script].emplace_back(npc.Id);
-            }
-        }
-    }
-
-    return lookup;
-}
-
 void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, const ZoneEntityRecords& preloaded)
 {
     TracyZoneScoped;
@@ -2133,6 +2074,83 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
         return;
     }
 
+    using IdsByName = HashMap<std::string, std::vector<uint32>>;
+
+    const auto addIds = [](IdsByName& ids, const auto& mobs, const auto& npcs)
+    {
+        if (mobs)
+        {
+            for (const auto& spawn : mobs->Spawns)
+            {
+                ids[spawn.Script].emplace_back(spawn.Id);
+            }
+        }
+
+        if (npcs)
+        {
+            for (const auto& npc : *npcs)
+            {
+                ids[npc.Script].emplace_back(npc.Id);
+            }
+        }
+    };
+
+    const auto addFiles = [&](IdsByName& ids, const xi::ZoneOverlay overlay)
+    {
+        addIds(ids, xi::data::loadZoneFile<xi::data::datasets::zones::mobs::Dataset>(zoneId, overlay), xi::data::loadZoneFile<xi::data::datasets::zones::npcs::Dataset>(zoneId, overlay));
+    };
+
+    // Read on first use: on the 3DS most loads find every name kept.
+    std::optional<IdsByName> zoneIds;
+
+    const auto ownIds = [&]() -> const IdsByName&
+    {
+        if (!zoneIds)
+        {
+            zoneIds.emplace();
+
+            // startup and reloads pass no records, so they read the files
+            if (preloaded.Mobs || preloaded.Npcs)
+            {
+                addIds(*zoneIds, preloaded.Mobs, preloaded.Npcs);
+            }
+            else
+            {
+                addFiles(*zoneIds, xi::ZoneOverlay::None);
+            }
+        }
+
+        return *zoneIds;
+    };
+
+    HashMap<std::string, IdsByName> overlayIds;
+
+    const auto readIds = [&](const std::string& name, const Maybe<std::string>& overlay) -> const std::vector<uint32>*
+    {
+        const auto& ids = [&]() -> const IdsByName&
+        {
+            if (!overlay)
+            {
+                return ownIds();
+            }
+
+            const auto [entry, inserted] = overlayIds.try_emplace(*overlay);
+            if (inserted)
+            {
+                addFiles(entry->second, xi::data::EnumTraits<xi::ZoneOverlay>::fromName(*overlay));
+            }
+
+            return entry->second;
+        }();
+
+        if (const auto found = ids.find(name); found != ids.end())
+        {
+            return &found->second;
+        }
+
+        return nullptr;
+    };
+
 #ifdef XI_LITE
     // The IDs of each name IDs.lua asked for before, none for a name the
     // zone lacks. The zone's data is read for a name not asked for yet.
@@ -2140,97 +2158,63 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
     const auto keptIDs   = keptKey("IDs asked for", zoneName);
     auto       asked     = findKept<AskedIDs>(keptIDs).value_or(AskedIDs{});
     const auto askedOnce = asked.size();
-    auto       all       = std::optional<IDLookup>{};
-    IDLookup   lookup;
-    const auto need = [&](const std::string& name)
+
+    const auto findIds = [&](const std::string& name, const Maybe<std::string>& overlay) -> const std::vector<uint32>*
     {
-        if (!asked.contains(name))
+        const auto key   = fmt::format("{}/{}", overlay.value_or(""), name);
+        auto       found = asked.find(key);
+        if (found == asked.end())
         {
-            if (!all)
-            {
-                all = readIDLookup(zoneId, preloaded);
-            }
-            asked[name] = all->contains(name) ? (*all)[name] : std::vector<uint32>{};
+            const auto* ids = readIds(name, overlay);
+            found           = asked.emplace(key, ids ? *ids : std::vector<uint32>{}).first;
         }
-        if (!asked[name].empty())
-        {
-            lookup[name] = asked[name];
-        }
+
+        return found->second.empty() ? nullptr : &found->second;
     };
 #else
-    auto       lookup = readIDLookup(zoneId, preloaded);
-    const auto need   = [](const std::string&)
-    {
-    };
+    const auto& findIds = readIds;
 #endif
-
-    // Update GetFirstID to use this new lookup
 
     lua.set_function(
         "GetFirstID",
-        [&](const std::string& name) -> Maybe<uint32>
+        [&](const std::string& name, const Maybe<std::string>& overlay) -> Maybe<uint32>
         {
-            need(name);
-            if (lookup.contains(name))
-            {
-                return lookup[name].front();
-            }
-            else
+            const auto* ids = findIds(name, overlay);
+            if (!ids)
             {
                 ShowError(fmt::format("GetFirstID({}) in zone {}: Returning nil", name, zoneName));
                 return std::nullopt;
             }
+
+            return ids->front();
         });
 
     HashMap<std::string, sol::table> idLuaTables;
 
     lua.set_function(
         "GetTableOfIDs",
-        [&](const std::string& name) -> sol::table
+        [&](const std::string& name, const Maybe<std::string>& overlay) -> sol::table
         {
-            // Is it already built and cached: return it
-            if (idLuaTables.contains(name))
+            const auto cacheKey = fmt::format("{}/{}", overlay.value_or(""), name);
+            if (const auto cached = idLuaTables.find(cacheKey); cached != idLuaTables.end())
             {
-                return idLuaTables[name];
+                return cached->second;
             }
-            need(name);
 
-            // If we have no entries, bail out and return nil
-            if (!lookup.contains(name))
+            const auto* ids = findIds(name, overlay);
+            if (!ids)
             {
                 ShowError(fmt::format("GetTableOfIDs({}) in zone {}: Returning nil", name, zoneName));
                 return sol::lua_nil;
             }
 
-            // Otherwise, let's start building it and then cache it
             auto table = lua.create_table();
-
-            auto entriesVec = lookup[name];
-            if (entriesVec.empty())
+            for (const auto id : *ids)
             {
-                ShowError(fmt::format("GetTableOfIDs({}) in zone {}: Returning empty table", name, zoneName));
-                return table;
+                table.add(id);
             }
 
-            // Look up all that match name
-            for (const auto& [lookupName, lookupVec] : lookup)
-            {
-                if (name == lookupName)
-                {
-                    for (const auto& entryId : lookupVec)
-                    {
-                        table.add(entryId);
-                    }
-                }
-            }
-
-            if (table.empty())
-            {
-                ShowError(fmt::format("GetTableOfIDs({}) in zone {}: Tried to look do ID lookup, but found nothing.", name, zoneName));
-            }
-
-            // Add to cache
-            idLuaTables[name] = table;
+            idLuaTables[cacheKey] = table;
 
             return table;
         });
@@ -2255,14 +2239,14 @@ void PopulateIDLookups(const xi::ZoneId zoneId, const std::string& zoneName, con
 
     lua.set_function(
         "GetFirstID",
-        [&](const std::string& name) -> void
+        [&](const std::string& name, const Maybe<std::string>& overlay)
         {
             ShowWarning("GetFirstID is designed to be used at load/reload-time only!");
         });
 
     lua.set_function(
         "GetTableOfIDs",
-        [&](const std::string& name, Maybe<int> optRange) -> void
+        [&](const std::string& name, const Maybe<std::string>& overlay)
         {
             ShowWarning("GetTableOfIDs is designed to be used at load/reload-time only!");
         });
@@ -3268,8 +3252,9 @@ auto SpawnMob(uint32 mobid, const sol::object& arg2, const sol::object& arg3) ->
 
         if (arg3.is<uint32>())
         {
-            PMob->m_RespawnTime  = std::chrono::seconds(arg3.as<uint32>());
-            PMob->m_AllowRespawn = true;
+            PMob->m_RespawnTime        = std::chrono::seconds(arg3.as<uint32>());
+            PMob->m_AllowRespawn       = true;
+            PMob->m_RespawnSetByScript = true; // (XI: Forever Offline) a script's own wait: left as it is (spawn_handler.cpp)
         }
         else
         {
@@ -3474,7 +3459,7 @@ void OnZoneInitialize(const xi::ZoneId ZoneID)
     }
 
     auto name     = PZone->getName();
-    auto filename = fmt::format("./scripts/zones/{}/Zone.lua", name);
+    auto filename = GetZoneScriptPath(name);
 
     ShowTraceFmt("luautils::OnZoneInitialize: {}", name);
 
@@ -3502,7 +3487,7 @@ void OnZoneTick(CZone* PZone)
     TracyZoneScoped;
 
     auto name     = PZone->getName();
-    auto filename = fmt::format("./scripts/zones/{}/Zone.lua", name);
+    auto filename = GetZoneScriptPath(name);
 
     ShowTraceFmt("luautils::OnZoneTick: {}", name);
 
@@ -3518,6 +3503,90 @@ void OnZoneTick(CZone* PZone)
         sol::error err = result;
         ShowError("luautils::onZoneTick: %s", err.what());
     }
+}
+
+void ConflictSetup(ConflictInstance* instance)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.setupConflict", CLuaConflict(instance), instance->GetSettings().isScheduled);
+}
+
+void ConflictCleanup(ConflictInstance* instance)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.cleanupConflict", CLuaConflict(instance));
+}
+
+void ConflictUpdateRookState(ConflictInstance* instance)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.updateRookState", CLuaConflict(instance), instance->HasOpenRooks());
+}
+
+auto ConflictGetRookIds(ConflictInstance* instance) -> std::vector<uint32>
+{
+    TracyZoneScoped;
+
+    const auto rookIds = callGlobal<sol::table>("xi.conflict.getRookIds", CLuaConflict(instance), instance->GetRookCount());
+    if (!rookIds.valid())
+    {
+        return {};
+    }
+
+    auto ids = std::vector<uint32>();
+    ids.reserve(rookIds.size());
+
+    for (const auto& [key, value] : rookIds)
+    {
+        if (value.is<uint32>())
+        {
+            ids.emplace_back(value.as<uint32>());
+        }
+    }
+
+    return ids;
+}
+
+auto ConflictDistributeInitialItems(CCharEntity* PChar) -> bool
+{
+    TracyZoneScoped;
+
+    return callGlobal<bool>("xi.conflict.distributeInitialItems", CLuaBaseEntity(PChar));
+}
+
+void ConflictGameHint(CCharEntity* PChar)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.showGameHint", CLuaBaseEntity(PChar));
+}
+
+void ConflictReturnToCamp(CCharEntity* PChar)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.onReturnToCamp", CLuaBaseEntity(PChar));
+}
+
+void OnConflictGateBreach(ConflictEntry* entry, conflict::Timeline* timeline, const ShortGateBreach shortGateBreach, const HadGateBreach alreadyHad)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.onConflictGateBreach",
+                     CLuaConflictEntry(entry),
+                     CLuaTimeline(timeline, conflict::GetCurrentVanaTimestamp()),
+                     static_cast<bool>(shortGateBreach),
+                     static_cast<bool>(alreadyHad));
+}
+
+void OnConflictQuarry(CCharEntity* PChar)
+{
+    TracyZoneScoped;
+
+    callGlobal<void>("xi.conflict.onConflictQuarry", CLuaBaseEntity(PChar));
 }
 
 void OnGameIn(CCharEntity* PChar, bool zoning)
@@ -3559,7 +3628,7 @@ void OnZoneIn(CCharEntity* PChar)
     }
 
     auto name     = destinationZone->getName();
-    auto filename = fmt::format("./scripts/zones/{}/Zone.lua", name);
+    auto filename = GetZoneScriptPath(name);
 
     ShowTraceFmt("luautils::OnZoneIn: {}: {} -> {}", PChar->getName(), prevZoneStr, name);
 
@@ -3602,7 +3671,7 @@ void AfterZoneIn(CBaseEntity* PChar)
     TracyZoneScoped;
 
     auto name     = PChar->loc.zone->getName();
-    auto filename = fmt::format("./scripts/zones/{}/Zone.lua", name);
+    auto filename = GetZoneScriptPath(name);
 
     ShowTraceFmt("luautils::AfterZoneIn: {} ({})", PChar->getName(), name);
 
@@ -3623,7 +3692,7 @@ void OnZoneOut(CCharEntity* PChar)
     TracyZoneScoped;
 
     auto name     = PChar->loc.zone->getName();
-    auto filename = fmt::format("./scripts/zones/{}/Zone.lua", name);
+    auto filename = GetZoneScriptPath(name);
 
     ShowTraceFmt("luautils::OnZoneOut: {} ({})", PChar->getName(), name);
 
@@ -3652,7 +3721,7 @@ void OnTriggerAreaEnter(CCharEntity* PChar, const std::unique_ptr<ITriggerArea>&
     }
     else
     {
-        filename = std::string("./scripts/zones/") + PChar->loc.zone->getName() + "/Zone.lua";
+        filename = GetZoneScriptPath(PChar->loc.zone->getName());
     }
 
     // player may be entering because of an earlier event (event that changes position)
@@ -3990,7 +4059,7 @@ void OnAdditionalEffect(CBattleEntity* PAttacker, CBattleEntity* PDefender, acti
         auto name          = PAttacker->getName();
         onAdditionalEffect = lua[sol::create_if_nil]["xi"]["zones"][zone]["mobs"][name]["onAdditionalEffect"];
     }
-    else if (PAttacker->objtype == TYPE_PET && static_cast<CPetEntity*>(PAttacker)->getPetType() == PET_TYPE::AUTOMATON)
+    else if (PAttacker->objtype == TYPE_PET && static_cast<CPetEntity*>(PAttacker)->getPetType() == xi::PetType::Automaton)
     {
         onAdditionalEffect = lua[sol::create_if_nil]["xi"]["pets"]["automaton"]["onAdditionalEffectAttack"];
     }
@@ -5925,7 +5994,7 @@ auto OnPetAbility(CBaseEntity* PTarget, CBaseEntity* PMob, CMobSkill* PMobSkill,
     if (PMob->objtype == TYPE_PET && settings::get<bool>("map.SKILLUP_BLOODPACT"))
     {
         CPetEntity* PPet = static_cast<CPetEntity*>(PMob);
-        if (auto* PMaster = dynamic_cast<CCharEntity*>(PPet->PMaster); PPet->getPetType() == PET_TYPE::AVATAR && PMaster)
+        if (auto* PMaster = dynamic_cast<CCharEntity*>(PPet->PMaster); PPet->getPetType() == xi::PetType::Avatar && PMaster)
         {
             if (PMaster->GetMJob() == xi::Job::SMN)
             {
@@ -5957,7 +6026,7 @@ auto OnPetAbility(CBaseEntity* PTarget, CPetEntity* PPet, CPetSkill* PPetSkill, 
         return 0;
     }
 
-    if (auto* PMaster = dynamic_cast<CCharEntity*>(PPet->PMaster); PPet->getPetType() == PET_TYPE::AVATAR && PMaster)
+    if (auto* PMaster = dynamic_cast<CCharEntity*>(PPet->PMaster); PPet->getPetType() == xi::PetType::Avatar && PMaster)
     {
         if (PMaster->GetMJob() == xi::Job::SMN)
         {
@@ -6122,16 +6191,14 @@ void Terminate()
     std::exit(1);
 }
 
-auto GetCachedInstanceScript(uint16 instanceId) -> sol::table
+auto GetCachedInstanceScript(const xi::ZoneId zoneId, const std::string& name) -> sol::table
 {
     TracyZoneScoped;
 
-    auto instanceData = instanceutils::GetInstanceData(instanceId);
-
-    auto instanceScript = GetLuaObjectFromFilename(instanceData.filename);
+    auto instanceScript = GetLuaObjectFromFilename(instanceutils::GetScriptPath(zoneId, name));
     if (!instanceScript.valid())
     {
-        ShowError("luautils::GetCachedInstanceScript: Could not retrieve Lua object for instance %d", instanceId);
+        ShowErrorFmt("GetCachedInstanceScript: Could not retrieve Lua object for instance '{}' in zone {}", name, static_cast<uint16>(zoneId));
         return sol::lua_nil;
     }
 
@@ -6170,8 +6237,7 @@ void AfterInstanceRegister(CBaseEntity* PChar)
 
     TracyZoneScoped;
 
-    auto instanceData          = instanceutils::GetInstanceData(PChar->PInstance->GetID());
-    auto afterInstanceRegister = getCachedFileFunction(instanceData.filename, "afterInstanceRegister");
+    auto afterInstanceRegister = getCachedFileFunction(PChar->PInstance->scriptPath(), "afterInstanceRegister");
     if (!afterInstanceRegister.valid())
     {
         return;
@@ -6212,9 +6278,7 @@ void OnInstanceTimeUpdate(CZone* PZone, CInstance* PInstance, uint32 seconds)
 {
     TracyZoneScoped;
 
-    auto instanceData = instanceutils::GetInstanceData(PInstance->GetID());
-
-    auto onInstanceTimeUpdate = getCachedFileFunction(instanceData.filename, "onInstanceTimeUpdate");
+    auto onInstanceTimeUpdate = getCachedFileFunction(PInstance->scriptPath(), "onInstanceTimeUpdate");
     if (!onInstanceTimeUpdate.valid())
     {
         return;
@@ -6232,9 +6296,7 @@ void OnInstanceFailure(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto instanceData = instanceutils::GetInstanceData(PInstance->GetID());
-
-    auto onInstanceFailure = getCachedFileFunction(instanceData.filename, "onInstanceFailure");
+    auto onInstanceFailure = getCachedFileFunction(PInstance->scriptPath(), "onInstanceFailure");
     if (!onInstanceFailure.valid())
     {
         return;
@@ -6258,9 +6320,7 @@ void OnInstanceCreatedCallback(CCharEntity* PChar, CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto instanceData = instanceutils::GetInstanceData(PInstance->GetID());
-
-    auto onInstanceCreatedCallback = getCachedFileFunction(instanceData.filename, "onInstanceCreatedCallback");
+    auto onInstanceCreatedCallback = getCachedFileFunction(PInstance->scriptPath(), "onInstanceCreatedCallback");
     if (!onInstanceCreatedCallback.valid())
     {
         ShowError("luautils::OnInstanceCreatedCallback: undefined procedure onInstanceCreatedCallback");
@@ -6279,8 +6339,7 @@ void OnInstanceCreated(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto instanceData      = instanceutils::GetInstanceData(PInstance->GetID());
-    auto onInstanceCreated = getCachedFileFunction(instanceData.filename, "onInstanceCreated");
+    auto onInstanceCreated = getCachedFileFunction(PInstance->scriptPath(), "onInstanceCreated");
     if (!onInstanceCreated.valid())
     {
         return;
@@ -6298,8 +6357,7 @@ void OnInstanceProgressUpdate(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto instanceData             = instanceutils::GetInstanceData(PInstance->GetID());
-    auto onInstanceProgressUpdate = getCachedFileFunction(instanceData.filename, "onInstanceProgressUpdate");
+    auto onInstanceProgressUpdate = getCachedFileFunction(PInstance->scriptPath(), "onInstanceProgressUpdate");
     if (!onInstanceProgressUpdate.valid())
     {
         return;
@@ -6318,8 +6376,7 @@ void OnInstanceStageChange(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto instanceData          = instanceutils::GetInstanceData(PInstance->GetID());
-    auto onInstanceStageChange = getCachedFileFunction(instanceData.filename, "onInstanceStageChange");
+    auto onInstanceStageChange = getCachedFileFunction(PInstance->scriptPath(), "onInstanceStageChange");
     if (!onInstanceStageChange.valid())
     {
         return;
@@ -6337,8 +6394,7 @@ void OnInstanceComplete(CInstance* PInstance)
 {
     TracyZoneScoped;
 
-    auto instanceData       = instanceutils::GetInstanceData(PInstance->GetID());
-    auto onInstanceComplete = getCachedFileFunction(instanceData.filename, "onInstanceComplete");
+    auto onInstanceComplete = getCachedFileFunction(PInstance->scriptPath(), "onInstanceComplete");
     if (!onInstanceComplete.valid())
     {
         return;
@@ -6370,6 +6426,13 @@ auto GetElevatorState(const xi::Elevator elevatorID) -> int16
     }
 
     return -1;
+}
+
+auto GetVoyageDeparture(const xi::ZoneId zoneId) -> Maybe<uint32>
+{
+    TracyZoneScoped;
+
+    return ShipHandler::getInstance()->departureAt(zoneutils::GetZone(zoneId), earth_time::vanadiel_timestamp());
 }
 
 auto GetServerVariable(const std::string& name) -> int32
@@ -6781,7 +6844,7 @@ auto GetAbility(uint16 id) -> CAbility*
 {
     TracyZoneScoped;
 
-    return ability::GetAbility(id);
+    return ability::GetAbility(static_cast<xi::JobAbility>(id));
 }
 
 auto GetSpell(xi::Spell id) -> CSpell*
@@ -6855,6 +6918,31 @@ void OnPlayerLevelDown(CCharEntity* PChar)
     TracyZoneScoped;
 
     callGlobal<void>("xi.player.onPlayerLevelDown", PChar);
+}
+
+// XI: Forever Offline (2026-12-19, Discord Euthice): does this character keep its level at a fall? Asked by
+// charutils::DelExperiencePoints only when the fall would cost a level. Lua answers (modules/custom/v2/member.lua
+// xi.v2.member.keepsLevel: a squad mate's body with the perk "Never lose a level" on). No answer, or an error, is false:
+// the game's own rule.
+auto KeepsLevelOnFall(CCharEntity* PChar) -> bool
+{
+    TracyZoneScoped;
+
+    auto func = detail::findGlobalLuaFunction("xi.v2.member.keepsLevel");
+    if (!func.valid())
+    {
+        return false;
+    }
+
+    const auto result = func(PChar);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::KeepsLevelOnFall: %s", err.what());
+        return false;
+    }
+
+    return result.get_type() == sol::type::boolean && result.get<bool>();
 }
 
 void OnPlayerMount(CCharEntity* PChar)
@@ -6936,7 +7024,7 @@ auto LoadEventScript(CCharEntity* PChar, const char* functionName) -> sol::funct
         }
     }
 
-    const auto zoneFilename = fmt::format("./scripts/zones/{}/Zone.lua", PChar->loc.zone->getName());
+    const auto zoneFilename = GetZoneScriptPath(PChar->loc.zone->getName());
     if (auto funcFromZone = getCachedFileFunction(zoneFilename, functionName); funcFromZone.valid())
     {
         return funcFromZone;
@@ -7269,21 +7357,25 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
     }
     else
     {
-        auto groupId     = table.get_or<uint32>("groupId", 0);
-        auto groupZoneId = static_cast<xi::ZoneId>(table.get_or<uint32>("groupZoneId", 0));
+        const auto  templateName = table.get_or<std::string>("template", "");
+        const auto  templateZone = static_cast<xi::ZoneId>(table.get_or<uint16>("templateZone", PZone->GetID()));
+        const auto* mobTemplate  = mobutils::GetTemplate(templateZone, templateName);
+        if (!mobTemplate)
+        {
+            ShowErrorFmt("insertDynamicEntity: zone {} has no mob template '{}'", static_cast<uint16>(templateZone), templateName);
+            return nullptr;
+        }
 
-        PEntity = mobutils::InstantiateDynamicMob(groupId, groupZoneId, PZone->GetID());
+        auto* PMob       = new CMobEntity();
+        PMob->name       = mobTemplate->Data.Name;
+        PMob->m_minLevel = mobTemplate->Data.MinLevel;
+        PMob->m_maxLevel = mobTemplate->Data.MaxLevel;
+        mobutils::ApplyTemplate(PMob, *mobTemplate);
+
+        PEntity = PMob;
     }
 
-    // This can happen if the Target's Zone ID is invalid.
-    if (PEntity == nullptr)
-    {
-        ShowWarning("Failed to insert Dynamic Entity.");
-        return nullptr;
-    }
-
-    // NOTE: Mob allegiance is the default for NPCs
-    PEntity->allegiance = static_cast<xi::Allegiance>(table.get_or<uint8>("allegiance", xi::Allegiance::Mob));
+    PEntity->allegiance = static_cast<xi::Allegiance>(table.get_or<uint8>("allegiance", PEntity->allegiance));
 
     if (PInstance)
     {
@@ -7308,7 +7400,7 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
                     PEntity->getName(),
                     PZone->getName());
 
-        // If the name hasn't been provided, use "DefaultName" for NPCs, and whatever comes from the mob_pool for Mobs
+        // If the name hasn't been provided, use "DefaultName" for NPCs, and the template's name for Mobs
         name = PEntity->name;
     }
 
@@ -7381,13 +7473,13 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
         }
 
         // Allow for overrides of defaults on TYPE_MOB
-        // If no value is specified, mob_groups.sql values are used
+        // fields left out keep the template's values
         const auto minLevel = table["minLevel"].get_or<uint8>(0);
         if (minLevel > 0)
         {
             PMob->m_minLevel = minLevel;
         }
-        else
+        else if (PMob->m_minLevel == 0)
         {
             // If there is no level set default to 255
             ShowError("luautils::GenerateDynamicEntity: No minLevel set for mob %s in zone %s. Defaulting to 255.", PMob->name.c_str(), PZone->getName().c_str());
@@ -7399,17 +7491,11 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
         {
             PMob->m_maxLevel = maxLevel;
         }
-        else
+        else if (PMob->m_maxLevel == 0)
         {
             // If there is no level set default to 255
             ShowError("luautils::GenerateDynamicEntity: No maxLevel set for mob %s in zone %s. Defaulting to 255.", PMob->name.c_str(), PZone->getName().c_str());
             PMob->m_maxLevel = 255;
-        }
-
-        const auto dropId = table["dropId"].get_or<uint16>(0);
-        if (dropId > 0)
-        {
-            PMob->m_DropID = dropId;
         }
 
         const auto skillList = table["skillList"].get_or<uint16>(0);
@@ -7419,8 +7505,8 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
             PMob->setMobMod(xi::MobMod::SkillList, skillList);
         }
 
-        const auto spellList = table["spellList"].get_or<uint16>(0);
-        if (spellList > 0)
+        const auto spellList = static_cast<xi::MobSpellList>(table["spellList"].get_or<uint16>(0));
+        if (spellList != xi::MobSpellList::None)
         {
             mobutils::SetSpellList(PMob, spellList);
         }
@@ -7435,8 +7521,9 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
                             PZone->getName().c_str());
             }
 
-            PMob->m_RespawnTime  = std::chrono::seconds(respawn);
-            PMob->m_AllowRespawn = true;
+            PMob->m_RespawnTime        = std::chrono::seconds(respawn);
+            PMob->m_AllowRespawn       = true;
+            PMob->m_RespawnSetByScript = true; // (XI: Forever Offline) a script's own wait: left as it is (spawn_handler.cpp)
         }
         else
         {
@@ -7463,20 +7550,7 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
 
         luautils::OnEntityLoad(PMob);
 
-        luautils::OnMobInitialize(PMob);
-        if (PInstance)
-        {
-            PInstance->FindPartyForMob(PMob);
-        }
-        else
-        {
-            PZone->FindPartyForMob(PMob);
-        }
-        luautils::ApplyMixins(PMob);
-        luautils::ApplyZoneMixins(PMob);
-
-        PMob->saveModifiers();
-        PMob->saveMobModifiers();
+        mobutils::RunInitScripts(PMob);
 
         PMob->m_isAggroable = table["isAggroable"].get_or(false);
 
@@ -7500,6 +7574,24 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
     PEntity->updatemask |= UPDATE_ALL_CHAR;
 
     return PEntity;
+}
+
+// The Ballista match the calendar puts on next, which is today's if today is a match day.
+auto GetNextBallistaInfo() -> sol::table
+{
+    const auto& settings = conflictutils::GetNextBallistaSettings();
+
+    auto info = lua.create_table();
+
+    info["zoneId"]    = std::to_underlying(settings.zoneId);
+    info["nation1"]   = toNation(settings.team1);
+    info["nation2"]   = toNation(settings.team2);
+    info["type"]      = std::to_underlying(settings.type);
+    info["levelCap"]  = settings.levelCap;
+    info["signupFee"] = settings.signupFee;
+    info["startTime"] = settings.matchStart;
+
+    return info;
 }
 
 // Fishing Contest utilities

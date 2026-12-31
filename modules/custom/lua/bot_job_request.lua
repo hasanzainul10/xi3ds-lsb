@@ -37,6 +37,8 @@ local JOB =
     PLD = xi.job.PLD, DRK = xi.job.DRK, BST = xi.job.BST, BRD = xi.job.BRD, RNG = xi.job.RNG,
     SAM = xi.job.SAM, NIN = xi.job.NIN, DRG = xi.job.DRG, SMN = xi.job.SMN, BLU = xi.job.BLU, COR = xi.job.COR,
     PUP = xi.job.PUP,
+    -- (2026-12-27) the optional jobs: asked for and listed only while their switch is on (jobOpen)
+    DNC = 19, SCH = 20, GEO = 21, RUN = 22,
 }
 local ALIAS = { PAL = 'PLD' }
 local NAMES = {}
@@ -50,6 +52,15 @@ local V = { holder = '[BotJob]Holder', untilAt = '[BotJob]Until', main = '[BotJo
 local okJobs, jobs = pcall(require, 'modules/custom/lua/bots_jobs')
 if not okJobs or type(jobs) ~= 'table' then
     jobs = nil
+end
+
+-- the era's 18 jobs always; an optional job with its switch (bots_jobs.lua J.open)
+local function jobOpen(job)
+    if job == nil or job <= 18 then
+        return job ~= nil
+    end
+
+    return jobs ~= nil and type(jobs.open) == 'function' and jobs.open(job) == true
 end
 
 local okGear, gear = pcall(require, 'modules/custom/lua/bots_gear')
@@ -102,7 +113,8 @@ local function parseJob(text)
 
     local key = string.upper(text)
     key = ALIAS[key] or key
-    return JOB[key]
+    local job = JOB[key]
+    return jobOpen(job) and job or nil
 end
 
 local function jobText(bot)
@@ -119,8 +131,8 @@ local function levelledList(bot)
     local list = {}
     -- (2026-12-02 test) jobs it has played: past level 1 (every basic job starts there), and the one it is on now
     local main = bot:getMainJob()
-    for job = 1, 18 do
-        if hasJob(bot, job) and (jobLevel(bot, job) > 1 or job == main) then
+    for job = 1, 22 do
+        if jobOpen(job) and hasJob(bot, job) and (jobLevel(bot, job) > 1 or job == main) then
             list[#list + 1] = { job = job, lvl = jobLevel(bot, job) }
         end
     end
@@ -350,10 +362,11 @@ local CAPITAL = {
     [2] = { 9, -2, 0, 0, 241 },              -- Windurst Woods #1
 }
 
--- seconds until it is back: the squad call timer (launcher "Squad call timer", as after a death)
+-- seconds until it is back: the call/death timer (launcher "Call/death timer"). (2026-12-19, the owner's call/death timer
+-- decisions) without the town rule: the trip to its capital is travel even when its player stands in a town
 function api.tripSeconds()
     local ok, sec = pcall(function()
-        return xi.bots.backWaitSec()
+        return xi.callTimer.baseSeconds()
     end)
 
     return (ok and tonumber(sec)) or 300
@@ -365,9 +378,24 @@ function api.tripText()
     return m <= 0 and 'a moment' or string.format('about %d min', m)
 end
 
--- true when this request would send the bot to town first: in the field, and in the asker's party
+-- (2026-12-14) true for a member whose jobs its owner chooses (a squadmate on a body: xi.v2.member.control 'job', design
+-- 3.2): its jobs are changed in its squad record (recordRequest below), and the record says when the body follows
+-- (2026-12-15) only with alliances switched on: off, every body changes jobs as a bot does, as in the release
+local function ownerChoosesJobs(bot)
+    if
+        not (xi.v2 and xi.v2.member and type(xi.v2.member.control) == 'function') or
+        not (xi.v2.party and type(xi.v2.party.alliancesOn) == 'function' and xi.v2.party.alliancesOn())
+    then
+        return false
+    end
+
+    return xi.v2.member.control(bot, 'job') == 'owner'
+end
+
+-- true when this request would send the bot to town first: in the field, and in the asker's party (never a member whose
+-- jobs its owner chooses: its record changes anywhere, and the body follows by the "Changing jobs anywhere" perk)
 function api.needsTrip(player, bot)
-    return player ~= nil and not api.canChangeHere(bot) and inParty(bot, player:getID())
+    return player ~= nil and not api.canChangeHere(bot) and inParty(bot, player:getID()) and not ownerChoosesJobs(bot)
 end
 
 local function goToTown(bot)
@@ -378,7 +406,10 @@ local function goToTown(bot)
 
     local d = CAPITAL[nation] or CAPITAL[0]
     -- back to the party once the call timer has run from now (at least a few seconds, so it changes first)
-    bot:setCharVar('[Bot]BackAt', os.time() + math.max(10, api.tripSeconds()))
+    -- (2026-12-19, the owner) marked as a trip ([Bot]JobTrip = the same time): entering a town does not end it (call_timer.lua)
+    local back = os.time() + math.max(10, api.tripSeconds())
+    bot:setCharVar('[Bot]BackAt', back)
+    bot:setCharVar('[Bot]JobTrip', back)
     if xi.navguard and type(xi.navguard.setPos) == 'function' then
         xi.navguard.setPos(bot, d[1], d[2], d[3], d[4], d[5], { x = d[1], y = d[2], z = d[3], rot = d[4] })
     else
@@ -512,6 +543,14 @@ function api.requestSell(player, bot)
         return false, 'off'
     end
 
+    -- (2026-12-15, Discord Syfin / the owner) a squad mate's body never goes on a sell trip: its bag is the squad's, kept by the
+    -- recruit kit (squad_recruit_kit.lua K.squadBag, K.bagKeep)
+    local recruits = rawget(xi, 'recruits')
+    local kit = type(recruits) == 'table' and rawget(recruits, 'kit') or nil
+    if type(kit) == 'table' and type(kit.squadBag) == 'function' and select(2, pcall(kit.squadBag, bot)) == true then
+        return false, 'off'
+    end
+
     local code = busyNow(bot)
     if code == 'busy' or code == 'battlefield' then
         return false, code
@@ -603,8 +642,112 @@ local function apply(player, bot, main, sub)
     }
 end
 
--- player asks bot for main/sub. Returns ok, code, { lines }. code: 'done' | 'queued' | a refusal code
+-- (2026-12-14) A member whose jobs its owner chooses (a squadmate on a body: xi.v2.member.control 'job', design 3.2) has
+-- its jobs in its squad record, and the record builds the body (squad_recruits.lua applyRecord). A change made on the
+-- character alone was put back by the record within a minute. So the request changes the record, by the same code as
+-- !squad job and !squad sub (their checks and their lines: an advanced job its owner has not unlocked is refused there),
+-- and the body is built from it at once (in a town, or anywhere with the "Changing jobs anywhere" perk; else at its next
+-- town). No hold: there is nothing to give back. Returns ok, code, { lines } as api.request.
+local function recordRequest(player, bot, main, sub)
+    local mateId, ownerId = nil, nil
+    if xi.v2 and xi.v2.member and type(xi.v2.member.cardOf) == 'function' then
+        mateId, ownerId = xi.v2.member.cardOf(bot)
+    end
+
+    if not mateId then
+        return false, 'notowner', { string.format('%s\'s jobs are its owner\'s to choose.', bot:getName()) }
+    elseif player:getID() ~= ownerId then
+        return false, 'notowner', { string.format('%s is another player\'s squadmate: its jobs are theirs to choose.', bot:getName()) }
+    end
+
+    clearHold(bot) -- (one left from before: the record is its one home, nothing to go back to)
+    local function row()
+        local okS, squad = pcall(GetSquad, ownerId)
+        for _, m in pairs(okS and type(squad) == 'table' and squad or {}) do
+            if type(m) == 'table' and m.id == mateId then
+                return m
+            end
+        end
+
+        return nil
+    end
+
+    local mate = row()
+    if not mate or type(xi.v2.party.command) ~= 'function' then
+        return false, 'off', { string.format('%s\'s squad record could not be read now; try !squad job.', bot:getName()) }
+    end
+
+    -- no sub job asked: as for a bot (api.check), it keeps its sub, or takes its old main when the sub is the new main. A sub
+    -- asked that is the new main is no sub (the record's own rule: !squad job drops a sub equal to the main)
+    local mjob, sjob = tonumber(mate.mjob) or 0, tonumber(mate.sjob) or 0
+    local wantSub = sub
+    if wantSub == nil then
+        wantSub = (sjob == main) and mjob or sjob
+    elseif wantSub == main then
+        wantSub = 0
+    end
+
+    if main == mjob and wantSub == sjob then
+        return false, 'already', { string.format('%s is %s already.', bot:getName(), jobText(bot)) }, { main = mjob, sub = sjob }
+    end
+
+    -- (2026-12-14, soak S: "go war/pld" made her WAR with no sub, and she said "war/pld now") the request is checked whole
+    -- before anything changes: a job the record cannot take refuses all of it, with why
+    local allowed = type(xi.v2.party.jobAllowed) == 'function' and xi.v2.party.jobAllowed or nil
+    for _, ask in ipairs({ { main, 'job' }, { wantSub, 'sub' } }) do
+        local why = (allowed ~= nil and ask[1] ~= 0) and allowed(player, mate, ask[1], ask[2]) or nil
+        if why ~= nil then
+            print(string.format('[BotJob] %s: %s refused by its squad record (%s), asked by %s', bot:getName(), NAMES[ask[1]] or '?', why, player:getName()))
+            return false, 'locked', { string.format('%s stays %s: %s.', bot:getName(), jobText(bot), why) },
+                { main = mjob, sub = sjob, job = ask[1], why = why }
+        end
+    end
+
+    if main ~= mjob then
+        xi.v2.party.command(player, 'job', mate.slot, NAMES[main])
+        mate = row() or mate
+    end
+
+    if
+        (tonumber(mate.mjob) or 0) == main and
+        wantSub ~= (tonumber(mate.sjob) or 0)
+    then
+        xi.v2.party.command(player, 'sub', mate.slot, wantSub ~= 0 and NAMES[wantSub] or 'none')
+        mate = row() or mate
+    end
+
+    -- what the record says now: the answer names these jobs, never the words of the request
+    local now = { main = tonumber(mate.mjob) or 0, sub = tonumber(mate.sjob) or 0 }
+    local want = string.format('%s%s', NAMES[now.main] or '?', now.sub ~= 0 and string.format('/%s', NAMES[now.sub] or '?') or '')
+    if now.main ~= main then
+        return false, 'nojob', { string.format('%s stays %s: its squad record can\'t take %s.', bot:getName(), jobText(bot), NAMES[main] or '?') }, now
+    end
+
+    local before = jobText(bot)
+    if xi.recruits and type(xi.recruits.rebuild) == 'function' then
+        pcall(xi.recruits.rebuild, bot)
+    end
+
+    bot:setCharVar(LAST, os.time())
+    print(string.format('[BotJob] %s: record %s -> %s, body %s -> %s, asked by %s', bot:getName(),
+        string.format('%s%s', NAMES[mjob] or '?', sjob ~= 0 and string.format('/%s', NAMES[sjob] or '?') or ''), want, before, jobText(bot), player:getName()))
+    if
+        bot:getMainJob() == now.main and
+        bot:getSubJob() == now.sub
+    then
+        return true, 'done', { string.format('%s is now %s (was %s), in its squad record too.', bot:getName(), jobText(bot), before) }, now
+    end
+
+    return true, 'queued', { string.format('%s will change to %s the next time it is in a town (its squad record says %s now).', bot:getName(), want, want) }, now
+end
+
+-- player asks bot for main/sub. Returns ok, code, { lines }, jobs. code: 'done' | 'queued' | a refusal code. jobs:
+-- { main, sub } it has (or will have) after the request, for the member's answer; for 'locked' also { job, why }
 function api.request(player, bot, main, sub)
+    if ownerChoosesJobs(bot) then
+        return recordRequest(player, bot, main, sub)
+    end
+
     local code, why, useSub = api.check(bot, main, sub)
     if code then
         return false, code, { why }
@@ -620,7 +763,8 @@ function api.request(player, bot, main, sub)
         pending[bot:getID()] = { kind = 'change', playerId = player:getID(), playerName = player:getName(), main = main, sub = useSub, at = os.time(), soon = true }
         print(string.format('[BotJob] %s: change to %s queued for %s (changed job just now)', bot:getName(),
             string.format('%s%s', NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or ''), player:getName()))
-        return true, 'soon', { string.format('%s will change to %s%s in a few seconds.', bot:getName(), NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or '') }
+        return true, 'soon', { string.format('%s will change to %s%s in a few seconds.', bot:getName(), NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or '') },
+            { main = main, sub = useSub }
     end
 
     if api.needsTrip(player, bot) then
@@ -628,7 +772,8 @@ function api.request(player, bot, main, sub)
         local want = string.format('%s%s', NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or '')
         print(string.format('[BotJob] %s: going to town to change to %s for %s (back in %d s)', bot:getName(), want, player:getName(), api.tripSeconds()))
         goToTown(bot)
-        return true, 'trip', { string.format('%s heads back to town to change to %s; back in %s.', bot:getName(), want, api.tripText()) }
+        return true, 'trip', { string.format('%s heads back to town to change to %s; back in %s.', bot:getName(), want, api.tripText()) },
+            { main = main, sub = useSub }
     end
 
     if not api.canChangeHere(bot) then
@@ -636,11 +781,12 @@ function api.request(player, bot, main, sub)
         print(string.format('[BotJob] %s: change to %s queued for %s (not in a town or at a Nomad Moogle)', bot:getName(),
             string.format('%s%s', NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or ''), player:getName()))
         return true, 'queued', { string.format('%s will change to %s%s when it is next in a town or at a Nomad Moogle. (!botjob %s cancel)',
-            bot:getName(), NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or '', bot:getName()) }
+            bot:getName(), NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or '', bot:getName()) }, { main = main, sub = useSub }
     end
 
+    -- (2026-12-14) the jobs it has after the change, for the answer (never the words of the request)
     local ok, lines = apply(player, bot, main, useSub)
-    return ok, ok and 'done' or 'failed', lines
+    return ok, ok and 'done' or 'failed', lines, { main = bot:getMainJob(), sub = bot:getSubJob() }
 end
 
 -- (kept for callers of the first version) change now, same rules
@@ -656,7 +802,7 @@ end
 
 -- back to the jobs it had. Returns ok, code ('done' | 'queued' | 'notheld' | busy codes), text
 function api.release(bot, player)
-    if bot:getCharVar(V.holder) == 0 then
+    if not api.isHeld(bot) then
         return false, 'notheld', string.format('%s is not holding a job for you.', bot:getName())
     end
 
@@ -769,6 +915,8 @@ local function sweep()
             local player = GetPlayerByID and GetPlayerByID(r.playerId) or nil
             if not bot or not player or t - r.since > RETURN_FOR or not inParty(bot, r.playerId) or bot:getZoneID() == player:getZoneID() then
                 returning[id] = nil
+            elseif xi.callTimer and select(2, xi.callTimer.left(player, id)) == 'fight' then
+                r.since = t -- (2026-12-22, review: travel time) never into a fight, as the zone follow: it waits (bounded there)
             elseif t >= (bot:getCharVar('[Bot]BackAt') or 0) + RETURN_GRACE then
                 returning[id] = nil
                 local pos = player:getPos()
@@ -801,6 +949,7 @@ local function sweep()
             pcall(function()
                 if (bot:getCharVar('[Bot]BackAt') or 0) < t + 15 then
                     bot:setCharVar('[Bot]BackAt', t + 15)
+                    bot:setCharVar('[Bot]JobTrip', t + 15)
                 end
             end)
         end
@@ -860,8 +1009,8 @@ end
 -- { { job = id, name = 'WHM', level = n }, ... } highest first, and the current main/sub text
 function api.describe(bot)
     local out = {}
-    for id = 1, 18 do
-        if hasJob(bot, id) then
+    for id = 1, 22 do
+        if jobOpen(id) and hasJob(bot, id) then
             out[#out + 1] = { job = id, name = NAMES[id], level = jobLevel(bot, id) }
         end
     end
@@ -875,7 +1024,18 @@ end
 
 api.parseJob = parseJob
 api.isHeld = function(bot)
-    return bot:getCharVar(V.holder) ~= 0
+    if bot:getCharVar(V.holder) == 0 then
+        return false
+    end
+
+    -- (2026-12-14) a member whose jobs its owner chooses holds nothing: its squad record is the home of its jobs, and a
+    -- hold left from before would put its old jobs back on the character against the record (recordRequest)
+    if ownerChoosesJobs(bot) then
+        clearHold(bot)
+        return false
+    end
+
+    return true
 end
 
 api.inParty = inParty

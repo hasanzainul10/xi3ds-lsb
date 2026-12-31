@@ -106,11 +106,21 @@ local function newBody(id, name, main, sub, levels)
     b.getSubLvl = function() return b.sub ~= 0 and math.floor(((b.jobs[b.sub] or { level = 1 }).level) / 2) or 0 end
     b.getJobLevel = function(_, job) return (b.jobs[job] or { level = 0 }).level end
     b.unlockJob = function(_, job) if job ~= 0 then b.jobs[job] = b.jobs[job] or { level = 1, exp = 0 } end end
+    function b:getPet()
+        return self.pet
+    end
+
+    function b:despawnPet()
+        self.releasedBy = self.main
+        self.pet = nil
+    end
+
     b.changeJob = function(_, job) b.main = job end
     b.changesJob = function(_, job) b.sub = job end
     b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
     -- as the binding: no argument reads the limit; a limit under its own level is the level it plays at
     b.hasStatusEffect = function() return false end
+    b.updateHealth = function() end
     b.levelRestriction = function(_, n)
         if n == nil then return b.restrict or 0 end
         local own = (b.jobs[b.main] or { level = 1 }).level
@@ -152,7 +162,7 @@ package.preload['modules/module_utils'] = function()
     return true
 end
 
-xi = { recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
+xi = { recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18, alliancesOn = function() return true end }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
 local function load(rel)
     local chunk = assert(loadfile(SERVER .. '/' .. rel))
     return chunk()
@@ -204,15 +214,15 @@ local on = 0
 for name in pairs(M.PERKS) do
     if M.perk(body, name) then on = on + 1 end
 end
-check(on == 0, 'Normal rules: every perk off for a squad mate too')
+check(on == 1 and M.perk(body, 'sharedGear') == true, 'Normal rules: every perk off for a squad mate too, but the squad\'s gear')
 check(preset('nonsense') == 'comforts', 'a preset the server does not know: comforts')
 preset('normal')
 serverVars[M.PERK_VAR .. 'supplies'] = 1
 check(M.perk(body, 'supplies') == true and M.perk(body, 'spells') == false, 'a GM\'s own setting wins over the preset (supplies on)')
 local line = R.perksLine()
-check(line.preset == 'mixed' and line.base == 'normal' and line.on == 'supplies', 'the menu line: mixed, from Normal rules, supplies on')
+check(line.preset == 'mixed' and line.base == 'normal' and line.on == 'supplies,sharedGear', 'the menu line: mixed, from Normal rules, supplies on (and the squad\'s gear)')
 serverVars[M.PERK_VAR .. 'supplies'] = 0
-check(R.perksLine().preset == 'normal' and R.perksLine().on == '-', 'back to the preset: nothing on')
+check(R.perksLine().preset == 'normal' and R.perksLine().on == 'sharedGear', 'back to the preset: only the squad\'s gear')
 owner.getGMLevel = function() return 0 end
 R.command(owner, 'perk', 'spells', 'on')
 check(serverVars[M.PERK_VAR .. 'spells'] == nil and toldAbout('Only a GM'), 'only a GM sets a perk apart')
@@ -223,7 +233,114 @@ R.command(owner, 'perk', 'spells', 'preset')
 check(serverVars[M.PERK_VAR .. 'spells'] == 0 and M.perk(body, 'spells') == false, '!recruit perk spells preset: back to Normal rules')
 told = {}
 R.command(owner, 'perks')
-check(toldAbout('Normal rules') and toldAbout('spells off'), '!recruit perks tells the preset and each perk')
+check(toldAbout('all off') and toldAbout('spells off'), '!recruit perks tells the launcher\'s choice and each perk')
+
+-- ------------------------------------------------------------ 1b. (2026-12-14) the launcher's switch per perk
+local function config(cfg)
+    package.preload[M.CONFIG_PATH] = function() return cfg end
+    package.loaded[M.CONFIG_PATH] = nil
+    return M.reload()
+end
+
+local SWITCHED = { 'supplies', 'spells', 'maxSkills', 'keepLevel', 'fastRest', 'noShare', 'ownerMerits',
+    'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor' }
+local function switches(value, but)
+    local t = {}
+    for _, name in ipairs(SWITCHED) do t[name] = value end
+    if but then t[but] = not value end
+    return t
+end
+
+check(not M.perPerk(), 'an older launcher (a preset alone): no switch per perk')
+for _, one in ipairs(SWITCHED) do
+    for _, value in ipairs({ true, false }) do
+        check(config({ preset = 'comforts', notice = false, perks = switches(value, one) }) == 'chosen' and M.perPerk(), one .. ': chosen one by one')
+        for _, name in ipairs(SWITCHED) do
+            check(M.perk(body, name) == (name == one and not value or name ~= one and value), one .. ' alone ' .. tostring(not value) .. ': ' .. name)
+            check(M.perk(stranger, name) == false, 'never for an invited bot')
+        end
+        check(M.perk(body, 'sharedGear') and M.perk(body, 'unseen'), 'the squad\'s gear and "unseen" have their own choices')
+    end
+end
+check(config({ preset = 'comforts', notice = true, perks = switches(true) }) == 'comforts' and not M.perk(body, 'unseen'), 'all on, monsters notice them: only unseen off')
+check(config({ preset = 'normal', notice = false, perks = switches(false) }) == 'normal' and M.perk(body, 'unseen') and not M.perk(body, 'spells'),
+    'all off, monsters do not notice them')
+check(config({ preset = 'normal', perks = {} }) == 'comforts' and M.perk(body, 'spells'), 'a perk the launcher does not name is on')
+-- (2026-12-20, the owner) "Call back after a fall" retired: a launcher that still writes callBack changes nothing
+local old = switches(true)
+old.callBack = false
+check(config({ preset = 'comforts', perks = old }) == 'comforts' and R.perksLine().on:find('callBack', 1, true) == nil,
+    'retired: a saved callBack = false is ignored (all on stays "comforts", the menu line names no callBack)')
+for _, name in ipairs(R.PERK_ORDER) do
+    check(name ~= 'callBack', 'retired: callBack is not in the menu\'s perk order')
+end
+told = {}
+R.command(owner, 'perk', 'callBack', 'off')
+check(not toldAbout('The perk callBack') and toldAbout('Perks in this world'), 'retired: !recruit perk callBack off sets nothing (the perks are listed instead)')
+
+-- the line for the menu: whole names, inside a chat line's 150 bytes
+local sentLines = {}
+local function perkLine()
+    sentLines = {}
+    owner.printToPlayer = function(_, s) sentLines[#sentLines + 1] = s end
+    pcall(R.panel, owner)
+    owner.printToPlayer = function(_, s) told[#told + 1] = s end
+    for _, s in ipairs(sentLines) do
+        if s:find('squadpanel:recperks|', 1, true) then return s end
+    end
+    return ''
+end
+for _, one in ipairs(SWITCHED) do
+    config({ preset = 'comforts', perks = switches(true, one) })
+    local l = perkLine()
+    local on = ',' .. (l:match('recperks|mixed|(.*)$') or '') .. ','
+    local whole = not on:find(',' .. one .. ',', 1, true)
+    for _, name in ipairs(SWITCHED) do
+        whole = whole and (name == one or on:find(',' .. name .. ',', 1, true) ~= nil)
+    end
+    check(#l > 0 and #l < 150 and whole, 'the menu line without ' .. one .. ': ' .. #l .. ' bytes, ' .. l)
+end
+
+-- a GM's own setting: in memory, until the next PLAY
+config({ preset = 'comforts', perks = switches(true, 'spells') })
+serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'supplies'] = 1, 2
+check(not M.perk(body, 'spells') and M.perk(body, 'supplies'), 'what a GM once set in the world no longer goes before the launcher\'s switch')
+told = {}
+R.command(owner, 'perk', 'spells', 'on')
+check(M.perk(body, 'spells') and toldAbout('until the next PLAY') and serverVars[M.PERK_VAR .. 'spells'] == 1, 'a GM sets one, and is told how long it holds')
+R.command(owner, 'perk', 'supplies', 'off')
+check(not M.perk(body, 'supplies') and R.perksLine().preset == 'mixed', 'off too')
+R.command(owner, 'perk', 'supplies', 'preset')
+check(M.perk(body, 'supplies'), 'back to the launcher\'s choice')
+config({ preset = 'comforts', perks = switches(true, 'spells') }) -- (the next PLAY)
+check(not M.perk(body, 'spells'), 'the next PLAY: the launcher\'s switch again')
+serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'supplies'] = 0, 0
+preset('normal')
+
+-- (2026-12-14, alliances) the entry waivers: perks of the same presets, for every AI member (M.waived, not M.perk)
+check(not toldAbout('allianceStory'), 'alliances off: !recruit perks lists no entry waiver')
+check(M.waived('allianceStory') and M.waived('allianceLimbusKeys') and not M.waived('allianceFree'),
+    'Normal rules: story access and the Limbus key items waived, a member pays and waits')
+preset(nil)
+check(M.waived('allianceStory') and M.waived('allianceLimbusKeys') and M.waived('allianceFree'), 'Squadmate comforts: all three waived')
+check(M.perk(body, 'allianceStory') == false and M.PERKS.allianceStory == nil, 'not a body perk: M.perk does not know it')
+check(R.perksLine().on:find('alliance', 1, true) == nil, 'the menu\'s perks line is unchanged')
+check(M.waived('nonsense') == false and logs[#logs]:find('not on the waiver list', 1, true) ~= nil, 'an unknown waiver: not waived, logged')
+preset('normal')
+R.command(owner, 'perk', 'allianceStory', 'off')
+check(serverVars[M.PERK_VAR .. 'allianceStory'] == nil, 'alliances off: !recruit perk does not know the waivers')
+xi.alliance = {}
+R.command(owner, 'perk', 'ALLIANCESTORY', 'off')
+check(serverVars[M.PERK_VAR .. 'allianceStory'] == 2 and not M.waived('allianceStory'), 'alliances on, a GM: !recruit perk allianceStory off')
+R.command(owner, 'perk', 'allianceFree', 'on')
+check(M.waived('allianceFree'), 'a GM: allianceFree on under Normal rules')
+told = {}
+R.command(owner, 'perks')
+check(toldAbout('allianceStory off*') and toldAbout('allianceLimbusKeys ON') and toldAbout('allianceFree ON*'), '!recruit perks lists the waivers with alliances on')
+R.command(owner, 'perk', 'allianceStory', 'preset')
+R.command(owner, 'perk', 'allianceFree', 'preset')
+check(M.waived('allianceStory') and not M.waived('allianceFree'), 'back to the preset')
+xi.alliance = nil
 
 -- ------------------------------------------------------------ 2. "Levels when it falls" off: exp lost, levels too
 BotJobExp = function(id, job) return id == 16000020 and body.jobs[job].exp or -1 end
@@ -250,42 +367,74 @@ body.vars.expLost = 300
 r = { fell = { zone = 100, x = 0, z = 0 } }
 R.chargeFall(body, e, r)
 check(jobs[7][5].level == 31 and jobs[7][5].exp == 0, 'on: its exp, never a level (as test_v2_body)')
+-- (2026-12-19, Discord Euthice) the game asks before it puts a body down a level (charutils DelExperiencePoints)
+check(M.keepsLevel(body) == true, 'on: the game keeps the body\'s level at a fall')
+check(M.keepsLevel(stranger) == false, 'on: an invited bot loses its level as a player does')
+check(M.keepsLevel(nil) == false, 'no character: the game\'s own rule')
 serverVars[M.PERK_VAR .. 'keepLevel'] = 0
+check(M.keepsLevel(body) == false, 'off: the game puts the body down a level, as the release does')
 body.vars.expLost = 0
 body.jobs[5] = { level = 31, exp = 0 }
 
--- ------------------------------------------------------------ 3. "Back after a fall" off: a Raise, or its Home Point
-body.getZoneID = function() return 230 end -- (at its Home Point, away from its owner)
-owner.getZoneID = function() return 100 end
-body.vars['[Bot]BackAt'] = 1000 + 300
-check(R.heldAfterFall(body, owner, e, 1000) == true, 'off: it waits out the bots\' own wait at its Home Point')
-check(body.vars['[Bot]BackAt'] == 1300, 'off: the bots\' own wait is kept (no squad wait in its place)')
-check(R.heldAfterFall(body, owner, e, 1400) == false, 'off: then it comes back by itself')
-xi.squad.fallenWait = function() return 'wait' end
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-check(R.heldAfterFall(body, owner, e, 1400) == true and body.vars['[Bot]BackAt'] == 1400 + R.HOLD_STEP_S, 'on: the squad\'s wait, as before')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-xi.squad.fallenWait = nil
-body.getZoneID = function() return 100 end
+-- ------------------------------------------------------------ 3. after a fall: its trip back (2026-12-19, travel time)
+-- (perk on or off, a body at its Home Point is on its way while its trip runs; bots.lua's zone follow brings it)
+players[16000020] = body
+body.vars['[Bot]BackAt'] = os.time() + 300
+check(R.onItsWay(16000020) == true, 'at its Home Point, its trip running: on its way')
+body.vars['[Bot]BackAt'] = 0
+check(R.onItsWay(16000020) == false, 'no trip: not on its way')
+players[16000020] = nil
+-- (round 7) a change of area is no fall: isDead() reads true while it zones (status Disappear), its HP is not 0
+do
+    local fellKey = string.format('SQUAD_FELL_%d', e.mate)
+    local rr = {}
+    owner.vars[fellKey] = nil
+    body.dead, body.getHP = true, function() return 900 end
+    local bodyZone, ownerZone = body.getZoneID, owner.getZoneID
+    body.getZoneID, owner.getZoneID = function() return 230 end, function() return 100 end -- (not in its owner's area: no line)
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] == nil and rr.fell == nil, '(round 7) zoning (isDead true, HP above 0): no fall noted')
+    local charge = R.chargeFall
+    R.chargeFall = function() end
+    body.getHP = function() return 0 end
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] == nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted (2026-12-19: its trip starts as it heads home)')
+    local oldPos = body.getPos
+    local at = body:getPos()
+    body.dead = false
+    body.getHP = function() return 900 end
+    body.getPos = function() return { x = at.x, y = (at.y or 0) + 30, z = at.z } end
+    owner.vars[fellKey] = os.time() -- (its trip home began)
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] ~= nil, 'returning on a different floor is not a Raise at the fall site')
+    body.getPos = oldPos
+    rr.fell = { zone = body:getZoneID(), x = at.x, y = at.y, z = at.z }
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] == nil, '... up again where it fell: a Raise, its trip is over')
+    R.chargeFall = charge
+    owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
+    body.getZoneID, owner.getZoneID = bodyZone, ownerZone
+end
 
 -- ------------------------------------------------------------ 3b. a fallen body called back (Discord bug report 2026-12-11)
 local homepoints = {}
 BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
 body.dead = true
-body.vars['[Bot]BackAt'] = 5000
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-xi.squad.fallenWait = function() return 'wait' end
-check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
-xi.squad.fallenWait = function() return nil end
-check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over or "Call fallen mates anytime": it rises at its Home Point')
-check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-body.dead = false
+body.vars['[Bot]BackAt'] = nil
+body.getHP = function() return 0 end
+-- (2026-12-20, the owner) the perk "Call back after a fall" is retired: a GM's old setting for it, or the preset, changes nothing
+serverVars[M.PERK_VAR .. 'callBack'] = 2
+local before = os.time()
+check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), '(2026-12-19) called while it lies fallen: it rises at its Home Point at once, no wait before a call')
+check(body.vars['[Bot]BackAt'] >= before + 300 and body.vars['[Bot]BackAt'] <= os.time() + 300 and body.vars['[Bot]HomeTrip'] == 1,
+    '... and its trip back starts now: it arrives after the call/death timer (5 minutes)')
+check(M.PERKS.callBack == nil and not M.perk(body, 'callBack') and M.preset() == 'normal', '(2026-12-20) "callBack" is no perk any more: an old GM setting "off" and Normal rules still release it')
+serverVars[M.PERK_VAR .. 'callBack'] = nil
+body.getHP = function() return 1000 end
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '(review) not at 0 HP (it changes areas): nothing')
+body.dead, body.getHP = false, nil
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, 'alive: nothing (a call never heals a living body)')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-xi.squad.fallenWait = nil
+owner.vars['SQUAD_FELL_' .. e.mate] = nil
 BotHomepoint = nil
 
 -- ------------------------------------------------------------ 4. "Gil and drops" off: it keeps its share
@@ -309,6 +458,34 @@ check(R.handOver(16000020, body, owner, rr, 300) == true and #passes == 1 and ow
     'on: it passes its drops and hands you its gil (200 since the last look)')
 check(#takes == 1 and takes[1][1] == owner:getID() and takes[1][2] == 0,
     'on: after its pass, you take the item when everyone else passed (BotOwnerTakes, your id and the slot)')
+-- (2026-12-18, Discord Jaymz) a Rare you already hold can never be yours: it lots on it itself instead of passing
+do
+    local lots, oldFlag, oldItem = {}, xi.itemFlag, GetReadOnlyItem
+    xi.itemFlag = { RARE = 0x8000 }
+    GetReadOnlyItem = function(id) return { getFlag = function() return id == 13000 and 0x8000 or 0 end } end
+    BotLot = function(id, slot) lots[#lots + 1] = slot; return true, '' end
+    owner.hasItem = function(_, id) return id == 13000 end
+    body.getTreasurePool = function() return { getItems = function()
+        return { { id = 4096, slotId = 0 }, { id = 13000, slotId = 1 } }
+    end } end
+    passes, takes = {}, {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#lots == 1 and lots[1] == 1 and #passes == 1 and passes[1] == 0, 'on: a Rare you hold: it lots (slot 1); the rest it passes (slot 0)')
+    BotLot = function() return false, 'already acted' end
+    passes = {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#passes == 1 and passes[1] == 0, 'next look: its lot stands (no pass that would take it back)')
+    BotLot = function() return false, 'rare held' end
+    passes = {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#passes == 2, 'it holds that Rare too: it passes, as before')
+    owner.hasItem = function() return false end
+    passes = {}
+    R.handOver(16000020, body, owner, rr, 300)
+    check(#passes == 2, 'a Rare you do not hold: it passes, as before (yours to take)')
+    BotLot, owner.hasItem, xi.itemFlag, GetReadOnlyItem = nil, nil, oldFlag, oldItem
+    body.getTreasurePool = function() return { getItems = function() return { { id = 4096, slotId = 0 } } end } end
+end
 BotOwnerTakes = nil
 serverVars[M.PERK_VAR .. 'noShare'] = 0
 
@@ -335,7 +512,17 @@ check(#added == 0, 'Spells off: not the scroll its squad learned (it learns as a
 check(next(memSkill) == nil, 'Skills off: not raised to the cap')
 serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'maxSkills'] = 1, 1
 jobs[7][5] = { level = 33, exp = 0 }
+-- A party synced to this recruit keeps its old cap until SquadSyncLevelled.
+-- The shared scroll becomes usable at the new level on this very pass.
+local oldSync = SquadSyncLevelled
+body:levelRestriction(32)
+GetSpell = function() return { getLevel = function(_, job) return job == 5 and 33 or 255 end } end
+SquadSyncLevelled = function(member, _, level) member:levelRestriction(level) end
 R.rebuild(body)
+check(body:getMainLvl() == 33 and added[1] == 23, 'newly usable shared scroll reaches the synced level-up')
+body:levelRestriction(0)
+SquadSyncLevelled = oldSync
+GetSpell = function() return { getLevel = function() return 1 end } end
 check(added[1] == 23 and next(memSkill) ~= nil, 'on: the squad\'s scroll, and the caps in memory')
 serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'maxSkills'] = 0, 0
 
@@ -359,11 +546,28 @@ R.rebuild(body)
 check(body.main == 5, 'on: anywhere')
 serverVars[M.PERK_VAR .. 'jobAnywhere'] = 0
 
+-- A town-only change does not take away the current job's pet in the field.
+local DRG, RDM = 14, 5
+mates[7].mjob, town = DRG, true
+jobs[7][DRG] = { level = 34, exp = 0 }
+R.rebuild(body)
+local wyvern = {}
+body.pet = wyvern
+mates[7].mjob, town = RDM, false
+R.rebuild(body)
+check(body.main == DRG and body:getPet() == wyvern, 'pending town change keeps the wyvern')
+town = true
+R.rebuild(body)
+check(body.main == RDM and body:getPet() == nil and body.releasedBy == DRG, 'town change releases the wyvern')
+town = false
+
 -- ------------------------------------------------------------ 8. "Gear" and "Supplies" off
-check(K.sharedGear(body) == false and K.sharedGear(stranger) == false, 'Gear off: nothing issued, it wears what it carries')
-serverVars[M.PERK_VAR .. 'sharedGear'] = 1
-check(K.sharedGear(body) == true, 'Gear on: the squad\'s outfit is issued')
+check(K.sharedGear(body) == true and K.sharedGear(stranger) == false, 'Normal rules: the squad\'s outfit is issued (Yenkei), not to an invited bot')
+serverVars[M.PERK_VAR .. 'sharedGear'] = 2
+M.forget()
+check(K.sharedGear(body) == false, 'a GM turned Gear off: nothing issued, it wears what it carries')
 serverVars[M.PERK_VAR .. 'sharedGear'] = 0
+M.forget()
 check(M.perk(body, 'supplies') == false, 'Supplies off: the bots\' own supply rules (squad_recruit_kit.lua L.supplyMode)')
 
 -- ------------------------------------------------------------ 9. (step 5b) "Level: never above yours"
@@ -382,6 +586,8 @@ body.getMainLvl = function()
     local own = (body.jobs[body.main] or { level = 1 }).level
     return (body.restrict and body.restrict < own) and body.restrict or own
 end
+local healthAt -- the level its Max HP and Max MP were last worked out at (levelRestriction does not do that)
+body.updateHealth = function() healthAt = body:getMainLvl() end
 owner.level = 30
 owner.getMainLvl = function() return owner.level end
 body.jobs[5].level = 40
@@ -391,6 +597,7 @@ serverVars[M.PERK_VAR .. 'levelLimit'] = 1
 told = {}
 check(R.levelLimit(body, owner, lr) == true and restricted[1] == 30 and body:getMainLvl() == 30 and lr.lvlCap == 30,
     'on: at its owner\'s level (40 -> 30), in memory (levelRestriction)')
+check(healthAt == 30, '... and with the HP and MP of that level')
 check(toldAbout('plays at your level (30)'), '... and its owner is told once')
 check(R.levelLimit(body, owner, lr) == false and #restricted == 1, 'laid already: nothing more at the next pass')
 body.restrict = nil -- (a change of area: built at its own level again)
@@ -398,6 +605,7 @@ check(R.levelLimit(body, owner, lr) == true and restricted[2] == 30, 'after a ch
 owner.level = 45
 check(R.levelLimit(body, owner, lr) == true and restricted[3] == 0 and body:getMainLvl() == 40 and lr.lvlCap == nil,
     'its owner went past it: its own level again (the limit taken off)')
+check(healthAt == 40, '... and its own HP and MP')
 check(R.levelLimit(body, owner, lr) == false and #restricted == 3, 'not above its owner: nothing to do')
 owner.level = 30
 R.levelLimit(body, owner, lr)
@@ -409,6 +617,55 @@ body.restrict = 30
 lr.lvlCap = 30
 check(R.levelLimit(body, owner, lr) == true and restricted[#restricted] == 0 and lr.lvlCap == nil, 'the perk off: ours is taken off')
 check(R.levelLimit(stranger, owner, {}) == false, 'an invited bot: never')
+do
+    local priorAdded, priorSpell = added, GetSpell
+    serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'levelLimit'] = 1, 1
+    GetSpell = function() return { getLevel = function(_, job) return job == 5 and 31 or 255 end } end
+    added, owner.level = {}, 30
+    local state = {}
+    R.levelLimit(body, owner, state, e)
+    check(#added == 0, 'lowering the cap grants no shared spell above it')
+    owner.level = 31
+    R.levelLimit(body, owner, state, e)
+    check(added[1] == 23, 'an owner level gain unlocks the matching shared scroll without a job rebuild')
+    R.levelLimit(body, owner, state, e)
+    check(#added == 1, 'an unchanged cap does not refresh the spell book again')
+    serverVars[M.PERK_VAR .. 'spells'] = 0
+    owner.level = 32
+    R.levelLimit(body, owner, state, e)
+    check(#added == 1, 'an owner level gain respects disabled spell sharing')
+    serverVars[M.PERK_VAR .. 'spells'], serverVars[M.PERK_VAR .. 'levelLimit'] = 1, 0
+    R.levelLimit(body, owner, state, e)
+    check(#added == 2, 'removing the level limit refreshes the shared scrolls')
+    serverVars[M.PERK_VAR .. 'spells'] = 0
+    owner.level, added, GetSpell = 30, priorAdded, priorSpell
+end
+-- A returning character may briefly have a higher job level than its card.
+-- The restriction must still apply, but its login level is not the recruit's.
+do
+    local prior = xi.alliance
+    local card = { id = 7, mjob = 5, jobs = { [5] = { level = 55 } } }
+    local cache = { [21] = { card } }
+    local notice = {}
+    xi.alliance = { notice = function(_, key) notice[#notice + 1] = key end }
+    owner.level, body.jobs[5].level, body.restrict = 66, 75, nil
+    serverVars[M.PERK_VAR .. 'levelLimit'] = 1
+    local state = {}
+    check(R.levelLimit(body, owner, state, e, cache) and body:getMainLvl() == 66, 'cap protects a high login body')
+    check(#notice == 0, 'level 55 card must not be announced as playing at 66')
+    body.jobs[5].level = 55
+    check(R.levelLimit(body, owner, state, e, cache) and body:getMainLvl() == 55 and #notice == 0, 'after the card applies it stays at 55')
+    body.jobs[5].level, card.jobs[5].level = 75, 75
+    check(R.levelLimit(body, owner, state, e, cache) and #notice == 1 and notice[1] == 'lvlcap:66', 'an actual 75 to 66 cap is announced once')
+    check(not R.levelLimit(body, owner, state, e, cache) and #notice == 1, 'no second notice')
+    xi.alliance = nil
+    told = {}
+    card.jobs[5].level, body.restrict = 53, nil
+    R.levelLimit(body, owner, {}, e, cache)
+    check(not toldAbout('plays at your level (66)'), 'the single recruit fallback also respects a level 53 card')
+    xi.alliance, owner.level, body.restrict = prior, 30, nil
+    serverVars[M.PERK_VAR .. 'levelLimit'] = 0
+end
 body.jobs[5].level = 34
 
 -- ------------------------------------------------------------ 10. (step 5b) "Merits: yours replace its own"
@@ -519,10 +776,36 @@ check(toldAbout('Zelda: logged in after 0 s') and toldAbout('The pass:'), '!recr
 R.command(owner, 'perf', 'off')
 check(R.perf.on == false, '!recruit perf off')
 
+-- ------------------------------------------------------------ 13b. (2026-12-14, Discord Jaymz) the Curse in Beadeaux
+do
+    local cursed, over = 0, nil
+    local preload, module, super0 = package.preload['modules/module_utils'], Module, super
+    package.preload['modules/module_utils'] = function() return true end
+    Module = { new = function() return { addOverride = function(_, name, fn) over = { name, fn } end } end }
+    super = function() cursed = cursed + 1 end
+    assert(loadfile(SERVER .. '/modules/custom/late/beadeaux_squad_curse.lua'))()
+    check(over[1] == 'xi.zones.Beadeaux.Zone.onTriggerAreaEnter', 'the Curse: the area\'s own handler')
+    preset(nil)
+    over[2](body, {})
+    check(cursed == 0, 'Squadmate comforts: a squad mate is spared')
+    over[2](stranger, {})
+    over[2](owner, {})
+    check(cursed == 2, 'an invited bot and you are cursed as before')
+    preset('normal')
+    over[2](body, {})
+    check(cursed == 3, 'Normal rules: the squad mate too')
+    preset(nil)
+    package.preload['modules/module_utils'], Module, super = preload, module, super0
+end
+
 -- ------------------------------------------------------------ 14. (2026-12-11, Discord) "Monsters don't notice it"
 -- players want squad mates that monsters ignore, as trusts were: a perk of Squadmate comforts. The recruit pass keeps the
 -- map server's list (V2BodyUnseen, v2_body.cpp; mob_controller.cpp CanAggroTarget skips those characters)
-local unseenSet = {}
+local unseenSet, noShareSet = {}, {}
+V2BodyNoShare = function(id, on)
+    noShareSet[id] = on
+    return true
+end
 V2BodyUnseen = function(id, on)
     unseenSet[id] = on
     return true
@@ -532,8 +815,9 @@ check(M.PERKS.unseen == true and R.PERK_ORDER[#R.PERK_ORDER] == 'unseen', 'the p
 preset(nil)
 check(M.perk(body, 'unseen') == true and M.perk(stranger, 'unseen') == false, 'comforts: on for a squad mate, never for an invited bot')
 local realBotList = BotList
+local online = true
 BotList = function()
-    return { [16000020] = { online = true } }
+    return { [16000020] = { online = online } }
 end
 
 players[16000020] = body
@@ -548,15 +832,212 @@ preset(nil)
 clock = clock + 100
 R.tick(clock)
 check(unseenSet[16000020] == true, 'back on Squadmate comforts: not noticed again')
+-- BotList counts zoning as online even while GetPlayerByID returns nil.
+do
+    local function pass(label, want)
+        clock = clock + 100
+        R.tick(clock)
+        check(unseenSet[16000020] == want, label)
+    end
+
+    players[16000020] = nil
+    pass('unseen survives a missing character during zoning', true)
+    check(noShareSet[16000020] == true, 'the loot flag also survives zoning with the perk active')
+    config({ preset = 'comforts', notice = false, perks = switches(true, 'noShare') })
+    pass('disabling only the loot flag leaves unseen in place', true)
+    check(noShareSet[16000020] == false, 'changing loot rules during transit clears the cached pass')
+    preset(nil)
+    pass('unseen stays on through a second transit pass', true)
+    check(noShareSet[16000020] == false, 'the missing character does not acquire a fresh loot flag')
+    players[16000020] = body
+    pass('unseen still on when the character returns', true)
+    check(noShareSet[16000020] == true, 'a returning character picks up its loot setting')
+    players[16000020] = nil
+    config({ preset = 'comforts', notice = true, perks = switches(true) })
+    pass('monsters notice switch clears unseen during transit', false)
+    config({ preset = 'comforts', notice = false, perks = switches(true) })
+    pass('a missing character does not acquire a new unseen flag', false)
+    players[16000020] = body
+    pass('called body reacquires unseen on its return', true)
+    players[16000020] = nil
+    e.out = 0
+    pass('dismissal during transit removes unseen', false)
+    e.out = 1
+    players[16000020] = body
+    pass('recall restores unseen', true)
+    players[16000020] = nil
+    online = false
+    pass('truly offline removes unseen', false)
+    online = true
+    players[16000020] = body
+    preset(nil)
+    pass('called body after login gets unseen', true)
+end
+
 e.out = 0
 clock = clock + 100
 R.tick(clock)
 check(unseenSet[16000020] == false, 'dismissed: noticed again')
+-- BotLogin zones in synchronously. The recruit is already a possible
+-- aggro target before the next pass through BotList.
+do
+    local oldLogin, oldPlace, oldPace = BotLogin, BotPlace, xi.v2.pace
+    local id, attempts, allow = 16000020, 0, false
+    local oldPos, oldZone = owner.getPos, owner.getZoneID
+    owner.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
+    owner.getZoneID = function() return 100 end -- (a log in asks whether its saved place is in its owner's area)
+    xi.v2.pace = { beside = function() return 1, 0, 1 end }
+    BotPlace = function() return true end
+    BotLogin = function(who)
+        assert(who == id)
+        attempts = attempts + 1
+        if allow then players[id], online = body, true end
+        return allow
+    end
+    players[id], online, e.out = nil, false, 1
+    clock = clock + 100
+    R.tick(clock)
+    check(attempts == 1 and not unseenSet[id] and not noShareSet[id], 'a failed login grants no perks')
+    allow, clock = true, clock + 100
+    R.tick(clock)
+    check(attempts == 2 and online, 'the second login returns a character on this pass')
+    check(unseenSet[id], 'the first visible frame already has aggro protection')
+    check(noShareSet[id], 'the first visible frame already has the correct pool flag')
+    owner.getPos, owner.getZoneID = oldPos, oldZone
+    BotLogin, BotPlace, xi.v2.pace = oldLogin, oldPlace, oldPace
+end
 e.out = 1
 BotList = realBotList
 players[16000020] = nil
 
+-- ------------------------------------------------------------ 15. (2026-12-15, Discord Jaymz) dismissed while it lay dead
+do
+    local homes, online = {}, false
+    BotHomepoint = function(id) homes[#homes + 1] = id end
+    BotList = function() return { [16000020] = { online = online } } end
+    owner.vars['SQUAD_FELL_' .. e.mate] = 0 -- (2026-12-19: no fall waiting, call_timer.lua)
+    body.vars['[Bot]BackAt'] = nil -- (no trip running from section 3b)
+    e.out = 0
+    R.call(owner, tostring(16000020), true) -- (2026-12-20, review: the player's own call, timed)
+    online, players[16000020], body.dead = true, body, true
+    local hpBefore = body.getHP
+    body.getHP = function() return 0 end -- (a fall is at 0 HP: alliances' noteFall, round 7)
+    owner.vars['SQUAD_FELL_' .. e.mate] = 0
+    clock = clock + 100
+    R.tick(clock)
+    check(homes[1] == 16000020, 'called, it logged in dead: it rises at its Home Point')
+    check((owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0 and (body.vars['[Bot]BackAt'] or 0) > os.time(),
+        '... and travels back from there: one trip, starting as it heads home (2026-12-19)')
+    homes = {}
+    clock = clock + 100
+    R.tick(clock)
+    check(#homes == 0, 'still down at the next look: it is not sent home twice')
+    body.dead, e.out, body.getHP = false, 1, hpBefore
+    BotList, players[16000020], BotHomepoint = realBotList, nil, nil
+end
+
+-- ------------------------------------------------------------ 16. (2026-12-20, the owner's live test) how long, once
+-- a call in the field: one line how long it travels (call_timer.lua T.tellOnWay); the member says it in its party once it
+-- is there (T.sayOnWay); a second call tells the player again, the member does not repeat itself
+do
+    local said = {}
+    local realChat = BotChat
+    BotChat = function(id, kind, text) said[#said + 1] = text return true end
+    BotList = function() return { [16000020] = { online = false } } end
+    local offlineVars = {}
+    GetCharVar = function(id, k) return (offlineVars[id] or {})[k] or 0 end
+    SetCharVar = function(id, k, v) offlineVars[id] = offlineVars[id] or {} offlineVars[id][k] = v end
+    body.vars['[Bot]BackAt'] = nil
+    e.out = 0
+    xi.callTimer.forgetTold()
+    told = {}
+    -- (2026-12-20, the #170 soak: the old count looked only at the "is on the way" line) every line the player read
+    local function onWay()
+        return #told, told[#told], table.concat(told, ' | ')
+    end
+
+    R.call(owner, tostring(16000020), true)
+    local n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.' and #said == 0,
+        'a call in the field: one line how long, the party line waits for it to join: ' .. all)
+    check(xi.callTimer.saysOnWay(16000020) == true, '... it is to say it once it is with you')
+    told = {}
+    clock = clock + 1
+    e.out = 0
+    R.call(owner, tostring(16000020), true)
+    n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.' and #said == 0, 'called again: told again, nothing said twice: ' .. all)
+    told = {}
+    clock = clock + 1
+    e.out = 0
+    R.call(owner, tostring(16000020), true, true)
+    n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.',
+        '(#180) the squad\'s own Call (quiet) still tells how long its trip takes, its one line: ' .. all)
+    body.vars['[Bot]BackAt'], e.out = nil, 1
+
+    -- (#170 soak) called while offline in your own area: it walks over, no trip. "is on the way." when it is called, and its
+    -- join a moment later (the recruits' pass) says nothing more: one line, not two
+    local zoneWas, partyWas, leaderWas, inPartyWas = owner.getZoneID, owner.getParty, owner.getPartyLeader, body.getPartyLeader
+    owner.getZoneID = function() return 100 end
+    owner.getParty = function() return { owner } end
+    owner.getAlliance = function() return { owner } end
+    owner.getPartyLeader = function() return nil end
+    body.getPartyLeader = function() return nil end
+    local joined = 0
+    local joinWas = BotJoinParty
+    BotJoinParty = function() joined = joined + 1 return true end
+    xi.callTimer.forgetTold()
+    told, e.out, body.vars['[Bot]BackAt'] = {}, 0, nil
+    clock = clock + 400
+    BotList = function() return { [16000020] = { online = false, zone = 100 } } end
+    R.call(owner, tostring(16000020), true)
+    BotList = function() return { [16000020] = { online = true, zone = 100 } } end
+    players[16000020] = body
+    for _ = 1, 3 do
+        clock = clock + 1
+        R.tick(clock)
+    end
+
+    n, last, all = onWay()
+    check(joined >= 1 and n == 1 and last == '[Recruit] Zelda is on the way.' and #said == 0,
+        string.format('(#170 soak) called while offline in your area: one line, its join says nothing more (%d joins): %s', joined, all))
+    told, joined = {}, 0
+    xi.callTimer.forgetTold() -- (T.TOLD_S later: this file keeps the real os.time)
+    clock = clock + 1
+    R.tick(clock)
+    check(joined >= 1 and #told == 0, string.format("a join long after the call: \"joined your party.\" goes to the log only (#180, a routine line) (%d joins): %s", joined, table.concat(told, " | ")))
+    xi.callTimer.forgetTold()
+    told, e.out, body.vars['[Bot]BackAt'] = {}, 0, nil
+    clock = clock + 400
+    BotList = function() return { [16000020] = { online = false, zone = 100 } } end
+    R.call(owner, tostring(16000020), true, true)
+    check(#told == 0 and e.out == 1, '(#180) the squad\'s own Call (quiet) of one that comes now (your area, no trip): the log only: ' .. table.concat(told, ' | '))
+    BotJoinParty, players[16000020] = joinWas, nil
+    owner.getZoneID, owner.getParty, owner.getAlliance, owner.getPartyLeader, body.getPartyLeader = zoneWas, partyWas, nil, leaderWas, inPartyWas
+    body.vars['[Bot]BackAt'], e.out = nil, 1
+    BotList, BotChat, GetCharVar, SetCharVar = realBotList, realChat, nil, nil
+    xi.callTimer.forgetTold()
+end
+
+-- A bot released with its card deleted has no further recruit tick to clear the
+-- engine's id-based flags, including when it disappears during zoning.
 preset(nil)
+do
+    local id = 16000020
+    players[id], e.out, e.rec, e.ws = body, 1, 1, {}
+    DeleteSquadMate = function(charId, slot)
+        assert(charId == owner:getID() and slot == 2)
+        mates[7] = nil
+    end
+    BotList = function() return { [id] = { online = true } } end
+    R.tick(clock + 100)
+    check(unseenSet[id] and noShareSet[id], 'before release both switches are on')
+    players[id] = nil
+    check(R.release(owner, tostring(id)) and st[id] == nil and not mates[7], 'release forgets the row')
+    check(unseenSet[id] == false, 'a free bot may be detected again without another recruit tick')
+    check(noShareSet[id] == false, 'a free bot may win drops again without another recruit tick')
+end
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_perks: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -13,7 +13,8 @@
 local J = {}
 
 local JOB = { WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8, BST = 9, BRD = 10, RNG = 11,
-              SAM = 12, NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18 }
+              SAM = 12, NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18,
+              DNC = 19, SCH = 20, GEO = 21, RUN = 22 } -- (2026-12-27) .. and the optional jobs, see OPTIONAL
 local NAMES = {}
 for k, v in pairs(JOB) do
     NAMES[v] = k
@@ -25,9 +26,67 @@ local SUB_FOR = {
     BST = { 'WHM', 'NIN' }, BRD = { 'WHM', 'NIN' }, RNG = { 'WAR', 'NIN', 'SAM' }, SAM = { 'WAR', 'THF', 'NIN' },
     NIN = { 'WAR', 'THF' }, DRG = { 'WAR', 'WHM', 'SAM' }, SMN = { 'WHM', 'RDM' }, BLU = { 'WAR', 'NIN', 'RDM' },
     COR = { 'NIN', 'RNG', 'WAR' }, PUP = { 'WAR', 'WHM', 'THF' },
+    DNC = { 'NIN', 'WAR', 'THF' }, SCH = { 'RDM', 'WHM', 'BLM' }, GEO = { 'RDM', 'WHM', 'BLM' }, RUN = { 'WAR', 'NIN', 'PLD' },
 }
 local ADVANCED = { 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
 local TOAU = { BLU = true, COR = true, PUP = true }
+
+-- (2026-12-27, the owner: the four optional jobs on the bots too, behind the same two switches as the player's)
+-- Dancer, Scholar, Geomancer and Rune Fencer exist for a bot only while their switch is on
+-- (modules/custom/lua/squad_optional_jobs.lua). With a switch off no bot counts them as "still locked", none is
+-- unlocked, and a free bot found on one is moved to its best job of the era (J.leaveClosedJob). ADVANCED itself stays
+-- the era's twelve: every place that offers a bot a new job asks advancedOpen().
+local OPTIONAL = { 'DNC', 'SCH', 'GEO', 'RUN' }
+local okOptional, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+
+-- is this job (an id) one a bot may have and play in this world? The era's 18 always.
+function J.open(job)
+    job = tonumber(job) or 0
+    if job >= 1 and job <= 18 then
+        return true
+    end
+
+    return job >= 19 and job <= 22 and okOptional and type(optionalJobs) == 'table' and optionalJobs.open(job) == true
+end
+
+-- the advanced jobs a bot can unlock here: the era's twelve, then the optional jobs whose switch is on
+local function advancedOpen()
+    local out = {}
+    for _, name in ipairs(ADVANCED) do
+        out[#out + 1] = name
+    end
+
+    for _, name in ipairs(OPTIONAL) do
+        if J.open(JOB[name]) then
+            out[#out + 1] = name
+        end
+    end
+
+    return out
+end
+
+J.advancedOpen = advancedOpen
+J.OPTIONAL = OPTIONAL
+
+-- what comes with a job besides the unlock: a Geomancer's Matre Bell (Guslam hands a player one with the job; without a
+-- handbell its auras work at half skill). The optional jobs' own spells are learned at their level (bots_party.lua P.learn).
+local JOB_GIFT = { [21] = 21460 }
+function J.unlockGift(bot, job)
+    local item = JOB_GIFT[job]
+    if item == nil then
+        return false
+    end
+
+    local ok, given = pcall(function()
+        if bot:hasItem(item) then
+            return false
+        end
+
+        return bot:addItem(item) and true or false
+    end)
+
+    return ok and given == true
+end
 
 local function pick(list)
     return list[math.random(1, #list)]
@@ -142,7 +201,7 @@ function J.next(bot)
 
     if mainLvl >= 30 then
         local locked = 0
-        for _, name in ipairs(ADVANCED) do
+        for _, name in ipairs(advancedOpen()) do
             if not hasJob(bot, JOB[name]) then
                 locked = locked + 1
             end
@@ -182,7 +241,7 @@ end
 -- after an advanced job quest trip: which job (or nil)
 function J.unlockAdvanced(bot, style)
     local options = {}
-    for _, name in ipairs(ADVANCED) do
+    for _, name in ipairs(advancedOpen()) do
         if not hasJob(bot, JOB[name]) and (not TOAU[name] or bot:getJobLevel(J.realMain(bot)) >= 30) then
             options[#options + 1] = name
         end
@@ -197,6 +256,7 @@ function J.unlockAdvanced(bot, style)
     pcall(function()
         bot:unlockJob(JOB[name])
     end)
+    J.unlockGift(bot, JOB[name])
     print(string.format('[bots] %s unlocked %s', bot:getName(), name))
     say(bot, { 'got ' .. name .. '!', name .. ' unlocked, so happy', 'finally ' .. name })
     -- an adventurous bot starts over on its new job (the old one stays, it can come back to it)
@@ -242,7 +302,8 @@ function J.backToMain(bot)
     end)
     bot:setCharVar('[Bot]Main', 0)
     print(string.format('[bots] %s is back on %s with %s as subjob', bot:getName(), NAMES[main] or '?', NAMES[sub] or '?'))
-    say(bot, { 'sub is done, back to my main', NAMES[main] .. '/' .. NAMES[sub] .. ' finally' })
+    -- (2026-12-27) a job this file has no name for stopped the bot here with a Lua error
+    say(bot, { 'sub is done, back to my main', (NAMES[main] or 'main') .. '/' .. (NAMES[sub] or 'sub') .. ' finally' })
 end
 
 -- after a limit break quest: 5 more levels
@@ -308,6 +369,72 @@ function J.headStart(bot, level)
     end
 
     return table.concat(out, ', ')
+end
+
+-- (2026-12-27) A free bot on a job that is not open in this world: an optional job whose switch is off (it was a
+-- recruit made that job and released, or the switch went off). The job's abilities and spells are not loaded then, and
+-- no bot table knows it. It goes onto the job of the era it has levelled highest, with a support job that is open.
+-- Its levels on the closed job stay. Returns the job it moved to, or nil when nothing was done.
+-- Not for a recruit or a squad mate's character: their owner decides (squad_recruits.lua asks before calling one).
+function J.leaveClosedJob(bot)
+    local ok, main, sub = pcall(function()
+        return bot:getMainJob(), bot:getSubJob()
+    end)
+    if not ok then
+        return nil
+    end
+
+    local moved = nil
+    local levelling = bot:getCharVar('[Bot]Main')
+    if levelling ~= 0 and not J.open(levelling) then
+        bot:setCharVar('[Bot]Main', 0) -- (it was levelling a support job for the closed job)
+    end
+
+    local wanted = bot:getCharVar('[Bot]Sub')
+    if wanted ~= 0 and not J.open(wanted) then
+        bot:setCharVar('[Bot]Sub', 0)
+    end
+
+    if not J.open(main) then
+        local best, bestLevel = 1, 0
+        for job = 1, 18 do
+            if hasJob(bot, job) then
+                local okL, level = pcall(function()
+                    return bot:getJobLevel(job)
+                end)
+                level = okL and tonumber(level) or 0
+                if level > bestLevel then
+                    best, bestLevel = job, level
+                end
+            end
+        end
+
+        pcall(function()
+            bot:changeJob(best)
+        end)
+        moved = best
+        print(string.format('[bots] %s was on a job that is switched off in this world: now on %s', bot:getName(), NAMES[best] or '?'))
+    end
+
+    local okS, nowMain, nowSub = pcall(function()
+        return bot:getMainJob(), bot:getSubJob()
+    end)
+    -- (a support job equal to the main job is J.fixSub's business, as before: only a closed one, or the one this move made equal)
+    if okS and nowSub ~= 0 and (not J.open(nowSub) or (moved ~= nil and nowSub == nowMain)) then
+        local new = 0
+        for _, name in ipairs(SUB_FOR[NAMES[nowMain]] or {}) do
+            if new == 0 and JOB[name] ~= nowMain and J.open(JOB[name]) and hasJob(bot, JOB[name]) and bot:getJobLevel(JOB[name]) > 0 then
+                new = JOB[name]
+            end
+        end
+
+        pcall(function()
+            bot:changesJob(new)
+        end)
+        moved = moved or nowMain
+    end
+
+    return moved
 end
 
 function J.jobName(id)

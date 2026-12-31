@@ -95,10 +95,7 @@ quest.sections =
                         return
                     end
 
-                    xi.chocoboRaising.setWhistleProgress(player, prog.DONE)
-                    player:delKeyItem(xi.keyItem.DIRTY_HANDKERCHIEF)
-                    player:delKeyItem(xi.keyItem.HANDKERCHIEF)
-                    xi.chocoboRaising.whistle.giveQuestWhistle(player)
+                    xi.chocoboRaising.whistle.finishSearch(player)
                 end,
             },
         },

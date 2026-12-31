@@ -172,10 +172,11 @@ entity.onMobFight = function(mob, target)
         return
     end
 
+    -- No hits yet means zero shares. Keep the frame check on its normal timer.
     local meleeDamageTaken   = mob:getLocalVar('meleeDamage')
     local rangedDamageTaken  = mob:getLocalVar('rangedDamage')
     local magicDamageTaken   = mob:getLocalVar('magicDamage')
-    local totalDamageTaken   = meleeDamageTaken + rangedDamageTaken + magicDamageTaken
+    local totalDamageTaken   = math.max(1, meleeDamageTaken + rangedDamageTaken + magicDamageTaken)
     local highestDamageTaken = math.max(meleeDamageTaken, rangedDamageTaken, magicDamageTaken)
     local damageShare        = math.floor(100 * highestDamageTaken / totalDamageTaken)
 

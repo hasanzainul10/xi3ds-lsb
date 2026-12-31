@@ -45,6 +45,14 @@ HANDLE mainThreadHandle = nullptr;
 
 std::atomic<bool> minidumpEnabled{ false };
 
+// The MSVC C++ exception code.
+constexpr DWORD kCppExceptionCode = 0xE06D7363;
+
+// The filter the C runtime installed before ours (debug::init). For a C++ exception that nothing caught it calls
+// std::terminate() with the exception as the current one, which is how the terminate handler (debug.cpp) can name the
+// exception's type and message in the tombstone.
+LPTOP_LEVEL_EXCEPTION_FILTER runtimeFilter = nullptr;
+
 // SEH codes that must NOT be treated as crashes: pass them through to their real
 // handlers with EXCEPTION_CONTINUE_SEARCH.
 //   - 0xE24C4A00..05: LuaJIT throws/handles SEH as part of its normal runtime
@@ -137,7 +145,22 @@ auto WINAPI unhandledExceptionFilter(PEXCEPTION_POINTERS info) -> LONG
 {
     const auto code = info->ExceptionRecord->ExceptionCode;
 
-    if (isNonFatalException(code))
+    // (2026-12-24, Discord Shaarp: xi_connect ended with exit code 0xE06D7363 a few seconds after it started, with no
+    // line about why in its log and no tombstone) This filter only runs for an exception that nothing caught. A C++
+    // one was passed on as "not a crash" here, and since our filter stands in place of the C runtime's, nothing called
+    // std::terminate() any more: the process ended without a word. It goes to the C runtime's filter now, which calls
+    // std::terminate() with the exception as the current one, so the terminate handler writes the tombstone with the
+    // exception's type and message (on stderr too, where the launcher reads it).
+    if (code == kCppExceptionCode)
+    {
+        if (runtimeFilter != nullptr)
+        {
+            return runtimeFilter(info); // (does not come back for a C++ exception: terminate(), then abort())
+        }
+
+        // no runtime filter to ask: reported below, as any crash
+    }
+    else if (isNonFatalException(code))
     {
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -151,7 +174,7 @@ auto WINAPI unhandledExceptionFilter(PEXCEPTION_POINTERS info) -> LONG
 
         // The filter runs on the faulting thread's stack, so an ordinary unwind here
         // includes the fault frames (unlike a POSIX signal handler on an alt stack).
-        tombstone::write({ .kind = exceptionName(code), .dumpLocation = dumpPath },
+        tombstone::write({ .kind = code == kCppExceptionCode ? "unhandled C++ exception" : exceptionName(code), .dumpLocation = dumpPath },
                          cpptrace::generate_trace(),
                          mainTrace);
     }
@@ -166,7 +189,12 @@ void debug::init()
 {
     debug::registerMainThread();
 
-    SetUnhandledExceptionFilter(unhandledExceptionFilter);
+    // (kept: an unhandled C++ exception is handed on to it, see unhandledExceptionFilter)
+    const auto previous = SetUnhandledExceptionFilter(unhandledExceptionFilter);
+    if (previous != unhandledExceptionFilter)
+    {
+        runtimeFilter = previous;
+    }
 
     // Keep a headless server from blocking on the CRT abort() dialog (the terminate
     // handler calls abort() after writing its tombstone).

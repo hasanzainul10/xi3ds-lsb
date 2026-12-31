@@ -132,6 +132,8 @@ require = function(p)
         return assert(loadstring(assert(io.open(server .. '/' .. p .. '.lua')):read('*a')))()
     elseif p == 'modules/custom/lua/kit_paths' then
         return { kit = KIT }
+    elseif p == 'modules/custom/lua/bots_born' then
+        return { of = function(bot) return bot:getName() end } -- (nobody here was ever renamed)
     elseif p:match('^modules/') or p:match('^scripts/') then
         return true
     end

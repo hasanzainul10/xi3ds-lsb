@@ -61,6 +61,7 @@ When a status effect is gained twice on a player. It can do one or more of the f
 #include "latent_effect_container.h"
 #include "monstrosity.h"
 #include "notoriety_container.h"
+#include "party.h"
 #include "status_effect_container.h"
 
 #include "enums/msg_std.h"
@@ -147,6 +148,16 @@ auto GetEffectName(uint16 effect) -> std::string
 
 namespace
 {
+
+// These effects block Level Sync or start the countdown if it's already active on this map process.
+constexpr std::initializer_list<xi::StatusEffect> levelSyncRestrictions = {
+    xi::StatusEffect::LevelRestriction,
+    xi::StatusEffect::SjRestriction,
+    xi::StatusEffect::Confrontation,
+    xi::StatusEffect::Battlefield,
+    xi::StatusEffect::AlliedTags,
+    xi::StatusEffect::Besieged,
+};
 
 auto isSortedByStartTime(uint16 effectId) -> bool
 {
@@ -542,6 +553,11 @@ auto CStatusEffectContainer::AddStatusEffect(std::unique_ptr<CStatusEffect> PSta
         {
             PChar->setPersist(CharPersist::Effects);
 
+            if (PChar->PParty && PChar->PParty->GetSyncTarget() && HasStatusEffect(xi::StatusEffect::LevelSync) && std::ranges::contains(levelSyncRestrictions, PStatusEffect->GetStatusID()))
+            {
+                PChar->PParty->SetSyncTarget("", MsgStd::LevelSyncDeactivateForStatus);
+            }
+
             if (PStatusEffect->GetIcon() != 0)
             {
                 UpdateStatusIcons();
@@ -881,6 +897,33 @@ void CStatusEffectContainer::DelStatusEffectsByFlag(xi::StatusEffectFlag flag, E
     }
 }
 
+auto CStatusEffectContainer::HasLevelSyncRestriction() -> bool
+{
+    return HasStatusEffect(levelSyncRestrictions);
+}
+
+void CStatusEffectContainer::DelStatusEffectsForLevelSync()
+{
+    TracyZoneScoped;
+
+    for (const auto& PEffect : m_StatusEffectSet)
+    {
+        if (!PEffect->HasEffectFlag(xi::StatusEffectFlag::OnLevelSync))
+        {
+            continue;
+        }
+
+        // Sneak, Invisible and Deodorize from items stay.
+        if ((PEffect->GetSourceType() == EffectSourceType::SOURCE_USED_ITEM || PEffect->GetSourceType() == EffectSourceType::SOURCE_EQUIPPED_ITEM) &&
+            (PEffect->GetStatusID() == xi::StatusEffect::Sneak || PEffect->GetStatusID() == xi::StatusEffect::Invisible || PEffect->GetStatusID() == xi::StatusEffect::Deodorize))
+        {
+            continue;
+        }
+
+        RemoveStatusEffect(PEffect.get());
+    }
+}
+
 /************************************************************************
  *                                                                       *
  *  Remove the first added negative effect with the erase flag.          *
@@ -1026,7 +1069,7 @@ auto CStatusEffectContainer::DispelAllStatusEffect(xi::StatusEffectFlag flag) ->
  *                                                                       *
  ************************************************************************/
 
-auto CStatusEffectContainer::HasStatusEffect(xi::StatusEffect StatusID) -> bool
+auto CStatusEffectContainer::HasStatusEffect(xi::StatusEffect StatusID) const -> bool
 {
     return std::ranges::any_of(m_StatusEffectSet,
                                [&](const auto& PStatusEffect)
@@ -1035,7 +1078,7 @@ auto CStatusEffectContainer::HasStatusEffect(xi::StatusEffect StatusID) -> bool
                                });
 }
 
-auto CStatusEffectContainer::HasStatusEffectByFlag(xi::StatusEffectFlag flag) -> bool
+auto CStatusEffectContainer::HasStatusEffectByFlag(xi::StatusEffectFlag flag) const -> bool
 {
     return std::ranges::any_of(m_StatusEffectSet,
                                [&](const auto& PStatusEffect)
@@ -1191,7 +1234,7 @@ void CStatusEffectContainer::RemoveAllRunes()
  *                                                                       *
  ************************************************************************/
 
-auto CStatusEffectContainer::HasStatusEffect(xi::StatusEffect StatusID, uint16 SubID) -> bool
+auto CStatusEffectContainer::HasStatusEffect(xi::StatusEffect StatusID, uint16 SubID) const -> bool
 {
     return std::ranges::any_of(m_StatusEffectSet,
                                [&](const auto& PStatusEffect)
@@ -1200,7 +1243,7 @@ auto CStatusEffectContainer::HasStatusEffect(xi::StatusEffect StatusID, uint16 S
                                });
 }
 
-auto CStatusEffectContainer::HasStatusEffect(std::initializer_list<xi::StatusEffect> effects) -> bool
+auto CStatusEffectContainer::HasStatusEffect(std::initializer_list<xi::StatusEffect> effects) const -> bool
 {
     for (auto&& effect_from_set : m_StatusEffectSet)
     {
@@ -2138,9 +2181,9 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
 
                 if (!elementValid)
                 {
-                    ShowWarning("CStatusEffectContainer::TickRegen() - Pet %s (PetID %u) has invalid element %u for avatar perpetuation. Check pet_list.sql.",
+                    ShowWarning("CStatusEffectContainer::TickRegen() - Pet %s (PetID %u) has invalid element %u for avatar perpetuation. Check data/pets.yaml.",
                                 PPet->getName(),
-                                PPet->petID(),
+                                std::to_underlying(PPet->petID()),
                                 PPet->m_Element);
                 }
                 else
@@ -2157,7 +2200,7 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
                 perp.weatherMatch = elementValid && (weather == weatherStrong[petElementIdx] || weather == static_cast<xi::Weather>(static_cast<uint16_t>(weatherStrong[petElementIdx]) + 1));
 
                 // Halve perpetuation cost before all regular reductions.
-                const bool halfFromCarby   = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_CARBUNCLE) != 0 && PPet->petID() == PETID_CARBUNCLE;
+                const bool halfFromCarby   = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_CARBUNCLE) != 0 && PPet->petID() == xi::PetId::Carbuncle;
                 const bool halfFromDay     = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_DAY) != 0 && perp.dayMatch;
                 const bool halfFromWeather = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_WEATHER) != 0 && perp.weatherMatch;
                 perp.halved                = halfFromCarby || halfFromDay || halfFromWeather;
@@ -2168,8 +2211,7 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
                 perp.weatherReduction = m_POwner->getMod(xi::Mod::WEATHER_REDUCTION);
 
                 // Avatar's Favor multiplier after all regular reductions.
-                perp.avatarsFavor = m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AvatarsFavor) &&
-                                    ((PPet->petID() >= PETID_CARBUNCLE && PPet->petID() <= PETID_CAIT_SITH) || PPet->petID() == PETID_SIREN);
+                perp.avatarsFavor = m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AvatarsFavor) && PPet->isAvatar();
             }
 
             // Astral Flow.
@@ -2181,7 +2223,7 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
             if (m_POwner->health.mp == 0 && m_POwner->PPet != nullptr && m_POwner->PPet->objtype == TYPE_PET)
             {
                 CPetEntity* PPet = static_cast<CPetEntity*>(m_POwner->PPet);
-                if (PPet->getPetType() == PET_TYPE::AVATAR)
+                if (PPet->getPetType() == xi::PetType::Avatar)
                 {
                     petutils::DespawnPet(m_POwner);
                 }
@@ -2207,16 +2249,21 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
     }
 }
 
-auto CStatusEffectContainer::HasPreventActionEffect(bool ignoreCharm) -> bool
+auto CStatusEffectContainer::HasPreventActionEffect(bool ignoreCharm) const -> bool
+{
+    return HasPreventActionEffectExceptPenalty(ignoreCharm) || HasStatusEffect(xi::StatusEffect::Penalty);
+}
+
+auto CStatusEffectContainer::HasPreventActionEffectExceptPenalty(bool ignoreCharm) const -> bool
 {
     if (ignoreCharm)
     {
         return HasStatusEffect(
-            { xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Petrification, xi::StatusEffect::Lullaby, xi::StatusEffect::Penalty, xi::StatusEffect::Stun, xi::StatusEffect::Terror });
+            { xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Petrification, xi::StatusEffect::Lullaby, xi::StatusEffect::Preparations, xi::StatusEffect::Stun, xi::StatusEffect::Terror });
     }
 
     return HasStatusEffect(
-        { xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Petrification, xi::StatusEffect::Lullaby, xi::StatusEffect::CharmI, xi::StatusEffect::CharmIi, xi::StatusEffect::Penalty, xi::StatusEffect::Stun, xi::StatusEffect::Terror });
+        { xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Petrification, xi::StatusEffect::Lullaby, xi::StatusEffect::CharmI, xi::StatusEffect::CharmIi, xi::StatusEffect::Preparations, xi::StatusEffect::Stun, xi::StatusEffect::Terror });
 }
 
 auto CStatusEffectContainer::GetConfrontationEffect() -> uint16
@@ -2276,7 +2323,7 @@ auto CStatusEffectContainer::CheckForElevenRoll() -> bool
     return false;
 }
 
-auto CStatusEffectContainer::IsAsleep() -> bool
+auto CStatusEffectContainer::IsAsleep() const -> bool
 {
     return HasStatusEffect({ xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Lullaby });
 }
@@ -2288,7 +2335,7 @@ void CStatusEffectContainer::WakeUp()
     DelStatusEffect(xi::StatusEffect::Lullaby);
 }
 
-auto CStatusEffectContainer::HasBustEffect(uint16 id) -> bool
+auto CStatusEffectContainer::HasBustEffect(uint16 id) const -> bool
 {
     return std::ranges::any_of(m_StatusEffectSet,
                                [&](const auto& PStatusEffect)

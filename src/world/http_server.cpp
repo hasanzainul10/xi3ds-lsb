@@ -23,6 +23,8 @@
 #ifndef XI_3DS
 #include "http_server.h"
 
+#include "lobby_api.h"
+
 #include "common/database.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -34,8 +36,9 @@
 #include <nlohmann/json.hpp>
 using json = nlohmann::json;
 
-HTTPServer::HTTPServer(Scheduler& scheduler)
+HTTPServer::HTTPServer(Scheduler& scheduler, std::function<void(uint32 charId, xi::ZoneId zoneId)> announceArrival)
 : scheduler_(scheduler)
+, announceArrival_(std::move(announceArrival))
 , apiDataCache_(APIDataCache{})
 {
     // NOTE: Everything registered in here happens off the main thread, so lock any global resources
@@ -167,9 +170,26 @@ HTTPServer::HTTPServer(Scheduler& scheduler)
                     res.set_content(j.dump(), "application/json");
                 });
 
+            // The PlayOnline lobby's API, for the PS2 door (answers 404 until network.LOBBY_API_KEY is set).
+            // Its work is done on the main thread.
+            lobby_api::registerRoutes(httpServer_,
+                                      lobby_api::Hooks{
+                                          .postToMainThread = [this](std::function<void()> work)
+                                          {
+                                              scheduler_.postToMainThread(std::move(work));
+                                          },
+                                          .announceArrival = announceArrival_,
+                                      });
+
             httpServer_.set_error_handler(
                 [](const httplib::Request& /*req*/, httplib::Response& res)
                 {
+                    // A route that answered with its own body (the lobby API's JSON refusals) keeps it
+                    if (!res.body.empty())
+                    {
+                        return;
+                    }
+
                     auto str = fmt::format("<p>Error Status: <span style='color:red;'>{} ({})</span></p>",
                                            res.status,
                                            httplib::status_message(res.status));
@@ -185,6 +205,12 @@ HTTPServer::HTTPServer(Scheduler& scheduler)
             httpServer_.set_logger(
                 [](const httplib::Request& req, const httplib::Response& res)
                 {
+                    // The lobby API logs its own refusals (a name in use is not an error of this server)
+                    if (req.path.starts_with("/api/lobby/") && res.status < 500)
+                    {
+                        return;
+                    }
+
                     // https://developer.mozilla.org/en-US/docs/Web/HTTP/Status
                     if (res.status >= 500)
                     {
@@ -203,6 +229,11 @@ HTTPServer::HTTPServer(Scheduler& scheduler)
 }
 
 HTTPServer::~HTTPServer()
+{
+    stop();
+}
+
+void HTTPServer::stop()
 {
     httpServer_.stop();
 }

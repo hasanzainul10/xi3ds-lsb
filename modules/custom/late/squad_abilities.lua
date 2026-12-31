@@ -11,6 +11,7 @@
 -- (src/map/utils/battleutils.cpp, GetCoverAbilityUser).
 -----------------------------------
 require('modules/module_utils')
+require('scripts/globals/job_utils/beastmaster')
 require('scripts/globals/job_utils/paladin')
 require('scripts/globals/job_utils/thief')
 -----------------------------------
@@ -43,6 +44,51 @@ m:addOverride('xi.job_utils.thief.checkCollaborator', function(player, target, a
     end
 
     return super(player, target, ability)
+end)
+
+-- Party orders use the real ability state, including its recast and status checks.
+-- A bot with free supplies has the same jug choice as its pet CALL rule. An equipped
+-- item always follows the normal Call Beast checks and consumption.
+local function usesPartyJug(player)
+    if player:getObjType() ~= xi.objType.PC or type(BotIsBot) ~= 'function' or not BotIsBot(player:getID()) then
+        return false
+    end
+
+    local order = player:getLocalVar('BOT_BEAST_ORDER')
+    return order ~= 0 and player:getLocalVar('GAMBIT_LEADER') == order and
+        (xi.v2.requests.waiting[player:getID()] or 0) > 0 and
+        player:getLocalVar('SQUAD_FREE_SUPPLIES') == 1 and
+        player:getMainJob() == xi.job.BST and player:getEquippedItem(xi.slot.AMMO) == nil
+end
+
+m:addOverride('xi.job_utils.beastmaster.checkCallBeast', function(player, target, ability)
+    local err, arg = super(player, target, ability)
+    if err == xi.msg.basic.NO_JUG_PET_ITEM and usesPartyJug(player) then
+        if not player:canUseMisc(xi.zoneMisc.PET) then
+            return xi.msg.basic.CANT_BE_USED_IN_AREA, 0
+        end
+
+        return 0, 0
+    end
+
+    return err, arg
+end)
+
+m:addOverride('xi.job_utils.beastmaster.useCallBeast', function(player, target, ability)
+    if not usesPartyJug(player) then
+        return super(player, target, ability)
+    end
+
+    player:setLocalVar('BOT_BEAST_ORDER', 0)
+    if player:getPet() == nil and player:canUseMisc(xi.zoneMisc.PET) then
+        local id = require('modules/custom/lua/pets_data').jugFor(player:getMainLvl())
+        if id then
+            xi.pet.spawnPet(player, id)
+            if player:getPet() then
+                player:addRecast(xi.recast.ABILITY, xi.recastID.SIC, 1)
+            end
+        end
+    end
 end)
 
 return m

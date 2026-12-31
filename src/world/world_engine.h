@@ -50,6 +50,7 @@ public:
     ~WorldEngine() override;
 
     DISALLOW_COPY_AND_MOVE(WorldEngine);
+    void onShutdown() override;
 
     // TODO: Make all of these members private
     Scheduler& scheduler_;

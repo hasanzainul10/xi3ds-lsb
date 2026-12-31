@@ -27,7 +27,6 @@
 #include "entities/char_entity.h"
 #include "map_session.h"
 #include "packets/c2s/validation.h"
-#include "utils/jailutils.h"
 
 #include <algorithm>
 
@@ -49,7 +48,7 @@ void GP_CLI_COMMAND_ADDON_CHANNEL::process(MapSession* PSession, CCharEntity* PC
     }
 
     // Same rule as a "!" chat line: a jailed character runs no commands.
-    if (jailutils::InPrison(PChar))
+    if (PChar->isJailed())
     {
         return;
     }

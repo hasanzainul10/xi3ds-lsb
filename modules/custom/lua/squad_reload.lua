@@ -74,7 +74,7 @@ R.data =
     'squad_rulesets', 'squad_rulesets_data', 'squad_talk_data', 'squad_moves_data', 'squad_moves_user', 'pets_data',
     'squad_jobs', 'squad_item_names',
     -- v0.3.x: required by squad.lua (squad_meals when it loads, squad_shell when a linkshell line comes) and the request words
-    'squad_meals', 'squad_shell', 'squad_requests_data',
+    'squad_meals', 'squad_presets', 'squad_panel_diff', 'squad_rule_notes', 'squad_shell', 'squad_requests_data',
 }
 
 -- Extra state names per file (always handed from the old to the new code), added to what the scan finds.

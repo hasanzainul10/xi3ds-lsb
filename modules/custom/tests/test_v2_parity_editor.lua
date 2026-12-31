@@ -160,11 +160,41 @@ SWAPS = {}
 ask('sms 11 1 9 1 0 0 0 0 1')
 check(#SWAPS == 0, 'P6: Keep: nothing is called')
 
+-- (2026-12-21) the last field: the Blood Pact rules of the set it runs. A mate on the Stock set has the Stock set's (it said 0,
+-- and the section showed settings and old pact rules that do nothing)
+do
+    local before = package.loaded['modules/custom/lua/squad_rulesets']
+    local pact, cure = { on = true, action = { 'pact', 'BURST' } }, { on = true, action = { 'family', 'CURE' } }
+    local own = { rules = { pact, cure, { on = false, action = { 'pact', 'HASTEGA' } } } }
+    local pick, asked = { num = 0, hash = 0, kind = 'stock' }, nil
+    package.loaded['modules/custom/lua/squad_rulesets'] =
+    {
+        pactReady = function() return true end,
+        resolve = function() return pick.num == 21 and own or nil end,
+        choice = function(_, member) asked = member return pick end,
+        findChosen = function(num) return num == 21 and own or nil end,
+        stockSet = function(_, kind) return { rules = kind == 'alliance' and { pact, pact, pact } or { pact, pact, cure } } end,
+    }
+    ask('smg 91 1')
+    check(first('smn')[19] == 2, 'pact rules: a mate on the Stock set has the Stock set\'s')
+    check(asked == body, 'pact rules: asked for the member that is out (its plan and alliance count)')
+    pick = { num = 13, hash = 5, kind = 'stock' }
+    ask('smg 92 1')
+    check(first('smn')[19] == 2, 'pact rules: a chosen set that is gone: the Stock set it falls back to')
+    pick = { num = 21, hash = 5, kind = 'stock' }
+    ask('smg 93 1')
+    check(first('smn')[19] == 1, 'pact rules: a set of its own: that set\'s, without the rules that are off')
+    pick = { num = 0, hash = 0, kind = 'alliance' }
+    ask('smg 94 1')
+    check(first('smn')[19] == 3, 'pact rules: in an alliance the Stock Alliance set\'s')
+    package.loaded['modules/custom/lua/squad_rulesets'] = before
+end
+
 -- ---------------------------------------------------------------- P2/P3: Apply now
 local M = { }
 do
     -- gambits_member.lua's reapply part, run on its own (the rest of the file needs the squad)
-    xi.squad = { MEMBER_SLOT_ME = 99, MEMBER_SLOT_BOTS = 100 }
+    xi.squad = { MEMBER_SLOT_ME = 99, MEMBER_SLOT_BOTS = 100, alliancesOn = function() return true end } -- (alliances switched on)
     local okM, mod = pcall(dofile, SERVER .. '/modules/custom/lua/gambits_member.lua')
     M = okM and type(mod) == 'table' and mod or {}
     xi.v2.member.cardOf, xi.v2.member.settingsId = CARD_OF, SETTINGS_ID -- (the real v2/member.lua came in with it)
@@ -179,12 +209,33 @@ if type(M.reapplyBodies) == 'function' then
     handled = M.reapplyBodies(player, '3')
     check(handled == false, 'P2: a trust slot goes on to the trust re-call (not handled here)')
     handled, n = M.reapplyBodies(player, nil)
-    check(handled == false and n == 2 and body.vars.GAMBIT_REBUILD == 2 and otherBody.vars.GAMBIT_REBUILD == 1,
-        'P2: Apply now for all rebuilds every mate-body, then the trusts go on as before')
+    check(handled == true and n == 2 and body.vars.GAMBIT_REBUILD == 2 and otherBody.vars.GAMBIT_REBUILD == 1,
+        'P2: Apply all rebuilds every V2 card without a second pass through Trust handling')
     check(bot.vars.GAMBIT_REBUILD == nil, 'P2: an invited bot (no card) is not a mate-body')
     check(M.reapplyBodies(player, '99') == false and M.reapplyBodies(player, '9') == false, 'P2: "me" and an empty slot: not handled')
     check(xi.squad.botAway(player, '1', 'reapply') == true and body.vars.GAMBIT_REBUILD == 3, 'P2: squad.lua\'s hook takes the mate-body slot')
     check(xi.squad.botAway(player, '1') == false, 'P2: the hook without the reapply action changes nothing (other commands)')
+end
+
+-- A card ID can match a real party member's character ID. Only the player's own card is a match.
+do
+    local visitor = entity(CARD_SMN, xi.objType.PC, xi.job.WAR)
+    table.insert(party, 1, visitor)
+    Pw.applied = {}
+    ask('wps 12 1 21')
+    check(Pw.applied[#Pw.applied] == body, 'active Gambits on a second player do not intercept a card setting')
+    function visitor:getGambitsEnabled()
+        return false
+    end
+
+    Pw.applied = {}
+    ask('wps 13 1 21')
+    check(Pw.applied[#Pw.applied] == body, 'a second player with Gambits off is not a mate either')
+    body.zone = 200
+    ask('wpg 14 1')
+    check(first('wp') and first('wp')[6] == 0, 'a different player does not make an absent mate look present')
+    body.zone = player.zone
+    table.remove(party, 1)
 end
 
 -- ---------------------------------------------------------------- botsec1: an invited bot has the same sections

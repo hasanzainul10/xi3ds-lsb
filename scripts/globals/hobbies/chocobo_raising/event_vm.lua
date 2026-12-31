@@ -253,9 +253,7 @@ end
 -----------------------------------
 -- Private Functions
 -----------------------------------
-local function handleNamingUpdate(player, chocoState, arg)
-    local offset1     = bit.band(0x3FF, arg)
-    local offset2     = bit.band(0x3FF, bit.rshift(arg, 10))
+local function nameChocobo(player, chocoState, offset1, offset2)
     local fname       = xi.chocoboNames[offset1]
     local lname       = xi.chocoboNames[offset2]
     local fullnamekey = string.format('%s %s', fname, lname)
@@ -273,7 +271,16 @@ local function handleNamingUpdate(player, chocoState, arg)
         chocoState.last_name  = lname
 
         debug(string.format('%s updating chocobo name: %s', player:getName(), fullnamekey))
+        return true
     end
+
+    return false
+end
+
+local function handleNamingUpdate(player, chocoState, arg)
+    local offset1     = bit.band(0x3FF, arg)
+    local offset2     = bit.band(0x3FF, bit.rshift(arg, 10))
+    nameChocobo(player, chocoState, offset1, offset2)
 
     if xi.chocoboRaising.isNamed(chocoState) then
         player:updateEvent(0, 0, 0, 0, 0, 0, 0, 0)
@@ -282,9 +289,7 @@ local function handleNamingUpdate(player, chocoState, arg)
     end
 end
 
-local function handleCarePlanUpdate(player, chocoState, arg)
-    local carePlanSlot, carePlanLength, carePlanType = unpackCarePlanArg(arg)
-
+local function setCarePlan(chocoState, carePlanSlot, carePlanLength, carePlanType)
     if chocoState.care_plan == 0 then
         local defaultCarePlan = bit.lshift(7, 4) + 0
 
@@ -301,6 +306,12 @@ local function handleCarePlanUpdate(player, chocoState, arg)
     local zerodCarePlan    = bit.band(chocoState.care_plan, mask)
 
     chocoState.care_plan = bit.bor(zerodCarePlan, bit.lshift(carePlan, targetSlotOffset))
+end
+
+local function handleCarePlanUpdate(player, chocoState, arg)
+    local carePlanSlot, carePlanLength, carePlanType = unpackCarePlanArg(arg)
+
+    setCarePlan(chocoState, carePlanSlot, carePlanLength, carePlanType)
 
     debug(string.format('%s updating chocobo care plan: slot: %i type: %i length: %i',
         player:getName(), carePlanSlot + 1, carePlanType, carePlanLength))
@@ -320,6 +331,19 @@ local function handleStoryUpdate(player, chocoState, arg)
     xi.chocoboRaising.updateChocoState(player, chocoState)
     xi.chocoboRaising.applyEffects(player, effects)
     player:updateEvent(result, 0, 0, 0, 0, 0, 0, 0)
+end
+
+local function takeWalk(player, chocoState, careAction, location, walkZoneId)
+    local ctx =
+    {
+        location        = location,
+        walkZone        = walkZoneId,
+        lostChick       = player:getCharVar(xi.chocoboRaising.walks.lostChickVar),
+        canMeetDietmund = player:hasCompletedQuest(xi.questLog.JEUNO, xi.quest.id.jeuno.SAVE_MY_SON) and
+            not xi.chocoboRaising.hasUserFlag(player, xi.chocoboRaising.userFlag.MET_DIETMUND),
+    }
+
+    return xi.chocoboRaising.walks.walk(chocoState, careAction, ctx)
 end
 
 -- Reply: cutscene, energy, walk event, event data, stage, trainer met, meeting count, weather.
@@ -349,16 +373,7 @@ local function handleGoOnAWalk(player, chocoState, careAction)
         return
     end
 
-    local ctx =
-    {
-        location        = location,
-        walkZone        = walkZoneId,
-        lostChick       = player:getCharVar(xi.chocoboRaising.walks.lostChickVar),
-        canMeetDietmund = player:hasCompletedQuest(xi.questLog.JEUNO, xi.quest.id.jeuno.SAVE_MY_SON) and
-            not xi.chocoboRaising.hasUserFlag(player, xi.chocoboRaising.userFlag.MET_DIETMUND),
-    }
-
-    local result, effects = xi.chocoboRaising.walks.walk(chocoState, careAction, ctx)
+    local result, effects = takeWalk(player, chocoState, careAction, location, walkZoneId)
 
     -- Saved before the rewards, so leaving the event cannot earn them twice.
     xi.chocoboRaising.updateChocoState(player, chocoState)
@@ -833,9 +848,7 @@ local function handleMood(player, chocoState, arg)
     player:updateEvent(bit.band(chocoState.conditions, 0xFFFF), 0, 0, 0, 0, 0, 0, 0)
 end
 
-local function handleWhistleSearch(player, chocoState, arg)
-    chocoState.whistleSearchWalk = nil
-
+local function searchWalk(player, arg)
     local hidingWalk = player:getCharVar(whistleSearchVar)
     if hidingWalk == 0 then
         hidingWalk = math.randomInt(1, 3)
@@ -843,8 +856,7 @@ local function handleWhistleSearch(player, chocoState, arg)
     end
 
     if arg ~= hidingWalk then
-        player:updateEvent(0, 0, 0, 0, 0, 2, 0, 0)
-        return
+        return nil
     end
 
     local keyItem = xi.keyItem.HANDKERCHIEF
@@ -852,10 +864,16 @@ local function handleWhistleSearch(player, chocoState, arg)
         keyItem = xi.keyItem.DIRTY_HANDKERCHIEF
     end
 
-    player:updateEvent(keyItem, 0, 0, 0, 0, 1, 0, 0)
     xi.chocoboRaising.setWhistleProgress(player, xi.chocoboRaising.whistle.prog.FOUND)
     player:setCharVar(whistleSearchVar, 0)
     player:addKeyItem(keyItem)
+    return keyItem
+end
+
+local function handleWhistleSearch(player, chocoState, arg)
+    chocoState.whistleSearchWalk = nil
+    local keyItem = searchWalk(player, arg)
+    player:updateEvent(keyItem or 0, 0, 0, 0, 0, keyItem and 1 or 2, 0, 0)
 end
 
 -- Argument: the retirement cutscene, location * 256 + 96.
@@ -1098,6 +1116,23 @@ local allowed =
 -----------------------------------
 -- Global Functions
 -----------------------------------
+-- The paired stable uses these same rules without sending trainer cutscenes.
+xi.chocoboRaising.trainer =
+{
+    careActionOffered = careActionOffered,
+    spendEnergy       = spendEnergy,
+    walkLocations     = walkLocations,
+    takeWalk          = takeWalk,
+    searchWalk        = searchWalk,
+    nameChocobo       = nameChocobo,
+    eatFood           = eatFood,
+    foodValue         = foodValue,
+    setCarePlan       = setCarePlan,
+    carePlanOffered   = carePlanOffered,
+    maxCarePlanSlot   = maxCarePlanSlot,
+    maxCarePlanLength = maxCarePlanLength,
+}
+
 -- Shared by the debug menu's "User work display" and the trainer's "User work print".
 ---@param player CBaseEntity
 xi.chocoboRaising.printUserWork = function(player)

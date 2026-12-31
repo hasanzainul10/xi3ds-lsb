@@ -1,0 +1,26 @@
+# Re-enable the three recovery guards hidden by Phoenix when Wings is disabled.
+# The guards of the Astral Candescence: places around its plinth, HP from wikiwiki.jp for Mamook and a GUESS after them elsewhere.
+templates:
+  Lamia_No11:
+    content: toau
+    attributes:
+      stats:
+        hp: 55000
+  Lamia_No18:
+    content: toau
+    attributes:
+      stats:
+        hp: 11000
+  Lamia_No24:
+    content: toau
+    attributes:
+      stats:
+        hp: 10000
+
+spawns:
+  16998835: # Lamia_No11
+    at: [-101, -7.6, -340, 0]
+  16998836: # Lamia_No24, in front of the rock pillars, as is No18
+    at: [-90.5, -7.5, -342.5, 0]
+  16998837: # Lamia_No18
+    at: [-89.5, -7.3, -334.5, 0]

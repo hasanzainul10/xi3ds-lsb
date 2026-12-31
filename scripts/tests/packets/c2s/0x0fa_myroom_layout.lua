@@ -10,7 +10,7 @@ describe('Furniture layout', function()
     end
 
     before_each(function()
-        player = xi.test.world:spawnPlayer({ zone = xi.zone.BASTOK_MARKETS })
+        player = xi.test.world:spawnPlayer({ zone = xi.zone.SOUTH_GUSTABERG })
         if player:isInEvent() then
             player.events:finish()
         end

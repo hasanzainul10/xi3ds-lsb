@@ -231,6 +231,11 @@ function J.analyse(mob, rules)
         return
     end
 
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okR and type(R) == 'table' and type(R.expandRules) == 'function' then
+        rules = R.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+    end
+
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
     local rolls, rollsLimited = {}, false
     local managed, hold = false, false
@@ -325,7 +330,8 @@ function J.rollId(name)
         return nil
     end
 
-    return xi and xi.ja and xi.ja[name] or nil
+    local ids = xi and (xi.jobAbility or xi.ja) -- (Phoenix 2026-12: xi.ja is gone)
+    return ids and ids[name] or nil
 end
 
 -- a rule's target as roles on an entry { all, roles, filters } (the songs' shape); true when the rule names roles
@@ -855,19 +861,43 @@ function J.clearJobSettings(player, mateId)
 end
 
 -- ---------------------------------------------------------------- Sneak Attack / Trick Attack under the Rule Set
+-- (2026-12-14, the owner's Thief on a Greater Manticore: the weapon skill only) near enough for Sneak / Trick Attack without
+-- the positions: 4 yalms, or as far as its swing reaches when that is more. A character stands at the enemy's hitbox + 0.8
+-- yalms (bots.cpp reserveCombatPosition): 4.0 from a monster that size, so "below 4" was never true there.
+function J.inSwingReach(mob, target)
+    local d = mob:checkDistance(target)
+    if d < 4 then
+        return true
+    end
+
+    local ok, reach = pcall(function() return mob:getMeleeRange(target) end)
+    return ok and type(reach) == 'number' and d <= reach
+end
+
 -- squadThiefTick's branch for a thief whose Rule Set uses SA/TA. The engine asks (SQUAD_SATA_REQ = the ability) when a
 -- rule decides to use one; this moves the thief (SQUAD_FLANK, the trust controller), says when the position is right
 -- (SQUAD_SATA_READY), keeps the position until the hit or weapon skill used the effect, and cancels a request that cannot
 -- be served (no target, target changed or dead, the thief took the enemy's attention, no tank for Trick Attack, too long).
 -- Returns the flank (0 none, 1 behind the target, 2 behind the tank).
-function J.thiefManaged(mob, lvl, target, now)
+function J.thiefManaged(mob, lvl, target, now, receiver)
     local req, ready, flank = mob:getLocalVar('SQUAD_SATA_REQ'), 0, 0
-    local tank      = target and target:getTarget() or nil
+    local tank      = receiver or (target and target:getTarget()) or nil
     local tanking   = tank ~= nil and tank:getID() == mob:getID()
     local otherTank = tank ~= nil and not tanking and tank:isAlive()
     -- (main.SQUAD_POSITION_FREE_ABILITIES) Sneak Attack works from any side and Trick Attack finds its receiver by role
     -- (battleutils.cpp): the thief does not move for them and is ready as soon as it is in melee reach
     local free      = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1
+
+    -- Characters store cooldowns by recast ID. Trusts store them by ability ID.
+    -- Trick Attack is ability 76, which is also Cover's character recast.
+    local function onRecast()
+        if mob.getObjType and mob:getObjType() == xi.objType.PC then
+            local ability = GetAbility(req)
+            return ability == nil or mob:hasRecast(xi.recast.ABILITY, ability:getRecastID())
+        end
+
+        return mob:hasRecast(xi.recast.ABILITY, req)
+    end
 
     local function cancel(backoff)
         req = 0
@@ -886,7 +916,7 @@ function J.thiefManaged(mob, lvl, target, now)
     elseif mob:hasStatusEffect(xi.effect.TRICK_ATTACK) then
         flank = (not free and otherTank and mob:checkDistance(target) <= 4) and 2 or 0
         cancel(false)
-    elseif req ~= 0 and mob:hasRecast(xi.recast.ABILITY, req) then
+    elseif req ~= 0 and onRecast() then
         cancel(false) -- (used meanwhile, or on recast: nothing to prepare; trust recasts are kept by ability id)
     elseif req ~= 0 then
         local tgt = mob:getLocalVar('SQUAD_SATA_TGT')
@@ -904,7 +934,7 @@ function J.thiefManaged(mob, lvl, target, now)
             -- engine picks the receiver by role: the tank, else the enemy's target, else the most enmity)
             if (req == J.SA and lvl < 15) or (req == J.TA and (lvl < 30 or tank == nil)) then
                 cancel(true)
-            elseif mob:checkDistance(target) < 4 then
+            elseif J.inSwingReach(mob, target) then
                 ready = req
             end
         elseif req == J.SA then
@@ -973,7 +1003,8 @@ function J.petCare(mob, pet, target, now)
         local uses = J.uses[mob:getID()]
         if (uses == nil or not uses.SPIRIT_LINK) and pet:getHPP() > 0 and pet:getHPP() < 40 and mob:getHPP() >= 60
             and now >= mob:getLocalVar('SQUAD_SLINK_NEXT') then
-            local id = xi.ja and xi.ja.SPIRIT_LINK
+            local ja = xi.jobAbility or xi.ja   -- (Phoenix 2026-12: xi.ja is gone, the table is xi.jobAbility)
+            local id = ja and ja.SPIRIT_LINK
             mob:setLocalVar('SQUAD_SLINK_NEXT', now + J.SPIRIT_LINK_SECS)
             if id and not mob:hasRecast(xi.recast.ABILITY, id) and type(rawget(_G, 'SquadUseAbility')) == 'function' then
                 pcall(SquadUseAbility, mob:getMaster(), mob, id)

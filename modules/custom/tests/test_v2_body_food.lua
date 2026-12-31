@@ -67,6 +67,8 @@ local function character(id, level)
     function c:getMainLvl() return level end
     function c:getCharVar(k) return self.vars[k] or 0 end
     function c:setCharVar(k, v) self.vars[k] = (v ~= 0) and v or nil end
+    function c:getLocalVar(k) return (self.locals or {})[k] or 0 end
+    function c:setLocalVar(k, v) self.locals = self.locals or {} self.locals[k] = v end
     function c:getCharVarsWithPrefix(prefix)
         local out = {}
         for k, v in pairs(self.vars) do

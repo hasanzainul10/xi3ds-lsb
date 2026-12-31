@@ -36,6 +36,7 @@ g_mixins.families = g_mixins.families or {}
 g_mixins.families.avatar = function(avatarMob)
     avatarMob:addListener('SPAWN', 'AVATAR_SPAWN', function(mob)
         mob:removeListener('AVATAR_MOBSKILL_FINISHED')
+        mob:setLocalVar('avatarFlowQueued', 0)
 
         local modelId = 0
         local petId   = mob:getMobMod(xi.mobMod.AVATAR_PETID)
@@ -95,10 +96,18 @@ g_mixins.families.avatar = function(avatarMob)
         local abilityId     = abilityData[modelId] and abilityData[modelId].abilityId or 0 -- Use AF ability AVATAR_ASTRAL_DELAY milliseconds after spawn/engage (engaged immediately in astral_flow.lua)
         local astralDelayMs = mob:getMobMod(xi.mobMod.AVATAR_ASTRAL_DELAY) > 0 and mob:getMobMod(xi.mobMod.AVATAR_ASTRAL_DELAY) or 0
 
-        if abilityId > 0 then
+        -- A single-use avatar can reacquire hate before its first timer fires.
+        -- Queue once per spawn, then use the current target after a handoff.
+        if abilityId > 0 and mob:getLocalVar('avatarFlowQueued') == 0 then
+            mob:setLocalVar('avatarFlowQueued', 1)
             mob:timer(astralDelayMs, function(mobArg)
                 if mobArg:isAlive() then
-                    mobArg:useMobAbility(abilityId, target)
+                    local current = mobArg:getTarget()
+                    if current and current:isAlive() then
+                        mobArg:useMobAbility(abilityId, current)
+                    else
+                        mobArg:setLocalVar('avatarFlowQueued', 0)
+                    end
                 end
             end)
         end

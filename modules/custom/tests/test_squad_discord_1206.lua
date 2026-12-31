@@ -15,6 +15,7 @@
 --   R19 under a Level Sync, Dual Wield at the synced levels: no second weapon without it (a shield, or empty) - blitz
 -- squad_jobs.lua runs on stand-ins; the rest is read from the sources.
 --   luajit test_squad_discord_1206.lua <server folder>
+function squadAutoAnimatorFits() return true end -- (squad.lua: a Puppetmaster's animator; not tested here)
 local SERVER = assert(arg[1], 'usage: test_squad_discord_1206.lua <server folder>')
 local passed, failed = 0, 0
 local function check(c, label) if c then passed = passed + 1 else failed = failed + 1 io.write('FAIL: ', label, '\n') end end
@@ -85,6 +86,8 @@ check(has(squad, "applyRoles(mob, 'auto')"), 'the spawn passes no Squad Role any
 -- R2 ------------------------------------------------------------------------------------------------------------------
 -- (owner, 2026-12-07, the sweep) the built-in job lists are gone: these are rows of the Stock sets now
 local stockSets = readAll(SERVER .. '/modules/custom/lua/squad_default_sets.lua')
+-- (alliances) the Stock Alliance sets after `sets` are copies of the Stock sets: only the party Stock sets are counted
+stockSets = stockSets:sub(1, (stockSets:find('\n    alliance = {', 1, true)) or #stockSets)
 local nin = stockSets:sub(assert(stockSets:find('NIN = {', 1, true)), assert(stockSets:find('DRG = {', 1, true)))
 local _, kurayamiRows = stockSets:gsub("action = { 'family', 'KURAYAMI' }", '')
 check(has(nin, "action = { 'family', 'KURAYAMI' }") and kurayamiRows == 1, 'Kurayami only in the Stock Ninja')
@@ -322,7 +325,8 @@ do
     check(has(fn, 'SpellID::Enfire_II') and has(fn, 'xi::StatusEffect::EnwaterIi'), 'R17: the II tier counts too')
     local _, direct = gc:gsub('EnSpellAgainstTargetWeakness%(', '')
     local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner, Spells%(%)%)', '')
-    check(direct == 1 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
+    -- (2026-12-16) the helper picks by squad_enspell_pick.h and no longer asks the engine's one pick
+    check(direct == 0 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
     local msc = readAll(SERVER .. '/src/map/mob_spell_container.cpp')
     local en = msc:match('auto CMobSpellContainer::EnSpellAgainstTargetWeakness%(.-%-> Maybe<SpellID>\n{.-getMod') or ''
     check(has(en, 'if (PTarget == nullptr)'), 'R17: EnSpellAgainstTargetWeakness itself checks for no target')

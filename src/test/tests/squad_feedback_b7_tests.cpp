@@ -78,7 +78,9 @@ TEST_CASE("F22 a condition's subject rides in its id's high bits", "[squad][f22]
     CHECK(cs::SubjectOf(0x3038) == cs::Subject::EnemyTarget); // (2026-12-01) its enemy's target
     CHECK(cs::BaseOf(0x3038) == 56);
     CHECK_FALSE(cs::UnknownSubject(0x3001));
-    CHECK(cs::UnknownSubject(0x4001)); // (a later subject this engine does not know: the condition is false)
+    CHECK(cs::SubjectOf(0x4001) == cs::Subject::Pet); // the mate's own pet
+    CHECK_FALSE(cs::UnknownSubject(0x4001));
+    CHECK(cs::UnknownSubject(0x5001)); // (a later subject this engine does not know: the condition is false)
     CHECK(cs::MaxConditions == 4);
 }
 
@@ -100,6 +102,17 @@ TEST_CASE("F21 an add: eligible, reserved, backed off", "[squad][f21]")
     c = {};
     c.backedOff = true;
     CHECK_FALSE(at::Eligible(c));
+
+    // the camp puller's monster: the fight (Jaymz), also when the player hit the wrong one while the puller brings it; an add
+    // when the camp fights another and nobody else is on it (tealeah); any other monster never because of this
+    CHECK(at::FocusIsFight(true, false, false, true));
+    CHECK(at::FocusIsFight(true, true, true, true));
+    CHECK_FALSE(at::FocusIsFight(true, true, false, true));
+    CHECK_FALSE(at::FocusIsFight(false, false, true, true));
+
+    // A target switch does not make the pull an add for a damage, debuff or mixed rule.
+    CHECK(at::FocusIsFight(true, true, false, false));
+    CHECK_FALSE(at::FocusIsFight(false, true, false, false));
 
     // one caster at a time; a hold runs out; your own hold is not "another's"
     CHECK(at::ReservedByOther(7, 108, 9, 100));

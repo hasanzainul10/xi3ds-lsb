@@ -122,7 +122,7 @@ auto CMagicState::init() -> StateErrorOr<void>
 
     action_t action{
         .actorId    = m_PEntity->id,
-        .actiontype = ActionCategory::MagicStart,
+        .actiontype = xi::ActionCategory::MagicStart,
         .actionid   = static_cast<uint32_t>(m_PSpell->getFourCC()),
         .spellgroup = m_PSpell->getSpellGroup(),
         .targets    = {
@@ -244,15 +244,13 @@ auto CMagicState::Update(timer::time_point tick) -> bool
         }
         else if (PTarget->objtype == TYPE_PET)
         {
-            CPetEntity*  PPet  = dynamic_cast<CPetEntity*>(PTarget);
-            CCharEntity* PChar = dynamic_cast<CCharEntity*>(PPet->PMaster);
+            // XI: Forever Offline (2026-12-14, Discord Quaiton): only a character's lock matters here. A pet of anyone else (a squad
+            // mate's automaton curing itself) used to return without Complete(): the cast never ended and the caster stood
+            // still until it was called again.
+            auto* PPet  = dynamic_cast<CPetEntity*>(PTarget);
+            auto* PChar = PPet != nullptr ? dynamic_cast<CCharEntity*>(PPet->PMaster) : nullptr;
 
-            if (PChar == nullptr)
-            {
-                return false;
-            }
-
-            if (PChar->m_Locked)
+            if (PChar != nullptr && PChar->m_Locked)
             {
                 m_PEntity->OnCastInterrupted(*this, action, msg, true);
 
@@ -313,9 +311,11 @@ auto CMagicState::Update(timer::time_point tick) -> bool
         {
             m_PEntity->OnCastFinished(*this, action);
             m_PEntity->PAI->EventHandler.triggerListener("MAGIC_USE", m_PEntity, PTarget, m_PSpell.get(), &action);
-            for (auto& actionTarget : action.targets)
+            // Listeners can add targets to the action, which reallocates the list.
+            const auto targetCount = action.targets.size();
+            for (size_t i = 0; i < targetCount; ++i)
             {
-                auto* PActionTarget = dynamic_cast<CBattleEntity*>(zoneutils::GetEntity(actionTarget.actorId));
+                auto* PActionTarget = dynamic_cast<CBattleEntity*>(zoneutils::GetEntity(action.targets[i].actorId));
                 if (PActionTarget)
                 {
                     PActionTarget->PAI->EventHandler.triggerListener("MAGIC_TAKE", PActionTarget, m_PEntity, m_PSpell.get(), &action);

@@ -47,6 +47,16 @@ local QUEST_GAP   = 40 * 60      -- seconds before the same bot tries a quest it
 local HELP_MIN    = { 20, 45 }   -- minutes the party is out
 local HELP_EVERY  = 20           -- seconds between two looks for helpers at the questgiver
 local HELP_WAIT   = 5 * 60       -- seconds it looks before it leaves the mission for later
+-- (2026-12-11) before an errand a quest bot may want company: always for a hard one (from GROUP_HARD_LVL,
+-- where alone it takes easy prey at most, or a job that does not melee), now and then (GROUP_CASUAL) for an easy one. It
+-- waits at the questgiver (GROUP_WAIT) for bots on the same quest, who join it; then idle bots of its level tag along
+-- up to its wish (1 or 2 more). Nobody: it goes alone, as before.
+local GROUP_HARD_LVL = 15
+local GROUP_CASUAL   = 0.35
+local GROUP_WAIT     = { hard = 180, easy = 75 }  -- seconds at the questgiver
+local GROUP_EVERY    = 15           -- seconds between two looks
+local GROUP_LEVELS   = 5            -- a bot on the same quest joins from this many levels apart
+local WEAK_JOBS      = { [3] = true, [4] = true, [10] = true, [15] = true } -- WHM, BLM, BRD, SMN
 
 local Q_state                    -- [bot id] = st (from bots.lua)
 local hunt, life
@@ -267,7 +277,7 @@ end
 -- what is next for this bot
 -----------------------------------
 local function jobName(bot)
-    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
     return JOBS[bot:getMainJob()] or 'WAR'
 end
 
@@ -570,6 +580,122 @@ function Q.completeNow(bot, preferMission)
     return bot:getCharVar('[Bot]Quests') > before and item.name or nil
 end
 
+-----------------------------------
+-- quest groups
+-----------------------------------
+-- the bots that joined `leaderId`'s group (on the same quest, waiting with it)
+function Q.joined(leaderId)
+    local out = {}
+    for id, ost in pairs(Q_state or {}) do
+        local oq = ost.quest
+        if oq and oq.phase == 'with' and oq.groupWith == leaderId then
+            local b = GetPlayerByID(id)
+            if b and b:isAlive() then
+                out[#out + 1] = b
+            end
+        end
+    end
+
+    return out
+end
+
+-- a bot waiting at the questgiver with a group for the same quest, room left, near its level
+function Q.groupToJoin(bot, qs)
+    local lvl = bot:getMainLvl()
+    for id, ost in pairs(Q_state or {}) do
+        local oq = ost.quest
+        if id ~= bot:getID() and oq and oq.phase == 'talk' and oq.group and oq.item.file == qs.item.file then
+            local o = GetPlayerByID(id)
+            if o and o:isAlive() and math.abs(o:getMainLvl() - lvl) <= GROUP_LEVELS and #Q.joined(id) < oq.group.want then
+                return o, oq
+            end
+        end
+    end
+
+    return nil
+end
+
+-- how many more it wants with it (0: alone), and whether the errand is a hard one for it
+function Q.groupWish(bot)
+    local lvl, job = bot:getMainLvl(), bot:getMainJob()
+    if job == 9 then
+        return 0, false -- (a Beastmaster has its pet)
+    end
+
+    if lvl >= GROUP_HARD_LVL or (WEAK_JOBS[job] and lvl >= 5) then
+        return math.random() < 0.5 and 2 or 1, true
+    end
+
+    return math.random() < GROUP_CASUAL and 1 or 0, false
+end
+
+-- a member waiting with its group leader: true while it waits, false when it is on its own again
+local function thinkWith(bot, st, t)
+    local qs = st.quest
+    local lst = Q_state[qs.groupWith]
+    local lq = lst and lst.quest
+    local leader = GetPlayerByID(qs.groupWith)
+    if leader and leader:isAlive() and lq and lq.phase == 'talk' and lq.group and t - qs.withSince < GROUP_WAIT.hard + 60 then
+        return true
+    end
+
+    note(string.format('%s\'s quest group for "%s" broke up before it left: it goes on alone', bot:getName(), qs.item.name))
+    qs.phase, qs.groupWith, qs.noGroup, qs.at = 'talk', nil, true, t + 2
+    return false
+end
+
+-- the leader at the questgiver: 'wait', or what hunt.start / hunt.questParty returned, or false (alone, as before)
+local function thinkGroup(bot, st, t, minutes)
+    local qs = st.quest
+    local g = qs.group
+    local name = (qs.item.label and (qs.item.label .. ' ') or '') .. qs.item.name
+    local joined = Q.joined(bot:getID())
+    if #joined < g.want and t - g.since < g.wait then
+        return 'wait'
+    end
+
+    local helpers = hunt.questHelpers and hunt.questHelpers(bot, g.want - #joined) or {}
+    local members = {}
+    for _, m in ipairs(joined) do
+        members[#members + 1] = m
+    end
+
+    for _, m in ipairs(helpers) do
+        members[#members + 1] = m
+    end
+
+    local r = false
+    if #members > 0 then
+        local okP, res = pcall(hunt.questParty, bot, members, minutes, '"' .. name .. '"')
+        if not okP then
+            note('quest group failed: ' .. tostring(res))
+        end
+
+        r = okP and res or false
+    else
+        note(string.format('%s waited %d s at the questgiver for company on "%s" (%s): nobody came, it goes alone', bot:getName(),
+            t - g.since, name, g.hard and 'a hard one for it' or 'an easy one'))
+    end
+
+    qs.group = nil
+    for _, m in ipairs(joined) do
+        local mq = Q_state[m:getID()] and Q_state[m:getID()].quest
+        if mq then
+            if r then
+                mq.phase, mq.groupWith = 'errand', nil
+            else
+                mq.phase, mq.groupWith, mq.noGroup, mq.at = 'talk', nil, true, t + 2
+            end
+        end
+    end
+
+    if r and #helpers > 0 then
+        BotChat(bot:getID(), 0, pick({ 'thanks for coming along!', 'ty for the help', 'lets go :)' }))
+    end
+
+    return r
+end
+
 -- one second of a quest trip; returns 'zoning' or nil
 function Q.think(bot, st)
     local qs = st.quest
@@ -629,7 +755,56 @@ function Q.think(bot, st)
         return
     end
 
+    if qs.phase == 'with' then
+        if thinkWith(bot, st, t) then
+            qs.at = t + GROUP_EVERY
+        end
+
+        return
+    end
+
     if qs.phase == 'talk' then
+        if qs.errand and hunt and hunt.questParty and not qs.noGroup then
+            -- company first: a group on the same quest to join, else its own wish
+            if not qs.group then
+                local other, oq = Q.groupToJoin(bot, qs)
+                if other then
+                    qs.phase, qs.groupWith, qs.withSince, qs.at = 'with', other:getID(), t, t + GROUP_EVERY
+                    note(string.format('%s joins %s for "%s" (both on it, Lv%d and Lv%d)', bot:getName(), other:getName(), qs.item.name,
+                        bot:getMainLvl(), other:getMainLvl()))
+                    BotChat(bot:getID(), 0, pick({ 'oh youre doing ' .. qs.item.name .. ' too? lets go together', 'me too! inv pls',
+                        'same quest here, group up?' }))
+                    BotMoveTo(bot:getID(), qs.item.giver.x + rnd(-2, 2), qs.item.giver.y, qs.item.giver.z + rnd(-2, 2))
+                    return
+                end
+
+                local want, hard = Q.groupWish(bot)
+                if want > 0 then
+                    qs.group = { want = want, hard = hard, since = t, wait = hard and GROUP_WAIT.hard or GROUP_WAIT.easy }
+                    note(string.format('%s (Lv%d) wants %d more along for "%s" (%s): it waits up to %d s at the questgiver', bot:getName(),
+                        bot:getMainLvl(), want, qs.item.name, hard and 'a hard one for it' or 'for company', qs.group.wait))
+                    BotChat(bot:getID(), 1, pick({ 'anyone doing ' .. qs.item.name .. '? looking for ' .. want .. ' to come along',
+                        'LFG ' .. qs.item.name .. ', ' .. want .. ' more, any job', 'going out for ' .. qs.item.name .. ', want company?' }))
+                else
+                    qs.noGroup = true
+                end
+            end
+
+            if qs.group then
+                local minutes = rnd(ERRAND_MIN[1], ERRAND_MIN[2])
+                local r = thinkGroup(bot, st, t, minutes)
+                if r == 'wait' then
+                    qs.at = t + GROUP_EVERY
+                    return
+                elseif r then
+                    qs.phase = 'errand'
+                    return r == 'zoning' and 'zoning' or nil
+                end
+
+                qs.noGroup = true -- (alone after all: on below)
+            end
+        end
+
         if qs.errand and hunt then
             qs.phase = 'errand'
             local minutes = rnd(ERRAND_MIN[1], ERRAND_MIN[2])
@@ -677,7 +852,8 @@ function Q.describe(st)
         return nil
     end
 
-    local where = ({ talk = 'at the questgiver', errand = 'out doing it', back = 'reporting back' })[qs.phase] or qs.phase
+    local where = ({ talk = qs.group and 'at the questgiver, waiting for company' or 'at the questgiver', with = 'waiting with its quest group',
+                     errand = 'out doing it', back = 'reporting back' })[qs.phase] or qs.phase
     return string.format('%s "%s" (%s)', qs.kind, qs.item.name, where)
 end
 

@@ -1,0 +1,26 @@
+# Re-enable the three recovery guards hidden by Phoenix when Wings is disabled.
+# The guards of the Astral Candescence: places around its plinth, HP from wikiwiki.jp for Mamook and a GUESS after them elsewhere.
+templates:
+  Chiliarch_Gordarvor:
+    content: toau
+    attributes:
+      stats:
+        hp: 55000
+  Hetairoi_Vuryargur:
+    content: toau
+    attributes:
+      stats:
+        hp: 11000
+  Hetairoi_Zarwarkur:
+    content: toau
+    attributes:
+      stats:
+        hp: 10000
+
+spawns:
+  17031565: # Chiliarch_Gordarvor
+    at: [280, 19.4, -441, 192]
+  17031566: # Hetairoi_Vuryargur
+    at: [273, 19.4, -437, 192]
+  17031567: # Hetairoi_Zarwarkur
+    at: [287, 19.4, -437, 192]

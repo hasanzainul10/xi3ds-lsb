@@ -31,7 +31,7 @@
 
 enum class ActionReactKind : uint8_t;
 enum class ActionProcSkillChain : uint8_t;
-enum class ActionCategory : uint8_t;
+#include "data/enums/action_category.h"
 #include "data/enums/element.h"
 #include "data/enums/mob_skill.h"
 #include "data/enums/weather.h"
@@ -118,7 +118,8 @@ auto GetPetSkill(uint16 SkillID) -> CPetSkill*;
 
 auto GetWeaponSkills(uint8 skill) -> const std::list<CWeaponSkill*>&;
 auto GetMobSkillList(uint16 listId) -> const std::vector<xi::MobSkill>&;
-auto GetAnimationLock(ActionCategory category, uint16 animation) -> Maybe<timer::duration>;
+auto AddMobSkillList(std::vector<xi::MobSkill> skills) -> uint16;
+auto GetAnimationLock(xi::ActionCategory category, uint16 animation) -> Maybe<timer::duration>;
 
 void FreeWeaponSkillsList();
 void FreeMobSkillList();
@@ -258,6 +259,7 @@ auto CalculateSpellRecastTime(CBattleEntity*, CSpell*) -> timer::duration;
 auto CanAffordSpell(CBattleEntity* PEntity, CSpell* PSpell, uint8 flags = 0) -> bool;
 auto CalculateWeaponSkillTP(CBattleEntity*, CWeaponSkill*, int16) -> int16;
 auto RemoveAmmo(CCharEntity*, int quantity = 1) -> bool;
+auto HasFreeSupplies(const CBattleEntity* PEntity) -> bool;        // XI: Forever Offline (Squadmates V2): a squad mate's body whose ammunition, ninja tools and cards are not used up
 // (XI: Forever Offline, 2026-12-03, squad bags level 3, D4) a squad mate's ammo out of its own bag
 auto SquadAmmoCounted(CBattleEntity* PEntity) -> bool;            // is this a squad mate whose shots use up bag ammo now?
 auto SquadAmmoLeft(CBattleEntity* PEntity) -> uint32;             // how many it has left (only when counted)

@@ -74,7 +74,7 @@ quest.sections =
                         npcUtil.tradeHasExactly(trade, { { xi.item.KINDREDS_CREST, 5 } }) and
                         player:getMeritCount() > 3
                     then
-                        return quest:progressEvent(10136)
+                        return quest:progressEvent(10136, player:getRace()) -- p0 picks the player's reaction animation by race (1-8).
                     end
                 end,
 

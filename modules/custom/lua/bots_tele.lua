@@ -91,14 +91,40 @@ local function botEntity(id)
 end
 
 -- free for a teleport errand: online, alive, not fighting, no party, not out hunting / crafting / questing
+function T.busy(id)
+    return offers[id] ~= nil or deals[id] ~= nil or botJobs[id] ~= nil
+end
+
+-- (2026-12-21, Minx: "why are our own squadmates now charging for teleports?") a squadmate or recruit has an owner:
+-- it is somebody's party member, not a white mage for hire, so it never answers a teleport shout
+-- (2026-12-23) asked through xi.v2.member.heldBy, the one place that knows whose a character is (modules/custom/v2/member.lua):
+-- the recruit record was read here directly, which test_v2_boundaries.lua refuses in the bots' code. The answer is the same.
+local function owned(id)
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and v2.member or nil
+    if type(member) == 'table' and type(member.heldBy) == 'function' then
+        local ok, owner = pcall(member.heldBy, id)
+        if ok and owner ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
 local function idle(bot)
     if not bot or bot:isDead() or bot:isEngaged() or bot:getPartySize() > 1 then
         return false
     end
 
-    local st = state[bot:getID()]
     local id = bot:getID()
-    return not (st and (st.hunt or st.task or st.quest or st.bf)) and not offers[id] and not deals[id] and not botJobs[id]
+    local delivering = xi and xi.bots and rawget(xi.bots, 'deliveringPearl')
+    if delivering and delivering(id) then
+        return false
+    end
+
+    local st = state[id]
+    return not (st and (st.hunt or st.task or st.quest or st.bf)) and not T.busy(id)
 end
 
 -- the destination named in a line of chat ("tele holla", "teleport-mea", "LF tele dem"...)
@@ -121,7 +147,7 @@ end
 -- a bot white mage can take this job: with "spells from scrolls" on it has to really know the spell (bought the
 -- scroll); off, it learns it when it takes the job, as before
 local function botKnows(b, d)
-    if xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn() then
+    if xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn(b) then
         local sid = spellId(d)
         return sid ~= nil and b:hasSpell(sid)
     end
@@ -190,7 +216,7 @@ end
 local function startCustomer(zoneId)
     local candidates = {}
     for id, row in pairs(BotList()) do
-        if row.online and row.zone == zoneId then
+        if row.online and row.zone == zoneId and not owned(id) then
             local b = botEntity(id)
             -- (a white mage who can teleport herself doesn't shout for one)
             if b and idle(b) and b:getZoneID() == zoneId and not (b:getMainJob() == WHM and b:getMainLvl() >= 36) then
@@ -270,13 +296,19 @@ local function customerArrived(bot, offer)
         return
     end
 
-    if bot:getGil() >= offer.price then
-        bot:delGil(offer.price)
+    -- (2026-12-14, Era mode step P1) bot players pay an Era character nothing (late/hardcore.lua). Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA then
+        sys(player, string.format('%s keeps the fare: bot players pay an Era character nothing.', bot:getName()))
+    else
+        if bot:getGil() >= offer.price then
+            bot:delGil(offer.price)
+        end
+
+        player:addGil(offer.price)
+        sys(player, string.format('%s pays you %d gil for the teleport.', bot:getName(), offer.price))
+        print(string.format('[bots] tele: %s paid %s %d gil (Teleport-%s)', bot:getName(), player:getName(), offer.price, DEST[offer.key].name))
     end
 
-    player:addGil(offer.price)
-    sys(player, string.format('%s pays you %d gil for the teleport.', bot:getName(), offer.price))
-    print(string.format('[bots] tele: %s paid %s %d gil (Teleport-%s)', bot:getName(), player:getName(), offer.price, DEST[offer.key].name))
     BotTell(id, player:getName(), ({ 'thanks a lot! here you go', 'ty!! sent the gil', 'perfect, thank you o/', 'ty for the tele!' })[math.random(1, 4)])
     bot:timer(5000, function(b)
         BotLeaveParty(id)
@@ -293,7 +325,7 @@ end
 local function whiteMages(d, zoneId)
     local same, other = {}, {}
     for id, row in pairs(BotList()) do
-        if row.online then
+        if row.online and not owned(id) then
             local b = botEntity(id)
             if b and b:getMainJob() == WHM and b:getMainLvl() >= d.lvl and idle(b) and botKnows(b, d) then
                 if b:getZoneID() == zoneId then
@@ -447,7 +479,7 @@ local function dealTick(id, deal)
 
     if deal.stage == 'invited' and inParty(bot, p) then
         deal.stage, deal.untilT, deal.castAt = 'joined', now() + 240, now() + 4
-        BotChat(id, 4, string.format('stay close, casting Teleport-%s in a sec', d.name))
+        xi.bots.answer(id, 4, string.format('stay close, casting Teleport-%s in a sec', d.name)) -- (your Teleport: said with QUIET_CHATTER on too)
         return
     end
 
@@ -486,7 +518,7 @@ local function dealTick(id, deal)
         end
 
         if p:getGil() < deal.price then
-            BotChat(id, 4, string.format('you need %s for it, sorry', gilText(deal.price)))
+            xi.bots.answer(id, 4, string.format('you need %s for it, sorry', gilText(deal.price)))
             deal.untilT = now()
             return
         end

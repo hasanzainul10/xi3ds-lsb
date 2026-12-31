@@ -86,6 +86,12 @@ D.RARE_MIN_LEVEL = 30           -- ordinary monsters below this level never drop
 -- when there are several above Rare)
 D.NM_FAMILY_CHANCE = 0.15
 
+-- Monster cards (ids above Cards.POL_COUNT): a monster drops the card of its look (tetramaster_monster_cards.lua).
+-- Chance per kill for an ordinary monster, by the card's tier (Common .. Legendary); a notorious monster: NM_LOOK_CHANCE.
+-- Rare cards follow RARE_MIN_LEVEL like the family cards. Rolled only when the family roll above gave nothing.
+D.LOOK_CHANCE = { 0.02, 0.02, 0.005, 0.002, 0.001 }
+D.NM_LOOK_CHANCE = 0.15
+
 -- Named notorious monsters and fights (mob names as the server knows them): { card, chance }
 D.NAMED =
 {

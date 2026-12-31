@@ -2,6 +2,7 @@
 -- mate in the Mithran RSE set; TheGreatCacnea: gender-locked gear). The real helpers, squadGearConflict,
 -- squadOutfitFix and squadAutoEquip are cut out of squad.lua and run on stand-ins.
 --   luajit test_squad_race_gear.lua <server folder>
+function squadAutoAnimatorFits() return true end -- (squad.lua: a Puppetmaster's animator; not tested here)
 local SERVER = assert(arg[1], 'usage: test_squad_race_gear.lua <server folder>')
 local passed, failed = 0, 0
 local function check(c, label) if c then passed = passed + 1 else failed = failed + 1 io.write('FAIL: ', label, '\n') end end

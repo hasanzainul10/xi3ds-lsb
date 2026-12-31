@@ -47,11 +47,21 @@ local function giveQuestReward(player, eventOption)
     local wasRewarded = true
 
     if eventOption <= 4 then
-        wasRewarded = npcUtil.giveItem(player, rewardItems[eventOption - 1])
+        local item = rewardItems[eventOption - 1]
+        wasRewarded = item ~= nil and npcUtil.giveItem(player, item)
     elseif eventOption == 5 then
-        npcUtil.giveCurrency(player, 'gil', 10000)
+        local gilBefore = player:getGil()
+        wasRewarded = npcUtil.giveCurrency(player, 'gil', 10000) and player:getGil() > gilBefore
     elseif eventOption == 6 then
+        if player:hasSpell(xi.magic.spell.IFRIT) then
+            return false
+        end
+
         player:addSpell(xi.magic.spell.IFRIT)
+        if not player:hasSpell(xi.magic.spell.IFRIT) then
+            return false
+        end
+
         player:messageSpecial(kazhamID.text.IFRIT_UNLOCKED, 0, 0, 0)
     end
 
@@ -112,7 +122,10 @@ quest.sections =
             {
                 [273] = function(player, csid, option, npc)
                     -- Retail does not advance the quest on an escaped cutscene.
-                    if option < 1 or option > 6 then
+                    if
+                        type(option) ~= 'number' or option < 1 or option > 6 or
+                        not player:hasKeyItem(xi.keyItem.WHISPER_OF_FLAMES)
+                    then
                         return
                     end
 

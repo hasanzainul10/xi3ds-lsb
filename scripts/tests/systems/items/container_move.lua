@@ -16,7 +16,7 @@ describe('Moving items between containers', function()
     before_each(function()
         player = xi.test.world:spawnPlayer(
             {
-                zone = xi.zone.SOUTHERN_SAN_DORIA,
+                zone = xi.zone.WEST_RONFAURE,
             })
     end)
 

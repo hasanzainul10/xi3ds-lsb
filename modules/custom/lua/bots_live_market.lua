@@ -18,6 +18,7 @@
 -- Logs: grep "[bots-live] market" / "[bots-live] startgil".
 -----------------------------------
 local L = require('modules/custom/lua/bots_live')
+local ECO = require('modules/custom/lua/bots_economy') -- (2026-12-23) the launcher's bot market settings
 if L.marketInstalled then
     return
 end
@@ -39,6 +40,11 @@ local function keepGil(bot)
     return KEEP_GIL
 end
 local PRICE_CAP = 3  -- a listing is bought at up to 3x the gear table's price
+-- (2026-12-23, Redacted) with growth realistic or fast (not Live) the same trip looks at real listings first too, while
+-- "Bots shop at the auction house" is on. Their gil comes more easily there, so a listing is only bought near its usual
+-- price (times the launcher's "What bots will pay"), and what is not for sale comes from elsewhere as before, unless
+-- "Bots buy only what is for sale" is on. Shopping done while you were away (GR.catchUp) stays as it was.
+local PRICE_CAP_EASY = 1.25
 
 -- the auction house answers here: an Auction House zone, or map.AH_ANYWHERE (off by default: the era).
 -- 0x04e_auc.cpp validates the zone flag, so a bid elsewhere just fails (review 2026-12-01)
@@ -81,13 +87,34 @@ local function cheapestListing(bot, itemId, maxPrice)
     return best
 end
 
+-- a single listing at about its usual price (the market data's, else the item's base value as the simulator prices it),
+-- and never above an NPC shop's
+local function nearUsual(listing)
+    local usual
+    local okC, C = pcall(require, 'modules/custom/lua/bots_craft')
+    if okC and type(C) == 'table' and type(C.priceOf) == 'function' then
+        local ok, price = pcall(C.priceOf, listing.id)
+        usual = ok and tonumber(price) or nil
+    end
+
+    if not usual then
+        local ok, base = pcall(function()
+            return GetReadOnlyItem(listing.id):getBasePrice()
+        end)
+        usual = ok and tonumber(base) and tonumber(base) * 4 or 0
+    end
+
+    local npc = npcPrice(listing.id)
+    return listing.price <= usual * PRICE_CAP_EASY * ECO.payRate() and (not npc or listing.price <= npc)
+end
+
 -- (2026-12-05) the best piece for an equipment slot that it can buy now when the gear table's pick is not for sale:
 -- every item an NPC sells (at the shop price) and, with withAuction, every single listing here, that its main job can
 -- wear at its level in that slot (the full gear index), is a true upgrade (L.upgradeFor) and the game lets it equip.
 -- Each upgrade may take the same share of room as the table's pick (25% to 75% by how big a step it is).
 -- Returns { id, price, how = 'NPC' | 'AH', listing, score, two } or nil.
 local PAIRED = { [xi.slot.EAR1] = xi.slot.EAR2, [xi.slot.EAR2] = xi.slot.EAR1, [xi.slot.RING1] = xi.slot.RING2, [xi.slot.RING2] = xi.slot.RING1 }
-function L.marketAlternative(bot, slot, room, withAuction, taken)
+function L.marketAlternative(bot, slot, room, withAuction, taken, auctionOnly)
     if
         not (L.gearIndex and type(L.entriesFor) == 'function' and type(L.upgradeFor) == 'function') or
         slot == nil or
@@ -119,6 +146,10 @@ function L.marketAlternative(bot, slot, room, withAuction, taken)
             return
         end
 
+        if listing and auctionOnly and not nearUsual(listing) then
+            return
+        end
+
         local okU, u = pcall(L.upgradeFor, bot, id, true)
         if
             not okU or
@@ -146,7 +177,7 @@ function L.marketAlternative(bot, slot, room, withAuction, taken)
     end
 
     local okP, prices = pcall(require, 'modules/custom/lua/bots_npc_prices')
-    for id, price in pairs(okP and type(prices) == 'table' and prices or {}) do
+    for id, price in pairs(okP and type(prices) == 'table' and not auctionOnly and prices or {}) do
         consider(id, price, 'NPC', nil)
     end
 
@@ -181,6 +212,7 @@ end
 -- gear check: first it wears the best weapon it carries that its job can use now (bag or Wardrobes 1-7, the game's own
 -- canEquipItem); with none, in town, it may spend its 500 gil reserve on one: the best its job can wear now that an NPC
 -- sells, at the shop price, with its own gil. One purchase attempt per bot per hour.
+pcall(require, 'modules/custom/lua/bots_gear_more') -- (2026-12-27) the optional jobs' lists and scores, laid over the tables
 local okD, DATA = pcall(require, 'modules/custom/lua/bots_gear_data')
 local WEAPON_GAP = 3600
 local weaponTried = {} -- [botId] = os.time()
@@ -502,6 +534,20 @@ if okG and type(GR) == 'table' and type(GR.check) == 'function' then
     end)
 end
 
+-- shopping it did while you were away (bots_growth.lua): the old way, no listings (see PRICE_CAP_EASY)
+if okG and type(GR) == 'table' and type(GR.catchUp) == 'function' then
+    L.extend(GR, 'catchUp', 'market', function(catchUp, bot, ...)
+        L.away = true
+        local r = { pcall(catchUp, bot, ...) }
+        L.away = nil
+        if not r[1] then
+            error(r[2], 0)
+        end
+
+        return unpack(r, 2, table.maxn(r))
+    end)
+end
+
 local skipLogged = {} -- [botId:itemId] = os.time() of its last "skips item" line
 L.BUY_SHARE_MIN = L.BUY_SHARE_MIN or 0.25
 L.BUY_SHARE_MAX = L.BUY_SHARE_MAX or 0.75
@@ -517,11 +563,15 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
     --     (Upstream, in carryOut's buy branch, makeRoom can run before an auction purchase too.)
     L.extend(GR, 'plan', 'market', function(plan, bot, budget, ...)
         local out = plan(bot, budget, ...)
-        if type(out) ~= 'table' or not L.live() or L.mode('market') == 'off' then
+        local easy = not L.live() -- (realistic or fast growth: see PRICE_CAP_EASY)
+        if
+            type(out) ~= 'table' or L.mode('market') == 'off' or
+            (easy and (not ECO.shopping() or L.mode('market') ~= 'on' or L.away or (tonumber(budget) or 0) <= 0))
+        then
             return out
         end
 
-        local on = L.enforce('market')
+        local on = easy or L.enforce('market')
         local buys, kept = {}, {}
         local watching = not on
         for _, p in ipairs(out) do
@@ -538,7 +588,7 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
             -- (review) no listing above 3x the table price: a player's overpriced listing must not turn bots into a gil
             -- fountain (with the AH simulator on, bot gil partly comes from nowhere)
             -- (review 4) scaled by the launcher's "Auction house prices" rate, as the AH simulator scales its listings
-            local cap = (p.price and p.price > 0) and p.price * PRICE_CAP * priceRate() or math.huge
+            local cap = (p.price and p.price > 0) and p.price * (easy and PRICE_CAP_EASY or PRICE_CAP) * ECO.payRate() * priceRate() or math.huge
             p.lvListing = ahHere and cheapestListing(bot, p.id, math.min(cap, math.max(0, bot:getGil() - keepGil(bot)))) or nil
             p.lvNpc = npcPrice(p.id)
             local best = p.lvListing and p.lvListing.price
@@ -562,7 +612,8 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
             -- no true upgrade by the full index (bots_live_keep.lua L.upgradeFor) is not bought; one that is may take a
             -- share of what it can spend: 25% for a small step up, up to 75% for a big one (twice as good, or an empty
             -- slot)
-            if type(L.upgradeFor) == 'function' and L.gearIndex and L.gearIndex[p.id] then
+            -- (not outside Live unless it buys only what is for sale: there upstream's own rules for a trip stand)
+            if (not easy or ECO.only()) and type(L.upgradeFor) == 'function' and L.gearIndex and L.gearIndex[p.id] then
                 local okU, u = pcall(L.upgradeFor, bot, p.id, true) -- (no fit rule: an empty slot is filled)
                 if okU and not u then
                     room = 0
@@ -581,14 +632,24 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
 
             -- (2026-12-05 play test: a Monk with 2000 gil and no weapon came back with nothing) the table's pick is not
             -- for sale here: the best piece for that slot an NPC sells or the auction house lists, within what it may spend
+            -- (outside Live, and not only what is for sale: only another listing comes before the pick from elsewhere)
+            local elsewhere = easy and not ECO.only()
+            if elsewhere and how == 'NPC' then
+                how, price = nil, nil -- (a player's listing before the shop: it is looked for first)
+            end
+
             if not how and on then
-                local alt = L.marketAlternative(bot, p.slot, math.min(left, math.max(0, bot:getGil() - keepGil(bot))), ahHere and not bagFull, taken)
+                local alt = L.marketAlternative(bot, p.slot, math.min(left, math.max(0, bot:getGil() - keepGil(bot))), ahHere and not bagFull, taken, elsewhere)
                 if alt then
                     L.log('market', string.format('%s finds no item %d for sale: item %d instead (%s, %d gil)', bot:getName(), p.id, alt.id, alt.how, alt.price))
                     p.id, p.score, p.two = alt.id, alt.score, alt.two
                     l, npc = alt.listing, alt.how == 'NPC' and alt.price or nil
                     how, price = alt.how, alt.price
                 end
+            end
+
+            if not how and elsewhere and (p.price or 0) <= left then
+                how, price = 'elsewhere', npc and npc <= (p.price or 0) and npc or p.price
             end
 
             if how then
@@ -611,6 +672,10 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
                 L.log('market', string.format('%s WOULD buy item %d from %s for %d (table price %d)', bot:getName(), p.id, how, price, p.price or 0))
                 left = left - price
                 kept[#kept + 1] = p
+            elseif how == 'elsewhere' then
+                left = left - price
+                p.price = price
+                kept[#kept + 1] = p -- (upstream's carryOut buys it, as before)
             elseif how == 'NPC' then
                 -- upstream's carryOut buys it at the shop price (and makes room first if the bag is full)
                 L.log('market', string.format('%s buys item %d from an NPC for %d gil (table price %d)', bot:getName(), p.id, price, p.price or 0))
@@ -627,7 +692,10 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
                 local ok = gilBefore - bot:getGil() >= price
                 L.log('market', string.format('%s %s item %d from the AH for %d gil (table price %d)', bot:getName(),
                     ok and 'bought' or 'failed to buy', p.id, price, p.price or 0))
-                if not ok and npc and npc <= room then
+                if not ok and elsewhere and not npc and p.price and p.price <= left and p.lvListing then
+                    left = left - p.price
+                    kept[#kept + 1] = p -- (the listing went: from elsewhere, as before)
+                elseif not ok and npc and npc <= room then
                     -- (review) the listing went, or the AH refused: an NPC if one sells it (upstream's buy)
                     L.log('market', string.format('%s buys item %d from an NPC for %d gil instead', bot:getName(), p.id, npc))
                     left = left - npc

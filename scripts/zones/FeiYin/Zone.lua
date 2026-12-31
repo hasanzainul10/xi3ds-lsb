@@ -54,6 +54,18 @@ end
 zoneObject.onEventFinish = function(player, csid, option, npc)
     if csid == 19 then
         player:setCharVar('pieujesDecisionCS', 1)
+
+        -- The Glacier entry is only three yalms inside the return line. At the
+        -- end of this scene use the same interior start as a zero-position login.
+        local x, y, z = player:getXPos(), player:getYPos(), player:getZPos()
+        if
+            math.abs(x + 180) <= 4 and
+            math.abs(y + 27) <= 5 and
+            z >= -205 and
+            z <= -196
+        then
+            player:setPos(-180, -24, -187, 198)
+        end
     elseif csid == 29 then
         player:completeMission(xi.mission.log_id.ACP, xi.mission.id.acp.THOSE_WHO_LURK_IN_SHADOWS_I)
         player:addMission(xi.mission.log_id.ACP, xi.mission.id.acp.THOSE_WHO_LURK_IN_SHADOWS_II)

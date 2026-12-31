@@ -1,0 +1,6 @@
+# The Astral Plinth, which LSB has without a position. It goes where the client has an object of its own at the end of the arena.
+
+npcs:
+  17043913:
+    at:     [69.3, 47.5, 170.3, 32]
+    status: normal

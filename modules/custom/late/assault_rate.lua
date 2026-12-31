@@ -10,6 +10,16 @@
 require('modules/module_utils')
 local m = Module:new('xifo_assault_rate')
 
+-- (2026-12-27, Phoenix 478049c5) The game no longer has xi.assault.instance (an instance is its zone and its name now),
+-- but Phoenix's own Assault limits (modules/phoenix/lua/quests/assault_limits.lua) still walk that table at server start.
+-- Without it that step stops with an error, and the start steps of everything loaded after it are skipped with it: the
+-- promotion limit itself, Phoenix's Anniversary Ring quest and our crafting torques. An empty table lets the step
+-- finish. Phoenix's mission limits do not use it (they go by the mission), so the limits stay as Phoenix has them.
+-- This can go once Phoenix has ported its module.
+if xi.assault ~= nil and xi.assault.instance == nil then
+    xi.assault.instance = {}
+end
+
 local function rateFor(player)
     local H = xi.hardcore
     if H and H.mode then

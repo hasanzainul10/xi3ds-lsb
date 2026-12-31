@@ -180,13 +180,13 @@ end
 local REASONS =
 {
     full     = 'its bag is full',
-    nobags   = 'squad bags are not available in this world (XITrove is off, or its bag table is missing)',
-    disabled = 'XITrove is switched off in this world',
+    nobags   = 'squad bags are not available in this world (Trove is off, or its bag table is missing)',
+    disabled = 'Trove is switched off in this world',
     nomate   = 'that mate is not yours',
     worn     = 'the mate wears it; take it off first',
     restored = 'your trove is locked: a restored character or world has to be checked first (see the launcher)',
     owner    = 'your trove is locked (see the launcher)',
-    halted   = 'XITrove has stopped itself after a fault: restart the game servers',
+    halted   = 'Trove has stopped itself after a fault: restart the game servers',
     script   = 'that item cannot be stored',
     exdata   = 'that item cannot be stored',
     unknown  = 'this server does not know that item',

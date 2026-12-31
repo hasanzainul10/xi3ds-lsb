@@ -323,6 +323,8 @@ local lq = 0; for _, v in pairs(leader.bag) do lq = lq + v end
 ok(lq == 4 and saidAny('Lead', 'doll stage'), 'the moogle gives the stage set and says so')
 
 -- 5. the delivery box
+ok(D.outOfEra(), 'the 2008 furnishings are on for everyone (2026-12-17)')
+D.furnishings = false -- (switched off here, to look at the rice cakes alone first)
 sent = {}
 D.deliver(hero)
 ok(#sent == 1 and sent[1][3] == 11 and sent[1][2] >= 5294 and sent[1][2] <= 5297, '2007: 11 rice cakes of one race')
@@ -334,12 +336,12 @@ sendCode = 1; D.deliver(unlucky); sendCode = 0
 ok(unlucky.vars['[Doll]Box'] == nil, 'a failed send is tried again later')
 D.deliver(unlucky)
 ok(unlucky.vars['[Doll]Box'] == 2027, 'and then it goes')
-ok(not D.outOfEra(), 'without the out-of-era switch: no furnishings')
+ok(not D.outOfEra(), 'switched off: no furnishings')
 local nofurn = true
 for _, s in ipairs(sent) do if s[2] == 215 or s[2] == 180 then nofurn = false end end
-ok(nofurn, 'no Festival Dolls / Bonbori sent in era')
+ok(nofurn, 'no Festival Dolls / Bonbori sent while switched off')
 dofile(server .. '/modules/wedding/lua/doll_festival_2008.lua')
-ok(D.outOfEra(), 'the wedding folder file turns the 2008 furnishings on')
+ok(D.outOfEra(), 'the wedding folder file still sets the 2008 furnishings on')
 sent = {}
 D.deliver(hero)
 local got = {}; for _, s in ipairs(sent) do got[s[2]] = (got[s[2]] or 0) + s[3] end
@@ -395,6 +397,22 @@ local lonely = newPlayer('Lonely', { id = 9, zone = 241 })
 ok(not D.mateNotice(lonely), 'no squad mates: nothing')
 local elsewhere = newPlayer('Else', { id = 10, zone = 248 }); elsewhere.party = { elsewhere, m1 }
 ok(not D.mateNotice(elsewhere), 'not in a festival town: nothing')
+-- (2026-12-23) a New squad mate, out as its character (squad_recruits.lua R.matesOut), notices the festival too
+local outNow = {}
+xi.recruits = { matesOut = function() return outNow end }
+local owner = newPlayer('Owner', { id = 14, zone = 241 })
+owner.vars.SQUAD_CHAT_OFF = 1
+printed = {}
+ok(not D.mateNotice(owner) and (owner.vars['[Doll]MateDay'] or 0) == 0, 'New squad mates, none out yet: nothing, and the day is not used up')
+outNow = { 'DonQuixote' }
+ok(D.mateNotice(owner) and lastSaid('Owner') and lastSaid('Owner').who == 'DonQuixote' and lastSaid('Owner').chan == 4,
+    'a New squad mate out as its character notices the festival, under its squad name')
+ok(not D.mateNotice(owner), 'once a Vana\'diel day for it too')
+local mixed = D.squadMates(sq)
+ok(#mixed == 2 and mixed[1] == 'Kurami' and mixed[2] == 'DonQuixote', 'a Classic mate and a New one are both squad mates')
+xi.recruits = { matesOut = function() error('boom') end }
+ok(#D.squadMates(sq) == 1, 'a recruits module that fails: no error, the Classic mate still counts')
+xi.recruits = nil
 
 -- 8. bot players eat cakes
 local z241 = GetZone(241)
@@ -413,6 +431,23 @@ rolls = { 0.0 }
 ok(D.botTick(now + 10) == 0, 'not again within the tick')
 rolls = { 0.0 }
 ok(D.botTick(now + 200) == 1, 'and again after it')
+rolls = {}
+-- (2026-12-23) a squad mate's character is a bot to the game and no bot player: it eats no rice cake by itself
+local body = newPlayer('DonQuixote', { id = 16000012, zone = 241 }); bots[16000012] = true
+xi.v2 = { member = { cardOf = function(entity)
+    local id = type(entity) == 'number' and entity or entity:getID()
+    if id == 16000012 then return 54, 14 end
+    return nil
+end } }
+b1.effects[127] = nil
+z241.players = { body, b1, human }
+rolls = { 0.0, 0.0, 0.0, 0.0 }
+ok(D.isMateBody(body) and not D.isMateBody(b1), 'a squad mate\'s character is told from a bot player')
+ok(D.botTick(now + 400) == 1 and body.effects[127] == nil and b1.effects[127] ~= nil,
+    'a bot player eats a rice cake, a squad mate\'s character standing beside it does not')
+xi.v2 = nil
+ok(not D.isMateBody(body), 'without xi.v2.member nobody counts as a squad mate\'s character (an older server: as before)')
+b1.effects[127] = nil
 rolls = {}
 
 -- 9. chatter

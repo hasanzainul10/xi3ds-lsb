@@ -1,17 +1,19 @@
 -----------------------------------
 -- Area: Mamook
---  NPC: _1t0 (Mahogany Door)
--- Notes:
---      Door at teleport landing spot from Red Bell Key Item Door
---      Presumably this door teleports players back to the Red Bell Door
---      Not reachable by players until the Mamook Incursion event is coded
--- !pos 420.000, 19.939, 520.000
+--  NPC: Mahogany Door
+-- Two of them: the way to the Jade Sepulcher (-300, -360), and the battle for the Candescence (200, 140)
+-----------------------------------
+require('scripts/globals/candescence')
 -----------------------------------
 ---@type TNpcEntity
 local entity = {}
 
 entity.onTrigger = function(player, npc)
-    player:startEvent(220)
+    if npc:getXPos() > 0 then
+        xi.candescence.doorTrigger(player, npc)
+    else
+        player:startEvent(220)
+    end
 end
 
 entity.onEventFinish = function(player, csid, option, npc)

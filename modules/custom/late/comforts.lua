@@ -21,11 +21,22 @@
 --     as the item it was before (the same stats and look, but you can trade it, bazaar it, sell it): Bounding Boots ->
 --     Leaping Boots, Empress Hairpin -> Emperor Hairpin and the others in TRADEABLE below. Monster drops only (mob
 --     death, mob_entity.cpp calls xi.lootSwap); not for Hardcore or Randomized characters (their rules stay as they are).
+--   main.LEVEL_CAPS_OFF (Ricc, 2026-12-17; off by default): level caps do nothing. A capped fight or area still puts
+--     its Level Restriction on you (and still takes your buffs off, as the game does on the way in), but your level,
+--     gear and squad stay as they are. Not for Hardcore, Randomized or Era characters, and not for Horro's goo.
+--   main.SIGNET_NEVER_EXPIRES (blitz, 2026-12-17; off by default): Signet, Sanction and Sigil do not run out. They stay
+--     until another one replaces them. Not for Hardcore, Randomized or Era characters.
+--   Always on (no switch): Castle Oztroja's top-floor brass door stays open twice as long once its four torches are
+--     lit (Hasuko, 2026-12-17: too tight on foot without Flee for the limit break crest).
 -----------------------------------
 require('modules/module_utils')
 require('scripts/globals/caskets')
 require('scripts/globals/guild_shops')
 require('scripts/globals/ancestry_moogle')
+require('scripts/effects/level_restriction')
+require('scripts/effects/signet')
+require('scripts/effects/sanction')
+require('scripts/effects/sigil')
 -----------------------------------
 local m = Module:new('comforts')
 
@@ -46,6 +57,8 @@ local TRADEABLE = {
     [27456] = 15322,   -- Crier's Gaiters -> Herald's Gaiters
     [18714] = 17187,   -- Valis Bow -> Eurytos Bow
     [18752] = 17472,   -- Retaliators -> Cross-Counters
+    [15736] = 14080,   -- Trotter Boots -> Strider Boots (Simurgh; Syfin, game-bugs 2026-12-25: the first pass
+                       -- paired Trotter with Areion Boots and dropped it)
 }
 xi.comfortsTradeable = TRADEABLE
 
@@ -237,6 +250,109 @@ do
             per[rank] = math.floor(base * scale + 0.5)
         end
     end
+end
+
+-- Hardcore, Randomized and Era characters keep their own rules; a squad mate that is a character follows its owner's
+local function lockedCharacter(entity)
+    if entity == nil or xi.hardcore == nil or type(xi.hardcore.mode) ~= 'function' then
+        return false
+    end
+
+    local who = entity
+    if xi.recruits ~= nil and type(xi.recruits.ownerOf) == 'function' then
+        local okO, ownerId = pcall(xi.recruits.ownerOf, entity:getID())
+        if okO and ownerId ~= nil then
+            local okP, owner = pcall(GetPlayerByID, ownerId)
+            who = okP and owner or nil
+            if who == nil then
+                return true -- (its owner is not here to ask: the era's way)
+            end
+        end
+    end
+
+    local ok, mode = pcall(xi.hardcore.mode, who)
+    return ok and mode ~= nil and mode ~= 0
+end
+
+xi.comfortsLocked = lockedCharacter -- (custom/late/helm_remedy.lua asks it too)
+
+-- Level caps off ------------------------------------------------------------------
+-- (Ricc, 2026-12-17; the owner: "a level cap off switch, off by default, in Comforts") every cap comes through the Level
+-- Restriction effect, whoever puts it on (battlefields and capped areas in the C++, Promyvion, Pso'Xja and the mission
+-- fights in Lua), so the effect itself is where it is switched off: it is still gained and lost as always, it just does
+-- not lower the level. Horro's goo (level 1, horros_visit.lua) is a game of its own and stays.
+xi.comfortsNoLevelCap = function(target, effect)
+    if not on('LEVEL_CAPS_OFF') or target == nil or target:getObjType() ~= xi.objType.PC then
+        return false
+    end
+
+    local okP, power = pcall(function() return effect:getPower() end)
+    if not okP or (tonumber(power) or 0) <= 1 or target:getCharVar('Horro_Goo') == 1 then
+        return false
+    end
+
+    return not lockedCharacter(target)
+end
+
+m:addOverride('xi.effects.level_restriction.onEffectGain', function(target, effect)
+    local okN, skip = pcall(xi.comfortsNoLevelCap, target, effect)
+    if okN and skip == true then
+        pcall(function()
+            target:printToPlayer(string.format('Level caps are off in this world: this one (level %d) does not lower your level.', effect:getPower()),
+                xi.msg.channel.SYSTEM_3)
+        end)
+        return
+    end
+
+    super(target, effect)
+end)
+
+-- Signet, Sanction and Sigil never run out -------------------------------------------
+-- (blitz, 2026-12-17) with the switch on, the three stay until another one replaces them: their time is taken off when
+-- they are gained (also when a character with one logs in, which changes nothing the second time). Switched off again,
+-- one that was made endless stays so until it is replaced.
+xi.comfortsEndlessSignet = function(target, effect)
+    if not on('SIGNET_NEVER_EXPIRES') or target == nil or target:getObjType() ~= xi.objType.PC or lockedCharacter(target) then
+        return false
+    end
+
+    effect:setDuration(0)
+    return true
+end
+
+for _, name in ipairs({ 'signet', 'sanction', 'sigil' }) do
+    m:addOverride('xi.effects.' .. name .. '.onEffectGain', function(target, effect)
+        super(target, effect)
+        pcall(xi.comfortsEndlessSignet, target, effect)
+    end)
+end
+
+-- Castle Oztroja: the top-floor brass door stays open twice as long -----------------------
+-- (Hasuko, 2026-12-17; the owner: "natively have that door open for double the time") the four torch stands _m72-_m75
+-- open the brass door _477 once all are lit: 35 seconds on retail, with the torches going out 4 seconds later. Too tight
+-- on foot without Flee (hardcore characters walk at the base speed and have no auction house for Powder Boots).
+xi.comfortsOztrojaDoor = { door = 70, torches = 74 }
+for _, stand in ipairs({ '_m72', '_m73', '_m74', '_m75' }) do
+    m:addOverride('xi.zones.Castle_Oztroja.npcs.' .. stand .. '.onEventFinish', function(player, csid, option, npc)
+        if option ~= 1 then
+            return
+        end
+
+        local ID = zones[xi.zone.CASTLE_OZTROJA]
+        local brassDoor = GetNPCByID(ID.npc.BRASS_DOOR_FLOOR_4_H7)
+        if brassDoor and brassDoor:getAnimation() == xi.animation.CLOSE_DOOR then
+            brassDoor:openDoor(xi.comfortsOztrojaDoor.door)
+            for i = 2, 5 do
+                local torch = GetNPCByID(ID.npc.BRASS_DOOR_FLOOR_4_H7 + i)
+                if torch then
+                    torch:setAnimation(xi.animation.CLOSE_DOOR)
+                    torch:openDoor(xi.comfortsOztrojaDoor.torches)
+                end
+            end
+        else
+            GetNPCByID(ID.npc.BRASS_DOOR_FLOOR_4_H7 + 2):openDoor()
+        end
+    end)
 end
 
 return m

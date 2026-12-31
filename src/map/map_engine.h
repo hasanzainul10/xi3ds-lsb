@@ -58,6 +58,7 @@ public:
     //
 
     auto init() -> Task<void>;
+    auto sampleProgress() -> Task<void>;
     auto watchdogUpdater() -> Task<void>;
     auto watchdogWatcher() -> Task<void>;
 

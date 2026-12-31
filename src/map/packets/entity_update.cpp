@@ -570,7 +570,24 @@ void CEntityUpdatePacket::updateWith(CBaseEntity* PEntity, ENTITYUPDATE type, ui
     // XI: Forever Offline (2026-11-18, sparkiie): also for a later update that carries the look. The plain renamed layout
     // below writes the name at 0x34, inside the 20-byte equipped look, so a squad mate whose look was re-sent (zoning,
     // level ups, sync) showed random armor (an apron) or nothing; this layout keeps the look whole and the name after it.
-    if ((type == ENTITY_SPAWN || (updatemask & UPDATE_LOOK)) && PEntity->isRenamed && PEntity->look.size == MODEL_EQUIPPED && PEntity->targid >= 0x700)
+    //
+    // XI: Forever Offline (2026-12-18, Discord Ken Z., Promyvion, Minx, Trinn: since v0.5.0 the game closed to the desktop
+    // when Classic squad mates were called). Two things, both about a renamed mate with an equipped look:
+    // - This packet is merged (updateWith) with whatever else happens to the entity before it is sent. A mate is spawned
+    //   and renamed in the same moment (squad.lua renameEntity: UPDATE_NAME | UPDATE_HP), so the spawn packet got that
+    //   update on top: the look switch above cut it back to 0x48 while its flags still said "look, and the name after
+    //   it". So the larger layout is used whenever the packet carries the look at all, also from an earlier merge.
+    // - The upstream change of 2026-12-15 (LandSandBoat #10903) left such entities out of the plain renamed layout
+    //   below. An update with the name bit and no look (the rename itself) then sent the name bit with the look's bytes
+    //   where the name goes (the look switch above copies the look over 0x34-0x43): a name made of gear numbers, which
+    //   the client cannot draw. Here that layout is only reached when the packet carries no look, so the name at 0x34
+    //   overwrites nothing the client reads, and it is used again as before.
+    const bool renamedEquipped = PEntity->isRenamed && PEntity->look.size == MODEL_EQUIPPED && PEntity->targid >= 0x700;
+    // (a packet that already says "despawn" stays one: the plain layout below keeps that bit, the larger one would not)
+    const uint8 merged         = ref<uint8>(0x0A);
+    const bool  carriesLook    = type == ENTITY_SPAWN ||
+                                 (type != ENTITY_DESPAWN && (merged & UPDATE_DESPAWN) == 0 && ((updatemask | merged) & UPDATE_LOOK) != 0);
+    if (renamedEquipped && carriesLook)
     {
         this->setSize(0x56);
 

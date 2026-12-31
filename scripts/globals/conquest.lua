@@ -1187,7 +1187,10 @@ xi.conquest.areAllies = function(nationA, nationB)
 end
 
 xi.conquest.outpostFee = function(player, region)
-    if not hasOutpost(player, region) then
+    if
+        outposts[region] == nil or
+        not hasOutpost(player, region)
+    then
         return 0
     end
 
@@ -1510,9 +1513,8 @@ xi.conquest.overseerOnEventUpdate = function(player, csid, option, guardNation)
             rankCheck = false
         end
 
-        if rankCheck and u2 == 0 then
-            player:setLocalVar('boughtItemCP', stock.item) -- set localVar for later cheat prevention
-        end
+        -- A refused selection must also clear any earlier purchase approval.
+        player:setLocalVar('boughtItemCP', rankCheck and u2 == 0 and stock.item or 0)
 
         player:updateEvent(u1, u2, u3)
     end
@@ -1528,11 +1530,6 @@ local function handlePurchuase(player, option, pNation, pRank, guardNation, mOff
     local boughtItem = player:getLocalVar('boughtItemCP')
     player:setLocalVar('boughtItemCP', 0)
 
-    if stock.item ~= boughtItem then
-        player:messageSpecial(mOffset + 61, 0, 0, stock.item) -- 'Your rank is too low to purchase the <item>.'
-        return
-    end
-
     -- validate rank
     if stock.rank and pRank < stock.rank then
         player:messageSpecial(mOffset + 61, 0, 0, stock.item) -- 'Your rank is too low to purchase the <item>.'
@@ -1540,10 +1537,6 @@ local function handlePurchuase(player, option, pNation, pRank, guardNation, mOff
     end
 
     local isEXPRing = option >= 32933 and option <= 32935
-    if isEXPRing and not canBuyExpRing(player, stock.item) then
-        return
-    end
-
     local price = stock.cp
     if
         stock.rank and
@@ -1557,11 +1550,27 @@ local function handlePurchuase(player, option, pNation, pRank, guardNation, mOff
         end
     end
 
+    local hasVoucher = isEXPRing and player:hasKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER)
+    if stock.item ~= boughtItem then
+        -- The menu also rejects items because of national standing or cost.
+        if player:getCP() < price and not hasVoucher then
+            player:messageSpecial(mOffset + 62, 0, 0, stock.item) -- Not enough conquest points.
+        else
+            player:messageSpecial(mOffset + 60, 0, 0, stock.item) -- Purchase requirements not met.
+        end
+
+        return
+    end
+
+    if isEXPRing and not canBuyExpRing(player, stock.item) then
+        return
+    end
+
     if player:getCP() >= price then
         if npcUtil.giveItem(player, stock.item) then
             player:delCP(price)
         end
-    elseif isEXPRing and player:hasKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER) then
+    elseif hasVoucher then
         if npcUtil.giveItem(player, stock.item) then
             player:delKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER)
             player:setCharVar('CONQUEST_RING_RECHARGE', 1, NextConquestTally())
@@ -1819,7 +1828,7 @@ end
 
 xi.conquest.teleporterOnEventUpdate = function(player, csid, option, teleporterEvent)
     if csid == teleporterEvent then
-        local region = option - 1073741829
+        local region = bit.band(option, 0xFF) - 5
         local fee    = xi.conquest.outpostFee(player, region)
         local cpFee  = fee / 10
 

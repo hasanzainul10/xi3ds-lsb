@@ -106,12 +106,11 @@ end
 
 xi.garrison.getAllyInfo = function(zoneID, zoneData, nationID)
     -- Get zone garrison data
-    local allyName    = xi.garrison.allyNames[zoneData.levelCap][nationID]
-    local allyLooks   = xi.garrison.allyLooks[zoneData.levelCap][nationID]
-    local allyGroupId = xi.garrison.allyGroupInfo[zoneData.levelCap][1] -- Defaulted to 1 inside GM_HOME
-    local allyMinLvl  = xi.garrison.allyGroupInfo[zoneData.levelCap][2]
-    local allyMaxLvl  = xi.garrison.allyGroupInfo[zoneData.levelCap][3]
-    local pos         = xi.garrison.zoneData[zoneID].pos
+    local allyName   = xi.garrison.allyNames[zoneData.levelCap][nationID]
+    local allyLooks  = xi.garrison.allyLooks[zoneData.levelCap][nationID]
+    local allyMinLvl = xi.garrison.allyLevels[zoneData.levelCap][1]
+    local allyMaxLvl = xi.garrison.allyLevels[zoneData.levelCap][2]
+    local pos        = xi.garrison.zoneData[zoneID].pos
 
     if
         allyName == nil or
@@ -129,7 +128,6 @@ xi.garrison.getAllyInfo = function(zoneID, zoneData, nationID)
     return {
         name     = allyName,
         looks    = allyLooks,
-        groupId  = allyGroupId, -- Defaults to groupID 1. This group ID is defaulted inside GM_HOME
         minLevel = allyMinLvl,
         maxLevel = allyMaxLvl,
         pos      = pos,
@@ -145,7 +143,7 @@ xi.garrison.rollNPCs = function(zone, allyInfo, quantity)
     local zoneData   = xi.garrison.zoneData[zoneID]
     local dTableNPCs = {}
 
-    debugLogf('Spawning %d npcs. GroupId: %d', quantity, allyInfo.groupId)
+    debugLogf('Spawning %d npcs.', quantity)
 
     for i = 1, quantity do
         table.insert(dTableNPCs, {
@@ -170,7 +168,7 @@ xi.garrison.rollNPCs = function(zone, allyInfo, quantity)
 end
 
 -- Spawns and npc for the given zone and with the given name, look, pose. Uses dynamic entities
-xi.garrison.spawnNPC = function(zone, zoneData, pos, name, groupId, look, minLevel, maxLevel)
+xi.garrison.spawnNPC = function(zone, zoneData, pos, name, look, minLevel, maxLevel)
     local mob = zone:insertDynamicEntity({
         objtype               = xi.objType.MOB,
         allegiance            = xi.allegiance.PLAYER,
@@ -180,10 +178,10 @@ xi.garrison.spawnNPC = function(zone, zoneData, pos, name, groupId, look, minLev
         z                     = pos[3],
         rotation              = pos[4],
         look                  = look,
-        groupId               = groupId,
+        template              = 'Garrison',
+        templateZone          = xi.zone.GM_HOME,
         minLevel              = minLevel,
         maxLevel              = maxLevel,
-        groupZoneId           = xi.zone.GM_HOME,
         releaseIdOnDisappear  = true,
         specialSpawnAnimation = true,
     })
@@ -239,11 +237,11 @@ xi.garrison.spawnNPCs = function(zone, zoneData)
     end
 
     for _, npcData in pairs(npcs) do
-        local mob = xi.garrison.spawnNPC(zone, zoneData, npcData.pos, npcData.name, allyInfo.groupId, npcData.look, allyInfo.minLevel, allyInfo.maxLevel)
+        local mob = xi.garrison.spawnNPC(zone, zoneData, npcData.pos, npcData.name, npcData.look, allyInfo.minLevel, allyInfo.maxLevel)
         -- Note: This does change the mob level because ally npcs are of type mob, and
         -- level_restriction is only applied to PCs. However, we need the status to validate that the
         -- npcs are part of the garrison.
-        -- Because the npcs are not level capped, group ids should be used to define min / max level.
+        -- Because the npcs are not level capped, allyLevels defines min / max level.
         xi.garrison.addLevelCap(mob, zoneData.levelCap)
         table.insert(zoneData.npcs, mob:getID())
     end
@@ -675,6 +673,14 @@ xi.garrison.validateEntry = function(zoneData, player, npc, guardNation)
         return false
     end
 
+    -- TODO: Capture needed. Refusing for the whole sign-up window, not only the match itself, is a guess.
+    if xi.conflict.isMatchUnderway(player:getZone()) then
+        -- This area is currently conducting a Ballista match. I have no time to trouble myself with your beastman trinkets.
+        player:messageText(npc, ID.text.GARRISON_BASE + 41)
+
+        return false
+    end
+
     local sameZone = function(_, v)
         return (
             v ~= nil and
@@ -798,9 +804,19 @@ end
 xi.garrison.onEventFinish = function(player, csid, option, guardNation, guardType, guardRegion)
     if xi.settings.main.ENABLE_GARRISON then
         if csid == 32753 + player:getNation() and option == 0 then
-            player:confirmTrade()
-
             local npc = GetNPCByID(player:getLocalVar('GARRISON_NPC'))
+            if not npc then
+                return true
+            end
+
+            -- The client holds the cutscene open as long as it likes, so a match may have begun.
+            if xi.conflict.isMatchUnderway(player:getZone()) then
+                player:messageText(npc, zones[player:getZoneID()].text.GARRISON_BASE + 41)
+
+                return true
+            end
+
+            player:confirmTrade()
             xi.garrison.start(player, npc)
 
             return true

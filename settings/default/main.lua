@@ -37,6 +37,11 @@ xi.settings.main =
     ENABLE_ROV       = 1,
     ENABLE_TVR       = 1,
     ENABLE_VOIDWATCH = 1, -- Not an expansion, but has its own storyline. (Not Implemented)
+    ENABLE_WOTG_NMS  = 0, -- (XI: Forever Offline) 1 = the recipes for the drops of the WotG-era NMs in older areas (content_tag WOTG_NMS). Keep it 1 whenever ENABLE_WOTG = 1 (the launcher does). The NMs: modules/init.txt custom/data/wotg_nms.
+    -- (XI: Forever Offline, 2026-12-25) Optional jobs, each pair without its expansion (content tags sch_dnc and geo_run;
+    -- modules/custom/data/optional_jobs). The launcher's switches write these. Keep them 0 for the 18 jobs of the era.
+    ENABLE_SCH_DNC   = 0, -- 1 = Scholar and Dancer: their abilities, traits and spells up to level 75, for players and squad mates
+    ENABLE_GEO_RUN   = 0, -- 1 = Geomancer and Rune Fencer: the same
 
     -- MOG HOUSE
     ENABLE_MOG_HOUSE_2F = 1, -- Enables Access to Mog House 2F / Mog Safe 2.
@@ -126,6 +131,12 @@ xi.settings.main =
     GIL_RATE            = 1.000, -- Multiplies gil earned from quests.  Won't always display in game.
     AH_PRICE_RATE       = 1.000, -- XI: Forever Offline: auction house prices (the simulator's listings and bot players' sales). 1 = as they are.
     AH_OUT_OF_ERA       = 0,     -- XI: Forever Offline: 1 = the auction house simulator also stocks items newer than the era (ah_sim.py reads it from the launcher's rates.json).
+    BOT_AH_SHOPPING     = 1,     -- XI: Forever Offline: 1 = bot players buy gear and craft materials from real auction house listings first (yours too), 0 = as before (modules/custom/lua/bots_economy.lua).
+    BOT_AH_ONLY         = 0,     -- XI: Forever Offline: 1 = bot players buy only what is really for sale (listings and NPC shops).
+    BOT_BUY_RATE        = 1.000, -- XI: Forever Offline: how often and how much bot players buy on the auction house (0-5).
+    BOT_PAY_RATE        = 1.000, -- XI: Forever Offline: how much over the usual price bot players accept (0.5-3).
+    BOT_LIST_RATE       = 1.000, -- XI: Forever Offline: how many listings each bot player puts up (0-5; 0 = none).
+    BOT_ASK_RATE        = 1.000, -- XI: Forever Offline: what bot players ask for their own listings (0.5-3).
     FAME_RATE           = 1.000, -- XI: Forever Offline: multiplies fame earned from quests and other rewards.
     BAYLD_RATE          = 1.000, -- Multiples bayld earned from quests.
     -- Note: EXP rates are also influenced by conf setting
@@ -175,7 +186,7 @@ xi.settings.main =
     ENABLE_SMN_MAGIC_CAST_TIME_MERIT = true,  -- true/false. If false, the Summoning Magic Casting Time merit has no effect on cast time (pre-2012 behavior).
 
     -- TRUSTS
-    ENABLE_TRUST_CASTING           = 1,
+    ENABLE_TRUST_CASTING           = 0, -- (XI: Forever Offline, 2026-12-21) off: regular Trusts are unavailable; squad mates are V2 characters, not Trusts
     ENABLE_TRUST_QUESTS            = 1,
     ENABLE_TRUST_CUSTOM_ENGAGEMENT = 0,
 
@@ -213,6 +224,7 @@ xi.settings.main =
     NM_LOTTERY_COOLDOWN = 1.0,
     NM_TIMED_RESPAWN = 1.0, -- (XI: Forever Offline) a notorious monster's own respawn wait times this: 1 = retail (the era), 0.1 = a tenth (never under a minute). lua_base_entity.cpp setRespawnTime
     MOB_RESPAWN_RATE = 1.0, -- (XI: Forever Offline) a regular monster's respawn wait times this: 1 = the era, 0.5 = half (never under 30 seconds). Notorious monsters use NM_TIMED_RESPAWN. src/map/spawn_handler.cpp
+    BOUNTY_HUNTERS = 1, -- (XI: Forever Offline) 1 = on (the era, 2007), 0 = no Goblin Bounty Hunters in the world. !bountyhunters changes it in game; the last change wins. modules/custom/lua/bounty_hunters.lua
 
     -- XI: Forever Offline, Tetra Master (modules/custom/lua/tetramaster.lua): multipliers on the chances and prices in
     -- modules/custom/lua/tetramaster_data.lua. 1.0 = as that file says, 0 = none. Set from the launcher (Rules > Tetra Master).
@@ -229,6 +241,9 @@ xi.settings.main =
     GARRISON_PARTY_LIMIT   = 18,    -- Set to max party members you want to do garrison (default: 18).
     GARRISON_NATION_BYPASS = false, -- Set to true to bypass the nation requirement.
     GARRISON_RANK          = 2,     -- Set to minumum Nation Rank to start Garrison (default: 2).
+
+    -- BALLISTA SETTINGS
+    ENABLE_BALLISTA = true, -- If true, enables Conflict (Ballista) matches
 
     -- DYNAMIS SETTINGS
     BETWEEN_2DYNA_WAIT_TIME     = 24,       -- Hours before player can re-enter Dynamis. Default is 1 Earthday (24 hours).
@@ -249,7 +264,7 @@ xi.settings.main =
 
     -- (XI: Forever Offline, as Phoenix) Level Sync: less experience when your own level is more than 10 above the sync target.
     -- Tenths of a percent per level of the difference, once past 10 levels (15 = 1.5%: 11 levels = 16%, 20 levels = 30%), at most 50%. 0 = none.
-    -- Phoenix scales it with its population (0 below 500 players online); a world of your own uses Phoenix's first step. custom/late/level_sync_penalty_offline.lua
+    -- Applied by modules/custom/late/level_sync_penalty_offline.lua regardless of the population.
     LEVEL_SYNC_EXP_PENALTY      = 15,
 
     -- QUEST/MISSION SPECIFIC SETTINGS
@@ -265,7 +280,7 @@ xi.settings.main =
     -- SPELL SPECIFIC SETTINGS
     STONESKIN_CAP                   = 350,   -- Soft cap for hp absorbed by stoneskin
     SNEAK_INVIS_DURATION_MULTIPLIER = 1,     -- multiplies duration of sneak, invis, deodorize to reduce player torture. 1 = retail behavior.
-    USE_OLD_CURE_FORMULA            = false, -- true/false. if true, uses older cure formula (3*MND + VIT + 3*(healing skill/5)) // cure 6 will use the newer formula
+    USE_OLD_CURE_FORMULA            = true, -- true/false. if true, uses older cure formula (3*MND + VIT + 3*(healing skill/5)) // cure 6 will use the newer formula
     USE_OLD_MAGIC_DAMAGE            = false, -- true/false. if true, uses older magic damage formulas
     USE_OLD_COUNTERSTANCE           = false, -- true/false. if true, Counterstance DEF = 1 + VIT/2 (+ Minne); gear/Protect ignored
 
@@ -273,22 +288,26 @@ xi.settings.main =
     EXPLORER_MOOGLE_LV              = 10, -- Enables Explorer Moogle teleports and sets required level. Zero to disable.
     HALLOWEEN_2005                  = 0,  -- Set to 1 to Enable the 2005 version of Harvest Festival, will start on Oct. 20 and end Nov. 1.
     HALLOWEEN_YEAR_ROUND            = 0,  -- Set to 1 to have Harvest Festival initialize outside of normal times.
+    NEW_YEAR_YEAR                   = 0,  -- Set to 2007 to run the 2007 New Year event from Jan. 1 00:00 JST to Jan. 15 17:00 JST. Requires the new_year_2007 module.
+    NEW_YEAR_YEAR_ROUND             = 0,  -- Set to 1 with NEW_YEAR_YEAR = 2007 to run the New Year event outside its dates.
     EGG_HUNT                        =
     {
         START                       = { DAY = 6,  MONTH = 4 },
         FINISH                      = { DAY = 17, MONTH = 4 },
 
-        -- Default era is 2005
-        ERA_2006 = false, -- Orphic Egg
-        ERA_2007 = false, -- Jeweled Egg and Egg Helm
-        ERA_2008 = false, -- Tier 2 nation eggs, allows trading Hard-Boiled Eggs
-        ERA_2009 = false, -- Egg Buffet set
+        -- Phoenix's default era is 2005 (every year below false).
+        -- XI: Forever Offline (2026-12-17, the owner): every year's additions are on, out of era ones included
+        -- ("more items, I am OK with them being out of era").
+        ERA_2006 = true,  -- Orphic Egg
+        ERA_2007 = true,  -- Jeweled Egg and Egg Helm
+        ERA_2008 = true,  -- Tier 2 nation eggs, allows trading Hard-Boiled Eggs
+        ERA_2009 = true,  -- Egg Buffet set
         -- 2009, 2010, 2011 and 2012 are identical
-        ERA_2013 = false, -- Prinseggstarta
-        ERA_2014 = false, -- Hatchling Shield, Copse Candy, Cracker
-        ERA_2015 = false, -- Rabbit Cap, show Rabbit Cap wearing NPCs
-        ERA_2018 = false, -- Allows trading Sairui-Ran x99 and Imperial Egg
-        ERA_2019 = false, -- Allows trading Apkallu Egg
+        ERA_2013 = true,  -- Prinseggstarta
+        ERA_2014 = true,  -- Hatchling Shield, Copse Candy, Cracker
+        ERA_2015 = true,  -- Rabbit Cap, show Rabbit Cap wearing NPCs
+        ERA_2018 = true,  -- Allows trading Sairui-Ran x99 and Imperial Egg
+        ERA_2019 = true,  -- Allows trading Apkallu Egg
 
         -- Consolation prizes for repeating combinations where
         -- the player has already received the relevant reward
@@ -356,19 +375,33 @@ xi.settings.main =
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
+    BLUE_CASKET_ITEMS            = 0,     -- (2026-12-21) 1 = on, 0 = off (the era). On: blue caskets hold everyday items (casket_tweaks.lua). Off: the area's temporary items, as retail.
+    LEVEL_CAPS_OFF               = 0,     -- 1 = on, 0 = off (the era). Level caps on fights and areas do not lower your level (not for Hardcore, Randomized or Era characters).
+    SIGNET_NEVER_EXPIRES         = 0,     -- 1 = on, 0 = off (the era). Signet, Sanction and Sigil stay until another one replaces them (not for Hardcore, Randomized or Era characters).
+    LINK_CONCIERGE_AGE_REQ       = 0,     -- days a character must be old before it can list its linkshell with a Linkshell Concierge (Phoenix: 45). 0 = at once (2026-12-17, the owner). The concierge's own text still says 45.
     TRADEABLE_DROPS              = 0,     -- 1 = on, 0 = off (as before). A drop that was later made Rare/Ex comes as its tradeable original (Bounding Boots -> Leaping Boots).
+    HELM_REMEDY                  = 0,     -- 1 = on, 0 = off (the era). Fitting monsters can drop one extra mining, logging, harvesting, excavation, digging, gardening or fishing item (no real fish; not for Hardcore, Randomized or Era characters). modules/custom/late/helm_remedy.lua
+    HELM_SKILLS                  = 1,     -- 1 = on, 0 = off (the era). Mining, logging, harvesting and excavation become skills from 0 to 100: areas ask for a skill, more items unlock as it grows, 14 more areas get gathering points, and finds earn points for a shop in Lower Jeuno (not for bot players or for Hardcore, Randomized or Era characters). !helm shows them. modules/custom/late/helm_skills.lua
+    HELM_SKILL_RATE              = 1.000, -- Multiplies the HELM skill gained from each skill-up (2 = twice as fast). Only with HELM_SKILLS on.
+    HELM_CLUSTER_RATE            = 1.000, -- Multiplies the chance that a HELM find brings a cluster (1 = 2.5% for each of the skill's two kinds, 0 = none). Only with HELM_SKILLS on.
     GUILD_SHOPS_ALWAYS_STOCKED   = 0,     -- 1 = on, 0 = off (the era). Guild shops never run out of the items they sell.
     GUILD_SHOPS_ALWAYS_OPEN      = 1,     -- 1 = on, 0 = off (the era). Guild shops have no closing hours and no weekly holiday.
     CONQUEST_OWN_FIRST           = 0,     -- 1 = your nation counts as 1st in Conquest for shops, overseers and Signet (the tally itself is unchanged); 0 = off (the era). modules/custom/late/conquest_own_first.lua
     EPHEMERAL_MOOGLES            = 1,     -- 1 = on (default), 0 = off. The crafting guilds' Ephemeral Moogles (Seekers of Adoulin) keep your crystals. src/map/utils/zoneutils.cpp
+    PORTER_MOOGLES               = 1,     -- 1 = on (default), 0 = off. The towns' Porter Moogles (Abyssea era) keep gear on Moogle Storage Slips. src/map/utils/zoneutils.cpp
     DIG_SKILL_RATE               = 1.000, -- Multiplies the chocobo digging experience from each find (1 = the era, 2 = digging skill rises twice as fast). modules/custom/late/comforts.lua
     ANCESTRY_MOOGLES             = 0,     -- 1 = on, 0 = off (default). The Ancestry Moogles in Port San d'Oria, Port Bastok and Windurst Walls (Seekers of Adoulin) change your race, face, hair and size, free and as often as you like. src/map/utils/zoneutils.cpp, modules/custom/late/comforts.lua
     TREASURE_WAIT_MULTIPLIER     = 1.000, -- Multiplies the wait after a treasure chest or coffer is opened before one in that area gives loot again (the 15-60 minute "illusion"; 1 = the era, 0 = none). modules/custom/late/comforts.lua
     SQUAD_UNLIMITED_JUICE        = 0,     -- 1 = on, 0 = off (default). A squad mate with none of the juices you gave it drinks one for its level, free. modules/custom/lua/squad_juice.lua
-    SQUAD_FALLEN_RECALL          = 0,     -- 1 = on, 0 = off (default). Comfort: a squad mate that fell can be called back at once, even mid-fight (as before 12-09). Iron, Steel and Silver characters always wait. modules/custom/lua/squad.lua xi.squad.fallenWait
-    SQUAD_FALLEN_WAIT_MIN        = 2,     -- A squad mate that fell can't be called back while you or your squad is still fighting, nor for this many minutes after it fell (0-60; 0 = only the fight). A Raise brings it back at once. modules/custom/lua/squad.lua xi.squad.fallenWait
-    SQUAD_MATES_RAISABLE         = 1,     -- 1 = on (default), 0 = off. A fallen squad mate stays where it fell for 5 minutes and can be Raised. src/map/entities/trust_entity.cpp, modules/custom/lua/squad.lua
+    SQUAD_FALLEN_RECALL          = 0,     -- Legacy Trust setting. V2 uses the Call/death timer.
+    QUIET_CHATTER                = 0,     -- 1 = on, 0 = off (default). Comfort: squad mates and bot players stay silent (no greetings, fight, idle or camp lines, no AI chat, no bot chat or emotes); they play as before, and a bot still answers what you ask or order it in party chat. (Launcher: RULES > Comforts > No squad or bot chatter)
+    SQUAD_FALLEN_WAIT_MIN        = 2,     -- Legacy Trust setting. V2 uses the Call/death timer.
+    SQUAD_MATES_RAISABLE         = 1,     -- Legacy Trust setting. V2 uses character Raise rules.
+    SQUAD_BODIES                 = 2,     -- Compatibility key. Every squadmate uses V2. Its character is created on the first successful call.
+    SQUAD_ALLIANCES              = 0,     -- 1 = on, 0 = off (default). Test feature: alliances, up to three parties of squadmates and bot players led by one player (!squad alliance, raid calls in party chat, plans). Off = nothing of it loads and the squad plays as before it. Needs a map server restart. modules/custom/lua/squad.lua xi.squad.alliancesOn (Launcher: RULES > Squad > Alliances (test))
+    SQUAD_TRAVEL                 = 1,     -- How squadmates and bot players come when called, and after a fall. 0 = no wait, 1 = timed (default): after the launcher's call/death timer, at once in towns, 2 = realistic: they make the trip from where they are, on foot, by chocobo, boat, airship and the warps the player has. modules/custom/lua/call_timer.lua (Launcher: RULES > Squad > When you call)
     SQUAD_POSITION_FREE_ABILITIES = 1,    -- 1 = on (default), 0 = off (the era's positions). A squad mate's Sneak Attack works from any side, its Trick Attack gives the enmity to the party's tank (else the enemy's target, else the most enmity), and a squad mate Paladin's Cover protects its target while it is within 20 yalms of the enemy, wherever it stands. Players and ordinary trusts keep the positions. src/map/utils/squad_position_free.h, src/map/utils/battleutils.cpp
+    BESIEGED                     = 0,     -- 1 = on, 0 = off (default). Besieged (Ranyxia): the beastman armies march on Al Zahbi, take prisoners and the Astral Candescence. Needs ENABLE_TOAU. Below a level cap of 99 the armies stay at the 75 era's strength. scripts/globals/siege.lua (Launcher: RULES > Content & quests > Besieged)
     MOUNTS                       = 1,     -- 1 = on (default), 0 = off. Mounts earned in classic content (drops, NMs, battlefields, milestones) and ridden with /mount; off = none earned and only chocobos can be ridden. modules/custom/lua/mounts.lua
     CHOCOBO_RAISING_PACE         = 0,     -- 0 = the era (default): one Chocobo Raising day is one Earth day; 1 = a Vana'diel week (7 h 41 min); 2 = a Vana'diel day (58 min). A chocobo being raised keeps its age when this changes. modules/custom/lua/chocobo_raising_pace.lua
     SKATEBOARD_ZONES             = 2,     -- Where the skateboard mount (key item 3122) can be ridden besides the normal mount areas: 0 = nowhere else, 1 = towns, 2 = towns and dungeons (default). Never instanced areas or Dynamis. Monsters do not attack riders, so 2 lets a rider cross a dungeon untouched. src/map/utils/mountutils.cpp canRide
@@ -387,6 +420,7 @@ xi.settings.main =
     XITROVE_CAPACITY             = 1000,  -- Stored stacks per account (1-65535). An account's own warehouse_account.capacity (not 0) wins.
     XITROVE_SQUAD_BAGS           = false, -- true/false. Level 3 of the launcher's choice: every squad mate uses only what is in its own bag (nothing free). Counts only with XITROVE_ENABLED; written by the launcher. modules/custom/lua/squad_bags.lua
     XITROVE_SQUAD_BAG_CAPACITY   = 150,   -- Stacks in ONE squad mate's bag (1-65535).
+    XITROVE_RANK_CAPACITY        = true,  -- true/false. The two sizes above grow with the highest nation rank the account ever reached (any nation; kept through a nation change or a character started over): the trove 1200 at rank 1 to 3000 at rank 10, a bag 100 + 40 per rank (500 at 10). Never below the sizes above.
 
     -- SYSTEM
     DISABLE_INACTIVITY_WATCHDOG = false, -- true/false. If this is enabled, the watchdog which detects if the main loop isn't being ticked will no longer be able to kill the process.

@@ -95,7 +95,7 @@ do
         end
     end
 
-    check(n == 13 + 2 + 1, string.format('api: every perk, both controls and the settings id answered (%d) %s', n, n == 0 and outB:sub(1, 300) or ''))
+    check(n == 14 + 2 + 1, string.format('api: every perk, both controls and the settings id answered (%d) %s', n, n == 0 and outB:sub(1, 300) or ''))
     -- (the twin can tell: with the perks on, a squad mate's body answers otherwise)
     local pB, pM = api('on')
     local differ = 0
@@ -108,7 +108,8 @@ do
     check(differ == 13, string.format('api: with the perks on all 13 perks answer otherwise for a squad mate (%d): the twin tells them apart', differ))
 end
 
--- (step 5) the world on the preset "Normal rules": a squad mate's body answers as with every perk off
+-- (step 5) the world on the preset "Normal rules": a squad mate's body answers as with every perk off, but for the gear
+-- (2026-12-13: the world's gear mode alone decides what it may wear)
 do
     local aB, aM = api('normal')
     local same = 0
@@ -118,7 +119,8 @@ do
         end
     end
 
-    check(same == 13, string.format('api: Normal rules: all 13 perks off for a squad mate, as for an invited bot (%d)', same))
+    check(same == 12, string.format('api: Normal rules: 12 of 13 perks off for a squad mate, as for an invited bot (%d)', same))
+    check(aB['perk.sharedGear'] == 'false' and aM['perk.sharedGear'] == 'true', 'api: Normal rules: the squad\'s gear stays on for a squad mate')
 end
 
 -- 2. the behaviour tests, twice each

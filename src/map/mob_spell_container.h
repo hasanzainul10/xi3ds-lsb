@@ -64,8 +64,10 @@ public:
     void AddSpell(xi::Spell spellId);
     void RemoveSpell(xi::Spell spellId);
 
+    static auto ElementalAbsorption(const CBattleEntity* target, xi::Element element) -> int16;
+
     auto GetAvailable(xi::Spell spellId) -> Maybe<xi::Spell>;
-    auto GetBestAvailable(xi::SpellFamily family) -> Maybe<xi::Spell>;
+    auto GetBestAvailable(xi::SpellFamily family, const CBattleEntity* damageTarget = nullptr) -> Maybe<xi::Spell>;
     auto GetBestIndiSpell(CBattleEntity* PMaster) -> Maybe<xi::Spell>;
     auto GetBestEntrustedSpell(CBattleEntity* PMaster) -> Maybe<xi::Spell>;
     auto GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi::Spell spellId) -> Maybe<xi::Spell>;

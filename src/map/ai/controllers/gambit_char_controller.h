@@ -70,6 +70,9 @@ public:
     void PauseUntil(timer::time_point until);
 
 private:
+    // whether its player walks or stands, for the rules that wait until he stands
+    void WatchMaster(timer::time_point tick);
+
     std::unique_ptr<gambits::CGambitsContainer> m_Gambits;
     gambits::IGambitsHost*                      m_Host{ nullptr }; // (a CharHost, owned by m_Gambits)
     uint32                                      m_LeaderId{ 0 };

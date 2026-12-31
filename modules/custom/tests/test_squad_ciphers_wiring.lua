@@ -1,6 +1,5 @@
--- Cipher looks through squad.lua itself (2026-12-03): !squad cipher, !squad give, a Cipher traded to a mate, the
--- sheet's lines for the Squads menu, a deleted mate, and above all the call of a mate: the look must reach
--- SpawnSquadMate (cipher = model) and be marked on the mate. The real squad.lua (its test hooks) and the real
+-- V2 calls preserve old Cipher choices and never spawn Trusts. Ciphers can still be
+-- collected, but the menu must not offer them as clothing. The real squad.lua and
 -- squad_ciphers.lua, with the item functions from the repository's SQL seed files (squad_item_names_fixture.lua) and
 -- stand-ins for the player, the mate and the map server's functions. No server, no database; nothing is written.
 --   luajit test_squad_ciphers_wiring.lua <server>/modules/custom/lua <server>/scripts/globals/gambits.lua
@@ -31,6 +30,11 @@ xi = { module = { registerCommand = function() end }, objType = { PC = 1, TRUST 
        animation = { NONE = 0, ATTACK = 1, HEALING = 33 }, settings = { map = { EXP_RATE = 1, SUBJOB_RATIO = 1 }, main = {} } }
 setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
 xi.mobMod = { TRUST_DISTANCE = 77 }
+xi.recruits = {
+    newBodies = function()
+        return true
+    end,
+}
 xi.trust = { movementType = { NO_MOVE = -1, NON_COMBAT = -2, MELEE = 0, MID_RANGE = 6, LONG_RANGE = 12 } }
 xi.magic = { spellFamily = registry(1), spell = registry(1) }
 rawset(xi, 'jobAbility', nil)
@@ -111,32 +115,31 @@ local function run(p, ...)
 end
 
 -- ================================================================= !squad cipher
-section('!squad cipher, through squad.lua\'s own command')
-local p = reset({}, { 10112 })                       -- the squad has Zeid's look
+section('Old choices survive requests from old menus')
+local p = reset({}, { 10112 })
+p.vars.SQUAD_CIPHER_7 = 3010
 local said = run(p, 'cipher')
-check(has(said, 'Cipher looks: 1 of 47.') and has(said, 'Galka: Zeid'), '!squad cipher lists the squad\'s looks: ' .. said)
-said = run(p, 'cipher', '1')
-check(has(said, 'Gregor (Galka): its own look.') and has(said, 'Can wear: Zeid.'), '!squad cipher 1: what fits the mate: ' .. said)
-said = run(p, 'cipher', 'Gregor', 'zeid')
-check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'Gregor now looks like Zeid. Dismiss and call them again to apply.'), '!squad cipher Gregor zeid: ' .. said)
-said = run(p, 'CIPHERS', '1', 'lion')
-check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'that look is for Hume F mates, and Gregor is a Galka'), 'a look of another race is refused: ' .. said)
+check(has(said, 'V2 squadmates cannot wear Cipher looks'), 'explain the old command')
+said = run(p, 'CIPHERS', '1', 'off')
+check(has(said, 'collection') and p.vars.SQUAD_CIPHER_7 == 3010, 'keep the saved look')
+said = run(p, 'cipher', 'Gregor', 'lion')
+check(has(said, 'collection') and p.vars.SQUAD_CIPHER_7 == 3010, 'a stale menu cannot change the saved look')
 
--- ================================================================= the menu's lines
-section('the Squads menu: the sheet\'s Cipher lines and the cap word')
-said = run(p, 'sheet', '1')
-local cipherAt, endAt = said:find('squadsheet:cipher|3010|Zeid|0', 1, true), said:find('squadsheet:end', 1, true)
-check(cipherAt ~= nil and endAt ~= nil and cipherAt < endAt, '!squad sheet 1 has the Cipher line before its end (no engine here: 0)')
-check(has(said, 'squadsheet:cipheropt|3010|Zeid') and has(said, 'squadsheet:cipherlock|Iron Eater|reach rank 7 in a nation'), 'and what the mate can wear and can still find')
-SquadCipherEngine = function() return 1 end
-said = run(p, 'sheet', '1')
-check(has(said, 'squadsheet:cipher|3010|Zeid|1'), 'with the engine the line says the server draws it')
+section('V2 menus')
+for _, engine in ipairs({ 0, 1 }) do
+    SquadCipherEngine = function()
+        return engine
+    end
+    said = run(p, 'sheet', '1')
+    check(has(said, 'squadsheet:end') and not has(said, 'squadsheet:cipher'), 'no wearable options with either engine')
+end
 said = run(p, 'panel')
-local cap2 = said:match('squadpanel:cap2|[^\n]*') or ''
-check(has(cap2, ',cipher') and #cap2 <= 150, 'the panel\'s cap2 line offers cipher, and is short enough for the game: ' .. cap2)
+local cap3 = said:match('squadpanel:cap3|[^\n]*') or ''
+check(has(cap3, ',bodymode,bodies1') and #cap3 <= 148, 'the older menu knows to hide its switch')
+check(has(said, 'squadpanel:body|new|1'), 'the older menu uses character attack ranges')
 
 -- ================================================================= the call
-section('calling the mate: the look reaches the map server')
+section('V2 character and no fallback')
 local function newTrust()
     local t = { locals = {}, renamed = nil }
     function t:setLocalVar(k, v) self.locals[k] = v end
@@ -149,55 +152,42 @@ local function newTrust()
     function t:getID() return 17000001 end
     return setmetatable(t, { __index = function() return function() return 0 end end })
 end
-local trust
 SpawnSquadMate = function(player, spec)
     W.spawns[#W.spawns + 1] = spec
-    trust = newTrust()
-    return trust
+    return newTrust()
 end
-local function call(p, mate)
-    W.spawns = {}
-    local ok, err = pcall(xi.squad.callMate, p, mate)
-    return ok, err, W.spawns[1]
+local seen
+xi.recruits.callMate = function(player, card, timed)
+    seen = card
+    return true
 end
-local ok, err, spec = call(p, W.squad[1])
-check(ok, 'the call ran: ' .. tostring(err))
-check(spec ~= nil and spec.cipher == 3010, 'SpawnSquadMate gets cipher = 3010 (Zeid\'s model): ' .. tostring(spec and spec.cipher))
-check(spec ~= nil and spec.race == 8 and spec.id == 7 and spec.mjob == WAR, 'with the mate\'s own race, id and job, as before (its stats are its own)')
-check(trust ~= nil and trust.locals.SQUAD_CIPHER == 3010 and trust.locals.SQUAD_ID == 7 and trust.renamed == 'Gregor', 'and the mate is marked (SQUAD_CIPHER) and keeps its name')
 
-run(p, 'cipher', '1', 'off')
-ok, err, spec = call(p, W.squad[1])
-check(ok and spec ~= nil and spec.cipher == 0 and trust.locals.SQUAD_CIPHER == 0, 'off: cipher = 0, its own look: ' .. tostring(err))
+xi.squad.callMate(p, W.squad[1])
+check(seen and seen.id == 7 and seen.race == 8 and seen.mjob == WAR and seen.name == 'Gregor', 'the original card reaches V2')
+check(#W.spawns == 0 and p.vars.SQUAD_CIPHER_7 == 3010, 'no Trust was created, old Cipher still saved')
+xi.recruits.callMate = function()
+    return false
+end
 
-p.vars.SQUAD_CIPHER_7 = 3011                         -- (a look of another race, saved by hand)
-ok, err, spec = call(p, W.squad[1])
-check(ok and spec ~= nil and spec.cipher == 0, 'a look that does not fit is not handed over: ' .. tostring(err))
-
-p.vars.SQUAD_CIPHER_7 = 3010
-SquadCipherEngine = nil
-ok, err, spec = call(p, W.squad[1])
-check(ok and spec ~= nil and spec.cipher == 0 and p.vars.SQUAD_CIPHER_7 == 3010, 'an older map server: nothing is handed over, and the choice is kept: ' .. tostring(err))
-SquadCipherEngine = function() return 1 end
-
-local realSpawnModel = C.spawnModel
-C.spawnModel = function() error('broken on purpose') end
-ok, err, spec = call(p, W.squad[1])
-check(ok and spec ~= nil and spec.cipher == 0, 'if the Cipher file fails, the mate is still called, in its own look: ' .. tostring(err))
-C.spawnModel = realSpawnModel
-local kept = SQUAD_CIPHERS
-SQUAD_CIPHERS = nil
-ok, err, spec = call(p, W.squad[1])
-check(ok and spec ~= nil and spec.cipher == 0, 'without the Cipher file the mate is called as before: ' .. tostring(err))
-said = run(p, 'cipher')
-check(has(said, 'Cipher looks are not available'), 'and !squad cipher says so: ' .. said)
-SQUAD_CIPHERS = kept
+xi.squad.callMate(p, W.squad[1])
+check(#W.spawns == 0 and has(p.printed[#p.printed], 'Could not call Gregor'), 'a rejected V2 call cannot summon a Trust')
+xi.recruits.callMate = nil
+xi.squad.callMate(p, W.squad[1])
+check(#W.spawns == 0 and has(p.printed[#p.printed], 'Squadmates V2 is unavailable'), 'a missing V2 handler cannot summon a Trust')
+check(p.vars.SQUAD_CIPHER_7 == 3010 and W.unlocks[10112], 'the original choice and collection are preserved')
 
 -- ================================================================= giving a Cipher
 section('a Cipher given to the squad: !squad give, and traded to a mate')
 p = reset({ 10113 })
 said = run(p, 'give', '10113')
-check(W.unlockCalls[1] == 10113 and p.deleted[1] == 10113 and has(said, 'You give the Cipher: Lion to your squad'), '!squad give 10113: ' .. said)
+check(W.unlockCalls[1] == 10113 and p.deleted[1] == 10113 and has(said, 'saved to your collection') and has(said, 'V2 squadmates cannot wear Cipher looks'), '!squad give 10113: ' .. said)
+-- (2026-12-14, Discord krazy) by its name as the game shows it, colon and all
+p = reset({ 10113 })
+said = run(p, 'give', 'Cipher:', 'Lion')
+check(W.unlockCalls[1] == 10113 and p.deleted[1] == 10113 and has(said, 'You give the Cipher: Lion to your squad'), '!squad give Cipher: Lion: ' .. said)
+p = reset({ 10113 })
+said = run(p, 'give', 'cipher_lion')
+check(W.unlockCalls[1] == 10113 and p.deleted[1] == 10113, '!squad give cipher_lion: ' .. said)
 -- (this stand-in xi answers 0 for anything it does not know: the squad's juice and medicine files are not loaded here)
 rawset(xi.squad, 'juice', false)
 rawset(xi.squad, 'meds', false)
@@ -205,10 +195,10 @@ p = reset({ 10114 })
 local mate = newTrust()
 mate.renamed = 'Gregor'
 function mate:getMaster() return p end
-ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10114, slot = 3, quantity = 1 } })
+local ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10114, slot = 3, quantity = 1 } })
 said = table.concat(p.printed, '\n')
 check(ok and W.unlockCalls[1] == 10114 and p.deleted[1] == 10114, 'Cipher: Tenzen traded to a mate: used up, and the squad has the look: ' .. tostring(err))
-check(has(said, 'Hume M mates of the squad can look like Tenzen now'), 'and you are told who can wear it: ' .. said)
+check(has(said, 'Your squad mates can look like Tenzen now'), 'a Classic look is available to any race: ' .. said)
 p = reset({ 10159 })
 ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10159, slot = 3, quantity = 1 } })
 check(ok and #W.unlockCalls == 0 and p.bag[10159] == 1 and has(table.concat(p.printed, '\n'), 'from after this world\'s era'), 'a later Cipher (Lion II) is refused and kept: ' .. tostring(err))

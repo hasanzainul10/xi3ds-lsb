@@ -32,6 +32,7 @@
 #include "common/scheduler/scheduler.h"
 #include "common/synchronized.h"
 
+#include "packets/search_list.h"
 #include "search.h"
 
 enum TCPREQUESTTYPE
@@ -74,8 +75,8 @@ private:
     void HandleAuctionHouseRequest();
     void HandleAuctionHouseHistory();
 
-    auto ParseSearchRequest(uint16_t length) -> SearchRequest;
-    void SendPlayersList(const SearchRequest& sr);
+    auto ParseSearchRequest(uint16_t length, const compatibility::SearchLayout& layout) -> SearchRequest;
+    void SendPlayersList(const SearchRequest& sr, const compatibility::SearchLayout& layout);
 
     Scheduler&               scheduler_;
     blowfish_t               blowfish_;

@@ -29,21 +29,30 @@
 
 using trust::castgate::Buff;
 using trust::castgate::BuffWaits;
+using trust::castgate::DebuffWaits;
 using trust::castgate::SameLine;
 
 namespace
 {
-constexpr Buff Blink{ .id = 53, .family = 0, .selfOnly = true };
-constexpr Buff Stoneskin{ .id = 54, .family = 0, .selfOnly = true };
-constexpr Buff Aquaveil{ .id = 55, .family = 0, .selfOnly = true };
-constexpr Buff Phalanx{ .id = 106, .family = 27, .selfOnly = true };
-constexpr Buff Protect{ .id = 43, .family = 10, .selfOnly = false };
-constexpr Buff ProtectII{ .id = 44, .family = 10, .selfOnly = false };
-constexpr Buff Haste{ .id = 57, .family = 13, .selfOnly = false };
-constexpr Buff Protectra{ .id = 125, .family = 39, .selfOnly = false };
-constexpr Buff ProtectraII{ .id = 126, .family = 39, .selfOnly = false };
-constexpr Buff Sneak{ .id = 137, .family = 0, .selfOnly = false };
-constexpr Buff Invisible{ .id = 136, .family = 0, .selfOnly = false };
+constexpr Buff Blink{ .id = 53, .family = 0 };
+constexpr Buff Stoneskin{ .id = 54, .family = 0 };
+constexpr Buff Aquaveil{ .id = 55, .family = 0 };
+constexpr Buff Phalanx{ .id = 106, .family = 27 };
+constexpr Buff Protect{ .id = 43, .family = 10 };
+constexpr Buff ProtectII{ .id = 44, .family = 10 };
+constexpr Buff Haste{ .id = 57, .family = 13 };
+constexpr Buff Protectra{ .id = 125, .family = 39, .area = true };
+constexpr Buff ProtectraII{ .id = 126, .family = 39, .area = true };
+constexpr Buff Sneak{ .id = 137, .family = 0 };
+constexpr Buff Invisible{ .id = 136, .family = 0 };
+// (the -na spells, Stun and Bind are weighed as spells of their own: gambits_cast_policy.cpp GateOf)
+constexpr Buff Poisona{ .id = 14, .family = 0 };
+constexpr Buff Silena{ .id = 17, .family = 0 };
+constexpr Buff SleepI{ .id = 253, .family = 71 };
+constexpr Buff SleepII{ .id = 259, .family = 71 };
+constexpr Buff AreaSleep{ .id = 273, .family = 75, .area = true };
+constexpr Buff StunSpell{ .id = 252, .family = 0 };
+constexpr Buff BindSpell{ .id = 258, .family = 0 };
 } // namespace
 
 TEST_CASE("cast gate: two mates' Blink, each on herself, do not wait (B4)", "[trust][castgate]")
@@ -68,13 +77,34 @@ TEST_CASE("cast gate: the same spell on the same target still waits", "[trust][c
     CHECK(BuffWaits(Haste, Haste, true));
 }
 
-TEST_CASE("cast gate: targeted buffs of one family wait as before, whoever they are for", "[trust][castgate]")
+TEST_CASE("cast gate: targeted buffs of one family wait on the same target only", "[trust][castgate]")
 {
     CHECK(BuffWaits(Protect, Protect, true));
-    CHECK(BuffWaits(Protect, Protect, false));
-    CHECK(BuffWaits(Protect, ProtectII, false)); // a lower tier waits for the higher one being cast
-    CHECK_FALSE(BuffWaits(ProtectII, Protect, false)); // a higher tier does not
-    CHECK(BuffWaits(Sneak, Sneak, false));
+    CHECK(BuffWaits(Protect, ProtectII, true)); // a lower tier waits for the higher one being cast
+    CHECK_FALSE(BuffWaits(ProtectII, Protect, true)); // a higher tier does not
+    CHECK_FALSE(BuffWaits(Protect, Protect, false));
+    CHECK_FALSE(BuffWaits(Haste, Haste, false));
+    CHECK_FALSE(BuffWaits(Sneak, Sneak, false));
+}
+
+TEST_CASE("cast gate: two healers remove ailments from two members at once", "[trust][castgate]")
+{
+    CHECK_FALSE(BuffWaits(Poisona, Silena, false));
+    CHECK_FALSE(BuffWaits(Poisona, Poisona, false));
+    CHECK_FALSE(BuffWaits(Poisona, Silena, true)); // (the same member has both)
+    CHECK(BuffWaits(Poisona, Poisona, true));
+}
+
+TEST_CASE("cast gate: enfeebles wait on the same monster, and for an area sleep", "[trust][castgate]")
+{
+    CHECK(DebuffWaits(SleepI, SleepI, true));
+    CHECK(DebuffWaits(SleepI, SleepII, true));
+    CHECK_FALSE(DebuffWaits(SleepII, SleepI, true));
+    CHECK_FALSE(DebuffWaits(SleepI, SleepI, false));
+    CHECK_FALSE(DebuffWaits(SleepI, SleepII, false));
+    CHECK(DebuffWaits(AreaSleep, AreaSleep, false));
+    CHECK_FALSE(DebuffWaits(StunSpell, BindSpell, true));
+    CHECK(DebuffWaits(StunSpell, StunSpell, true));
 }
 
 TEST_CASE("cast gate: party-wide buffs keep their coordination", "[trust][castgate]")

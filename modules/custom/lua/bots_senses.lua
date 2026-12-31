@@ -73,6 +73,17 @@ local function d2(a, b)
     return (a.x - b.x) ^ 2 + (a.z - b.z) ^ 2
 end
 
+-- A nearby monster can disappear between the zone scan and the pull check.
+-- Ignore that entry and keep checking the other monsters on the route.
+local function nearbyPosition(mob)
+    local pos = mob:getPos()
+    if pos and pos.x and pos.z then
+        return pos
+    end
+
+    return nil
+end
+
 -- a monster's numbers (nil: it cannot be read)
 function S.info(mob)
     local id = mob:getID()
@@ -188,7 +199,8 @@ function S.linkers(target, mobs, at)
             local i = S.info(m)
             if i and not i.noLink and sameGroup(t, i) then
                 local r = i.linkRadius + MARGIN
-                if d2(m:getPos(), at) <= r * r then
+                local pos = nearbyPosition(m)
+                if pos and d2(pos, at) <= r * r then
                     local seen = true
                     if here then
                         local ok, s = pcall(function()
@@ -250,7 +262,8 @@ function S.watchers(pos, mobs, probe, skip, margin)
     for _, m in ipairs(mobs) do
         if not (skip and skip[m:getID()]) and isEnemy(m) and roaming(m) and S.aggroesOn(m, probe) then
             local r = S.noticeRange(S.info(m)) + margin
-            if d2(m:getPos(), pos) <= r * r then
+            local here = nearbyPosition(m)
+            if here and d2(here, pos) <= r * r then
                 out[#out + 1] = m
             end
         end
@@ -289,8 +302,8 @@ local function circlesFor(a, b, mobs, probe, skip, extra)
     end
     for _, m in ipairs(mobs) do
         if not (skip and skip[m:getID()]) then
-            local p = m:getPos()
-            if p.x >= minX and p.x <= maxX and p.z >= minZ and p.z <= maxZ and isEnemy(m) and roaming(m) and S.aggroesOn(m, probe) then
+            local p = nearbyPosition(m)
+            if p and p.x >= minX and p.x <= maxX and p.z >= minZ and p.z <= maxZ and isEnemy(m) and roaming(m) and S.aggroesOn(m, probe) then
                 out[#out + 1] = { x = p.x, z = p.z, r = S.noticeRange(S.info(m)) + MARGIN, mob = m }
             end
         end
@@ -443,8 +456,10 @@ function S.pullRisk(target, mobs, camp, probe, nav)
             if m:getID() ~= tid and isEnemy(m) and roaming(m) then
                 local i = S.info(m)
                 if t and i and not i.noLink and sameGroup(t, i) then
-                    local p = m:getPos()
-                    kin[#kin + 1] = { x = p.x, z = p.z, r = i.linkRadius + MARGIN, mob = m }
+                    local p = nearbyPosition(m)
+                    if p then
+                        kin[#kin + 1] = { x = p.x, z = p.z, r = i.linkRadius + MARGIN, mob = m }
+                    end
                 end
             end
         end
@@ -478,12 +493,13 @@ function S.campRisk(camp, mobs, probe)
     for _, m in ipairs(mobs) do
         if isEnemy(m) and m:isAlive() and S.aggroesOn(m, probe) then
             local r = S.noticeRange(S.info(m)) + MARGIN * 2
-            local near = d2(m:getPos(), camp) <= r * r
+            local pos = nearbyPosition(m)
+            local near = pos and d2(pos, camp) <= r * r
             if not near then
                 local ok, sp = pcall(function()
                     return m:getSpawnPos()
                 end)
-                near = ok and type(sp) == 'table' and sp.x ~= nil and d2(sp, camp) <= r * r
+                near = ok and type(sp) == 'table' and sp.x ~= nil and sp.z ~= nil and d2(sp, camp) <= r * r
             end
 
             if near then

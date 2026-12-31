@@ -483,7 +483,11 @@ void EncodeStringLinkshell(const std::string& signature, char* target)
     leftover = (leftover == 8 || leftover == 2 ? 6 : leftover);
     packBitsLE(encodedSignature, 0xFF, 6 * chars, leftover);
 
-    strncpy(target, reinterpret_cast<const char*>(encodedSignature), LinkshellStringLength);
+    // (XI: Forever Offline, 2026-12-24, Hasuko: the linkshell "LimbusCompany" showed as "LimbusComp" and a row of
+    // apostrophes) A packed name can hold a zero byte in the middle: letters 2-3, 6-7, 10-11 or 14-15 being p, F or V
+    // followed by a, b or c ("Spartans", "Space", "LimbusCompany"). strncpy stopped at it and left the rest of the name
+    // and its end mark as zeros. Every caller hands over LinkshellStringLength bytes, so the whole field is copied.
+    std::memcpy(target, encodedSignature, LinkshellStringLength);
 }
 
 void DecodeStringLinkshell(const std::string& signature, char* target)
@@ -635,7 +639,7 @@ void PackSoultrapperName(std::string name, uint8* output)
 // Based on client logic for rendering plates names.
 auto UnpackSoultrapperName(const uint8* input) -> std::string
 {
-    constexpr uint8 bufSize = 14; // Retail is 18, but they never use the whole thing. Last 4 bytes repurposed as ZoneId/FamilyID in LSB.
+    constexpr uint8 bufSize = 14; // Retail is 18, but they never use the whole thing. Last 4 bytes repurposed as ZoneId/SpeciesId in LSB.
     std::string     output;
     uint8           bitsLeft = 0;
     uint8           byte     = 0;

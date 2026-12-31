@@ -22,6 +22,16 @@ mobskillObject.onMobWeaponSkill = function(mob, target, skill, action)
         return xi.effect.CHARM_I
     end
 
+    -- In a solo Lamia Reprisal, charm sends every alter ego away, and nobody is left to go on fighting.
+    -- Alone in a battlefield it only takes the TP, which charm does as well. Turning away helps as ever.
+    local battlefield = mob:getBattlefield()
+    if battlefield and battlefield:getPlayerCount() == 1 and battlefield:getID() == 2813 then
+        skill:setMsg(target:getTP() > 0 and xi.msg.basic.TP_REDUCED or xi.msg.basic.SKILL_NO_EFFECT)
+        target:setTP(0)
+
+        return 0
+    end
+
     local msg = xi.mobskills.mobStatusEffectMove(mob, target, xi.effect.CHARM_I, power, 3, 45)
     if msg == xi.msg.basic.SKILL_ENFEEB_IS then
         mob:charm(target)

@@ -153,6 +153,23 @@ check(turn(b) == nil, 'HP 10%, no healer, carries a Potion: not used without a r
 b = entity({ id = 1002, mpp = 5, bag = { ether } })
 check(turn(b) == nil, 'MP 5%, carries an Ether and no juice: not used without a rule')
 
+-- (Squadmates V2, 2026-12-12, the owner) a squad mate's body: medicine and juice only through a Use item rule
+-- (P.AUTO_MEDS_JUICE false, the default); food still. A bot with no card keeps using them by itself.
+check(P.AUTO_MEDS_JUICE == false, 'the default: a squad mate\'s body uses medicine and juice only through a Use item rule')
+local BODIES = { [1021] = true, [1022] = true, [1023] = true, [1024] = true }
+xi.v2 = { member = { cardOf = function(e) return BODIES[e.id] and 7 or nil end } }
+b = entity({ id = 1021, mpp = 50, bag = { orange, melon } })
+check(turn(b) == nil, 'a body: MP 50%, carries juice: not used without a rule')
+b = entity({ id = 1022, mpp = 50, engaged = false, bag = { orange } })
+used = {}
+check(P.juice(b, {}) == false and used[1] == nil, 'a body: nothing drunk before it sits down to rest')
+b = entity({ id = 1023, job = xi.job.WAR, maxMp = 0, bag = { echo }, effects = { [xi.effect.SILENCE] = true } })
+check(turn(b) == nil, 'a body: silenced, carries Echo Drops: not used without a rule')
+b = entity({ id = 1024, job = xi.job.WAR, maxMp = 0, bag = { food } })
+check(turn(b) == food, 'a body: food is still eaten by itself')
+
+-- a bot with no card (the cases below): by itself, as before 12-12
+
 -- 2. juices: MP under the mate's mark (squad_juice.MP_BELOW), no Refresh: the one with the most MP
 b = entity({ id = 1003, mpp = 50, bag = { orange, potion, melon } })
 check(turn(b) == melon, 'MP 50% in a fight: drinks the Melon Juice (more MP than Orange)')
@@ -184,6 +201,11 @@ check(turn(b) == echo, 'silenced: uses its Echo Drops')
 b = entity({ id = 1012, mpp = 50, bag = { orange } })
 b.vars.GAMBIT_ITEM_AT = clock + 10 - 2
 check(turn(b) == nil, 'an item used 2 s ago: waits')
+
+-- the switch on: a body as a bot
+P.AUTO_MEDS_JUICE = true
+b = entity({ id = 1021, mpp = 50, bag = { orange } })
+check(turn(b) == orange, 'the switch on: a body drinks by itself too')
 
 io.write(string.format('test_bots_items_like_mates: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

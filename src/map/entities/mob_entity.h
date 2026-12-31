@@ -167,18 +167,20 @@ public:
     bool            m_AllowRespawn; // If true, this mob or another mob in the same slot is allowed to spawn
     bool            m_CanSpawn;     // If true, it can currently spawn (usually based on time of day or weather)
     timer::duration m_RespawnTime;  // respawn time
+    // (XI: Forever Offline, 2026-12-12) true once a script has set this mob's respawn wait (setRespawnTime, SpawnMob with a
+    // respawn, a dynamic entity): the wait then already carries "Timed NM wait". False = the wait from the zone data.
+    bool m_RespawnSetByScript{ false };
     timer::duration m_DropItemTime; // time until monster death animation
 
     timer::duration   m_FishingRespawnDuration{}; // Armed when a timed NM is landed
     timer::time_point m_FishingRespawnAt{ timer::time_point::min() };
 
-    uint32            m_DropID;     // global drop list from SQL. To be deprecated
     const DropList_t* m_DropList{}; // shared by every spawn of one template, null when the template has no loot
 
     uint8  m_minLevel; // lowest possible level of the mob
     uint8  m_maxLevel; // highest possible level of the mob
-    uint32 HPmodifier; // HP in Database (mob_groups)
-    uint32 MPmodifier; // MP in Database (mob_groups)
+    uint32 HPmodifier; // flat HP from the template, 0 derives it
+    uint32 MPmodifier; // flat MP from the template, 0 derives it
 
     float HPscale; // HP boost percentage
     float MPscale; // MP boost percentage
@@ -230,7 +232,7 @@ public:
     bool   m_ItemDespoiled;  // if true, mob has already been despoiled. reset on respawn.
     uint16 m_Species;
     uint16 m_Family;
-    uint16 m_MobSkillList; // Mob skill list defined from mob_pools
+    uint16 m_MobSkillList; // Mob skill list from the template
     uint32 m_Pool;         // pool the mob came from
 
     CMobSpellList*                 m_SpellListContainer; // The spells list container for this mob

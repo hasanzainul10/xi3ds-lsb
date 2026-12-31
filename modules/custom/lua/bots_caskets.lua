@@ -119,7 +119,7 @@ local function rewards(worker, list, job)
     npc:setLocalVar(PREFIX .. 'DONE', 1)
     local obtained, discarded = 0, 0
     local ok, err = pcall(function()
-        local temporary = not job.extra and npc:getLocalVar('[caskets]LOOT_TYPE') == 1
+        local temporary = job.temporary or (not job.extra and npc:getLocalVar('[caskets]LOOT_TYPE') == 1)
         for slot = 1, temporary and 3 or 4 do
             local key = (job.extra and '' or '[caskets]') .. (temporary and 'TEMP' or 'ITEM') .. slot
             local item = npc:getLocalVar(key)
@@ -173,7 +173,7 @@ m:addOverride('xi.caskets.spawnCasket', function(player, mob, x, y, z, r)
         local spawn = npc:getLocalVar('[caskets]SPAWNTIME')
         if npc:getLocalVar('[caskets]SPAWNSTATUS') == 1 and spawn >= since
             and npc:getLocalVar('[caskets]PARTYID') == player:getLeaderID()
-            and npc:getLocalVar('[caskets]ITEMS_SET') == 1
+            and (npc:getLocalVar('[caskets]ITEMS_SET') == 1 or npc:getLocalVar('[caskets]LOOT_TYPE') == 1)
             and (not previous or previous[1] == 0 or previous[2] ~= spawn) then
             serial = serial + 1
             npc:setLocalVar(PREFIX .. 'SERIAL', serial)
@@ -188,7 +188,7 @@ m:addOverride('xi.caskets.spawnCasket', function(player, mob, x, y, z, r)
 end)
 -- Called by extra_caskets.lua only after a successful native dynamic spawn.
 -- Keep its actual loot and removal callback so the zone cap and ghost fix work.
-function C.trackExtra(player, npc, remove)
+function C.trackExtra(player, npc, remove, temporary)
     if not group(player) then return false end
     serial = serial + 1
     npc:setLocalVar(PREFIX .. 'SERIAL', serial)
@@ -197,7 +197,7 @@ function C.trackExtra(player, npc, remove)
     pending[zoneId] = pending[zoneId] or {}
     pending[zoneId][owner] = pending[zoneId][owner] or {}
     pending[zoneId][owner][npc:getID()] = { npc = npc, zone = zoneId, owner = owner,
-        spawn = now(), serial = serial, retry = 0, extra = true, remove = remove }
+        spawn = now(), serial = serial, retry = 0, extra = true, temporary = temporary, remove = remove }
     return true
 end
 function C.tick(bot, states)
@@ -273,6 +273,7 @@ function C.tick(bot, states)
         if job.extra then
             job.npc:setLocalVar('OPENED', 1)
         else
+            xi.caskets.prepareTemporaryDrops(job.npc, job.zone)
             job.npc:setLocalVar('[caskets]LOCKED', 0)
             job.npc:setLocalVar('[caskets]SPAWNSTATUS', 2)
         end

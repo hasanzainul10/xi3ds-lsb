@@ -71,7 +71,7 @@ check(war:find("conds = { { 'NOT_HAS_TOP_ENMITY' }, { 'IN_ROLE_TANK', of = 'SELF
 local sf = assert(io.open(SERVER .. '/modules/custom/lua/squad_summoner.lua', 'rb')); local smn = sf:read('*a'):gsub('\r\n', '\n'); sf:close()
 check(not smn:find('target:isNM() and target:getHPP() <= 70', 1, true) and not smn:find('SQUAD_AF_', 1, true), 'no automatic Astral Flow on a notorious monster')
 check(not smn:find('mob:addStatusEffect(afId', 1, true), 'the Summoner code never puts Astral Flow on by itself')
-check(smn:find("if flowing and mob:getLocalVar('SMN_AF_USED') == 0 and current and S.ASTRAL[current] then", 1, true) ~= nil,
+check(smn:find("elseif fighting and mob:getLocalVar('SMN_AF_USED') == 0 and st.sent == nil and", 1, true) ~= nil,
     'once Astral Flow is on ("2hr" in party chat, a Gambits rule), the avatar\'s Astral pact still follows')
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))

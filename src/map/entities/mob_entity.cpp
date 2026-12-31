@@ -42,6 +42,7 @@
 #include "items.h"
 #include "lua/lua_base_entity.h"
 #include "lua/luautils.h"
+#include "utils/dropshare.h"
 #include "utils/hardcoreutils.h"
 #include "mob_spell_container.h"
 #include "mobskill.h"
@@ -114,7 +115,6 @@ CMobEntity::CMobEntity()
 , m_CanSpawn(false)
 , m_RespawnTime(5min)
 , m_DropItemTime(0)
-, m_DropID(0)
 , m_minLevel(1)
 , m_maxLevel(1)
 , HPmodifier(0)
@@ -1067,12 +1067,15 @@ auto CMobEntity::GetEligibleGeodes() const -> std::vector<uint16>
 
 auto CMobEntity::dropList() const -> const DropList_t*
 {
+    // a mob without loot can still drop what its scripts add
+    static const DropList_t kEmpty;
+
     if (m_DropList)
     {
         return m_DropList;
     }
 
-    return itemutils::GetDropList(m_DropID);
+    return &kEmpty;
 }
 
 void CMobEntity::DropItems(CCharEntity* PChar)
@@ -1080,15 +1083,41 @@ void CMobEntity::DropItems(CCharEntity* PChar)
     TracyZoneScoped;
 
     // Adds an item to the treasure pool. Treasure pool will automatically kick out items if the pool is full (prioritizing non rare non ex items)
-    auto AddItemToPool = [this, PChar](uint16 ItemID)
+    // XI: Forever Offline (2026-12-14, Hurami: Randomized drops came out unchanged while bot players were in his party)
+    // a bot player that claimed the monster has no mode of its own, so the drops stayed the monster's. When a bot
+    // player holds the claim, the Randomized player in its party (in the same area) counts as the one it fights for.
+    CCharEntity* PRandom = PChar;
+    if (hardcoreutils::mode(PChar) != 4 && hardcoreutils::isBotPlayerId(PChar->id))
+    {
+        PRandom = nullptr;
+        // clang-format off
+        PChar->ForParty([&PRandom, PChar](CBattleEntity* PMember)
+        {
+            if (PRandom == nullptr && PMember != nullptr && PMember->objtype == TYPE_PC && PMember->getZone() == PChar->getZone())
+            {
+                auto* PMemberChar = static_cast<CCharEntity*>(PMember);
+                if (!hardcoreutils::isBotPlayerId(PMemberChar->id) && hardcoreutils::mode(PMemberChar) == 4)
+                {
+                    PRandom = PMemberChar;
+                }
+            }
+        });
+        // clang-format on
+        if (PRandom == nullptr)
+        {
+            PRandom = PChar;
+        }
+    }
+
+    auto AddItemToPool = [this, PChar, PRandom](uint16 ItemID)
     {
         // XI: Forever Offline (2026-11-23): a Randomized character's claim turns a drop into a random item that fits
         // the area (or the NM pool); the game's own items (quest items, crystals, seals, Rare/Ex) are left alone
-        if (hardcoreutils::mode(PChar) == 4)
+        if (hardcoreutils::mode(PRandom) == 4)
         {
             if (sol::protected_function fn = hardcoreutils::randomLootFunction(); fn.valid())
             {
-                auto result = fn(CLuaBaseEntity(PChar), CLuaBaseEntity(this), ItemID);
+                auto result = fn(CLuaBaseEntity(PRandom), CLuaBaseEntity(this), ItemID);
                 if (result.valid())
                 {
                     const sol::optional<uint16> swapped = result.get<sol::optional<uint16>>();
@@ -1178,7 +1207,7 @@ void CMobEntity::DropItems(CCharEntity* PChar)
 
     const DropList_t* drops = dropList();
 
-    if (!getMobMod(xi::MobMod::NoDrops) && PChar->m_PMonstrosity == nullptr && drops != nullptr && (!drops->Items.empty() || !drops->Groups.empty() || PAI->EventHandler.hasListener("ITEM_DROPS")))
+    if (!getMobMod(xi::MobMod::NoDrops) && PChar->m_PMonstrosity == nullptr && (!drops->Items.empty() || !drops->Groups.empty() || PAI->EventHandler.hasListener("ITEM_DROPS")))
     {
         // THLvl determines the drop rate.
         auto thDropRateFunction = lua["xi"]["combat"]["treasureHunter"]["getDropRate"];
@@ -1204,8 +1233,32 @@ void CMobEntity::DropItems(CCharEntity* PChar)
             }
 
             // Determine if this group should drop an item.
-            if (groupDropRate > 0 && (1 + xirand::GetRandomNumber(10000)) <= groupDropRate * hardcoreutils::rate(PChar, "map.DROP_RATE_MULTIPLIER"))
+            const double dropRateMultiplier = hardcoreutils::rate(PChar, "map.DROP_RATE_MULTIPLIER");
+            if (groupDropRate > 0 && (1 + xirand::GetRandomNumber(10000)) <= groupDropRate * dropRateMultiplier)
             {
+                // (XI: Forever Offline, 2026-12-12, Sethy) "Monster item drops" also reaches inside the group: every item but
+                // the most common has its weight times the setting (utils/dropshare.h). At 1 it is the game's own pick below.
+                if (dropRateMultiplier != 1.0 && dropRateMultiplier > 0.0 && group.Items.size() > 1)
+                {
+                    std::vector<uint16> weights;
+                    std::vector<bool>   nothing; // (a "nothing" share, item 0, keeps its weight)
+                    weights.reserve(group.Items.size());
+                    nothing.reserve(group.Items.size());
+                    for (const DropItem_t& item : group.Items)
+                    {
+                        weights.push_back(item.DropRate);
+                        nothing.push_back(item.ItemID == 0);
+                    }
+
+                    const int picked = dropshare::pick(weights, dropRateMultiplier, xirand::GetRandomNumber<double>(0.0, 1.0), nothing);
+                    if (picked >= 0)
+                    {
+                        AddItemToPool(group.Items[static_cast<std::size_t>(picked)].ItemID);
+                    }
+
+                    return;
+                }
+
                 // Each item in the group is given its own weight range which is the previous value to the previous value + item.DropRate
                 // Such as 2 items with drop rates of 200 and 800 would be 0-199 and 200-999 respectively
                 uint16 previousRateValue = 0;
@@ -1326,6 +1379,17 @@ void CMobEntity::DropItems(CCharEntity* PChar)
             // clang-format off
             PChar->ForParty([this, &playersNearby, requiredEffect, belligerent](CBattleEntity* PMember)
             {
+                // (XI: Forever Offline, 2026-12-18, Discord, Hexblood's thread on crystal drops; Hurami: "stop the
+                // crystals for the squad mates counting") Every member with Signet near the kill adds a roll. A New
+                // squad mate is a party member of its own and can have Signet, a Classic one never counted, so a
+                // player with five such mates rolled six times at 45% where it had been once at 55%. A squad mate
+                // adds no roll: its player counts, as before. Bot players of the world and other players still count.
+                if (const auto* PMemberChar = dynamic_cast<const CCharEntity*>(PMember);
+                    PMemberChar != nullptr && hardcoreutils::squadMateOwnerId(PMemberChar) != 0)
+                {
+                    return;
+                }
+
                 if ((PMember->StatusEffectContainer->HasStatusEffect(requiredEffect) || belligerent) &&
                     PMember->getZone() == getZone() &&
                     distance(PMember->loc.p, loc.p) < 100)

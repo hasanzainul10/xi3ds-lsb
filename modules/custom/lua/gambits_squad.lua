@@ -30,6 +30,7 @@
 --                                       (check = G.check over every "kind:entry" in order: the addon rejects a catalog
 --                                       with a missing, repeated, reordered, cut or changed line)
 --   chk   <n> <slot> <num>           -> GSQ|n|chk|i|why ... GSQ|n|end|count   (the mate must be out)
+--   rst   <n> <slot>                 -> GSQ|n|rst|row:state:argument:used:target;... GSQ|n|end|count|set|rules|looked
 --   w     <token> <seq> <total> <data>  a save in 1..total parts (see below) -> GSQ|token|ack|seq|total, at the end
 --                                       GSQ|token|ok|num|rev|id  or  GSQ|token|err|code|text
 --   x     <token> <seq> <total> <chunk>  (version 2) the same save as one text stream cut into 1..total chunks at any
@@ -62,6 +63,19 @@
 --                                       that member counts as now (its role, else its main job)
 --   prs   <n> <who> <role>           -> stores the role of you (who 0) or the mate in that slot of YOUR squad and sets it at
 --                                       once (on you, or on the mate when it is out) -> that one pr line, read back; GSQ|n|end|1
+-- (alliances, 2026-12-13, cap ally1; squad_rulesets.lua "what a rule may carry beside its conditions") a rule may have 28
+-- fields: the 16 of the long form, the gear set and the start set (fields 17 and 18 as upstream's 18-field form, "" = none;
+-- v0.4.29), then COND5,ARG5 .. COND8,ARG8, SCOPE and TACTICS. (The 27 fields of before v0.4.29, without the start set, are
+-- still read.)
+--   SCOPE    "" = the member's own party, "A" = the alliance, "1" / "2" / "3" = that party
+--   TACTICS  the tactics the rule is in, joined by ".", then "-" and a name for each it is not in: "air.cleave-burn", "-cleave"
+--   FLAGS    may also hold "t" = in turn and "x" = fires on its own (a two-hour "hold 2hr" does not stop), after w, o, e
+-- A rule that uses none of these is sent as before (8 to 11 fields, or 16), so an older addon reads every rule it could read
+-- before and shows the others as "?" (read-only); an older server refuses the 28 fields, so nothing is saved half.
+-- ENEMY_EFFECTS carries its effects joined by "." ("CHAINSPELL.MANAFONT"); ENEMY_WATCH the watchlist's name ("STUN").
+--   awd   <n>                        -> the actions whose data reaches past the caster's own party (the editor greys the scope
+--                                       out for every other one): GSQ|n|cat|<seq>|<kind>|e1,e2,... kinds f (spell families),
+--                                       s (spells), j (job abilities), then GSQ|n|end|<lines>|<f.s.j counts>|<check>, as cat
 -- Errors of a request: GSQ|<id>|err|code|text.
 -- Save data: part 1 starts with "num,rev,JOB,rules,name;" (num 0 = a new set, rev - for a new set), then rules
 -- separated by ';', each "on,TARGET,COND,ARG,COND2,ARG2,kind,NAME,RETRY[,LEVEL[,ID]]" (on 1/0; kind f = best of a spell
@@ -111,11 +125,18 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (Gambits-only plan, cap ws1) w = ws: a weapon skill on the mate's enemy, NAME = BEST or the weapon skill (xi.weaponskill)
 -- (2026-12-09, cap smart1) h = curefit: the Cure tier that fits the target's missing HP, without a NAME; a = cleanse: the
 -- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
+-- (2026-12-26, cap smart3) u = keepbuffs: NAME = the ticked buffs (1-65535, squad_smart.lua S.BUFFS); d = weaken: NAME = the ticked
+-- enfeebles + 128 x what to do about resists (S.WEAKEN, S.RESIST)
+-- (2026-12-26, cap smart4) l = regenfit: the Regen tier that fits the target's missing HP, without a NAME; q = curagafit: the Curaga
+-- tier that NAME hurt members (2-6) need
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
+                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', u = 'keepbuffs', d = 'weaken', l = 'regenfit', q = 'curagafit', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
+                       k = 'sata', -- (2026-12-12, cap sata1) k = sata: Sneak + Trick Attack, then the weapon skill NAME (BEST or one by name)
+                       y = 'rune', -- (2026-12-27, cap rune1) y = rune: Rune to fit, without a NAME (squad_rulesets.lua)
+                       x = 'shot' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', keepbuffs = 'u', weaken = 'd', regenfit = 'l', curagafit = 'q', shot = 'x', sata = 'k', rune = 'y' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true, keepbuffs = true, weaken = true, curagafit = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -172,6 +193,20 @@ local function abilityLoaded(id)
 end
 
 local G = {}  -- exported for the tests only (returned below)
+-- (2026-12-25) Scholar, Dancer, Geomancer, Rune Fencer: which are open here, and their data overlay
+-- (2026-12-26) asked for by name, and done without where the file cannot be found (the kit's Gambits tests load this
+-- file by itself): then the optional jobs are simply closed
+local okOptionalJobs, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+if not okOptionalJobs or type(optionalJobs) ~= 'table' then
+    optionalJobs =
+    {
+        LAST           = 22,
+        open           = function() return false end,
+        openNames      = function() return '' end,
+        patchAbilities = function(data) return data end,
+        patchSpells    = function(data) return data end,
+    }
+end
 G.contentEnabled, G.abilityLoaded = contentEnabled, abilityLoaded
 local unpackList = unpack or table.unpack -- (LuaJIT / Lua 5.4)
 
@@ -325,10 +360,35 @@ G.REPLY_MAX = REPLY_MAX
 
 -- one reply line. Never cut: a line over REPLY_MAX becomes an error for that request (the addon then fails it cleanly
 -- instead of reading part of an answer).
+-- (2026-12-15) alliances switched on (squad.lua xi.squad.alliancesOn): off, the editor's lines are the release's
+local function alliancesOn()
+    return type(xi.squad) == 'table' and type(xi.squad.alliancesOn) == 'function' and xi.squad.alliancesOn()
+end
+
+-- (2026-12-16, plans) this player has plans (squad.lua xi.squad.plansOn: the switch on and New squadmates): the cap savenow1,
+-- a save that every member running the set takes at once (G.afterSave) and the request pln. Off: the release's editor lines
+local function plansOn(player)
+    local squad = rawget(xi, 'squad')
+    return type(squad) == 'table' and type(rawget(squad, 'plansOn')) == 'function' and squad.plansOn(player) == true
+end
+
 function G.reply(player, ...)
     local parts = { 'GSQ' }
     for _, v in ipairs({ ... }) do
-        parts[#parts + 1] = (string.gsub(tostring(v), '[|\r\n]', ' '))
+        -- (2026-12-15, the owner's client test) a whole number goes out with %d: the server's own tostring writes a negative
+        -- whole number as an unsigned one (-1 as 4294967295), so the editor saw Rule Set 4294967295 for a member on the
+        -- Stock Alliance set (chosen number -1), never confirmed the choice and then asked for that set
+        local text = tostring(v)
+        if
+            type(v) == 'number' and
+            v == math.floor(v) and
+            math.abs(v) < 2147483648 and
+            alliancesOn() -- (2026-12-15: off, tostring as in the release)
+        then
+            text = string.format('%d', v)
+        end
+
+        parts[#parts + 1] = (string.gsub(text, '[|\r\n]', ' '))
     end
 
     local line = table.concat(parts, '|')
@@ -345,6 +405,22 @@ function G.reply(player, ...)
         print(string.format('[squad] Rule Sets editor: an answer of %d bytes was not sent (at most %d): %s', #line, REPLY_MAX,
             string.sub(line, 1, 60)))
         line = 'GSQ|' .. (parts[2] or '-') .. '|err|toolong|an answer did not fit one chat line'
+    end
+
+    -- (2026-12-15) the session record: the editor's error lines whole; at level full every answer by its request word
+    local record = rawget(xi, 'record')
+    local sess = record ~= nil and next(record.sessions) ~= nil and record.sessions[player:getID()] or nil
+    if sess ~= nil and parts[3] == 'err' then
+        record.answer(player, line)
+    elseif sess ~= nil and sess.level == 2 then
+        record.write(sess, 'ans', 'who', 'editor', 'word', parts[2], 'what', parts[3])
+    end
+
+    -- (2026-12-18, XIFO app) a line the app's Gambits page asked for is answered to the app, not into the chat
+    -- (app_gambits.lua: xi.appGambitsTap says true when it took the line)
+    local tap = rawget(xi, 'appGambitsTap')
+    if type(tap) == 'function' and tap(player, line) == true then
+        return #line
     end
 
     player:printToPlayer(line, channel())
@@ -399,7 +475,8 @@ local function replyCatalog(player, id, lists, kinds)
 end
 
 local JOBS = { WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8, BST = 9, BRD = 10, RNG = 11, SAM = 12,
-               NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18 }
+               NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18,
+               DNC = 19, SCH = 20, GEO = 21, RUN = 22 } -- (2026-12-25) optional jobs (squad_optional_jobs.lua)
 local function jobName(id)
     for name, value in pairs(JOBS) do
         if value == id then
@@ -524,8 +601,27 @@ end
 -- "1,PARTY,HPP_LT,50,,,f,CURE,[,LEVEL[,ID]]" -> a M1.1 rule table, or nil + why
 function G.decodeRule(text, index)
     local f = splitPlain(text, ',')
-    if #f < 8 or (#f > 11 and #f ~= 16) then
-        return nil, 'rule ' .. index .. ' has ' .. #f .. ' fields (8 to 11, or 16, expected)'
+    -- (2026-12-14, gear swaps, cap gearset1) a 17th field: the name of the rule's gear set, "_" for a space ("MP_recovery")
+    -- (alliances, cap ally1) the wide form: 28 fields, fields 1 to 18 as upstream's 18-field form ("" = no gear set, no
+    -- start set), then conditions 5 to 8, scope, tactics
+    -- (2026-12-15) the wide form (alliances) only while they are switched on: off, the release's answer
+    if
+        not alliancesOn() and
+        (#f < 8 or (#f > 11 and #f ~= 16 and #f ~= 17 and #f ~= 18))
+    then
+        return nil, 'rule ' .. index .. ' has ' .. #f .. ' fields (8 to 11, 16 or 17 expected)'
+    end
+
+    if
+        #f < 8 or
+        (#f > 11 and #f ~= 16 and #f ~= 17 and #f ~= 18 and #f ~= 27 and #f ~= 28)
+    then
+        return nil, string.format('rule %d has %d fields (8 to 11, 16, 17, 18 or 28 expected)', index, #f)
+    end
+
+    -- (v0.4.29) the 27-field wide form of before upstream's 18th field (the start set): read with no start set
+    if #f == 27 then
+        table.insert(f, 18, '')
     end
 
     for _, field in ipairs(f) do
@@ -536,7 +632,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t or w'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x, k, u, d, l or q'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -573,6 +669,16 @@ function G.decodeRule(text, index)
         action = { kind, tonumber(f[8]) }
         if action[2] == nil then
             return nil, 'rule ' .. index .. ': Erase needs its effects as a number'
+        end
+    elseif kind == 'curagafit' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': Curaga to fit needs how many members must be hurt'
+        end
+    elseif kind == 'keepbuffs' or kind == 'weaken' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': ' .. (kind == 'weaken' and 'Weaken enemy' or 'Keep buffs up') .. ' needs its spells as a number'
         end
     end
 
@@ -633,9 +739,45 @@ function G.decodeRule(text, index)
 
     -- (version 12) the long form: subjects, conditions 3 and 4, flags. Back to the rule's shape: cond / cond2 when that
     -- still says it all (squad_rulesets.lua R.setConds), else conds.
-    if #f == 16 then
+    -- (2026-12-15) an 18th field: the gear set for the start of the cast (rule.gss). The 17th is then empty when the rule has
+    -- no set of its own.
+    if
+        #f == 17 or
+        #f == 18 or
+        (#f == 28 and (f[17] ~= '' or f[18] ~= ''))
+    then
+        local okG, Rg = pcall(require, 'modules/custom/lua/squad_rulesets')
+        local usable = okG and type(Rg) == 'table' and type(Rg.gearSetName) == 'function'
+        local name = string.gsub(f[17], '_', ' ')
+        if (f[17] == '' and #f == 17) or (f[17] ~= '' and not (usable and Rg.gearSetName(name))) then
+            return nil, 'rule ' .. index .. ': the gear set must be a set\'s name'
+        end
+
+        if f[17] ~= '' then
+            rule.gs = name
+        end
+
+        if #f == 18 or (#f == 28 and f[18] ~= '') then
+            local start = string.gsub(f[18], '_', ' ')
+            if f[18] == '' or not (usable and Rg.gearSetName(start)) then
+                return nil, 'rule ' .. index .. ': the gear set for the start must be a set\'s name'
+            end
+
+            rule.gss = start
+        end
+    end
+
+    if #f >= 16 then
         local list, gap = {}, false
-        for _, pair in ipairs({ { 3, 4 }, { 5, 6 }, { 12, 13 }, { 14, 15 } }) do
+        local pairsOf = { { 3, 4 }, { 5, 6 }, { 12, 13 }, { 14, 15 } }
+        if #f == 28 then
+            -- (alliances) conditions 5 to 8 (fields 19 to 26; fields 17 and 18 are the gear sets')
+            for at = 19, 25, 2 do
+                pairsOf[#pairsOf + 1] = { at, at + 1 }
+            end
+        end
+
+        for _, pair in ipairs(pairsOf) do
             local c = condOf(f[pair[1]], f[pair[2]])
             if c == nil and f[pair[2]] ~= '' then
                 return nil, 'rule ' .. index .. ': a value without a condition'
@@ -670,7 +812,9 @@ function G.decodeRule(text, index)
 
         -- (2026-12-05) FLAGS may also hold "o" = Also out of combat ("w", "o", "wo")
         -- (w, o, e in that order, each at most once; e = Refresh early, 2026-12-08)
-        if string.match(f[16], '^w?o?e?$') == nil then
+        -- (alliances) t = in turn, x = fires on its own; only with the 28 fields
+        local flagForm = #f == 28 and '^w?o?e?t?x?$' or '^w?o?e?$'
+        if string.match(f[16], flagForm) == nil then
             return nil, 'rule ' .. index .. ': unknown flags ' .. f[16]
         end
 
@@ -685,6 +829,49 @@ function G.decodeRule(text, index)
         rule.early = string.find(f[16], 'e', 1, true) ~= nil or nil -- (2026-12-08) Refresh early
     end
 
+    -- (alliances, cap ally1) the scope, the tactics gate, "in turn" and "fires on its own"
+    if #f == 28 then
+        local scopes = { [''] = false, A = 'ALLIANCE', ['1'] = 'PARTY1', ['2'] = 'PARTY2', ['3'] = 'PARTY3' }
+        if scopes[f[27]] == nil then
+            return nil, string.format('rule %d: the scope must be A, 1, 2, 3 or empty', index)
+        end
+
+        rule.scope = scopes[f[27]] or nil
+        if f[28] ~= '' then
+            local parts = splitPlain(f[28], '-')
+            local tin = parts[1] ~= '' and splitPlain(parts[1], '.') or nil
+            local tnot = nil
+            for i = 2, #parts do
+                tnot = tnot or {}
+                tnot[#tnot + 1] = parts[i]
+            end
+
+            for _, name in ipairs(tin or {}) do
+                if not string.match(name, '^[a-z][a-z0-9]*$') then
+                    return nil, string.format('rule %d: a tactic name is a lower-case word', index)
+                end
+            end
+
+            for _, name in ipairs(tnot or {}) do
+                if not string.match(name, '^[a-z][a-z0-9]*$') then
+                    return nil, string.format('rule %d: a tactic name is a lower-case word', index)
+                end
+            end
+
+            rule.tactics, rule.notTactics = tin, tnot
+        end
+
+        rule.turn = string.find(f[16], 't', 1, true) ~= nil or nil
+        rule.free2hr = string.find(f[16], 'x', 1, true) ~= nil or nil
+    end
+
+    -- (alliances) ENEMY_EFFECTS carries "EFFECT.EFFECT": a list of names
+    for _, c in ipairs(rule.conds or { rule.cond, rule.cond2 }) do
+        if type(c) == 'table' and c[1] == 'ENEMY_EFFECTS' and type(c[2]) == 'string' then
+            c[2] = splitPlain(c[2], '.')
+        end
+    end
+
     return rule
 end
 
@@ -692,14 +879,20 @@ end
 -- exactly (a table argument, a field this version does not know, a fraction, an odd value): the addon then shows the
 -- rule as "?" and keeps it read-only, so nothing is ever lost by an edit.
 local RULE_KEYS = { id = true, on = true, target = true, cond = true, cond2 = true, action = true, retry = true, level = true,
-                    include = true, exclude = true, conds = true, wake = true, ooc = true, early = true } -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
+                    include = true, exclude = true, conds = true, wake = true, ooc = true, early = true, -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
+                    scope = true, tactics = true, notTactics = true, turn = true, free2hr = true, -- (alliances, cap ally1)
+                    gs = true, gss = true } -- (gear swaps: the rule's gear set, the 17th field; 2026-12-15 its start set, the 18th)
+-- (2026-12-15) the keys above that only alliances use: with alliances switched off a rule with one is not carried, as the
+-- release carries no key it does not know
+local allyRuleKeys = { scope = true, tactics = true, notTactics = true, turn = true, free2hr = true }
 function G.encodeRule(rule, index)
     if type(rule) ~= 'table' or type(rule.action) ~= 'table' or (type(rule.cond) ~= 'table' and type(rule.conds) ~= 'table') then
         return nil
     end
 
+    local on = alliancesOn()
     for key in pairs(rule) do
-        if not RULE_KEYS[key] then
+        if not RULE_KEYS[key] or (allyRuleKeys[key] and not on) then
             return nil
         end
     end
@@ -729,6 +922,15 @@ function G.encodeRule(rule, index)
             return string.format('%d', v)
         elseif word(v) then
             return v
+        elseif type(v) == 'table' and #v >= 1 and #v <= 3 and next(v, #v) == nil then
+            -- (alliances) a plain list of names -> "A.B.C" (ENEMY_EFFECTS); anything else in it: not carried
+            for _, name in ipairs(v) do
+                if not (word(name) and string.match(name, '%a')) then
+                    return nil
+                end
+            end
+
+            return table.concat(v, '.')
         elseif type(v) == 'table' and word(v.mod) and whole(v.below) then
             -- (version 6) { mod = 'UTSUSEMI', below = 2 } -> "UTSUSEMI.2" (MOD_LT); any other key: not carried
             for key in pairs(v) do
@@ -761,7 +963,7 @@ function G.encodeRule(rule, index)
     end
 
     local conds, long = {}, type(rule.conds) == 'table' or rule.wake == true or rule.ooc == true or rule.early == true
-    for i = 1, 4 do
+    for i = 1, 8 do
         local c = list[i]
         if c ~= nil then
             if type(c) ~= 'table' or not word(c[1]) or #c > 2 then
@@ -801,8 +1003,50 @@ function G.encodeRule(rule, index)
         end
     end
 
-    if #list > 4 or conds[1] == nil then
+    -- (2026-12-15) 5 to 8 conditions only with alliances switched on: off, 4 as in the release
+    local most = 4
+    if on then
+        most = 8
+    end
+
+    if #list > most or conds[1] == nil then
         return nil
+    end
+
+    -- (alliances, cap ally1) the 28-field form: more than four conditions, a scope, a tactics gate, "in turn", "fires on its own"
+    local scopeCode = { ALLIANCE = 'A', PARTY1 = '1', PARTY2 = '2', PARTY3 = '3' }
+    local wide = #list > 4 or rule.scope ~= nil or rule.tactics ~= nil or rule.notTactics ~= nil or rule.turn ~= nil or rule.free2hr ~= nil
+    local tacticsText = ''
+    if wide then
+        if
+            (rule.scope ~= nil and scopeCode[rule.scope] == nil) or
+            (rule.turn ~= nil and rule.turn ~= true) or
+            (rule.free2hr ~= nil and rule.free2hr ~= true)
+        then
+            return nil
+        end
+
+        for _, key in ipairs({ 'tactics', 'notTactics' }) do
+            local names = rule[key]
+            if names ~= nil then
+                if type(names) ~= 'table' or #names == 0 or next(names, #names) ~= nil then
+                    return nil
+                end
+
+                for _, name in ipairs(names) do
+                    if type(name) ~= 'string' or not string.match(name, '^[a-z][a-z0-9]*$') then
+                        return nil
+                    end
+                end
+
+                -- ("air.cleave" for the ones it is in, then "-burn" for each it is not in)
+                if key == 'tactics' then
+                    tacticsText = table.concat(names, '.')
+                else
+                    tacticsText = string.format('%s-%s', tacticsText, table.concat(names, '-'))
+                end
+            end
+        end
     end
 
     local name = NAMED[rule.action[1]] and rule.action[2] or nil
@@ -818,6 +1062,16 @@ function G.encodeRule(rule, index)
         end
     elseif rule.action[1] == 'erase' then
         name = whole(name) and name >= 1 and name <= 32767 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'curagafit' then
+        name = whole(name) and name >= 2 and name <= 6 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'keepbuffs' or rule.action[1] == 'weaken' then
+        name = whole(name) and name >= 1 and name <= (rule.action[1] == 'weaken' and 383 or 65535) and string.format('%d', name) or nil
         if name == nil then
             return nil
         end
@@ -860,12 +1114,54 @@ function G.encodeRule(rule, index)
 
     local fields = { rule.on == false and '0' or '1', G.joinTarget(rule.target, rule.include, rule.exclude), c1, a1,
                      c2, a2, kind, name or '', retry }
-    if long then
+    -- (2026-12-14, gear swaps) the rule's gear set: always the long form, with the name as a 17th field ("_" for a space)
+    local gearSet = nil
+    if rule.gs ~= nil then
+        if type(rule.gs) ~= 'string' or rule.gs == '' or string.find(rule.gs, '[^%w %-%.]') then
+            return nil
+        end
+
+        gearSet = string.gsub(rule.gs, ' ', '_')
+        long = true
+    end
+
+    local startSet = nil -- (2026-12-15) the set for the start of the cast: an 18th field
+    if rule.gss ~= nil then
+        if type(rule.gss) ~= 'string' or rule.gss == '' or string.find(rule.gss, '[^%w %-%.]') then
+            return nil
+        end
+
+        startSet = string.gsub(rule.gss, ' ', '_')
+        long = true
+    end
+
+    if long and not wide then
         -- (version 12) the long form, always all 16 fields
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
         fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '') .. (rule.early == true and 'e' or '')
+        fields[17] = gearSet or (startSet and '' or nil)
+        fields[18] = startSet
+        return table.concat(fields, ',')
+    end
+
+    if wide then
+        -- (fields 17 and 18: the gear set and the start set, "" for none, as upstream's 18-field form has them)
+        fields[10], fields[11] = level, id
+        fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
+        fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
+        fields[16] = string.format('%s%s%s%s%s', rule.wake == true and 'w' or '', rule.ooc == true and 'o' or '', rule.early == true and 'e' or '',
+            rule.turn == true and 't' or '', rule.free2hr == true and 'x' or '')
+        fields[17] = gearSet or ''
+        fields[18] = startSet or ''
+        for i = 5, 8 do
+            fields[#fields + 1] = conds[i] and conds[i][1] or ''
+            fields[#fields + 1] = conds[i] and conds[i][2] or ''
+        end
+
+        fields[27] = rule.scope ~= nil and scopeCode[rule.scope] or ''
+        fields[28] = tacticsText
         return table.concat(fields, ',')
     end
 
@@ -1009,11 +1305,69 @@ local function finish(player, token, kind, ...)
     G.reply(player, unpackList(reply))
 end
 
+-- (2026-12-16, review R2/R3) whether the editor of a character asked its last Rule Set with "get <n> <num> h" (Gambits
+-- 0.4.55 and later know the rows of alliances). An older editor gets "?" for such a row and G.save puts it back
+local heldAware = {} -- [character id] = true / false
+G._heldAware = heldAware
+
 -- Writes through squad_rulesets_store.lua; G.save can be replaced by the tests
 function G.save(edit, charId)
     local St, R = store(), rulesets()
     if St == nil or R == nil then
         return nil, 'server', 'the Rule Set files are missing on the server'
+    end
+
+    -- (2026-12-16) a row of alliances sent by the editor while they are switched off is refused, as the release refused what
+    -- it did not know (only a row saved before is held)
+    for i, rule in ipairs(edit.op == 'save' and type(edit.rules) == 'table' and type(R.heldRow) == 'function' and edit.rules or {}) do
+        if R.heldRow(rule) then
+            return nil, 'invalid', string.format('rule %d: %s', i, R.ALLIANCES_OFF_WHY)
+        end
+    end
+
+    -- (2026-12-16) a save over a set with rows held while alliances are switched off (R.heldRow): the editor never sends them,
+    -- so they go back at their old places, waiting for the switch. (review R2) The same for every row of alliances when the
+    -- editor did not ask with "h" (an older Gambits got "?" for them), unless it sent such a row itself
+    if
+        edit.op == 'save' and
+        (tonumber(edit.num) or 0) > 0 and
+        type(R.heldRow) == 'function' and
+        type(edit.rules) == 'table'
+    then
+        local knows = heldAware[charId] == true
+        for _, rule in ipairs(edit.rules) do
+            if R.allianceRow(rule) then
+                knows = true
+            end
+        end
+
+        local okL, old = pcall(function()
+            return R.load().byNum[tonumber(edit.num)]
+        end)
+
+        local kept = 0
+        for i, rule in ipairs(okL and old ~= nil and old.rules or {}) do
+            if R.heldRow(rule) or (not knows and R.allianceRow(rule)) then
+                table.insert(edit.rules, math.min(i, #edit.rules + 1), rule)
+                kept = kept + 1
+            end
+        end
+
+        if kept > 0 then
+            local why = 'switched off'
+            if R.alliancesOn() then
+                why = 'the editor does not show them'
+            end
+
+            -- (review R4) they count toward the limit: say so rather than a bare "at most 32 rules"
+            if #edit.rules > R.MAX_RULES then
+                return nil, 'invalid', string.format('at most %d rules: %d of yours and %d kept that need alliances (%s) count too',
+                    R.MAX_RULES, #edit.rules - kept, kept, why)
+            end
+
+            G.renumberIds(edit.rules)
+            print(string.format('[squad] Rule Sets editor: set %d keeps %d rows that need alliances (%s)', edit.num, kept, why))
+        end
     end
 
     local result, how, why = St.save(edit, charId, R)
@@ -1047,6 +1401,11 @@ local function part(player, token, seqText, totalText, data, stream)
     local done = results[charId]
     if done and done.token == token then
         G.reply(player, unpackList(done.reply))
+        -- (plans, cap savenow1) and who took the new rules, as said after the first answer (the editor waits for that line)
+        if done.now ~= nil then
+            G.reply(player, unpackList(done.now))
+        end
+
         return
     end
 
@@ -1109,9 +1468,35 @@ local function part(player, token, seqText, totalText, data, stream)
 
     local St = store()
     finish(player, token, 'ok', set.num, St and St.rev(set) or '-', set.id)
+
+    -- (2026-12-16, plans: cap savenow1, DESIGN-plan-menu.md "One Save in Gambits") every member that runs the set takes the new
+    -- rules where it stands, and the editor is told who: always one now line after the ok (count 0 when nobody runs it)
+    if plansOn(player) then
+        local okA, count, names = pcall(G.afterSave, player, set)
+        if not okA then
+            print(string.format('[squad] Rule Sets editor: the members running set %s were not rebuilt: %s', tostring(set.num),
+                tostring(count)))
+            count, names = 0, {}
+        end
+
+        local now = G.nowLine(token, count, names)
+        results[charId].now = now
+        G.reply(player, unpackList(now))
+    end
 end
 
 -- ---------------------------------------------------------------- read-only requests
+-- (alliances, step A6) the player's party and, in an alliance, its members in the other parties (gambits_member.lua
+-- xi.squad.partyWalk, alliance_plans.lua); the second value is { [character id] = party number }
+local function partyWalk(player)
+    local walk = type(xi.squad) == 'table' and rawget(xi.squad, 'partyWalk') or nil
+    if type(walk) == 'function' then
+        return walk(player)
+    end
+
+    return player:getParty() or {}, {}
+end
+
 local function mateOut(player, mateId)
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
         if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mateId then
@@ -1119,15 +1504,17 @@ local function mateOut(player, mateId)
         end
     end
 
-    -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
+    -- Card IDs and real character IDs are independent counters. Another player can share the
+    -- ID of a card, even when that player has Gambits on. Only match the editor itself or a bot.
     if
         type(xi.squad) == 'table' and
         type(xi.squad.memberId) == 'function' and
         type(xi.squad.extraMembers) == 'function'
     then
-        for _, member in pairs(player:getParty() or {}) do
+        for _, member in pairs(partyWalk(player)) do
             if
                 xi.squad.memberId(member, player) == mateId and
+                (member:getID() == player:getID() or (BotIsBot and BotIsBot(member:getID()))) and
                 member.getGambitsEnabled ~= nil and
                 member:getGambitsEnabled()
             then
@@ -1141,11 +1528,13 @@ local function mateOut(player, mateId)
     -- zone, as a called mate is. Callers that act on a trust only ask isTrust.
     local v2 = rawget(xi, 'v2')
     if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
-        for _, member in pairs(player:getParty() or {}) do
+        for _, member in pairs(partyWalk(player)) do
             if
                 member:getID() ~= player:getID() and
                 member:getObjType() ~= xi.objType.TRUST and
                 member:getZoneID() == player:getZoneID() and
+                BotIsBot and
+                BotIsBot(member:getID()) and
                 v2.member.settingsId(member, player) == mateId
             then
                 return member
@@ -1169,6 +1558,7 @@ local function smnChoose(player, Smn, mate, avatar, out)
     if out ~= nil and not isTrust(out) and Smn.AVATARS[avatar] ~= nil then
         local okP, Pets = pcall(require, 'modules/custom/lua/bots_pets')
         if okP and type(Pets) == 'table' and type(Pets.swapTo) == 'function' then
+            out:setLocalVar('SMN_RELEASED_UNTIL', 0) -- (2026-12-21: chosen after "release" in party chat)
             pcall(Pets.swapTo, out, Smn.AVATARS[avatar])
         end
     end
@@ -1191,6 +1581,12 @@ end
 -- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
     local list = (GetSquad and GetSquad(player:getID())) or {}
+    -- (2026-12-13, Discord blitz) in your call order, as the Squads menu lists them
+    if xi and xi.squad and type(xi.squad.orderedSquad) == 'function' then
+        local okO, ordered = pcall(xi.squad.orderedSquad, player, list)
+        list = okO and type(ordered) == 'table' and ordered or list
+    end
+
     -- (review #68 S6) members1: gambits_member.lua is loaded; the member list itself is only sent to an editor that asks
     if xi and xi.squad and type(xi.squad.extraMembers) == 'function' then
         local copy = {}
@@ -1237,7 +1633,138 @@ function G.clearChoicesOf(player, set)
     return cleared
 end
 
+-- ---------------------------------------------------------------- (2026-12-16, plans: cap savenow1) one Save
+-- Whether this member, out on a character (a New squadmate's body, a bot of the party, you with !gambits on), runs `set`: the
+-- set its next build would install (squad_rulesets.lua R.choice, then R.findChosen; a set the plan names that is gone falls
+-- back to its own choice, as R.forMob does). The Stock sets are never a saved set.
+function G.runsSet(player, entity, memberId, set, rsStore)
+    local R = rulesets()
+    if R == nil or type(R.choice) ~= 'function' or type(R.findChosen) ~= 'function' then
+        return false
+    end
+
+    local jobId = entity:getMainJob()
+    local pick = R.choice(player, entity, memberId, jobId)
+    local found, reason = R.findChosen(pick.num, pick.hash, jobId, rsStore, true, memberId)
+    if found == nil and pick.plan and reason ~= nil then
+        pick = R.choice(player, entity, memberId, jobId, true)
+        found = R.findChosen(pick.num, pick.hash, jobId, rsStore, true, memberId)
+    end
+
+    return found ~= nil and found.id == set.id
+end
+
+-- After a save (plans on): every member out that runs the saved set builds its rules again where it stands, by the path an
+-- alliance forming or "!squad reapply" uses (GAMBIT_REBUILD is part of gambits_member.lua M.settingsKey, which the body, the
+-- bot and your own engine compare on each pass). Nobody is called again or sent off: a cast or ability under way finishes.
+-- Members that run another set are not touched. A Classic squadmate (a trust) does not occur with plans (they need New).
+-- -> how many, their names in the editor's member order
+function G.afterSave(player, set)
+    local R = rulesets()
+    local rsStore = R ~= nil and R.load() or nil
+    local names = {}
+    for _, rec in ipairs(squadOf(player)) do
+        local entity = rec.id ~= nil and mateOut(player, rec.id) or nil
+        if
+            entity ~= nil and
+            not isTrust(entity) and
+            G.runsSet(player, entity, rec.id, set, rsStore)
+        then
+            entity:setLocalVar('GAMBIT_REBUILD', entity:getLocalVar('GAMBIT_REBUILD') + 1)
+            names[#names + 1] = rec.name
+        end
+    end
+
+    if #names > 0 then
+        print(string.format('[squad] Rule Sets editor: set %d saved by %s: %s take the new rules now', set.num, player:getName(),
+            table.concat(names, ', ')))
+    end
+
+    return #names, names
+end
+
+-- The now line's fields: { token, 'now', count, names }. Names comma separated, as many as fit one reply line; the rest is
+-- counted on the last shown name ("Mira,Wabu+2"), or alone ("+6") when none fits. '-' when nobody runs the set.
+function G.nowLine(token, count, names)
+    if count == 0 or #names == 0 then
+        return { token, 'now', count, '-' }
+    end
+
+    local room = REPLY_MAX - #string.format('GSQ|%s|now|%d|', tostring(token), count)
+    for shown = #names, 0, -1 do
+        local text = table.concat(names, ',', 1, shown)
+        if shown < count then
+            text = string.format('%s+%d', text, count - shown)
+        end
+
+        if #text <= room then
+            return { token, 'now', count, text }
+        end
+    end
+
+    return { token, 'now', count, '-' }
+end
+
+-- (plans, request pln) the names of the player's plans whose members run the set with this number: a plan's per-job gambit
+-- choices (slot.gambits, plan format 2) and version 1's slot.rs. The plan in use is read as it is now (it is written to the
+-- file a few seconds after a change). A reference matches by the set's id check number; one without it by the number.
+function G.plansUsing(player, num, plans)
+    local R = rulesets()
+    local set = (R ~= nil and num > 0) and R.load().byNum[num] or nil
+    if set == nil then
+        return {}
+    end
+
+    local hash = R.idHash(set.id)
+    local function names(ref)
+        if type(ref) ~= 'table' or ref.set ~= nil then
+            return false
+        end
+
+        local refHash = tonumber(ref.hash) or 0
+        return (refHash ~= 0 and refHash == hash) or (refHash == 0 and tonumber(ref.num) == num)
+    end
+
+    local planList = {}
+    local inUse = plans.working(player)
+    local seen = false
+    local store = plans.readStore()
+    for _, entry in ipairs(store ~= nil and plans.saved(store, player:getID()) or {}) do
+        if entry.name == inUse.name then
+            seen = true
+            planList[#planList + 1] = { name = entry.name, plan = inUse }
+        else
+            planList[#planList + 1] = { name = entry.name, plan = entry.plan }
+        end
+    end
+
+    if not seen and inUse.name ~= nil then
+        planList[#planList + 1] = { name = inUse.name, plan = inUse }
+    end
+
+    local out = {}
+    for _, item in ipairs(planList) do
+        local plan = item.plan
+        local uses = false
+        for party = 1, 3 do
+            for _, slot in pairs(type(plan.slots) == 'table' and plan.slots[party] or {}) do
+                uses = uses or names(slot.rs)
+                for _, ref in pairs(type(slot.gambits) == 'table' and slot.gambits or {}) do
+                    uses = uses or names(ref)
+                end
+            end
+        end
+
+        if uses then
+            out[#out + 1] = item.name
+        end
+    end
+
+    return out
+end
+
 local requests = {}
+G.requests = requests -- (2026-12-14: for the tests of single requests)
 
 requests.ping = function(player, w)
     G.reply(player, w[2], 'pong', w[3] or '-', G.now())
@@ -1436,6 +1963,12 @@ function G.capsMore()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- squad_rule_notes.lua as squad.lua loaded it (it holds what was put in at each call), nil without it or on an older map server
+function G.ruleNotes()
+    local notes = xi and xi.squad and rawget(xi.squad, 'ruleNotes') or nil
+    return type(notes) == 'table' and notes.ready() and notes or nil
+end
+
 -- (Squadmates V2, 2026-12-11) a second caps line: the first one (G.capsMore) is full (REPLY_MAX). The editor reads every
 -- caps line sent before the hello line (squad_editor.lua, 0.4.13).
 function G.capsMore2()
@@ -1448,22 +1981,426 @@ function G.capsMore2()
         words[#words + 1] = 'botsec1'
     end
 
+    -- (Squadmates V2, 2026-12-12, the owner: every item) items2: "Use item" takes any item unlocked for your squad (request
+    -- itl lists them with the targets each allows: custom/v2/items.lua), on itself, an enemy or a party member
+    if type(v2) == 'table' and type(rawget(v2, 'items')) == 'table' then
+        words[#words + 1] = 'items2'
+    end
+
+    -- (Squadmates V2, 2026-12-12) shot1: the action "Ranged attack with <ammunition>" (kind x; request aml lists the names)
+    if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' and v2.ammo.ready() then
+        words[#words + 1] = 'shot1'
+    end
+
+    -- (2026-12-12) sata1: the action "Sneak + Trick Attack, then weapon skill" (kind k)
+    local R = rulesets()
+    if R and type(R.sataReady) == 'function' and R.sataReady() then
+        words[#words + 1] = 'sata1'
+    end
+
+    -- (2026-12-26) smart3: the actions "keepbuffs" (kind u) and "weaken" (kind d)
+    if R ~= nil and type(R.smartKeepReady) == 'function' and R.smartKeepReady() then
+        words[#words + 1] = 'smart3'
+    end
+
+    -- (2026-12-26) smart4: the actions "regenfit" (kind l) and "curagafit" (kind q)
+    if R ~= nil and type(R.smartFitReady) == 'function' and R.smartFitReady() then
+        words[#words + 1] = 'smart4'
+    end
+
+    -- (2026-12-13) fallen1: the target PARTY_FALLEN (a knocked out member, for a Raise). Not in the target list of "cat" / "catm":
+    -- an older editor would offer it without knowing it; the one that knows this word adds it itself
+    if R and type(R.fallenReady) == 'function' and R.fallenReady() then
+        words[#words + 1] = 'fallen1'
+    end
+
+    -- (2026-12-13) rulestat1: request rst, what each rule of a member out is doing now (squad_rule_notes.lua)
+    if G.ruleNotes() ~= nil then
+        words[#words + 1] = 'rulestat1'
+    end
+
+    -- (2026-12-14, gear swaps for squads) gearset1: a rule line may have a 17th field, the name of its gear set; the requests
+    -- gsets (the player's gear sets of a job), gmode and gmodeset (a Rule Set's sets for Fighting, Idle and Resting). Only
+    -- with the map server that keeps the sets and tells the engine a rule's set (squad_gearsets.lua, custom/v2/gearswap.lua)
+    if G.gearSets() ~= nil then
+        words[#words + 1] = 'gearset1'
+        -- (2026-12-15) gearset2: an 18th field on a rule line, the gear set for the start of a cast or a shot (rule.gss)
+        local v2 = rawget(xi, 'v2')
+        local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+        if R ~= nil and type(R.GEAR_START_ACTIONS) == 'table' and type(swap) == 'table' and type(swap.started) == 'function' then
+            words[#words + 1] = 'gearset2'
+        end
+    end
+
+    -- (2026-12-13) hatename1: the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE; offered in catm
+    -- "jmfsohgw" (w = a plain name, squad_rulesets.lua R.plainName)
+    if R ~= nil and type(R.hateNameReady) == 'function' and R.hateNameReady() then
+        words[#words + 1] = 'hatename1'
+    end
+
+    -- (alliances, 2026-12-13) ally1: the 28-field rule form (conditions 5-8, scope, tactics, in turn, fires on its own), the
+    -- targets MAIN_TANK / OFF_TANK, the conditions ENEMY_WATCH, ENEMY_EFFECTS, ENEMY_KILL_NEXT, the request
+    -- awd and the rule states 13-16 of rst. Not in the lists of "cat" / "catm": the editor that knows the word adds them itself.
+    -- (2026-12-14) none of the four alliance words with alliances switched off (xi.squad.alliancesOn): the editor then offers
+    -- no alliance field, condition, target or Stock Alliance set, as with a server before them
+    local allies = type(xi.squad) == 'table' and type(xi.squad.alliancesOn) == 'function' and xi.squad.alliancesOn()
+    if
+        allies and
+        R ~= nil and
+        type(R.allianceReady) == 'function' and
+        R.allianceReady()
+    then
+        words[#words + 1] = 'ally1'
+    end
+
+    -- (alliances, 2026-12-14) ally2: the conditions NOT_FOUGHT, READYING_MS_AOE and CASTING_MA_AOE (R.ALLY_STOCK_NAMES), offered in
+    -- catm "jmfsohgab" / "jmfsohgwab"; the built-in tactic alliance exists (the Stock sets' gate; sleepadds is gone, 2026-12-16)
+    if
+        allies and
+        R ~= nil and
+        type(R.allyStockReady) == 'function' and
+        R.allyStockReady() and
+        R.allianceReady()
+    then
+        words[#words + 1] = 'ally2'
+    end
+
+    -- (alliances, 2026-12-14) allyhate1: the condition HATE_LT_TANK ("my hate below N% of the tank's", R.ALLY_HATE_NAMES),
+    -- offered in catm "jmfsohgabt" / "jmfsohgwabt" only
+    if
+        allies and
+        R ~= nil and
+        type(R.allyHateReady) == 'function' and
+        R.allyHateReady() and
+        R.allianceReady()
+    then
+        words[#words + 1] = 'allyhate1'
+    end
+
+    -- (2026-12-17) maintank1: the condition MAIN_TANK_NOT_ON ("the main tank is not on this monster", R.MAIN_TANK_NAMES), offered in
+    -- catm "jmfsohgabtk" / "jmfsohgwabtk" only
+    if
+        allies and
+        R ~= nil and
+        type(R.mainTankReady) == 'function' and
+        R.mainTankReady() and
+        R.allianceReady()
+    then
+        words[#words + 1] = 'maintank1'
+
+        -- (2026-12-17) tankyou1: the player counts as the main tank while he tanks with the role Tank (alliance_stand.lua S.tellEngine):
+        -- the editor says so beside that condition
+        local stand = rawget(xi, 'alliance') ~= nil and xi.alliance.stand or nil
+        if type(stand) == 'table' and type(stand.tellEngine) == 'function' then
+            words[#words + 1] = 'tankyou1'
+        end
+    end
+
+    -- (alliances, 2026-12-14) allyset1: the built-in Stock Alliance sets (squad_default_sets.lua `alliance`): a member with no
+    -- Rule Set of its own runs it in a formed alliance; "!squad ruleset <slot> alliance" chooses it (chosen = -1 in the mate
+    -- line); field 22 of the mate line names the built-in set running (s Stock, a Stock Alliance), field 23 "p" when the plan
+    -- in use chose the set
+    if
+        allies and
+        R ~= nil and
+        type(R.choice) == 'function' and
+        type(R.stockSet) == 'function' and
+        R.stockSet('WAR', 'alliance') ~= nil
+    then
+        words[#words + 1] = 'allyset1'
+    end
+
+    -- (2026-12-11, Discord thecursedcometh / Jaymz) pact3: the pact names WEAK_PHYSICAL / WEAK_ELEMENT ("Weakness pact": the
+    -- enemy's weakness decides, squad_summoner.lua S.rulePact)
+    if R and type(R.pactReady) == 'function' and R.pactReady() then
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        if okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' then
+            words[#words + 1] = 'pact3'
+        end
+
+        -- (2026-12-21) smn5: the avatar choice 11 = Diabolos, and his pacts (here: the hello line is full)
+        if okW and type(smnW) == 'table' and type(smnW.AVATARS) == 'table' and smnW.AVATARS[11] ~= nil then
+            words[#words + 1] = 'smn5'
+        end
+    end
+
+    -- (2026-12-27, the optional jobs; here since 2026-12-28: the first caps line is full) rune1: the action "rune" (kind y, Rune to fit); optjobs1: the conditions
+    -- PET_FAR_FROM_ENEMY (r:5:30) and NO_RUNE_FOR_CAST, with the map server that has them
+    -- (2026-12-28) both only while Geomancer and Rune Fencer are switched on: the editor of an era world shows nothing of them
+    if
+        G.optionalJobOpen(22) and
+        ai ~= nil and ai.s ~= nil and ai.s.RUNE_DAY ~= nil and R ~= nil and R.ACTION_KINDS ~= nil and R.ACTION_KINDS.rune ~= nil
+    then
+        words[#words + 1] = 'rune1'
+    end
+
+    if G.optionalJobOpen(21) and R ~= nil and type(R.optJobsReady) == 'function' and R.optJobsReady() then
+        words[#words + 1] = 'optjobs1'
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
+end
+
+-- ---------------------------------------------------------------- (2026-12-14, capability "gearset1") gear sets
+-- squad_gearsets.lua when this map server keeps the sets and can tell the engine a rule's set, else nil
+function G.gearSets()
+    local ok, Gs = pcall(require, 'modules/custom/lua/squad_gearsets')
+    if not ok or type(Gs) ~= 'table' or type(Gs.engine) ~= 'function' or not Gs.engine() or rawget(_G, 'SetGambitGearSet') == nil then
+        return nil
+    end
+
+    return Gs
+end
+
+local function wireName(name)
+    return (string.gsub(tostring(name or ''), ' ', '_'))
+end
+
+local function plainName(word)
+    if word == nil or word == '' or word == '-' then
+        return nil
+    end
+
+    return (string.gsub(word, '_', ' '))
+end
+
+-- (2026-12-15, the owner's screenshot: the 0 TP warning stood on a Rule Set whose Idle set held the very staff the mate wears
+-- anyway) do the weapons a mate holds in a fight and out of one really differ? Asked of every squad mate of the player that
+-- has this Rule Set chosen for its job: its outfit for that job (the Squads menu's Gear view) with each mode's set laid over
+-- it, as modules/custom/v2/gearswap.lua does (overlay), Main, Sub and Ranged compared. A mate with Lock weapons never differs.
+--   -> 1, <mate name>   that mate begins every fight with 0 TP
+--      0, '-'           no mate that runs it changes weapon
+--      2, '-'           no mate runs it: it cannot be said
+function G.gearWeaponsDiffer(player, set, gear)
+    local R, Gs = rulesets(), G.gearSets()
+    local jobId = R and R.JOB_IDS and R.JOB_IDS[set.job] or nil
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    if Gs == nil or jobId == nil or type(swap) ~= 'table' or type(swap.overlay) ~= 'function' or type(R.resolve) ~= 'function' then
+        return 2, '-'
+    end
+
+    local function weapons(name)
+        local found = name and Gs.find(player, jobId, name) or nil
+        local out = {}
+        for slot = 0, 2 do
+            out[slot] = found and found.items[slot] or nil
+        end
+
+        return out
+    end
+
+    local inFight, outOf = weapons(gear.fight), weapons(gear.idle)
+    local runs = 0
+    local store = R.load()
+    for _, mate in ipairs(squadOf(player)) do
+        local okR, chosen = false, nil
+        if mate.id and not mate.me and not mate.bot then
+            okR, chosen = pcall(R.resolve, player, mate.id, jobId, store, true)
+        end
+
+        if okR and type(chosen) == 'table' and chosen.num == set.num then
+            runs = runs + 1
+            if player:getCharVar((swap.LOCK_VAR or 'SQUAD_GSLOCK_') .. mate.id) ~= 1 then
+                local outfit = type(mate.equip) == 'table' and mate.equip[jobId] or {}
+                local function held(pieces)
+                    local base = {}
+                    for slot = 0, 2 do
+                        base[slot] = tonumber(outfit[slot]) ~= 0 and tonumber(outfit[slot]) or nil
+                    end
+
+                    local okO, worn = pcall(swap.overlay, base, pieces)
+                    return (okO and type(worn) == 'table') and worn or base
+                end
+
+                local a, b = held(inFight), held(outOf)
+                for slot = 0, 2 do
+                    if a[slot] ~= b[slot] then
+                        return 1, wireName(mate.name or '?')
+                    end
+                end
+            end
+        end
+    end
+
+    return runs > 0 and 0 or 2, '-'
+end
+
+local function modeReply(player, id, set, gear)
+    local differ, who = 2, '-'
+    local ok, d, name = pcall(G.gearWeaponsDiffer, player, set, gear)
+    if ok and d ~= nil then
+        differ, who = d, name
+    end
+
+    G.reply(player, id, 'gmode', gear.fight and wireName(gear.fight) or '-', gear.idle and wireName(gear.idle) or '-',
+        gear.rest and wireName(gear.rest) or '-', differ, who)
+    G.reply(player, id, 'end', 1) -- (the editor's read request ends with the count of lines)
+end
+
+-- !gsq <id> gsets <JOB>: the player's gear sets of that job -> gset|<no>|<name>|<1 = it holds a weapon>|<pieces> ..., end|<n>
+requests.gsets = function(player, w)
+    local Gs, R = G.gearSets(), rulesets()
+    local job = R and R.JOB_IDS and R.JOB_IDS[w[3] or ''] or nil
+    if Gs == nil or job == nil then
+        G.reply(player, w[2], 'err', 'badreq', Gs == nil and 'this server does not keep gear sets' or 'gsets needs a job')
+        return
+    end
+
+    local list = Gs.list(player, job)
+    if list == nil then
+        G.reply(player, w[2], 'err', 'server', 'your gear sets could not be read')
+        return
+    end
+
+    for _, set in ipairs(list) do
+        local n = 0
+        for _ in pairs(set.items) do
+            n = n + 1
+        end
+
+        G.reply(player, w[2], 'gset', set.no, wireName(set.name), Gs.hasWeapon(set) and 1 or 0, n)
+    end
+
+    G.reply(player, w[2], 'end', #list)
+end
+
+-- !gsq <id> gmode <num>: the gear sets a Rule Set names for its mate's modes -> gmode|<fight>|<idle>|<rest>|<differ>|<mate>
+-- ("-" = none; differ and mate: G.gearWeaponsDiffer; an editor before 0.4.44 reads the first three)
+requests.gmode = function(player, w)
+    local R = rulesets()
+    local set = R and R.load().byNum[tonumber(w[3] or '') or -1] or nil
+    if G.gearSets() == nil or set == nil or not visible(set, player:getID()) then
+        G.reply(player, w[2], 'err', set == nil and 'missing' or 'badreq', 'no usable Rule Set with that number')
+        return
+    end
+
+    modeReply(player, w[2], set, type(set.gear) == 'table' and set.gear or {})
+end
+
+-- !gsq <id> gmodeset <num> <fight|-> <idle|-> <rest|->: saved on the Rule Set (its rules are not touched)
+requests.gmodeset = function(player, w)
+    local R, St = rulesets(), store()
+    local num = tonumber(w[3] or '')
+    if G.gearSets() == nil or R == nil or St == nil or num == nil or type(St.setGear) ~= 'function' then
+        G.reply(player, w[2], 'err', 'badreq', 'gmodeset needs a Rule Set number')
+        return
+    end
+
+    local gear = { fight = plainName(w[4]), idle = plainName(w[5]), rest = plainName(w[6]) }
+    local problems = R.gearProblems(gear)
+    if #problems > 0 then
+        G.reply(player, w[2], 'err', 'invalid', problems[1])
+        return
+    end
+
+    local ok, code, why = St.setGear(num, gear, player:getID())
+    if not ok then
+        G.reply(player, w[2], 'err', code or 'server', why or 'the Rule Set could not be saved')
+        return
+    end
+
+    -- (2026-12-15, the owner: an Idle set chosen while the mate was out never went on) the mates that are out and run this
+    -- Rule Set are told now, not at their next call (modules/custom/v2/gearswap.lua S.changed)
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    if type(swap) == 'table' and type(swap.changed) == 'function' and type(R.resolve) == 'function' then
+        pcall(swap.changed, player, gear, function(mateId, jobId)
+            local set = R.resolve(player, mateId, jobId)
+            return type(set) == 'table' and set.num == num
+        end)
+    end
+
+    local saved = R.load().byNum[num]
+    modeReply(player, w[2], type(saved) == 'table' and saved or { num = num, job = '' }, gear)
+end
+
+-- (2026-12-18, the owner's client test of dev: "The Squad editor needs the server update with !gsq") a caps line longer than
+-- REPLY_MAX was never sent (G.reply), and the editor took the server for an old one and did not open. With alliances on,
+-- the second caps line had grown to 146 bytes. The words go out on as many caps lines as they need: the editor reads
+-- every caps line sent before the hello line (squad_editor.lua, Gambits 0.4.13+), and an older one ignores them.
+function G.replyCaps(player, id, list)
+    if list == nil or list == '-' or list == '' then
+        return
+    end
+
+    local room = REPLY_MAX - #string.format('GSQ|%s|caps|', tostring(id))
+    local line = ''
+    for word in string.gmatch(list, '[^,]+') do
+        if line ~= '' and #line + 1 + #word > room then
+            G.reply(player, id, 'caps', line)
+            line = ''
+        end
+
+        line = line == '' and word or (line .. ',' .. word)
+    end
+
+    if line ~= '' then
+        G.reply(player, id, 'caps', line)
+    end
 end
 
 requests.hello = function(player, w)
     local R = rulesets()
-    local more = G.capsMore()
-    if more ~= '-' then
-        G.reply(player, w[2], 'caps', more)
-    end
+    G.replyCaps(player, w[2], G.capsMore())
+    G.replyCaps(player, w[2], G.capsMore2())
 
-    local more2 = G.capsMore2()
-    if more2 ~= '-' then
-        G.reply(player, w[2], 'caps', more2)
+    -- (2026-12-16, plans) savenow1: a save is taken at once by every member running the set and answered with a now line
+    -- after the ok (G.afterSave); the request pln. Only for a player with plans: the switch on and New squadmates
+    -- (2026-12-16, speed) chan1: this map server takes the addon channel packet (xi.addonChannel), so the window sends its lines
+    -- that way at once, without asking first (!gsq ping). On the same caps line, only with plans
+    if plansOn(player) then
+        G.reply(player, w[2], 'caps', type(rawget(xi, 'addonChannel')) == 'table' and 'savenow1,chan1' or 'savenow1')
     end
 
     G.reply(player, w[2], 'hello', VERSION, R and R.MAX_RULES or 32, MAX_LINE, MAX_CHUNKS, G.caps())
+end
+
+-- (2026-12-16, plans: cap savenow1) "pln <n> <num>": the plan in use (its name, 1 for General), the plans whose members run set
+-- num (any job; none for 0: the Stock set, the Stock Alliance set, an unsaved set), the plan's tactic names ('.' between,
+-- more ptc lines when long; none without tactics), then end with the count of the lines before it. Without plans: an
+-- unknown request, as on the release
+requests.pln = function(player, w)
+    local ally = rawget(xi, 'alliance')
+    local plans = type(ally) == 'table' and rawget(ally, 'plans') or nil
+    if not plansOn(player) or type(plans) ~= 'table' then
+        G.reply(player, w[2], 'err', 'badreq', 'unknown request')
+        return
+    end
+
+    plans.ensure(player)
+    local plan = plans.working(player)
+    G.reply(player, w[2], 'pln', plan.name or '-', plan.general and 1 or 0)
+    local lines = 1
+    for _, name in ipairs(G.plansUsing(player, tonumber(w[3] or '') or 0, plans)) do
+        G.reply(player, w[2], 'plu', name)
+        lines = lines + 1
+    end
+
+    local tactics = {}
+    for name in pairs(type(plan.tactics) == 'table' and plan.tactics or {}) do
+        tactics[#tactics + 1] = name
+    end
+
+    table.sort(tactics)
+    local room = REPLY_MAX - #string.format('GSQ|%s|ptc|', w[2])
+    local text = nil
+    for _, name in ipairs(tactics) do
+        if text ~= nil and #text + 1 + #name > room then
+            G.reply(player, w[2], 'ptc', text)
+            lines = lines + 1
+            text = nil
+        end
+
+        text = text == nil and name or string.format('%s.%s', text, name)
+    end
+
+    if text ~= nil then
+        G.reply(player, w[2], 'ptc', text)
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines)
 end
 
 requests.mates = function(player, w)
@@ -1512,6 +2449,21 @@ requests.mates = function(player, w)
         -- (version 10, capability "live") what this mate really runs, by the same rules as the Squads menu's Rules line:
         -- state | why | number of the set running (0 = job rules) | fallback reason | rules left out. Fields 13-17; an
         -- older editor reads fields by position up to 12 and ignores them.
+        -- (2026-12-12, Discord Dragus) field 20, after kind and presence: 1 = this member never leaves for an Apply, it builds its
+        -- rules again where it stands (a squad mate that is a character; gambits_member.lua M.reapplyBodies). 0 = it is called again
+        local okT, character = pcall(function()
+            return trust ~= nil and trust:getObjType() == xi.objType.PC
+        end)
+        local stays = (okT and character) and 1 or 0
+        -- (alliances, step A6) field 21: the party the member is in (1 to 3; 1 outside an alliance), so the editor lists
+        -- the members by party. A squad mate's card: the party its character stands in.
+        local party = mate.party or 1
+        local walk = type(xi.squad) == 'table' and rawget(xi.squad, 'partyWalk') or nil
+        if mate.party == nil and trust ~= nil and type(walk) == 'function' then
+            local _, partyOf = walk(player)
+            party = partyOf[trust:getID()] or 1
+        end
+
         local live = nil
         if R ~= nil and type(R.liveStatus) == 'function' then
             liveStore = liveStore or R.load()
@@ -1521,16 +2473,30 @@ requests.mates = function(player, w)
 
         if live then
             if w[3] == 'm1' then
-                G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence)
+                -- (alliances, cap allyset1) fields 22-23: the built-in set running (s / a / -), "p" when the plan in use chose it
+                local builtin = live.builtin == 'alliance' and 'a' or (live.builtin == 'stock' and 's' or '-')
+                -- (2026-12-15) fields 21-23 (party, built-in set, from a plan) only with alliances switched on: off, the release's line
+                if alliancesOn() then
+                    G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                        subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence, stays, party,
+                        builtin, live.fromPlan and 'p' or '-')
+                else
+                    G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                        subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence, stays)
+                end
             else
                 G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                     subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped)
             end
         elseif w[3] == 'm1' then
             -- (review #68) without the live fields, an editor that asked still gets kind and presence as fields 18-19
-            G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence)
+            if alliancesOn() then
+                G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                    subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence, stays, party)
+            else
+                G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
+                    subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence, stays)
+            end
         else
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                 subName, chosen, trust and 1 or 0, subLevel)
@@ -1584,13 +2550,29 @@ requests.get = function(player, w)
 
     G.reply(player, w[2], 'hdr', set.num, set.job, flags(set, charId), St.rev(set), set.id, set.name)
     local count = 0
+    -- (2026-12-16) "get <n> <num> h": the editor shows a row held while alliances are switched off (R.heldRow) as what it is,
+    -- GSQ|n|held|i|<what it does>; it keeps it on a save (G.save puts it back). Without "h", as the release: "?"
+    local knowsHeld = w[4] == 'h' and type(R.heldRow) == 'function'
+    heldAware[charId] = knowsHeld
     for i, rule in ipairs(set.rules) do
-        -- a rule longer than one line comes in segments: GSQ|n|rule|i|seg/segs|part
-        local text = G.encodeRule(rule, i) or '?'
-        local room = REPLY_MAX - #string.format('GSQ|%s|rule|%d|9/9|', w[2], i)
-        local segs = math.max(1, math.ceil(#text / room))
-        for seg = 1, segs do
-            G.reply(player, w[2], 'rule', i, seg .. '/' .. segs, string.sub(text, (seg - 1) * room + 1, seg * room))
+        if knowsHeld and R.heldRow(rule) then
+            local action = type(rule.action) == 'table' and rule.action or {}
+            G.reply(player, w[2], 'held', i, string.format('%s -> %s %s', tostring(rule.target), tostring(action[1]), tostring(action[2] or '')))
+        else
+            -- a rule longer than one line comes in segments: GSQ|n|rule|i|seg/segs|part
+            -- (review R2/R3) a row of alliances to an editor without "h": "?" (it keeps the row as it is and the set read-only),
+            -- whatever the switch; G.save puts it back
+            local text = nil
+            if knowsHeld or type(R.allianceRow) ~= 'function' or not R.allianceRow(rule) then
+                text = G.encodeRule(rule, i)
+            end
+
+            text = text or '?'
+            local room = REPLY_MAX - #string.format('GSQ|%s|rule|%d|9/9|', w[2], i)
+            local segs = math.max(1, math.ceil(#text / room))
+            for seg = 1, segs do
+                G.reply(player, w[2], 'rule', i, seg .. '/' .. segs, string.sub(text, (seg - 1) * room + 1, seg * room))
+            end
         end
 
         count = count + 1
@@ -1611,7 +2593,13 @@ end
 -- IMMUNE_TO / NOT_IMMUNE_TO (catm "jmfsoh"); offered with this map server (R.healerReady)
 -- (Gambits-only plan) withGo: the addon knows pet rows and weapon skill rows (catm "jmfsohg"): the pet conditions and
 -- SC_PARTNER_READY are offered, with this map server (R.petReady / R.wsReady)
-local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo)
+-- (2026-12-13) withName: the addon knows the hate conditions and the name argument (w) (catm "jmfsohgw"); R.hateNameReady
+-- (alliances, 2026-12-13) withAlly: the addon knows the conditions ENEMY_WATCH, ENEMY_EFFECTS and ENEMY_KILL_NEXT,
+-- the name argument (w) and the effect list argument (x) (catm "jmfsohga" / "jmfsohgwa"); R.allianceReady
+-- (alliances, 2026-12-14) withAlly2: the addon knows NOT_FOUGHT, READYING_MS_AOE and CASTING_MA_AOE (catm "jmfsohgab" /
+-- "jmfsohgwab"); R.allyStockReady
+-- (alliances, 2026-12-14) withAllyHate: the addon knows HATE_LT_TANK (catm "jmfsohgabt" / "jmfsohgwabt"); R.allyHateReady
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo, withName, withAlly, withAlly2, withAllyHate, withMainTank)
     local engineOk = R.engineReady == nil or R.engineReady()
     local healerOk = withHealer and R.healerReady ~= nil and R.healerReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
@@ -1653,7 +2641,19 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             -- (2026-12-05) takes physical / magic damage: with the editor that knows the immunity conditions and this map server
             or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady()))
             or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
+            or (R.HATENAME_NAMES ~= nil and R.HATENAME_NAMES[name] and not (withName and R.hateNameReady ~= nil and R.hateNameReady()))
+            or (R.ALLY_COND_NAMES ~= nil and R.ALLY_COND_NAMES[name] and not (withAlly and R.allianceReady ~= nil and R.allianceReady()))
+            or (R.ALLY_STOCK_NAMES ~= nil and R.ALLY_STOCK_NAMES[name] and not (withAlly2 and R.allyStockReady ~= nil and R.allyStockReady()))
+            or (R.ALLY_HATE_NAMES ~= nil and R.ALLY_HATE_NAMES[name] and not (withAllyHate and R.allyHateReady ~= nil and R.allyHateReady()))
+            or (R.MAIN_TANK_NAMES ~= nil and R.MAIN_TANK_NAMES[name] and not (withMainTank and R.mainTankReady ~= nil and R.mainTankReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
+            -- (2026-12-16) "Ability ready": with an editor of the name conditions (0.4.40+) and this map server
+            or (name == 'JA_READY' and not (withName and R.jaReadyReady ~= nil and R.jaReadyReady()))
+            -- (2026-12-27) the luopan and rune conditions of the optional jobs: with this map server
+            or (R.OPT_JOB_NAMES ~= nil and R.OPT_JOB_NAMES[name] and not (R.optJobsReady ~= nil and R.optJobsReady()))
+            -- (2026-12-28) a condition only an optional job can meet is listed only while that job's switch is on: with
+            -- it off the editor of an era world offers nothing of these jobs
+            or (G.OPTIONAL_JOB_CONDS[name] ~= nil and not G.optionalJobOpen(G.OPTIONAL_JOB_CONDS[name]))
             or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
             -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
             or (R.SUGGEST_NAMES ~= nil and R.SUGGEST_NAMES[name] and not (healerOk and R.suggestReady ~= nil and R.suggestReady())) then
@@ -1690,6 +2690,10 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             -- (2026-12-10) k = a name from a list the editor knows for that condition: a damage type (R.WEAKNESS_TYPES:
             -- SLASHING ... DARK) or a 2-hour (R.TWO_HOUR_TYPES: ANY, CHAINSPELL ...)
             lists.c[#lists.c + 1] = name .. ':k'
+        elseif spec == 'name' then
+            lists.c[#lists.c + 1] = name .. ':w' -- (2026-12-13) w = a monster's or a move's plain name
+        elseif spec == 'effects' then
+            lists.c[#lists.c + 1] = string.format('%s:x', name) -- (alliances) x = one to three status effects, joined by "."
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end
@@ -1721,7 +2725,8 @@ requests.cat = function(player, w)
     -- checks each one when the mate is called (level, sub job, merits)
     lists.j = {}
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local ids = xi and rawget(xi, 'ja')
+    optionalJobs.patchAbilities(okData and data or nil) -- (2026-12-25) this world's levels for the optional jobs
+    local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if okData and type(data) == 'table' and type(data.abilities) == 'table' and type(ids) == 'table' then
         local names = {}
         for name, id in pairs(ids) do
@@ -1757,6 +2762,7 @@ requests.cat = function(player, w)
     -- for the main job.
     lists.s = {}
     local okSp, spells = pcall(require, 'modules/custom/lua/squad_spell_jobs_data')
+    optionalJobs.patchSpells(okSp and spells or nil) -- (2026-12-25) this world's tags and levels for the optional jobs
     local spellIds = xi and xi.magic and xi.magic.spell
     if okSp and type(spells) == 'table' and type(spells.spells) == 'table' then
         local rows = {}
@@ -1822,9 +2828,33 @@ G.SQUAD_SPELL_KEY = 60000 -- squad_unlock rows of learned spells (squad.lua SQUA
 -- jobs and levels allow that cannot be confirmed here. Returns s, u (lists of "NAME:level" / "NAME:levels")
 -- (unified gambits, 2026-12-09 test: Mage's Ballad showed "not confirmed" for a Bard bot that knew it) character: a bot of
 -- the party or the player. A character learns its own spells, so it is asked (hasSpell) instead of the squad's scroll list.
+-- (2026-12-28) the conditions only one optional job can meet -> that job; G.optionalJobOpen: is its switch on
+G.OPTIONAL_JOB_CONDS = { NO_SAMBA = 19, NO_MAX_RUNE = 22, HAS_RUNES = 22, NO_RUNE_FOR_CAST = 22, PET_FAR_FROM_ENEMY = 21 }
+function G.optionalJobOpen(job)
+    return okOptionalJobs and type(optionalJobs) == 'table' and optionalJobs.open(job) == true
+end
+
+-- (2026-12-28, optional jobs) the spells only the optional jobs learn (optional_jobs_spells_data.lua): taught at their
+-- level, never from a scroll
+G.optionalOwnSpells = nil
+function G.optionalOwnSpell(id)
+    if G.optionalOwnSpells == nil then
+        G.optionalOwnSpells = {}
+        local okO, own = pcall(require, 'modules/custom/lua/optional_jobs_spells_data')
+        for _, list in pairs(okO and type(own) == 'table' and own or {}) do
+            for _, row in ipairs(list) do
+                G.optionalOwnSpells[row[2]] = true
+            end
+        end
+    end
+
+    return G.optionalOwnSpells[id] == true
+end
+
 function G.mateSpells(player, mjob, main, sub, subLevel, character)
     local s, u = {}, {}
     local okSp, data = pcall(require, 'modules/custom/lua/squad_spell_jobs_data')
+    optionalJobs.patchSpells(okSp and data or nil) -- (2026-12-25) this world's tags and levels for the optional jobs
     if not okSp or type(data) ~= 'table' or type(data.spells) ~= 'table' then
         return s, u
     end
@@ -1863,12 +2893,14 @@ function G.mateSpells(player, mjob, main, sub, subLevel, character)
                 local kind
                 if not flags then
                     kind = 'u'
-                elseif group == GROUP_TRUST or group == GROUP_SUMMONING or group == GROUP_GEOMANCY then
-                    kind = nil -- never in a squad mate's spell list
+                elseif group == GROUP_TRUST or group == GROUP_SUMMONING or (group == GROUP_GEOMANCY and mjob ~= 21) then
+                    kind = nil -- never in a squad mate's spell list (Geomancy: only a main Geomancer's, 2026-12-25)
                 elseif group == GROUP_BLUE then
                     -- blue magic only for a Blue Mage, and which of it is SET is decided when it is called (slots, points)
                     kind = (mjob == 16 or sub == 16) and 'u' or nil
-                elseif row.sc ~= true then
+                elseif character == nil and G.optionalOwnSpell(id) then
+                    kind = 's' -- (2026-12-28) an optional job's own spell: known by level, no scroll (trustutils.cpp optionalOwn)
+                elseif row.sc ~= true and not G.optionalOwnSpell(id) then
                     kind = nil -- no scroll: a monster's version that only shares the job levels
                 elseif character ~= nil then
                     local okH, has = pcall(function()
@@ -1900,11 +2932,14 @@ function G.mateSpells(player, mjob, main, sub, subLevel, character)
 end
 
 -- The job abilities a mate may use by the U13 rules (the same A.reason squad.lua's addGambit applies when it is called)
-function G.mateAbilities(player, mjob, main, sub, subLevel)
+-- (2026-12-18, Discord blitz "New squadmate merit abilities...") outMate: the mate's character when it is out (mateOut), so a
+-- body with the Owner Merits perk off is checked against its own merits (A.meritHolder); nil: the player's, as before
+function G.mateAbilities(player, mjob, main, sub, subLevel, outMate)
     local out = {}
     local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local ids = xi and rawget(xi, 'ja')
+    optionalJobs.patchAbilities(okData and data or nil) -- (2026-12-25) this world's levels for the optional jobs
+    local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if not okA or type(A) ~= 'table' or type(A.reason) ~= 'function' or not okData or type(data) ~= 'table'
         or type(data.abilities) ~= 'table' or type(ids) ~= 'table' then
         return out -- fail closed: nothing offered without the rules
@@ -1915,7 +2950,13 @@ function G.mateAbilities(player, mjob, main, sub, subLevel)
         names[id] = names[id] or name
     end
 
-    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = player }
+    local holder = player
+    if outMate ~= nil and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, outMate)
+        holder = (okH and who ~= nil) and who or player
+    end
+
+    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = holder }
     local rows = {}
     for id, row in pairs(data.abilities) do
         if type(row) == 'table' and (row[1] == mjob or (sub ~= 0 and row[1] == sub)) and id < 512 and id ~= 55 and names[id]
@@ -1966,13 +3007,26 @@ requests.catm = function(player, w)
     -- (2026-12-03) "jmfsoh": as jmfso, and the addon knows the Healer role, the target HEALER and the immunity argument (i)
     -- (Gambits-only plan) "jmfsohg": as jmfsoh, and the addon knows pet rows and weapon skill rows
     local flags = w[4] or ''
-    local go = flags == 'jmfsohg'
+    -- (2026-12-13) "jmfsohgw": as jmfsohg, and the addon knows the hate conditions and the name argument (w)
+    -- (alliances, 2026-12-13) a trailing "a" ("jmfsohga", "jmfsohgwa"): the addon knows the alliance conditions too
+    -- (alliances, 2026-12-14) "ab" ("jmfsohgab", "jmfsohgwab"): and the Stock sets' alliance conditions (cap ally2)
+    -- (alliances, 2026-12-14) "abt" ("jmfsohgabt", "jmfsohgwabt"): and the tank-relative hate condition (cap allyhate1)
+    -- (2026-12-17) "abtk": and "the main tank is not on this monster" (cap maintank1)
+    local mainTank = flags == 'jmfsohgabtk' or flags == 'jmfsohgwabtk'
+    flags = mainTank and string.sub(flags, 1, -2) or flags
+    local allyHate = flags == 'jmfsohgabt' or flags == 'jmfsohgwabt'
+    local allies2 = flags == 'jmfsohgab' or flags == 'jmfsohgwab' or allyHate
+    local allies = flags == 'jmfsohga' or flags == 'jmfsohgwa' or allies2
+    local names = flags == 'jmfsohgw' or flags == 'jmfsohgwa' or flags == 'jmfsohgwab' or flags == 'jmfsohgwabt'
+    local go = flags == 'jmfsohg' or names or allies
     local healer = flags == 'jmfsoh' or go
     local v12 = flags == 'jmfs' or flags == 'jmfso' or healer
     local v11 = flags == 'jmf' or v12
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
-        healer, go)
-    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
+        healer, go, names, allies, allies2, allyHate, mainTank)
+    -- (2026-12-18, Discord blitz "New squadmate merit abilities...") its character when out: a body's own merits count
+    local okOut, outMate = pcall(mateOut, player, mate.id)
+    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel, okOut and outMate or nil)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
 end
@@ -2003,8 +3057,16 @@ requests.chk = function(player, w)
         return
     end
 
+    -- (2026-12-26) whose merits count, as the build of its rules asks (squad_rulesets.lua R.forMob)
+    local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
+    local holder = player
+    if okA and type(A) == 'table' and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, mob)
+        holder = (okH and who ~= nil) and who or player
+    end
+
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = player }
+                owner = holder }
     local _, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         -- the reason is text for the player: shortened to fit one line (data is never shortened)
@@ -2031,6 +3093,61 @@ local function mateInSlot(player, slotText)
     end
 
     return nil
+end
+
+-- (2026-12-13, cap rulestat1) what each rule of a member out is doing now; the editor asks every few seconds while the running
+-- set is shown. rst lines of "row:state:argument:used:target;..." (squad_rule_notes.lua), then the number of the set that
+-- runs (0 = the Stock set, '-' = not known), how many rules it has and the seconds since the engine looked at them ('-' = never)
+-- (alliances, cap ally1) the spell families, spells and job abilities the game lets reach past the caster's own party (their
+-- targets include the alliance, or the dead): squad_rulesets.lua R.scopeWide. Every other action keeps a rule in its own party.
+requests.awd = function(player, w)
+    -- (2026-12-15) with alliances switched off the release's answer to a request it does not know
+    if not alliancesOn() then
+        G.reply(player, w[2] or '-', 'err', 'badreq', 'unknown request')
+        return
+    end
+
+    local R = rulesets()
+    if R == nil or type(R.scopeWide) ~= 'function' or not R.allianceReady() then
+        G.reply(player, w[2], 'err', 'badreq', 'awd needs the updated map server')
+        return
+    end
+
+    local lists = { f = {}, s = {}, j = {} }
+    for kind, from in pairs({ f = { 'family', xi.magic.spellFamily }, s = { 'spell', xi.magic.spell }, j = { 'ja', xi.jobAbility or xi.ja } }) do
+        for name, id in pairs(type(from[2]) == 'table' and from[2] or {}) do
+            -- (spell ids from 896 on are Trusts: their names are people, not spells)
+            if type(name) == 'string' and type(id) == 'number' and (kind ~= 's' or id < 896) and R.scopeWide({ from[1], name }) then
+                lists[kind][#lists[kind] + 1] = name
+            end
+        end
+
+        table.sort(lists[kind])
+    end
+
+    replyCatalog(player, w[2], lists, { 'f', 's', 'j' })
+end
+
+requests.rst = function(player, w)
+    local notes, mate = G.ruleNotes(), mateInSlot(player, w[3])
+    if notes == nil or mate == nil then
+        G.reply(player, w[2], 'err', 'badreq', 'rst needs the slot of a squad mate and the updated map server')
+        return
+    end
+
+    local mob = mateOut(player, mate.id)
+    local now = mob ~= nil and notes.read(mob) or nil
+    if now == nil then
+        G.reply(player, w[2], 'err', 'notout', 'no rules are known for this squad mate now')
+        return
+    end
+
+    local lines = notes.lines(now.rows, REPLY_MAX - #string.format('GSQ|%s|rst|', w[2]))
+    for _, line in ipairs(lines) do
+        G.reply(player, w[2], 'rst', line)
+    end
+
+    G.reply(player, w[2], 'end', #lines, mob:getLocalVar('SQUAD_RS_LIVE'), now.total, now.looked or '-')
 end
 
 -- (owner, 2026-12-07, the sweep) the Weapon Skills settings are gone (Control, Mode, TP, the chosen weapon skill; the file
@@ -2104,7 +3221,7 @@ end
 
 -- ---------------------------------------------------------------- (F13, capability "smn") the Summoner section
 -- smg <n> <slot>      -> GSQ|n|smn|slot|JOB|avatar|engage|rage|ward|between|idle|rswitch|out|cur|intent|mp|maxmp|eng
---                        avatar 0 Auto, 1-8 (squad_summoner.lua S.AVATARS), 9 Keep; engage/idle/rswitch 1/0; rage/ward
+--                        avatar 0 Auto, 1-8 and 11 (squad_summoner.lua S.AVATARS), 9 Keep; engage/idle/rswitch 1/0; rage/ward
 --                        0 Auto, 1 Off, 2 Rules only; between 0 keep out, 1 release, 2 release when MP is low; cur =
 --                        the avatar out now or -, intent = the pact it is on its way to or -; eng 1/0 = this map server
 --                        charges perpetuation; then GSQ|n|smr|i|on|PACT|TARGET|COND|ARG|WHEN|protect per rule;
@@ -2141,13 +3258,22 @@ end
 
 -- (2026-11-30, cap pact1) how many Blood Pact rules the mate's chosen Rule Set has for its main job (0 = none, or no set):
 -- with any, the pacts come from the Rule Set and the Summoner section keeps only its avatar settings
+-- (2026-12-21) the set it really runs (R.choice: the plan's, its own, else the built-in one): a mate on the Stock set counted as
+-- having no pact rules, and the section offered settings and old pact rules that do nothing for it
 local function setPactRules(player, mate)
     local R = rulesets()
     if R == nil or type(R.resolve) ~= 'function' or type(R.pactReady) ~= 'function' or not R.pactReady() then
         return 0
     end
 
-    local ok, set = pcall(R.resolve, player, mate.id, mate.mjob, nil, true)
+    local ok, set = pcall(function()
+        if type(R.choice) ~= 'function' or type(R.findChosen) ~= 'function' or type(R.stockSet) ~= 'function' then
+            return (R.resolve(player, mate.id, mate.mjob, nil, true))
+        end
+
+        local pick = R.choice(player, mateOut(player, mate.id), mate.id, mate.mjob)
+        return R.findChosen(pick.num, pick.hash, mate.mjob, nil, true) or R.stockSet(mate.mjob, pick.kind)
+    end)
     local n = 0
     for _, rule in ipairs(ok and type(set) == 'table' and type(set.rules) == 'table' and set.rules or {}) do
         if rule.on ~= false and type(rule.action) == 'table' and rule.action[1] == 'pact' then
@@ -2190,8 +3316,9 @@ requests.sms = function(player, w)
 
     local avatar = tonumber(w[4] or '')
     -- (2026-11-30, cap smn4) 10 = None: an avatar only for a pact
-    if avatar == nil or avatar < 0 or avatar > (Smn.NONE or Smn.KEEP) or avatar ~= math.floor(avatar) then
-        G.reply(player, w[2], 'err', 'badreq', 'the avatar must be 0-10')
+    -- (2026-12-21, cap smn5) 11 = Diabolos
+    if avatar == nil or avatar < 0 or (avatar > (Smn.NONE or Smn.KEEP) and Smn.AVATARS[avatar] == nil) or avatar ~= math.floor(avatar) then
+        G.reply(player, w[2], 'err', 'badreq', 'the avatar must be 0-11')
         return
     end
 
@@ -2269,7 +3396,15 @@ requests.smp = function(player, w)
 
     local okL, level = G.levels(mate, player)
     local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-    local list = Smn.catalog(okL and level or 1, has)
+    -- (2026-12-21) the level 75 pacts need a merit: the player's or the mate's own (squad_ability_rules.lua)
+    local holder = player
+    local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
+    if okA and type(A) == 'table' and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, mateOut(player, mate.id))
+        holder = okH and who or player
+    end
+
+    local list = Smn.catalog(okL and level or 1, has, holder)
     local lines, line, size = 0, {}, 0
     local budget = REPLY_MAX - #string.format('GSQ|%s|smp|', w[2])
     for _, e in ipairs(list) do
@@ -2340,8 +3475,8 @@ requests.smbs = function(player, w)
     local s = { engage = w[5] ~= '0', rage = tonumber(w[6] or ''), ward = tonumber(w[7] or ''), between = tonumber(w[8] or ''),
                 idle = w[9] == '1', ruleSwitch = w[10] ~= '0', switchAll = w[10] == '2' }
     local packed, why = Smn.packSettings(s)
-    if not keepChoice and (avatar == nil or avatar < 0 or avatar > (Smn.NONE or Smn.KEEP) or avatar ~= math.floor(avatar)) then
-        packed, why = nil, 'the avatar must be 0-10 or -'
+    if not keepChoice and (avatar == nil or avatar < 0 or (avatar > (Smn.NONE or Smn.KEEP) and Smn.AVATARS[avatar] == nil) or avatar ~= math.floor(avatar)) then
+        packed, why = nil, 'the avatar must be 0-11 or -'
     end
 
     if packed == nil then
@@ -2676,6 +3811,91 @@ requests.wxl = function(player, w)
     G.reply(player, w[2], 'end', lines, #list)
 end
 
+-- (Squadmates V2, 2026-12-12, cap items2) "itl <id>": the items unlocked for your squad, for the "Use item" picker. Lines
+-- GSQ|id|itl|<item id>:<NAME>:<targets>,... (NAME as a rule names it, xi.item; targets: s = itself, e = an enemy, p = a
+-- party member), then GSQ|id|end|<lines>|<items>
+requests.itl = function(player, w)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local list = {}
+    if type(IT) == 'table' then
+        for _, id in ipairs((IT.editorList or IT.list)(player)) do
+            local name = IT.why(id) == nil and IT.ruleName(id) or nil
+            if name then
+                local t = (IT.targets(id, 'self') and 's' or '') .. (IT.targets(id, 'enemy') and 'e' or '') .. (IT.targets(id, 'party') and 'p' or '')
+                list[#list + 1] = string.format('%d:%s:%s', id, string.sub(name, 1, 40), t ~= '' and t or 's')
+            end
+        end
+    end
+
+    local lines, line, size = 0, {}, 0
+    local budget = REPLY_MAX - #string.format('GSQ|%s|itl|', w[2])
+    for _, entry in ipairs(list) do
+        local add = #entry + (#line > 0 and 1 or 0)
+        if #line > 0 and size + add > budget then
+            G.reply(player, w[2], 'itl', table.concat(line, ','))
+            lines, line, size = lines + 1, {}, 0
+            add = #entry
+        end
+
+        line[#line + 1] = entry
+        size = size + add
+    end
+
+    if #line > 0 then
+        G.reply(player, w[2], 'itl', table.concat(line, ','))
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines, #list)
+end
+
+-- (Squadmates V2, 2026-12-12, cap shot1) "aml <id> <slot>": the ammunition for the "Ranged attack with" picker. For a member
+-- that is out (a squad mate's body, a bot): what fits its ranged weapon; else everything your squad may wear. Lines
+-- GSQ|id|aml|<item id>:<NAME>,... then GSQ|id|end|<lines>|<items>
+requests.aml = function(player, w)
+    local v2 = rawget(xi, 'v2')
+    local AM = type(v2) == 'table' and rawget(v2, 'ammo') or nil
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local entity, slot = nil, tonumber(w[3] or '')
+    pcall(function()
+        local rec = slot and slot >= xi.squad.MEMBER_SLOT_BOTS and xi.squad.botMember(player, slot) or nil
+        entity = rec and rec.entity or nil
+        if slot and not rec then
+            local mateId = nil
+            for _, m in ipairs(GetSquad(player:getID()) or {}) do
+                mateId = m.slot == slot and m.id or mateId
+            end
+
+            for _, b in ipairs(require('modules/custom/lua/gambits_member').mateBodies(player)) do
+                entity = b.mateId == mateId and b.entity or entity
+            end
+        end
+    end)
+
+    local lines, line, size, n = 0, {}, 0, 0
+    local budget = REPLY_MAX - #string.format('GSQ|%s|aml|', w[2])
+    for _, id in ipairs(type(AM) == 'table' and type(IT) == 'table' and AM.editorList(player, entity) or {}) do
+        local name = IT.ruleName(id)
+        if name then
+            local entry = string.format('%d:%s', id, string.sub(name, 1, 40))
+            if #line > 0 and size + #entry + 1 > budget then
+                G.reply(player, w[2], 'aml', table.concat(line, ','))
+                lines, line, size = lines + 1, {}, 0
+            end
+
+            size = size + #entry + (#line > 0 and 1 or 0)
+            line[#line + 1], n = entry, n + 1
+        end
+    end
+
+    if #line > 0 then
+        G.reply(player, w[2], 'aml', table.concat(line, ','))
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines, n)
+end
 -- ---------------------------------------------------------------- (version 7) party roles (squad_jobs.lua)
 local function partyRoles()
     local ok, J = pcall(require, 'modules/custom/lua/squad_jobs')
@@ -2822,6 +4042,18 @@ requests.prs = function(player, w)
         return
     end
 
+    -- (2026-12-16, the plan menu) with plans the plan in use keeps it for the member and its main job, as !squad plan role does
+    -- (alliance_members.lua; your own too, in the plan's roles of yours)
+    local members = rawget(xi, 'alliance') ~= nil and rawget(xi.alliance, 'memberSettings') or nil
+    if
+        xi.squad.plansOn ~= nil and
+        xi.squad.plansOn(player) and
+        type(members) == 'table' and
+        type(members.changed) == 'function'
+    then
+        members.changed(player, mate or { me = true }, 'proles')
+    end
+
     replyRole(player, w[2], J, mate)
     G.reply(player, w[2], 'end', 1)
 end
@@ -2869,6 +4101,22 @@ requests.del = function(player, w)
     end
 
     G.clearChoicesOf(player, before)
+    -- (2026-12-16, plans) the plans that named it take that job's gambit back to automatic; the answer names them at its end
+    -- (GSQ|n|ok|<num>|-|-|<plans, comma, or ->; a reader of three fields reads as before)
+    local ally = rawget(xi, 'alliance')
+    local planFile = type(ally) == 'table' and rawget(ally, 'plans') or nil
+    if
+        xi.squad.plansOn ~= nil and
+        xi.squad.plansOn(player) and
+        type(planFile) == 'table' and
+        type(planFile.dropSet) == 'function'
+    then
+        local okD, names = pcall(planFile.dropSet, player, before, R and R.idHash or nil)
+        local list = okD and type(names) == 'table' and #names > 0 and table.concat(names, ',') or '-'
+        finish(player, token, 'ok', num, '-', '-', string.sub(list, 1, 80))
+        return
+    end
+
     finish(player, token, 'ok', num, '-', '-')
 end
 
@@ -2924,6 +4172,12 @@ end
 local command = {}
 command.cmdprops = { permission = 0, parameters = 's' }
 command.onTrigger = function(player, line)
+    -- (2026-12-15) the session record: the editor's requests as sent
+    local record = rawget(xi, 'record')
+    if record ~= nil and next(record.sessions) ~= nil then
+        record.typed(player, 'gsq', string.format('!gsq %s', tostring(line or '')))
+    end
+
     G.handle(player, line)
 end
 
@@ -2932,4 +4186,6 @@ if xi and xi.module and xi.module.registerCommand then
 end
 
 G._requests = requests
+-- (2026-12-18, XIFO app) the app's Gambits page hands its lines to this same G.handle (app_gambits.lua)
+rawset(xi, 'gambitsEditor', G)
 return G

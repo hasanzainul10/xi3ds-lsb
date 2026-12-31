@@ -33,7 +33,10 @@
     XiTroveStatus(player, scope, reqid)                -> what became of a request id (read only)
     XiTroveVoid(player, scope, reqid)                  -> cancel a request id that was never carried out, for good
     XiTroveMerge(player, scope, reqid)                 -> join the account's plain partial stacks (see "Merge stacks")
+    XiTroveAhPrice(player, itemId)                     -> suggested auction prices (see "Auction house from the trove")
+    XiTroveList(player, scope, reqid, row, item, qty, p1, ps [, craft]) -> one whole trove row put up on the auction house
     XiTroveWorldPlace()                                -> 16 hex characters naming where this database runs
+    XiTroveRecipe / XiTroveStock / XiTroveSynth        (2026-12-19) one craft out of storage (see "Crafting straight out of storage")
     XiTroveRecruit*(player, botId, ...)                (2026-12-11) a recruit's own bags: its character's inventory and
                                                        Mog Wardrobes, while it is offline (see "Recruits' own bags")
   M3: the four requests above are refused ("epoch") unless `scope` is the value XiTroveScope computes at that moment;
@@ -57,16 +60,22 @@
 #include "common/xi.h"
 
 #include "map/ai/ai_container.h"
+#include "map/ai/controllers/player_controller.h"
 #include "map/ai/states/item_state.h"
+#include "map/conflict_entry.h"
+#include "map/conflict_instance.h"
 #include "map/entities/char_entity.h"
+#include "map/enums/chat_message_type.h"
 #include "map/item_container.h"
 #include "map/items/exdata.h"
 #include "map/items/item.h"
 #include "map/items/item_equipment.h"
+#include "map/items/item_furnishing.h"
 #include "map/items/item_usable.h"
 #include "map/items/transaction.h"
 #include "map/items/transactions/item_claim.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/lua/lua_item.h"
 #include "map/lua/luautils.h"
 #include "map/notoriety_container.h"
 #include "map/packets/c2s/validation.h"
@@ -74,6 +83,7 @@
 #include "map/packets/s2c/0x01e_item_num.h"
 #include "map/packets/s2c/0x020_item_attr.h"
 #include "map/status_effect_container.h"
+#include "map/treasure_pool.h"
 #include "map/utils/charutils.h"
 #include "map/utils/itemutils.h"
 #include "map/utils/zoneutils.h"
@@ -90,6 +100,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <unordered_set>
 #include <vector>
 
 #ifdef XITROVE_TEST_HOOKS
@@ -115,7 +126,7 @@ constexpr int32  MaxEpochPart    = 2147483646; // each of the two world-epoch nu
 
 const std::string GenVar = "[WH]gen";
 
-// Hardcore characters (late/hardcore.lua: [HC]Mode 1 Iron, 2 Steel, 3 Silver, 4 Randomized) do not share the account's
+// Hardcore characters (late/hardcore.lua: [HC]Mode 1 Iron, 2 Steel, 3 Silver, 4 Randomized, 6 Era) do not share the account's
 // trove: "no trades or deliveries from other characters". Each one has its own trove instead: the warehouse_item rows
 // whose `owner` is that character ("<charid>:<creation time as a unix time>", so a later character that gets the same
 // id does not inherit them). '' = the account's shared trove. Everything else - the account row, its lock, revision,
@@ -125,7 +136,7 @@ const std::string HardcoreVar = "[HC]Mode";
 // (a macro: the database layer checks its queries at compile time, so they must stay string literals)
 #define XITROVE_OWNER_OF_W                                                                                                 \
     "COALESCE((SELECT CONCAT(c.charid, ':', CAST(UNIX_TIMESTAMP(c.timecreated) AS UNSIGNED)) FROM chars c "                \
-    "JOIN char_vars hv ON hv.charid = c.charid AND hv.varname = '[HC]Mode' AND hv.value BETWEEN 1 AND 4 "                  \
+    "JOIN char_vars hv ON hv.charid = c.charid AND hv.varname = '[HC]Mode' AND hv.value IN (1, 2, 3, 4, 6) "               \
     "WHERE c.charid = w.owner_charid), '')"
 
 // The world epoch: two numbers in server_variables. Made by this module when missing (ensureEpoch), replaced only by
@@ -143,6 +154,7 @@ bool        moduleEnabled = false; // main.XITROVE_ENABLED and the OnInit checks
 bool        mergeAvailable = false; // ...and warehouse_merge is there and InnoDB (Merge Stacks; without it everything else works)
 bool        bagsAvailable  = false; // ...and warehouse_squad_item is there and InnoDB (squad bags; without it everything else works)
 bool        recruitsAvailable = false; // (2026-12-11) ...and the bags too, and the character tables recruits' bags write are InnoDB
+bool        craftAvailable = false; // (2026-12-18) ...and warehouse_craft is there and InnoDB (craft storage and drops to the trove)
 std::string disabledReason;
 
 #ifdef XITROVE_TEST_HOOKS
@@ -160,6 +172,7 @@ struct TestHooks
     std::string placeSalt;                 // stands for "the same database running somewhere else" in the scope
     std::vector<int32> nextTokens;         // generation tokens to hand out next, in order (to stage a collision)
     std::vector<std::string> events;
+    bool        rankCapacity = false;      // (2026-12-16) sizes by nation rank: off after reset() so the older tests keep 1000 / 150
 };
 
 TestHooks testHooks;
@@ -231,12 +244,16 @@ struct StatementFailed : std::runtime_error
 // The server stops, like the database layer itself does when the database can no longer be used
 // (caching_database.cpp runWithRetry): the database is consistent, and every character's memory is rebuilt from it
 // at the next login. In the test binary the module halts instead and the character is logged out, so a test can look.
+// (terminateProcess is only called outside the test binary: defined there only, or gcc and clang stop the test build
+// on an unused function)
+#ifndef XITROVE_TEST_HOOKS
 [[noreturn]] void terminateProcess(const std::string& reason)
 {
     ShowCriticalFmt("[XITrove] FAIL CLOSED: {}. Stopping the map server; the database holds the truth.", reason);
     std::this_thread::sleep_for(std::chrono::seconds(1));
     std::terminate();
 }
+#endif
 
 void failClosed(CCharEntity* PChar, const std::string& reason)
 {
@@ -613,6 +630,7 @@ struct AccountView
     std::string lockState;
     std::string lockDetail;
     std::string owner; // '' = the account's shared trove; a hardcore character's own trove otherwise (see HardcoreVar)
+    uint32      rank = 0; // (2026-12-16) the nation rank the sizes follow (rankReached); 0 = not read
 };
 
 auto configuredCapacity() -> uint32
@@ -623,6 +641,47 @@ auto configuredCapacity() -> uint32
         return DefaultCapacity;
     }
     return value;
+}
+
+// (2026-12-16, owner: "more room in the trove and the squad bags, unlocked by rank ups in the city missions")
+// With main.XITROVE_RANK_CAPACITY the sizes grow with nation rank: the trove 1000 + 200 per rank (1200 at rank 1, 3000
+// at rank 10), a squad mate's bag 100 + 40 per rank (500 at rank 10). Never below the configured sizes, so nobody gets
+// less room than before. The rank is the highest the ACCOUNT ever reached in any nation (rankReached): changing
+// nation or starting a character over keeps the room. Stacks above a smaller size stay; only new ones wait.
+constexpr uint32 RankTroveBase = 1000;
+constexpr uint32 RankTroveStep = 200;
+constexpr uint32 RankBagBase   = 100;
+constexpr uint32 RankBagStep   = 40;
+constexpr uint32 RankMax       = 10;
+
+auto rankCapacityOn() -> bool
+{
+#ifdef XITROVE_TEST_HOOKS
+    return testHooks.rankCapacity; // (the test binary: XiTroveTest.setRankCapacity)
+#else
+    return settings::get<bool>("main.XITROVE_RANK_CAPACITY");
+#endif
+}
+
+auto byRank(uint32 configured, uint32 base, uint32 step, uint32 rank) -> uint32
+{
+    if (!rankCapacityOn())
+    {
+        return configured;
+    }
+    const uint32 r = std::clamp<uint32>(rank, 1, RankMax);
+    return std::min(MaxCapacity, std::max(configured, base + step * r));
+}
+
+auto troveCapacityFor(uint32 rank) -> uint32
+{
+    return byRank(configuredCapacity(), RankTroveBase, RankTroveStep, rank);
+}
+
+// the character's own highest rank as it plays now (all three nations: a nation change keeps the old rank)
+auto liveRank(CCharEntity* PChar) -> uint32
+{
+    return std::max({ static_cast<uint32>(PChar->profile.rank[0]), static_cast<uint32>(PChar->profile.rank[1]), static_cast<uint32>(PChar->profile.rank[2]) });
 }
 
 // Who may use XITrove at all. Runs first, before any XITrove row is read, made or changed. "" = eligible.
@@ -727,7 +786,7 @@ void persistLock(uint32 accid, const std::string& state, const std::string& deta
 auto isHardcore(CCharEntity* PChar) -> bool
 {
     const auto mode = PChar->getCharVar(HardcoreVar);
-    return mode >= 1 && mode <= 4;
+    return (mode >= 1 && mode <= 4) || mode == 6; // 6 = Era (2026-12-14, src/map/utils/hardcoreutils.h EraMode)
 }
 
 // '' for a normal character; a hardcore character's own owner text (the same text XITROVE_OWNER_OF_W makes); nullopt: unreadable
@@ -761,6 +820,60 @@ auto ensureOwnerColumn(std::string& problem) -> bool
     return true;
 }
 
+// warehouse_craft (2026-12-18): made by the server itself in a world from before it, as xitrove.sql does.
+auto ensureCraftTable() -> bool
+{
+    return db::preparedStmt("CREATE TABLE IF NOT EXISTS `warehouse_craft` ("
+                            "`accid` int(10) unsigned NOT NULL, "
+                            "`owner` varchar(24) NOT NULL DEFAULT '', "
+                            "`itemid` smallint(5) unsigned NOT NULL, "
+                            "`quantity` int(10) unsigned NOT NULL, "
+                            "`stored_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                            "PRIMARY KEY (`accid`, `owner`, `itemid`)"
+                            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci") != nullptr;
+}
+
+// warehouse_account.rank_reached (2026-12-16): the highest nation rank the account ever reached, kept so that a nation
+// change or a character started over (its profile is new) never takes room away. Added like the owner column.
+auto ensureRankColumn(std::string& problem) -> bool
+{
+    db::preparedStmt("ALTER TABLE warehouse_account ADD COLUMN IF NOT EXISTS `rank_reached` tinyint(3) unsigned NOT NULL DEFAULT 0 AFTER `capacity`");
+    const auto rset = db::preparedStmt("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+                                       "AND TABLE_NAME = 'warehouse_account' AND COLUMN_NAME = 'rank_reached'");
+    if (!rset || !rset->next() || rset->get<uint32>("n") != 1)
+    {
+        problem = "warehouse_account has no rank_reached column and it could not be added (sizes by nation rank)";
+        return false;
+    }
+    return true;
+}
+
+// The rank the sizes follow. A hardcore character's own trove: that character's own rank only. The account's trove:
+// the highest of what the account reached before, this character now, and the account's other characters (a rank-up
+// made while XITrove was off counts too); a higher one is written back, never a lower one.
+auto rankReached(CCharEntity* PChar, uint32 accid, const std::string& owner, uint32 stored) -> uint32
+{
+    const uint32 live = liveRank(PChar);
+    if (!owner.empty())
+    {
+        return live;
+    }
+    uint32     reached = std::max(stored, live);
+    const auto others  = db::preparedStmt("SELECT COALESCE(MAX(GREATEST(p.rank_sandoria, p.rank_bastok, p.rank_windurst)), 0) AS r "
+                                          "FROM chars c JOIN char_profile p ON p.charid = c.charid WHERE c.accid = ?",
+                                          accid);
+    if (others && others->next())
+    {
+        reached = std::max(reached, others->get<uint32>("r"));
+    }
+    reached = std::min(reached, RankMax);
+    if (reached > stored)
+    {
+        db::preparedStmt("UPDATE warehouse_account SET rank_reached = GREATEST(rank_reached, ?) WHERE accid = ?", reached, accid);
+    }
+    return reached;
+}
+
 // Reads (and on first use makes) the account's row, and checks that the row belongs to this account and not to an
 // earlier account that had the same id (account ids are handed out as MAX(id) + 1, and co-op visitor accounts are
 // deleted). Call only after eligibility(). Returns "" or a refusal code.
@@ -779,7 +892,7 @@ auto loadAccount(CCharEntity* PChar, AccountView& view) -> std::string
 
     for (int attempt = 0; attempt < 2; ++attempt)
     {
-        const auto rset = db::preparedStmt("SELECT wa.capacity, wa.rev, wa.lock_state, wa.lock_detail, "
+        const auto rset = db::preparedStmt("SELECT wa.capacity, wa.rank_reached, wa.rev, wa.lock_state, wa.lock_detail, "
                                            "(a.id IS NOT NULL AND wa.owner_login = a.login AND wa.owner_created <=> a.timecreate) AS bound "
                                            "FROM warehouse_account wa LEFT JOIN accounts a ON a.id = wa.accid WHERE wa.accid = ?",
                                            view.accid);
@@ -791,7 +904,8 @@ auto loadAccount(CCharEntity* PChar, AccountView& view) -> std::string
         if (rset->next())
         {
             const auto capacity = rset->get<uint32>("capacity");
-            view.capacity       = capacity == 0 ? configuredCapacity() : capacity;
+            view.rank           = rankReached(PChar, view.accid, view.owner, rset->get<uint32>("rank_reached"));
+            view.capacity       = capacity == 0 ? troveCapacityFor(view.rank) : capacity; // (an account's own size still wins)
             view.rev            = rset->get<uint64>("rev");
             view.lockState      = rset->get<std::string>("lock_state");
             view.lockDetail     = rset->get<std::string>("lock_detail");
@@ -883,35 +997,64 @@ auto checkFence(uint32 accid) -> std::optional<FenceIssue>
     return std::nullopt;
 }
 
-// The player's own state, for transfers only (reading is allowed in combat). "" = a transfer may run now.
-auto transferBlock(CCharEntity* PChar) -> std::string
+// Is the player in a fight: its own engagement, or a monster that goes for it now.
+auto inCombat(CCharEntity* PChar) -> bool
 {
     // Combat: the player's own engagement, or monsters that hold enmity on the player (its notoriety list). A squad
     // mate's or trust's fight is not the player's.
-    if (PChar->PAI->IsEngaged() || PChar->PNotorietyContainer->hasEnmity())
+    // (2026-12-15, Discord Jaymz: the trove refused while the party fought) a monster's hate list holds a party member who
+    // only stood near a fight; it is combat for the player when one of them is going for the player now.
+    if (PChar->PAI->IsEngaged())
+    {
+        return true;
+    }
+
+    for (auto* PEnemy : *PChar->PNotorietyContainer)
+    {
+        if (PEnemy != nullptr && PEnemy->isAlive() && PEnemy->GetBattleTarget() == PChar)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The player's own state, for transfers only (reading is allowed in combat). "" = a transfer may run now.
+// toUse (2026-12-28): an item is used straight from the trove, which a fight does not stop.
+auto transferBlock(CCharEntity* PChar, bool toUse = false) -> std::string
+{
+    if (!toUse && inCombat(PChar))
     {
         return "combat";
     }
 
-    // The native packet guards: jailed, dead, crafting, healing/logging out, fishing, sitting, mounted, charmed,
+    // The native packet guards: jailed, dead, crafting, fishing, sitting, mounted, charmed,
     // prevented from acting, in an event, engaged, any non-normal status (zoning, shutdown...), Monstrosity.
     PacketValidator      validator(PChar);
     PacketValidationResult result = validator.blockedBy({ BlockedState::Jailed,
                                                           BlockedState::Dead,
                                                           BlockedState::Crafting,
-                                                          BlockedState::Healing,
+                                                          // (2026-12-15, Discord Jaymz) resting (/heal) does not stop a transfer
                                                           BlockedState::Fishing,
                                                           BlockedState::Sitting,
                                                           BlockedState::Mounted,
                                                           BlockedState::Charmed,
                                                           BlockedState::PreventAction,
                                                           BlockedState::InEvent,
-                                                          BlockedState::Engaged,
                                                           BlockedState::AbnormalStatus,
                                                           BlockedState::Monstrosity });
     if (!result.valid())
     {
         return "state";
+    }
+    if (!toUse)
+    {
+        PacketValidator engaged(PChar);
+        if (const PacketValidationResult free = engaged.blockedBy({ BlockedState::Engaged }); !free.valid())
+        {
+            return "state";
+        }
     }
 
     if (PChar->loc.zone == nullptr)
@@ -921,7 +1064,8 @@ auto transferBlock(CCharEntity* PChar) -> std::string
 
     // Any action in progress (casting, using an item, a weapon skill...), an open item transaction of any kind
     // (trade, synthesis, item use, bazaar purchase...) or a pending trade request.
-    if (!PChar->PAI->IsStateStackEmpty() || PChar->activeTransaction<Transaction>() != nullptr || PChar->TradePending.entity.isSet())
+    // (toUse: fighting is a state too; it may be left for the item exactly when the game itself would allow that)
+    if ((toUse ? !PChar->PAI->CanChangeState() : !PChar->PAI->IsStateStackEmpty()) || PChar->activeTransaction<Transaction>() != nullptr || PChar->TradePending.entity.isSet())
     {
         return "busy";
     }
@@ -932,6 +1076,31 @@ auto transferBlock(CCharEntity* PChar) -> std::string
 // ---------------------------------------------------------------------------------------------------------------------
 // Item policy
 // ---------------------------------------------------------------------------------------------------------------------
+
+// Is the item's exdata (Exdata::getType, which goes by WHAT the item is) only about the item itself?
+// (2026-12-10) Besides plain items, augments and charges also:
+//   - Fish: everything on the fishing list (fishingutils::IsFish), also rings, swords and shells that can be fished
+//     up. A fish's data is its size and weight; one entered in a fishing contest (IsRanked) stays refused. Equipment
+//     on the list is equipment like any other (its bytes are its augments / signature).
+//   - WeaponUnlock: the weapon's own weapon skill points.
+//   - Furniture / FlowerPot: see the furnishing rule in itemPolicy.
+auto ownExdata(const CItem* PItem, Exdata::Type kind) -> bool
+{
+    switch (kind)
+    {
+        case Exdata::Type::None:
+        case Exdata::Type::Augment:
+        case Exdata::Type::Usable:
+        case Exdata::Type::WeaponUnlock:
+        case Exdata::Type::Furniture:
+        case Exdata::Type::FlowerPot:
+            return true;
+        case Exdata::Type::Fish:
+            return PItem->isType(ITEM_EQUIPMENT) || PItem->exdata<Exdata::Fish>().IsRanked == 0;
+        default:
+            return false;
+    }
+}
 
 // Conservative MVP policy (MVP specification section 6). "" = may be stored / taken out. `partial` = a part of a stack.
 auto itemPolicy(const CItem* PItem, bool partial) -> std::string
@@ -944,7 +1113,11 @@ auto itemPolicy(const CItem* PItem, bool partial) -> std::string
     {
         return "linkshell"; // points at a linkshell of this world
     }
-    if (PItem->isType(ITEM_FURNISHING)) // includes flowerpots and mannequins
+    // (2026-12-10, owner decision) Furnishings ARE stored: their own data (Exdata::Furniture / FlowerPot: where it
+    // stood, the plant in a pot) belongs to the item. Not stored: a mannequin (its data names gear kept in the Mog
+    // House) and anything that stands in a Mog House (a deposit only comes from the inventory and the mog bags, so
+    // that is a guard). Until then every furnishing was refused.
+    if (PItem->isType(ITEM_FURNISHING) && (PItem->isMannequin() || static_cast<const CItemFurnishing*>(PItem)->isInstalled()))
     {
         return "furnishing";
     }
@@ -971,7 +1144,7 @@ auto itemPolicy(const CItem* PItem, bool partial) -> std::string
     // Only exdata whose meaning is the item's own: plain items, augments, charged items. Everything that points at
     // a world, zone, event, instance, serial number or somebody's progress is refused.
     const auto kind = Exdata::getType(PItem);
-    if (kind != Exdata::Type::None && kind != Exdata::Type::Augment && kind != Exdata::Type::Usable)
+    if (!ownExdata(PItem, kind))
     {
         return "exdata";
     }
@@ -1440,7 +1613,69 @@ struct Store
     uint32 mate     = 0; // 0 = the trove; otherwise squad_mate.id
     uint32 owner    = 0; // the character the mate belongs to (a bag only)
     uint32 capacity = 0; // stacks it may hold
+    bool   craft    = false; // (2026-12-18) the account's craft storage (mate 0, no capacity): warehouse_craft
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Craft storage (2026-12-18, owner: "a tab for crafting materials, with no limit")
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// The third place: crafting materials and crystals, one row per item with its total (warehouse_craft), shared by the
+// account like the trove (a hardcore character has its own, the same `owner`). The operations are those of a bag, with
+// CraftMate in the place of the mate's id; a row's id is its item id. Only plain items: such a stack is nothing but its
+// item and its quantity, so adding it to a total loses nothing.
+
+constexpr uint32 CraftMate = 0xFFFFFFFF; // never a squad_mate.id
+
+// what a synthesis uses (filled at start): the ingredients, and the crystals apart
+std::unordered_set<uint16> craftMaterials;
+std::unordered_set<uint16> craftCrystals;
+
+void loadCraftItems()
+{
+    craftMaterials.clear();
+    craftCrystals.clear();
+    const auto rset = db::preparedStmt("SELECT Crystal, HQCrystal, Ingredient1, Ingredient2, Ingredient3, Ingredient4, Ingredient5, Ingredient6, Ingredient7, Ingredient8 "
+                                       "FROM synth_recipes WHERE Desynth = 0");
+    while (rset && rset->next())
+    {
+        for (const auto* column : { "Crystal", "HQCrystal" })
+        {
+            craftCrystals.insert(rset->get<uint16>(column));
+        }
+        for (const auto* column : { "Ingredient1", "Ingredient2", "Ingredient3", "Ingredient4", "Ingredient5", "Ingredient6", "Ingredient7", "Ingredient8" })
+        {
+            craftMaterials.insert(rset->get<uint16>(column));
+        }
+    }
+    craftMaterials.erase(0);
+    craftCrystals.erase(0);
+
+    // The recipes make these arrowheads but omit the arrows that use them.
+    // Keep them with the other arrowheads in Craft (also in make_xitrove_craftlist.py).
+    constexpr uint16 GargouilleArrowheads = 3505;
+    craftMaterials.insert(GargouilleArrowheads);
+}
+
+auto plainBytes(const uint8* bytes) -> bool
+{
+    return std::all_of(bytes, bytes + ExtraSize, [](const uint8 b)
+                       { return b == 0; });
+}
+
+// May this very stack be kept as a number? A material or crystal, not equipment, unsigned, with no data of its own.
+auto craftable(CItem* PItem) -> bool
+{
+    if (PItem == nullptr || (!craftMaterials.contains(PItem->getID()) && !craftCrystals.contains(PItem->getID())))
+    {
+        return false;
+    }
+    if (PItem->isType(ITEM_EQUIPMENT) || PItem->isType(ITEM_WEAPON) || PItem->isType(ITEM_FURNISHING))
+    {
+        return false;
+    }
+    return itemPolicy(PItem, false).empty() && PItem->getSignature().empty() && plainBytes(PItem->m_extra);
+}
 
 auto configuredBagCapacity() -> uint32
 {
@@ -1450,6 +1685,11 @@ auto configuredBagCapacity() -> uint32
         return DefaultBagCapacity;
     }
     return value;
+}
+
+auto bagCapacityFor(uint32 rank) -> uint32
+{
+    return byRank(configuredBagCapacity(), RankBagBase, RankBagStep, rank);
 }
 
 // What mates carry is asked for every few seconds while they fight (medicines, drinks, food). It is kept here per
@@ -1470,7 +1710,7 @@ void forgetStock(uint32 mate)
 }
 
 // The bag of one of this character's own squad mates. "" = fine.
-auto bagStore(CCharEntity* PChar, uint32 mate, Store& store) -> std::string
+auto bagStore(CCharEntity* PChar, const AccountView& view, uint32 mate, Store& store) -> std::string
 {
     if (!bagsAvailable)
     {
@@ -1487,7 +1727,7 @@ auto bagStore(CCharEntity* PChar, uint32 mate, Store& store) -> std::string
     }
     store.mate     = mate;
     store.owner    = PChar->id;
-    store.capacity = configuredBagCapacity();
+    store.capacity = bagCapacityFor(view.rank);
     return "";
 }
 
@@ -1509,7 +1749,23 @@ auto resolveStore(CCharEntity* PChar, const AccountView& view, const sol::object
     {
         return "";
     }
-    return bagStore(PChar, *mate, store);
+    if (*mate == CraftMate)
+    {
+        store.craft = true;
+        return craftAvailable ? "" : "nocraft";
+    }
+    return bagStore(PChar, view, *mate, store);
+}
+
+// Inside a transaction: `qty` more of a material in the account's craft storage.
+void addCraft(const AccountView& view, uint16 itemId, uint32 qty)
+{
+    mustAffectAny(db::preparedStmt("INSERT INTO warehouse_craft (accid, owner, itemid, quantity) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)",
+                                   view.accid,
+                                   view.owner,
+                                   itemId,
+                                   qty),
+                  "craft add");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1602,6 +1858,9 @@ auto apiPage(CLuaBaseEntity* player, sol::object afterIdArg, sol::object countAr
     const auto rset = db::preparedStmt(db::selected(store.mate != 0
                                                         ? db::Query("SELECT id, itemid, quantity, signature, extra FROM warehouse_squad_item "
                                                                     "WHERE accid = ? AND mate_id = ? AND ? IS NOT NULL AND id > ? ORDER BY id LIMIT ?")
+                                                    : store.craft
+                                                        ? db::Query("SELECT itemid AS id, itemid, quantity, '' AS signature, UNHEX(REPEAT('00', 24)) AS extra FROM warehouse_craft "
+                                                                    "WHERE accid = ? AND ? = 0 AND owner = ? AND itemid > ? ORDER BY itemid LIMIT ?")
                                                         : db::Query("SELECT id, itemid, quantity, signature, extra FROM warehouse_item "
                                                                     "WHERE accid = ? AND ? = 0 AND owner = ? AND id > ? ORDER BY id LIMIT ?")),
                                        view.accid,
@@ -1684,6 +1943,8 @@ auto apiItem(CLuaBaseEntity* player, sol::object rowIdArg, sol::object mateArg =
 
     const auto rset = db::preparedStmt(db::selected(store.mate != 0
                                                         ? db::Query("SELECT id, itemid, quantity, signature, extra, from_charid, stored_at FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                    : store.craft
+                                                        ? db::Query("SELECT itemid AS id, itemid, quantity, '' AS signature, UNHEX(REPEAT('00', 24)) AS extra, 0 AS from_charid, stored_at FROM warehouse_craft WHERE itemid = ? AND accid = ? AND ? = 0 AND owner = ?")
                                                         : db::Query("SELECT id, itemid, quantity, signature, extra, from_charid, stored_at FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ?")),
                                        *rowId,
                                        view.accid,
@@ -1725,7 +1986,8 @@ auto apiItem(CLuaBaseEntity* player, sol::object rowIdArg, sol::object mateArg =
     out["fp"] = fingerprint(itemId, quantity, signature, extra->data());
 
     // what a withdrawal would say about it now
-    if (auto PItem = hydrate(itemId, std::max<uint32>(quantity, 1), signature, *extra))
+    // (a craft row is a total, more than one stack can hold: the item itself is judged)
+    if (auto PItem = hydrate(itemId, store.craft ? 1 : std::max<uint32>(quantity, 1), signature, *extra))
     {
         out["unknown"]     = false;
         out["stackSize"]   = PItem->getStackSize();
@@ -1741,14 +2003,94 @@ auto apiItem(CLuaBaseEntity* player, sol::object rowIdArg, sol::object mateArg =
     return out;
 }
 
-auto apiInvSlot(CLuaBaseEntity* player, sol::object slotArg) -> sol::table
+// (2026-12-10, Minx on Discord: "allow trove to see other bags") The places a deposit may come from: the inventory,
+// as always, and the Mog Satchel, Sack and Case - the bags a player carries everywhere. Never the Mog Safe, Storage or
+// Locker (only in the Mog House) and never a Wardrobe (it holds worn gear; owner 2026-12-10: not needed).
+// sourceArg: nil = the inventory (every request from before this, and every addon that does not know it).
+// Returns the container, or the refusal code: badreq (not one of these numbers), closed (that bag is not open for
+// this character: size 0).
+auto sourceNumbered(CCharEntity* PChar, uint32 number, xi::Container& out) -> std::string
+{
+    out = xi::Container::Inventory;
+    switch (number)
+    {
+        case 0:
+            out = xi::Container::Inventory;
+            break;
+        case 5:
+            out = xi::Container::MogSatchel;
+            break;
+        case 6:
+            out = xi::Container::MogSack;
+            break;
+        case 7:
+            out = xi::Container::MogCase;
+            break;
+        default:
+            return "badreq";
+    }
+    const auto* PContainer = PChar->getStorage(out);
+    if (PContainer == nullptr || PContainer->GetSize() == 0)
+    {
+        return "closed";
+    }
+    return "";
+}
+
+auto depositSource(CCharEntity* PChar, const sol::object& sourceArg, xi::Container& out) -> std::string
+{
+    out = xi::Container::Inventory;
+    // (a missing argument is an object without a Lua state: valid() first, as in toUInt)
+    if (!sourceArg.valid() || sourceArg.get_type() == sol::type::lua_nil)
+    {
+        return "";
+    }
+    const auto number = toUInt(sourceArg, 0, 255);
+    if (!number)
+    {
+        return "badreq";
+    }
+    return sourceNumbered(PChar, *number, out);
+}
+
+// the open places a deposit may come from, besides the inventory (the addon's bag picker): { 5, 6, ... }
+auto apiSources(CLuaBaseEntity* player) -> sol::table
 {
     auto* PChar = toChar(player);
     if (const auto code = eligibility(PChar); !code.empty())
     {
         return refuse(code);
     }
-    auto*      PInventory = PChar->getStorage(xi::Container::Inventory);
+    sol::table out  = ::lua.create_table();
+    sol::table list = ::lua.create_table();
+    int        n    = 0;
+    for (const uint32 c : { 5u, 6u, 7u })
+    {
+        xi::Container container{};
+        if (sourceNumbered(PChar, c, container).empty())
+        {
+            list[++n] = c;
+        }
+    }
+    out["ok"]      = true;
+    out["code"]    = "ok";
+    out["sources"] = list;
+    return out;
+}
+
+auto apiInvSlot(CLuaBaseEntity* player, sol::object slotArg, sol::object sourceArg = sol::lua_nil) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+    xi::Container source{};
+    if (const auto code = depositSource(PChar, sourceArg, source); !code.empty())
+    {
+        return refuse(code);
+    }
+    auto*      PInventory = PChar->getStorage(source);
     const auto slot       = toUInt(slotArg, 1, PInventory->GetSize());
     if (!slot)
     {
@@ -2113,8 +2455,12 @@ void testRaceVoidAt(int step)
 
 // (squad bags) mateArg: nil / 0 = the account's trove, as always; a squad mate's id = that mate's bag. The transfer is
 // the same in every step; only the table the stack goes into, its limit, and the name in the log ("bput") differ.
+// (2026-12-10) sourceArg: where the stack comes from (depositSource): nil = the inventory, else the Mog Satchel (5),
+// Sack (6) or Case (7). Every step is the same for each; the slot is a slot of that container. A deposit from the
+// inventory is logged exactly as before; one from a bag adds "|from=<n>" to its parameters, so a repeated request id
+// with another source is refused ("reqid") instead of being replayed.
 auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object slotArg, sol::object itemIdArg, sol::object qtyArg, sol::object fpArg,
-            sol::object mateArg = sol::lua_nil) -> sol::table
+            sol::object mateArg = sol::lua_nil, sol::object sourceArg = sol::lua_nil) -> sol::table
 {
     auto* PChar = toChar(player);
 
@@ -2124,7 +2470,13 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
         return refuse(code);
     }
 
-    auto*      PInventory = PChar->getStorage(xi::Container::Inventory);
+    xi::Container source{};
+    if (const auto code = depositSource(PChar, sourceArg, source); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto location   = static_cast<uint8>(source);
+    auto*      PInventory = PChar->getStorage(source);
     const auto scope      = toText(scopeArg);
     const auto reqid      = toText(reqidArg);
     const auto slot       = toUInt(slotArg, 1, PInventory->GetSize());
@@ -2147,11 +2499,14 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
     {
         return refuse(code);
     }
-    const std::string op = store.mate != 0 ? "bput" : "put";
+    const std::string op = store.mate != 0 || store.craft ? "bput" : "put";
 
-    const auto params = store.mate != 0
-                            ? fmt::format("bput|actor={}|bag={}|slot={}|item={}|qty={}|fp={}", PChar->id, store.mate, *slot, *itemId, *qty, *fp)
-                            : fmt::format("put|actor={}|slot={}|item={}|qty={}|fp={}", PChar->id, *slot, *itemId, *qty, *fp);
+    const auto params = (store.craft
+                             ? fmt::format("bput|actor={}|bag=craft|slot={}|item={}|qty={}|fp={}", PChar->id, *slot, *itemId, *qty, *fp)
+                         : store.mate != 0
+                             ? fmt::format("bput|actor={}|bag={}|slot={}|item={}|qty={}|fp={}", PChar->id, store.mate, *slot, *itemId, *qty, *fp)
+                             : fmt::format("put|actor={}|slot={}|item={}|qty={}|fp={}", PChar->id, *slot, *itemId, *qty, *fp)) +
+                        (location != 0 ? fmt::format("|from={}", location) : std::string());
 
     // 1b. the scope, before this account's request history is read at all (and again in the transaction, under the
     //     account lock: openAccount)
@@ -2198,9 +2553,15 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
         return refuse("qty");
     }
     const bool partial = *qty < before;
-    if (const auto code = itemPolicy(PItem, partial); !code.empty())
+    // (a craft material is plain - craftable looks at this very stack - so a part of it is the same thing as the rest,
+    // also for a fish, whose kind could carry a size)
+    if (const auto code = itemPolicy(PItem, partial && !store.craft); !code.empty())
     {
         return refuse(code);
+    }
+    if (store.craft && !craftable(PItem))
+    {
+        return refuse("notcraft");
     }
     if (PItem->isBusy() || itemInUse(PChar, PItem))
     {
@@ -2209,7 +2570,7 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
 
     // claim it: from here nothing else (trade, equip, bazaar, sort, use) can change this stack
     auto claim = ItemClaimTransaction::start(PChar);
-    if (!claim || claim->claimSlot(xi::Container::Inventory, static_cast<uint8>(*slot)) != PItem)
+    if (!claim || claim->claimSlot(source, static_cast<uint8>(*slot)) != PItem)
     {
         if (claim)
         {
@@ -2247,7 +2608,7 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                                                         store.mate,
                                                         view.owner),
                                        "capacity");
-                if (!used->next() || used->get<uint32>("n") >= store.capacity)
+                if (!used->next() || (used->get<uint32>("n") >= store.capacity && !store.craft))
                 {
                     throw Refusal("full");
                 }
@@ -2256,8 +2617,9 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                 XITROVE_FAULT(3, "inventory");
                 if (!partial)
                 {
-                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 PChar->id,
+                                                location,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -2272,11 +2634,12 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                     // but never the `signature` column - which LoadInventory then re-applies over the bytes. The
                     // deposited half stores getSignature() too, so both halves stay the same signed stack.
                     mustAffect(db::preparedStmt("UPDATE char_inventory SET quantity = ?, extra = ?, signature = ? "
-                                                "WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                                                "WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 remaining,
                                                 PItem->m_extra,
                                                 signature,
                                                 PChar->id,
+                                                location,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -2285,7 +2648,11 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                 }
 
                 XITROVE_FAULT(4, "item row");
-                if (store.mate != 0)
+                if (store.craft)
+                {
+                    addCraft(view, static_cast<uint16>(*itemId), *qty);
+                }
+                else if (store.mate != 0)
                 {
                     mustAffect(db::preparedStmt("INSERT INTO warehouse_squad_item (accid, owner_charid, mate_id, itemid, quantity, signature, extra, from_charid) "
                                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2318,7 +2685,7 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                 {
                     throw StatementFailed("no item id");
                 }
-                rowId = id->get<uint32>("id");
+                rowId = store.craft ? *itemId : id->get<uint32>("id"); // (a craft row is named by its item)
 
                 XITROVE_FAULT(5, "generation");
                 gen = bumpGeneration(view.accid, PChar->id);
@@ -2446,12 +2813,12 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
     if (partial)
     {
         PItem->setQuantity(remaining);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(xi::Container::Inventory, static_cast<uint8>(*slot), remaining);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(source, static_cast<uint8>(*slot), remaining);
     }
     else
     {
         auto removed = PInventory->RemoveItem(static_cast<uint8>(*slot));
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, xi::Container::Inventory, static_cast<uint8>(*slot));
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, source, static_cast<uint8>(*slot));
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
         // no luautils::OnItemDrop: the item did not drop, it went into storage (and items with one are refused)
     }
@@ -2474,11 +2841,111 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
 // Withdrawal
 // ---------------------------------------------------------------------------------------------------------------------
 
+// ---- Rare items in a fight (2026-12-28, owner: "as long as you cannot do anything in a fight you could not have done
+// otherwise"). A character can carry one of a Rare item, so a fight has room for one: the trove gives no second one while
+// the fight lasts, whether the first came from the trove or from the bags. Everything else is free: it could have been
+// carried. The fight is over when nothing has gone for the character for FightEnds (leaving a fight for a moment does not
+// make a new one), or when it changes area.
+constexpr auto FightEnds = 10s;
+
+struct Fight
+{
+    std::unordered_set<uint16> rares;
+    timer::time_point          last;
+};
+
+std::map<uint32, Fight> fights; // by character; only those that used a Rare item in one
+
+auto fightOf(CCharEntity* PChar) -> Fight*
+{
+    const auto found = fights.find(PChar->id);
+    if (found == fights.end())
+    {
+        return nullptr;
+    }
+    if (inCombat(PChar))
+    {
+        found->second.last = timer::now();
+    }
+    else if (timer::now() - found->second.last > FightEnds)
+    {
+        fights.erase(found);
+        return nullptr;
+    }
+    return &found->second;
+}
+
+void noteRareUse(CCharEntity* PChar, const CItem* PItem)
+{
+    if (PChar == nullptr || PItem == nullptr || PItem->isType(ITEM_EQUIPMENT) || !PItem->hasFlag(xi::ItemFlag::Rare))
+    {
+        return;
+    }
+    if (auto* fight = fightOf(PChar); fight != nullptr)
+    {
+        fight->rares.insert(PItem->getID());
+    }
+    else if (inCombat(PChar))
+    {
+        fights[PChar->id] = Fight{ { PItem->getID() }, timer::now() };
+    }
+}
+
+enum class TakeFor : uint8
+{
+    Inventory, // an ordinary withdrawal
+    Use,       // (2026-12-28) one of it into the inventory, and used at once: "use" in params, op 'take'
+    Discard,   // (2026-12-28) thrown away: nothing reaches the inventory, op 'toss'
+};
+
+// May this character use the item on itself now? "" = yes. The game's own checks, before anything leaves the trove (and
+// again by the game when the use begins).
+auto useBlock(CCharEntity* PChar, CItem* PItem) -> std::string
+{
+    auto* PUsable = dynamic_cast<CItemUsable*>(PItem);
+    if (PUsable == nullptr || !PItem->isType(ITEM_USABLE) || PItem->isType(ITEM_EQUIPMENT) || (PUsable->getValidTarget() & xi::TargetType::Self) != xi::TargetType::Self)
+    {
+        return "nouse";
+    }
+    if (PChar->inMogHouse() || PChar->PAI->IsUntargetable())
+    {
+        return "state";
+    }
+    // a match may bar a player's own items (as the game's item use packet, 0x037, does)
+    if (PChar->conflictEntry != nullptr)
+    {
+        const auto* instance = PChar->conflictEntry->GetInstance();
+        if (instance->GetSettings().restrictNormalItems && instance->IsActive())
+        {
+            return "noeffect";
+        }
+    }
+    auto* PController = dynamic_cast<CPlayerController*>(PChar->PAI->GetController());
+    if (PController == nullptr || !PController->canAct())
+    {
+        return "busy";
+    }
+    if (PItem->hasFlag(xi::ItemFlag::Rare))
+    {
+        if (const auto* fight = fightOf(PChar); fight != nullptr && fight->rares.contains(PItem->getID()))
+        {
+            return "rareused";
+        }
+    }
+    if (std::get<0>(luautils::OnItemCheck(PChar, PItem, PChar)) != 0)
+    {
+        return "noeffect"; // (full HP, medicated, ...)
+    }
+    return "";
+}
+
 // (squad bags) mateArg as in apiPut: nil / 0 = the trove; a squad mate's id = out of that mate's bag ("btake").
 auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object rowIdArg, sol::object itemIdArg, sol::object qtyArg,
-             sol::object mateArg = sol::lua_nil) -> sol::table
+             sol::object mateArg = sol::lua_nil, TakeFor purpose = TakeFor::Inventory) -> sol::table
 {
-    auto* PChar = toChar(player);
+    auto*      PChar   = toChar(player);
+    const bool toUse   = purpose == TakeFor::Use;
+    const bool discard = purpose == TakeFor::Discard;
 
     if (const auto code = eligibility(PChar); !code.empty())
     {
@@ -2490,7 +2957,7 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     const auto rowId  = toUInt(rowIdArg, 1, 0xFFFFFFFF);
     const auto itemId = toUInt(itemIdArg, 1, 0xFFFE);
     const auto qty    = toUInt(qtyArg, 1, 0xFFFFFFFF);
-    if (!reqid || !validReqId(*reqid) || !rowId || !itemId || !qty)
+    if (!reqid || !validReqId(*reqid) || !rowId || !itemId || !qty || (toUse && *qty != 1))
     {
         return refuse("badreq");
     }
@@ -2506,9 +2973,17 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     {
         return refuse(code);
     }
-    const std::string op = store.mate != 0 ? "btake" : "take";
+    if (purpose != TakeFor::Inventory && (store.mate != 0 || (toUse && store.craft)))
+    {
+        return refuse("badreq"); // (a mate's bag is the mate's; materials are not used)
+    }
+    const std::string op = discard ? "toss" : store.mate != 0 || store.craft ? "btake" : "take";
 
-    const auto params = store.mate != 0
+    const auto params = purpose != TakeFor::Inventory
+                            ? fmt::format("{}|actor={}|bag={}|row={}|item={}|qty={}", toUse ? "use" : "toss", PChar->id, store.craft ? "craft" : "0", *rowId, *itemId, *qty)
+                        : store.craft
+                            ? fmt::format("btake|actor={}|bag=craft|row={}|item={}|qty={}", PChar->id, *rowId, *itemId, *qty)
+                        : store.mate != 0
                             ? fmt::format("btake|actor={}|bag={}|row={}|item={}|qty={}", PChar->id, store.mate, *rowId, *itemId, *qty)
                             : fmt::format("take|actor={}|row={}|item={}|qty={}", PChar->id, *rowId, *itemId, *qty);
 
@@ -2532,7 +3007,7 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     {
         return refuse(view.lockState);
     }
-    if (const auto code = transferBlock(PChar); !code.empty())
+    if (const auto code = transferBlock(PChar, toUse); !code.empty())
     {
         return refuse(code);
     }
@@ -2540,6 +3015,8 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     // the stored stack, owned by this account (another account's row id answers like a missing one)
     const auto stored = db::preparedStmt(db::selected(store.mate != 0
                                                           ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL")
+                                                      : store.craft
+                                                          ? db::Query("SELECT itemid, quantity, '' AS signature, UNHEX(REPEAT('00', 24)) AS extra FROM warehouse_craft WHERE itemid = ? AND accid = ? AND ? = 0 AND owner = ?")
                                                           : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ?")),
                                          *rowId,
                                          view.accid,
@@ -2578,22 +3055,29 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
         return refuse("unknown"); // no template any more: the row stays as it is
     }
     const bool partial = *qty < storedQty;
-    if (const auto code = itemPolicy(PItem.get(), partial); !code.empty())
+    if (const auto code = itemPolicy(PItem.get(), partial && !store.craft); !code.empty()) // (craft: only plain pieces, as in apiPut)
     {
         return refuse(code); // refused now (a server update changed the item?): the row stays as it is
     }
-    if (*qty > PItem->getStackSize())
+    if (!discard && *qty > PItem->getStackSize())
     {
         return refuse("stack"); // never a stack above the current template's size (stack switch)
     }
-    if (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, storedItem))
+    if (!discard && PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, storedItem))
     {
         return refuse("rare");
+    }
+    if (toUse)
+    {
+        if (const auto code = useBlock(PChar, PItem.get()); !code.empty())
+        {
+            return refuse(code);
+        }
     }
 
     auto* PInventory = PChar->getStorage(xi::Container::Inventory);
     uint8 target     = 0;
-    for (uint8 i = 1; i <= PInventory->GetSize(); ++i)
+    for (uint8 i = 1; i <= PInventory->GetSize() && !discard; ++i)
     {
         if (PInventory->GetItem(i) == nullptr)
         {
@@ -2601,7 +3085,7 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
             break;
         }
     }
-    if (target == 0)
+    if (target == 0 && !discard)
     {
         return refuse("invfull");
     }
@@ -2626,6 +3110,8 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
                 XITROVE_FAULT(2, "item row lock");
                 const auto row = must(db::preparedStmt(db::selected(store.mate != 0
                                                                         ? db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL FOR UPDATE")
+                                                                    : store.craft
+                                                                        ? db::Query("SELECT itemid, quantity, '' AS signature, UNHEX(REPEAT('00', 24)) AS extra FROM warehouse_craft WHERE itemid = ? AND accid = ? AND ? = 0 AND owner = ? FOR UPDATE")
                                                                         : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? FOR UPDATE")),
                                                        *rowId,
                                                        view.accid,
@@ -2645,7 +3131,9 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
                 XITROVE_FAULT(3, "item row");
                 if (!partial)
                 {
-                    mustAffect(db::preparedStmt(db::selected(store.mate != 0
+                    mustAffect(db::preparedStmt(db::selected(store.craft
+                                                                 ? db::Query("DELETE FROM warehouse_craft WHERE itemid = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")
+                                                             : store.mate != 0
                                                                  ? db::Query("DELETE FROM warehouse_squad_item WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL AND quantity = ?")
                                                                  : db::Query("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")),
                                                 *rowId,
@@ -2658,7 +3146,9 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
                 }
                 else
                 {
-                    mustAffect(db::preparedStmt(db::selected(store.mate != 0
+                    mustAffect(db::preparedStmt(db::selected(store.craft
+                                                                 ? db::Query("UPDATE warehouse_craft SET quantity = ? WHERE itemid = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")
+                                                             : store.mate != 0
                                                                  ? db::Query("UPDATE warehouse_squad_item SET quantity = ? WHERE id = ? AND accid = ? AND mate_id = ? AND ? IS NOT NULL AND quantity = ?")
                                                                  : db::Query("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND ? = 0 AND owner = ? AND quantity = ?")),
                                                 left,
@@ -2673,20 +3163,23 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
 
                 // a row already in that slot means the database and memory disagree: duplicate key, nothing happens
                 XITROVE_FAULT(4, "inventory");
-                const auto inserted = db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, ?, ?)",
-                                                       PChar->id,
-                                                       target,
-                                                       storedItem,
-                                                       *qty,
-                                                       signature,
-                                                       extra);
-                if (!inserted || inserted->rowsAffected() != 1)
+                if (!discard) // (thrown away: no inventory changes, so no token either, as for an auction listing)
                 {
-                    throw Refusal("sync");
-                }
+                    const auto inserted = db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, ?, ?)",
+                                                           PChar->id,
+                                                           target,
+                                                           storedItem,
+                                                           *qty,
+                                                           signature,
+                                                           extra);
+                    if (!inserted || inserted->rowsAffected() != 1)
+                    {
+                        throw Refusal("sync");
+                    }
 
-                XITROVE_FAULT(5, "generation");
-                gen = bumpGeneration(view.accid, PChar->id);
+                    XITROVE_FAULT(5, "generation");
+                    gen = bumpGeneration(view.accid, PChar->id);
+                }
 
                 XITROVE_FAULT(6, "revision");
                 mustAffect(db::preparedStmt("UPDATE warehouse_account SET rev = rev + 1 WHERE accid = ?", view.accid), 1, "revision");
@@ -2781,6 +3274,18 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     }
 #endif
 
+    if (discard)
+    {
+        forgetStock(store.mate);
+        ShowInfoFmt("[XITrove] {} discarded {} x item {} from the {}", PChar->getName(), *qty, storedItem, store.craft ? "craft storage" : "trove");
+        sol::table out = resultTable(result);
+        out["ok"]      = true;
+        out["code"]    = "ok";
+        out["op"]      = op;
+        out["replay"]  = false;
+        return out;
+    }
+
     // known committed: the item goes into the slot its row was written to
     if (PInventory->GetItem(target) != nullptr || PInventory->InsertItem(std::move(PItem), target) != target)
     {
@@ -2800,6 +3305,390 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     out["ok"]      = true;
     out["code"]    = "ok";
     out["op"]      = op;
+    out["replay"]  = false;
+    if (toUse)
+    {
+        // the game's own use, as if the player had picked it in the inventory: its cast time, its interruption, its
+        // checks. Should it not begin, the item simply stays in the inventory.
+        out["started"] = PChar->PAI->UseItem(EntityId(PChar), std::to_underlying(xi::Container::Inventory), target);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Auction house from the trove (2026-12-14, silenthill27 "sell en masse from xitrove"; Hurami: "auction house listing,
+// cover any item"; wildthing gave permission)
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// XiTroveAhPrice(player, itemId) -> the prices the window suggests: the median of the item's last ten sales on this
+// world's auction house (single and stack apart), less a tenth so the market picks them up quickly. 0 = no sale known.
+// Nothing is written.
+//
+// XiTroveList(player, scope, reqid, rowId, itemId, qty, priceSingle, priceStack) -> puts ONE whole trove row up on the
+// auction house as this character: full stacks as stack listings (priceStack), the rest as single listings
+// (priceSingle). Only rows of the account's own trove (never a squad bag), plain (no signature, 24 zero bytes: the
+// auction house keeps no data of an item), of an item the auction house takes (a category, not NoAuction), whole rows
+// only, at most MaxListings listings. Conventions as take: every check before, then in one transaction the account
+// lock (openAccount), the row again FOR UPDATE, its delete, the auction rows, the revision, and the witness last.
+// Nothing in the server's memory changes (no character, no inventory), so no generation token is drawn (gen 0, like
+// a merge). The gil comes as for any listing of the player's: when it sells.
+// (2026-12-18) With CraftMate as the last argument the pieces come out of the craft storage: the row is the item id, and
+// any part of the total may go up, at most MaxListings listings a request.
+constexpr uint32 MaxListings  = 99;
+constexpr uint32 MaxListPrice = 999999999;
+
+auto apiAhPrice(CLuaBaseEntity* player, sol::object itemIdArg) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    const auto itemId = toUInt(itemIdArg, 1, 0xFFFE);
+    if (!itemId)
+    {
+        return refuse("badreq");
+    }
+
+    const Extra noExtra{};
+    const auto PItem = hydrate(static_cast<uint16>(*itemId), 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return refuse("unknown");
+    }
+
+    auto suggest = [&](int stack) -> std::optional<uint32>
+    {
+        const auto rset = db::preparedStmt("SELECT sale FROM auction_house WHERE itemid = ? AND stack = ? AND sale > 0 ORDER BY sell_date DESC LIMIT 10",
+                                           *itemId,
+                                           stack);
+        if (!rset)
+        {
+            return std::nullopt;
+        }
+        std::vector<uint32> sales;
+        while (rset->next())
+        {
+            sales.push_back(rset->get<uint32>("sale"));
+        }
+        if (sales.empty())
+        {
+            return 0u;
+        }
+        std::sort(sales.begin(), sales.end());
+        const uint64 median = sales[sales.size() / 2];
+        return static_cast<uint32>(std::max<uint64>(1, median * 9 / 10));
+    };
+
+    const auto single = suggest(0);
+    const auto stack  = suggest(1);
+    if (!single || !stack)
+    {
+        return refuse("busy");
+    }
+
+    sol::table out  = ::lua.create_table();
+    out["ok"]       = true;
+    out["code"]     = "ok";
+    out["single"]   = *single;
+    out["stack"]    = PItem->getStackSize() > 1 ? *stack : 0;
+    out["size"]     = PItem->getStackSize();
+    out["listable"] = PItem->getAHCat() != 0 && !PItem->hasFlag(xi::ItemFlag::NoAuction);
+    return out;
+}
+
+auto apiList(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object rowIdArg, sol::object itemIdArg, sol::object qtyArg,
+             sol::object priceSingleArg, sol::object priceStackArg, sol::object placeArg) -> sol::table
+{
+    auto* PChar = toChar(player);
+
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    // (2026-12-14, Discord Zerikferil: "HC players can post things on the AH straight from the trove") Iron, Steel and
+    // Silver have no auction house: not from the trove either. Randomized (4) is not hardcore and keeps it.
+    if (const auto mode = PChar->getCharVar(HardcoreVar); mode >= 1 && mode <= 3)
+    {
+        return refuse("hardcore");
+    }
+
+    const auto scope       = toText(scopeArg);
+    const auto reqid       = toText(reqidArg);
+    const auto rowId       = toUInt(rowIdArg, 1, 0xFFFFFFFF);
+    const auto itemId      = toUInt(itemIdArg, 1, 0xFFFE);
+    const auto qty         = toUInt(qtyArg, 1, 0xFFFFFFFF);
+    const auto priceSingle = toUInt(priceSingleArg, 0, MaxListPrice);
+    const auto priceStack  = toUInt(priceStackArg, 0, MaxListPrice);
+    if (!reqid || !validReqId(*reqid) || !rowId || !itemId || !qty || !priceSingle || !priceStack)
+    {
+        return refuse("badreq");
+    }
+
+    // (2026-12-18, Discord Miraglyth) the craft storage: its row is the item id, and a part of the total may go up
+    const bool craft = placeArg.valid() && placeArg.get_type() != sol::type::lua_nil;
+    if (craft && toUInt(placeArg, 0, 0xFFFFFFFF) != std::optional<uint32>(CraftMate))
+    {
+        return refuse("badreq");
+    }
+    if (craft && !craftAvailable)
+    {
+        return refuse("nocraft");
+    }
+
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    const auto params = fmt::format("list|actor={}|row={}|item={}|qty={}|p1={}|ps={}", PChar->id, *rowId, *itemId, *qty, *priceSingle, *priceStack) + (craft ? "|bag=craft|" : "");
+
+    if (!scope || !scopeMatches(PChar->id, *scope))
+    {
+        return refuse("epoch");
+    }
+
+    const auto earlier = findRequest(view.accid, *reqid);
+    if (!earlier)
+    {
+        return refuse("busy");
+    }
+    if (earlier->found)
+    {
+        return answerEarlier(*earlier, params);
+    }
+
+    if (!view.lockState.empty())
+    {
+        return refuse(view.lockState);
+    }
+    if (const auto code = transferBlock(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    const auto stored = db::preparedStmt(db::selected(craft ? db::Query("SELECT itemid, quantity, '' AS signature, UNHEX(REPEAT('00', 24)) AS extra FROM warehouse_craft WHERE itemid = ? AND accid = ? AND owner = ?")
+                                                           : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ?")),
+                                         *rowId,
+                                         view.accid,
+                                         view.owner);
+    if (!stored)
+    {
+        return refuse("busy");
+    }
+    if (!stored->next())
+    {
+        return refuse("gone");
+    }
+    const auto storedItem = stored->get<uint16>("itemid");
+    const auto storedQty  = stored->get<uint32>("quantity");
+    const auto signature  = stored->get<std::string>("signature");
+    const auto extraBytes = rawExtraOf(stored);
+    if (storedItem != *itemId)
+    {
+        return refuse("stale");
+    }
+    if (craft ? *qty > storedQty : *qty != storedQty)
+    {
+        return refuse("qty"); // whole rows only (of the trove)
+    }
+    const uint32 left = storedQty - *qty;
+    bool plain = signature.empty() && extraBytes.size() == ExtraSize &&
+                 std::all_of(extraBytes.begin(), extraBytes.end(), [](char c)
+                             { return c == 0; });
+    // (2026-12-15, Discord Jaymz: a Mighty Ring at 50/50 charges could not be put up) a charged item's own data holds its
+    // charges, so it is never all zero. As at the auction counter (auctionutils isPartiallyUsed), one with every charge
+    // left may go up: the buyer gets a full one, which is what the auction house hands out anyway.
+    if (!plain && signature.empty() && extraBytes.size() == ExtraSize)
+    {
+        Extra stored{};
+        std::memcpy(stored.data(), extraBytes.data(), ExtraSize);
+        if (auto PCharged = hydrate(storedItem, 1, "", stored); PCharged != nullptr && PCharged->isSubType(ITEM_CHARGED))
+        {
+            const auto* PUsable = dynamic_cast<CItemUsable*>(PCharged.get());
+            plain = PUsable != nullptr && PUsable->getCurrentCharges() >= PUsable->getMaxCharges();
+        }
+    }
+    if (!plain)
+    {
+        return refuse("noauction"); // the auction house keeps no signature and no data of an item
+    }
+
+    const Extra noExtra{};
+    auto PItem = hydrate(storedItem, 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return refuse("unknown");
+    }
+    if (const auto code = itemPolicy(PItem.get(), false); !code.empty())
+    {
+        return refuse(code);
+    }
+    if (PItem->getAHCat() == 0 || PItem->hasFlag(xi::ItemFlag::NoAuction) || PItem->hasFlag(xi::ItemFlag::Exclusive))
+    {
+        return refuse("noauction");
+    }
+
+    const uint32 size    = std::max<uint32>(1, PItem->getStackSize());
+    const uint32 stacks  = (size > 1 && *priceStack > 0) ? *qty / size : 0;
+    const uint32 singles = *qty - stacks * size;
+    if ((stacks > 0 && *priceStack == 0) || (singles > 0 && *priceSingle == 0))
+    {
+        return refuse("price");
+    }
+    if (stacks + singles > MaxListings)
+    {
+        return refuse("toomany");
+    }
+
+    uint64                    rev = 0;
+    std::string               result;
+    std::optional<FenceIssue> fenceIssue;
+    bool                      witnessSent = false;
+    const uint32              now         = earth_time::timestamp();
+    const auto                sellerName  = PChar->getName();
+
+    TxOutcome outcome = TxOutcome::NotCommitted;
+    try
+    {
+        outcome = runTransaction(
+            [&]
+            {
+                openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
+
+                const auto row = must(db::preparedStmt(db::selected(craft ? db::Query("SELECT itemid, quantity, '' AS signature, UNHEX(REPEAT('00', 24)) AS extra FROM warehouse_craft WHERE itemid = ? AND accid = ? AND owner = ? FOR UPDATE")
+                                                                         : db::Query("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? FOR UPDATE")),
+                                                       *rowId,
+                                                       view.accid,
+                                                       view.owner),
+                                      "item row lock");
+                if (!row->next())
+                {
+                    throw Refusal("gone");
+                }
+                if (row->get<uint16>("itemid") != storedItem || row->get<uint32>("quantity") != storedQty ||
+                    row->get<std::string>("signature") != signature || rawExtraOf(row) != extraBytes)
+                {
+                    throw Refusal("stale");
+                }
+
+                if (left > 0)
+                {
+                    mustAffect(db::preparedStmt("UPDATE warehouse_craft SET quantity = ? WHERE itemid = ? AND accid = ? AND owner = ? AND quantity = ?", left, *rowId, view.accid, view.owner, storedQty), 1, "craft update");
+                }
+                else
+                {
+                    mustAffect(db::preparedStmt(db::selected(craft ? db::Query("DELETE FROM warehouse_craft WHERE itemid = ? AND accid = ? AND owner = ? AND quantity = ?")
+                                                                   : db::Query("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? AND quantity = ?")),
+                                                *rowId,
+                                                view.accid,
+                                                view.owner,
+                                                storedQty),
+                               1,
+                               "item delete");
+                }
+
+                for (uint32 i = 0; i < stacks + singles; ++i)
+                {
+                    const bool isStack = i < stacks;
+                    mustAffect(db::preparedStmt("INSERT INTO auction_house (itemid, stack, seller, seller_name, date, price) VALUES (?, ?, ?, ?, ?, ?)",
+                                                storedItem,
+                                                isStack ? 1 : 0,
+                                                PChar->id,
+                                                sellerName,
+                                                now,
+                                                isStack ? *priceStack : *priceSingle),
+                               1,
+                               "auction listing");
+                }
+
+                mustAffect(db::preparedStmt("UPDATE warehouse_account SET rev = rev + 1 WHERE accid = ?", view.accid), 1, "revision");
+                const auto revRow = must(db::preparedStmt("SELECT rev FROM warehouse_account WHERE accid = ?", view.accid), "revision read");
+                if (!revRow->next())
+                {
+                    throw StatementFailed("no revision");
+                }
+                rev = revRow->get<uint64>("rev");
+
+                result = fmt::format("row={}|slot=0|qty={}|left={}|rev={}|stacks={}|singles={}", *rowId, *qty, left, rev, stacks, singles);
+
+                witnessSent = true;
+                mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
+                                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                            view.accid,
+                                            PChar->id,
+                                            *reqid,
+                                            "list",
+                                            params,
+                                            result,
+                                            *rowId,
+                                            0,
+                                            storedItem,
+                                            *qty,
+                                            signature,
+                                            noExtra,
+                                            0,
+                                            rev),
+                           1,
+                           "witness");
+            },
+            true);
+    }
+    catch (const ReplayFound&)
+    {
+        ensureNoOpenTransaction(PChar);
+        const auto logged = findRequest(view.accid, *reqid);
+        if (logged && logged->found)
+        {
+            return answerEarlier(*logged, params);
+        }
+        return refuse("busy");
+    }
+    catch (const Refusal& refusal)
+    {
+        ensureNoOpenTransaction(PChar);
+        if (fenceIssue)
+        {
+            persistLock(view.accid, fenceIssue->state, fenceIssue->detail);
+        }
+        return refuse(refusal.code);
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] auction listing {} by {} failed{}: {}", *reqid, PChar->getName(), witnessSent ? " at the witness" : "", e.what());
+        ensureNoOpenTransaction(PChar);
+        return refuse("db");
+    }
+
+    if (outcome == TxOutcome::Unsafe)
+    {
+        failClosed(PChar, fmt::format("auction listing {}: the connection's transaction state is unknown after a failed START TRANSACTION", *reqid));
+        return refuse("halted");
+    }
+    if (outcome == TxOutcome::NotCommitted)
+    {
+        return refuse("db");
+    }
+    if (outcome == TxOutcome::Unknown)
+    {
+        const auto committed = resolveOutcome(PChar, view.accid, *reqid, params);
+        if (!committed)
+        {
+            return refuse("halted");
+        }
+        if (!*committed)
+        {
+            return refuse("db");
+        }
+    }
+
+    sol::table out = resultTable(result);
+    out["ok"]      = true;
+    out["code"]    = "ok";
+    out["op"]      = "list";
     out["replay"]  = false;
     return out;
 }
@@ -3278,14 +4167,14 @@ auto apiBagMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidA
     from.capacity = to.capacity = view.capacity;
     if (*fromId != 0)
     {
-        if (const auto code = bagStore(PChar, *fromId, from); !code.empty())
+        if (const auto code = bagStore(PChar, view, *fromId, from); !code.empty())
         {
             return refuse(code);
         }
     }
     if (*toId != 0)
     {
-        if (const auto code = bagStore(PChar, *toId, to); !code.empty())
+        if (const auto code = bagStore(PChar, view, *toId, to); !code.empty())
         {
             return refuse(code);
         }
@@ -3573,7 +4462,7 @@ auto apiBagUse(CLuaBaseEntity* player, sol::object mateArg, sol::object itemIdAr
         return refuse(view.lockState);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mate, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mate, store); !code.empty())
     {
         return refuse(code);
     }
@@ -3738,7 +4627,7 @@ auto apiBagAdd(CLuaBaseEntity* player, sol::object mateArg, sol::object itemIdAr
         return refuse(view.lockState);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mate, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mate, store); !code.empty())
     {
         return refuse(code);
     }
@@ -3902,7 +4791,7 @@ auto apiBagInfo(CLuaBaseEntity* player, sol::object mateArg) -> sol::table
         return refuse(code);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mate, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mate, store); !code.empty())
     {
         return refuse(code);
     }
@@ -4249,6 +5138,76 @@ void recruitStillOffline(const RecruitView& r)
     }
 }
 
+// (2026-12-21, owner: "the squad bag should be the mate's own inventory") A CALLED recruit. While it is logged in its
+// items live in memory, as the player's own do, and a transfer goes the way a deposit or a withdrawal goes for the
+// player: the rows change in the transaction, and once it is known committed memory follows. Its own state must allow
+// it (as transferBlock for the player): never while it fights ("rcombat") or is busy ("rbusy": casting, using an item,
+// trading, dead, in an event...). A piece it wears is taken off before it leaves. Nothing reaches it by packet: a bot
+// player has no client; its own code reads its containers.
+// -> the recruit's character in memory, or nullptr while it is not logged in (or on its way in or out)
+auto liveRecruit(const RecruitView& r) -> CCharEntity*
+{
+    if (!r.out)
+    {
+        return nullptr;
+    }
+    return zoneutils::GetChar(r.charid);
+}
+
+// "" = a called recruit may have its things changed now
+auto liveBlock(CCharEntity* PBot) -> std::string
+{
+    const auto code = transferBlock(PBot);
+    if (code.empty())
+    {
+        return "";
+    }
+    return code == "combat" ? "rcombat" : "rbusy";
+}
+
+// The recruit, offline or called, at the start of a transfer: "" = go on; PBot is set when it is called.
+auto recruitReady(const RecruitView& r, CCharEntity*& PBot) -> std::string
+{
+    PBot = nullptr;
+    if (!r.out)
+    {
+        return "";
+    }
+    PBot = liveRecruit(r);
+    if (PBot == nullptr)
+    {
+        return "out"; // a session row but no character in a zone: on its way in or out
+    }
+    return liveBlock(PBot);
+}
+
+// Inside a transfer: still the same as at its start (offline, or the same character in memory).
+void recruitStillSame(const RecruitView& r, CCharEntity* PBot)
+{
+    if (PBot == nullptr)
+    {
+        recruitStillOffline(r);
+        return;
+    }
+    if (zoneutils::GetChar(r.charid) != PBot)
+    {
+        throw Refusal("out");
+    }
+}
+
+// The equipment slot a called recruit wears this very item in, or -1.
+auto liveWornSlot(CCharEntity* PBot, const CItem* PItem) -> int
+{
+    for (uint8 s = 0; s < 16; ++s)
+    {
+        if (PBot->getEquip(static_cast<SLOTTYPE>(s)) == PItem)
+        {
+            return s;
+        }
+    }
+    return -1;
+}
+
 // A row id's container and slot; false when it does not name one of the recruit's eight containers.
 auto recruitSlotOf(uint32 rowId, uint8& location, uint8& slot) -> bool
 {
@@ -4277,8 +5236,9 @@ auto charExtraOf(const std::string& raw) -> std::optional<Extra>
     return blobToExtra(raw);
 }
 
-// Inside the transaction: the first free slot of one of its containers (its rows locked); 0 = full.
-auto recruitFreeSlot(uint32 charid, const RecruitBag& bag) -> uint8
+// Inside the transaction: the first free slot of one of its containers (its rows locked); 0 = full. A called recruit's
+// slot must be free in memory as well (and within its container there).
+auto recruitFreeSlot(uint32 charid, const RecruitBag& bag, CCharEntity* PBot = nullptr) -> uint8
 {
     if (bag.size == 0)
     {
@@ -4290,39 +5250,91 @@ auto recruitFreeSlot(uint32 charid, const RecruitBag& bag) -> uint8
     {
         used[rset->get<uint32>("slot") & 0xFF] = true;
     }
+    CItemContainer* PLive = PBot != nullptr ? PBot->getStorage(static_cast<xi::Container>(bag.location)) : nullptr;
+    if (PBot != nullptr && PLive == nullptr)
+    {
+        return 0;
+    }
     for (uint32 s = 1; s <= bag.size; ++s)
     {
-        if (!used[s])
+        if (used[s])
         {
-            return static_cast<uint8>(s);
+            continue;
         }
+        if (PLive != nullptr && (s > PLive->GetSize() || PLive->GetItem(static_cast<uint8>(s)) != nullptr))
+        {
+            continue;
+        }
+        return static_cast<uint8>(s);
     }
     return 0;
 }
 
 // Where an item goes in a recruit: a piece of gear that does not stack into the first wardrobe with room, else (and
 // everything else: food, medicines, ammunition, tools) into its inventory. Slot 0 = no room.
-auto recruitPlace(const RecruitView& r, const CItem* PItem) -> std::pair<uint8, uint8>
+auto recruitPlace(const RecruitView& r, const CItem* PItem, CCharEntity* PBot = nullptr) -> std::pair<uint8, uint8>
 {
     const bool gear = (PItem->isType(ITEM_EQUIPMENT) || PItem->isType(ITEM_WEAPON)) && PItem->getStackSize() <= 1;
     if (gear)
     {
         for (std::size_t i = 1; i < r.bags.size(); ++i)
         {
-            if (const auto slot = recruitFreeSlot(r.charid, r.bags[i]); slot != 0)
+            if (const auto slot = recruitFreeSlot(r.charid, r.bags[i], PBot); slot != 0)
             {
                 return { r.bags[i].location, slot };
             }
         }
     }
-    return { r.bags[0].location, recruitFreeSlot(r.charid, r.bags[0]) };
+    return { r.bags[0].location, recruitFreeSlot(r.charid, r.bags[0], PBot) };
 }
 
 // Inside the transaction: a Rare item the recruit holds already (any of its containers) cannot be given again.
-auto recruitHas(uint32 charid, uint16 itemId) -> bool
+auto recruitHas(uint32 charid, uint16 itemId, CCharEntity* PBot = nullptr) -> bool
 {
+    if (PBot != nullptr && charutils::HasItem(PBot, itemId))
+    {
+        return true;
+    }
     const auto rset = must(db::preparedStmt("SELECT COUNT(*) AS n FROM char_inventory WHERE charid = ? AND itemId = ?", charid, itemId), "recruit has");
     return rset->next() && rset->get<uint32>("n") > 0;
+}
+
+// After a known commit: a called recruit's container takes the item into the slot the transaction gave it.
+auto liveInsert(CCharEntity* PBot, uint8 location, uint8 slot, std::unique_ptr<CItem> PItem) -> bool
+{
+    auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+    if (PCont == nullptr || PItem == nullptr || PCont->GetItem(slot) != nullptr)
+    {
+        return false;
+    }
+    return PCont->InsertItem(std::move(PItem), slot) == slot;
+}
+
+// After a known commit: `qty` of the stack in a called recruit's slot leave it (all of it: the item itself).
+auto liveRemove(CCharEntity* PBot, uint8 location, uint8 slot, const CItem* PItem, uint32 had, uint32 qty) -> bool
+{
+    auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+    if (PCont == nullptr || PCont->GetItem(slot) != PItem || PItem->getQuantity() != had)
+    {
+        return false;
+    }
+    if (qty < had)
+    {
+        PCont->GetItem(slot)->setQuantity(had - qty);
+        return true;
+    }
+    return PCont->RemoveItem(slot) != nullptr;
+}
+
+// Before the claim: a piece the called recruit wears comes off (its equipment, look and stats as the game takes it off).
+void liveTakeOff(CCharEntity* PBot, const CItem* PItem)
+{
+    const auto worn = liveWornSlot(PBot, PItem);
+    if (worn >= 0)
+    {
+        charutils::UnequipItem(PBot, static_cast<uint8>(worn));
+        charutils::SaveCharEquip(PBot);
+    }
 }
 
 // Inside the transaction: one stack into a free slot of the recruit (a stale equipment row for that slot goes first).
@@ -4416,7 +5428,10 @@ auto apiRecruitInfo(CLuaBaseEntity* player, sol::object botArg) -> sol::table
         capacity += bag.size;
     }
 
-    const auto block = !view.lockState.empty() ? view.lockState : (r.out ? std::string("out") : transferBlock(PChar));
+    // (2026-12-21) a called recruit's bags may change too, unless its own state stops it (rcombat, rbusy)
+    CCharEntity* PBot      = nullptr;
+    const auto   botBlock  = recruitReady(r, PBot);
+    const auto   block     = !view.lockState.empty() ? view.lockState : (!botBlock.empty() ? botBlock : transferBlock(PChar));
 
     sol::table out     = ::lua.create_table();
     out["ok"]          = true;
@@ -4626,8 +5641,9 @@ auto apiRecruitStock(CLuaBaseEntity* player, sol::object botArg) -> sol::table
 }
 
 // The player's inventory -> the recruit. As a deposit (apiPut) in every step; the stack goes into one of its slots.
+// sourceArg: where the stack comes from, as in apiPut (nil = the inventory, else the Mog Satchel, Sack or Case).
 auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object botArg, sol::object slotArg, sol::object itemIdArg, sol::object qtyArg,
-                   sol::object fpArg) -> sol::table
+                   sol::object fpArg, sol::object sourceArg = sol::lua_nil) -> sol::table
 {
     auto* PChar = toChar(player);
     if (const auto code = eligibility(PChar); !code.empty())
@@ -4635,7 +5651,13 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
         return refuse(code);
     }
 
-    auto*      PInventory = PChar->getStorage(xi::Container::Inventory);
+    xi::Container source{};
+    if (const auto code = depositSource(PChar, sourceArg, source); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto from       = static_cast<uint8>(source);
+    auto*      PInventory = PChar->getStorage(source);
     const auto scope      = toText(scopeArg);
     const auto reqid      = toText(reqidArg);
     const auto slot       = toUInt(slotArg, 1, PInventory->GetSize());
@@ -4658,7 +5680,8 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
         return refuse(code);
     }
 
-    const auto params = fmt::format("rput|actor={}|bot={}|slot={}|item={}|qty={}|fp={}", PChar->id, r.charid, *slot, *itemId, *qty, *fp);
+    const auto params = fmt::format("rput|actor={}|bot={}|slot={}|item={}|qty={}|fp={}", PChar->id, r.charid, *slot, *itemId, *qty, *fp) +
+                        (from != 0 ? fmt::format("|from={}", from) : std::string());
     if (!scope || !scopeMatches(PChar->id, *scope))
     {
         return refuse("epoch");
@@ -4672,9 +5695,10 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     {
         return answerEarlier(*earlier, params);
     }
-    if (r.out)
+    CCharEntity* PBot = nullptr;
+    if (const auto code = recruitReady(r, PBot); !code.empty())
     {
-        return refuse("out");
+        return refuse(code);
     }
 
     if (!view.lockState.empty())
@@ -4712,7 +5736,7 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     }
 
     auto claim = ItemClaimTransaction::start(PChar);
-    if (!claim || claim->claimSlot(xi::Container::Inventory, static_cast<uint8>(*slot)) != PItem)
+    if (!claim || claim->claimSlot(source, static_cast<uint8>(*slot)) != PItem)
     {
         if (claim)
         {
@@ -4726,11 +5750,25 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     const uint32 remaining = before - *qty;
     const bool   rare      = PItem->hasFlag(xi::ItemFlag::Rare);
 
+    // (2026-12-21) a called recruit: the item it gets in memory, built as a login builds it from the row written below
+    std::unique_ptr<CItem> liveItem;
+    if (PBot != nullptr)
+    {
+        liveItem = hydrate(static_cast<uint16>(*itemId), *qty, signature, extra);
+        if (liveItem == nullptr)
+        {
+            claim->rollback();
+            return refuse("unknown");
+        }
+    }
+
     uint32                    gen = 0;
     uint64                    rev = 0;
     std::string               result;
     std::optional<FenceIssue> fenceIssue;
     bool                      witnessSent = false;
+    uint8                     location    = 0;
+    uint8                     target      = 0;
 
     TxOutcome outcome = TxOutcome::NotCommitted;
     try
@@ -4740,14 +5778,14 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
             {
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
-                recruitStillOffline(r);
+                recruitStillSame(r, PBot);
 
                 XITROVE_FAULT(2, "capacity");
-                if (rare && recruitHas(r.charid, static_cast<uint16>(*itemId)))
+                if (rare && recruitHas(r.charid, static_cast<uint16>(*itemId), PBot))
                 {
                     throw Refusal("rare");
                 }
-                const auto [location, target] = recruitPlace(r, PItem);
+                std::tie(location, target) = recruitPlace(r, PItem, PBot);
                 if (target == 0)
                 {
                     throw Refusal("full");
@@ -4756,8 +5794,9 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
                 XITROVE_FAULT(3, "inventory");
                 if (!partial)
                 {
-                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 PChar->id,
+                                                from,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -4767,11 +5806,12 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
                 else
                 {
                     mustAffect(db::preparedStmt("UPDATE char_inventory SET quantity = ?, extra = ?, signature = ? "
-                                                "WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                                                "WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 remaining,
                                                 PItem->m_extra,
                                                 signature,
                                                 PChar->id,
+                                                from,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -4892,15 +5932,21 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     if (partial)
     {
         PItem->setQuantity(remaining);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(xi::Container::Inventory, static_cast<uint8>(*slot), remaining);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(source, static_cast<uint8>(*slot), remaining);
     }
     else
     {
         auto removed = PInventory->RemoveItem(static_cast<uint8>(*slot));
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, xi::Container::Inventory, static_cast<uint8>(*slot));
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, source, static_cast<uint8>(*slot));
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
     }
     PChar->updateCharVarCache(GenVar, static_cast<int32>(gen));
+
+    if (PBot != nullptr && !liveInsert(PBot, location, target, std::move(liveItem)))
+    {
+        failClosed(PChar, fmt::format("recruit deposit {} committed but {}'s slot {}/{} could not take the item", *reqid, r.name, location, target));
+        return refuse("halted");
+    }
 
 #ifdef XITROVE_TEST_HOOKS
     ++testHooks.memoryApplies;
@@ -4961,9 +6007,10 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return answerEarlier(*earlier, params);
     }
-    if (r.out)
+    CCharEntity* PBot = nullptr;
+    if (const auto code = recruitReady(r, PBot); !code.empty())
     {
-        return refuse("out");
+        return refuse(code);
     }
     if (!view.lockState.empty())
     {
@@ -4983,11 +6030,11 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("gone");
     }
-    const auto storedItem = stored->get<uint16>("itemId");
-    const auto storedQty  = stored->get<uint32>("quantity");
-    const auto signature  = stored->get<std::string>("signature");
-    const auto extraBytes = rawExtraOf(stored);
-    const auto extraValid = charExtraOf(extraBytes);
+    const auto storedItem   = stored->get<uint16>("itemId");
+    const auto storedQty    = stored->get<uint32>("quantity");
+    const auto rowSignature = stored->get<std::string>("signature");
+    const auto extraBytes   = rawExtraOf(stored);
+    const auto extraValid   = charExtraOf(extraBytes);
     if (storedItem != *itemId)
     {
         return refuse("stale");
@@ -5000,10 +6047,30 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("corrupt");
     }
-    const Extra& extra = *extraValid;
+    std::string signature = rowSignature;
+    Extra       extra     = *extraValid;
     if (*qty > storedQty)
     {
         return refuse("qty");
+    }
+
+    // (2026-12-21) a called recruit: the very stack in memory, which may be newer than its row (its extra bytes)
+    CItem* PLive = nullptr;
+    if (PBot != nullptr)
+    {
+        auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+        PLive       = PCont != nullptr ? PCont->GetItem(from) : nullptr;
+        if (PLive == nullptr || PLive->getID() != storedItem || PLive->getQuantity() != storedQty)
+        {
+            return refuse("stale");
+        }
+        // (a piece it wears is marked busy: it comes off below, and must be free then)
+        if ((PLive->isBusy() && liveWornSlot(PBot, PLive) < 0) || itemInUse(PBot, PLive) || PLive->getCharPrice() != 0)
+        {
+            return refuse("rbusy");
+        }
+        signature = PLive->getSignature();
+        std::memcpy(extra.data(), PLive->m_extra, ExtraSize);
     }
     auto PItem = hydrate(storedItem, *qty, signature, extra);
     if (PItem == nullptr)
@@ -5039,6 +6106,16 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
         return refuse("invfull");
     }
 
+    // (a called recruit takes off what it wears of it before anything else: as the game takes off a piece)
+    if (PBot != nullptr)
+    {
+        liveTakeOff(PBot, PLive);
+        if (PLive->isBusy())
+        {
+            return refuse("rbusy");
+        }
+    }
+
     uint32                    gen = 0;
     uint64                    rev = 0;
     std::string               result;
@@ -5054,7 +6131,7 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
             {
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
-                recruitStillOffline(r);
+                recruitStillSame(r, PBot);
 
                 XITROVE_FAULT(2, "item row lock");
                 const auto row = must(db::preparedStmt("SELECT itemId, quantity, bazaar, signature, extra FROM char_inventory WHERE charid = ? AND location = ? AND slot = ? FOR UPDATE",
@@ -5066,7 +6143,7 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 {
                     throw Refusal("gone");
                 }
-                if (row->get<uint16>("itemId") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != signature ||
+                if (row->get<uint16>("itemId") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != rowSignature ||
                     rawExtraOf(row) != extraBytes || row->get<uint32>("bazaar") != 0)
                 {
                     throw Refusal("stale");
@@ -5174,6 +6251,11 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
         return refuse("halted");
     }
 #endif
+    if (PBot != nullptr && !liveRemove(PBot, location, from, PLive, storedQty, *qty))
+    {
+        failClosed(PChar, fmt::format("recruit withdrawal {} committed but {}'s slot {}/{} no longer holds the stack", *reqid, r.name, location, from));
+        return refuse("halted");
+    }
     if (PInventory->GetItem(target) != nullptr || PInventory->InsertItem(std::move(PItem), target) != target)
     {
         failClosed(PChar, fmt::format("recruit withdrawal {} committed but inventory slot {} could not take the item", *reqid, target));
@@ -5197,6 +6279,8 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
 
 // The trove or one of the player's squad bags <-> the recruit (dir "in": into the recruit, "out": out of it). Stored
 // rows and the recruit's rows only, as a move between two bags (apiBagMove): no inventory, no generation.
+// (2026-12-21, owner) dir "pass": from the recruit straight to another recruit of the same player, whose character id
+// is then given in place of the bag's mate. One transaction; each of the two may be offline or called.
 auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object botArg, sol::object dirArg, sol::object mateArg, sol::object rowIdArg,
                     sol::object itemIdArg, sol::object qtyArg) -> sol::table
 {
@@ -5213,11 +6297,12 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     const auto rowId  = toUInt(rowIdArg, 1, 0xFFFFFFFF);
     const auto itemId = toUInt(itemIdArg, 1, 0xFFFE);
     const auto qty    = toUInt(qtyArg, 1, 0xFFFFFFFF);
-    if (!reqid || !validReqId(*reqid) || !dir || (*dir != "in" && *dir != "out") || !mateId || !rowId || !itemId || !qty)
+    if (!reqid || !validReqId(*reqid) || !dir || (*dir != "in" && *dir != "out" && *dir != "pass") || !mateId || !rowId || !itemId || !qty)
     {
         return refuse("badreq");
     }
     const bool into     = *dir == "in";
+    const bool pass     = *dir == "pass";
     uint8      location = 0;
     uint8      from     = 0;
     if (!into && !recruitSlotOf(*rowId, location, from))
@@ -5236,9 +6321,9 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     }
     Store store;
     store.capacity = view.capacity;
-    if (*mateId != 0)
+    if (*mateId != 0 && !pass)
     {
-        if (const auto code = bagStore(PChar, *mateId, store); !code.empty())
+        if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
         {
             return refuse(code);
         }
@@ -5248,8 +6333,20 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse(code);
     }
+    RecruitView taker; // "pass": the recruit that gets it
+    if (pass)
+    {
+        if (const auto code = loadRecruit(PChar, mateArg, taker, false); !code.empty())
+        {
+            return refuse(code);
+        }
+        if (taker.charid == r.charid)
+        {
+            return refuse("badreq");
+        }
+    }
 
-    const auto params = fmt::format("rmove|actor={}|bot={}|dir={}|bag={}|row={}|item={}|qty={}", PChar->id, r.charid, *dir, store.mate, *rowId, *itemId, *qty);
+    const auto params = fmt::format("rmove|actor={}|bot={}|dir={}|bag={}|row={}|item={}|qty={}", PChar->id, r.charid, *dir, pass ? taker.charid : store.mate, *rowId, *itemId, *qty);
     if (!scope || !scopeMatches(PChar->id, *scope))
     {
         return refuse("epoch");
@@ -5263,9 +6360,18 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return answerEarlier(*earlier, params);
     }
-    if (r.out)
+    CCharEntity* PBot = nullptr;
+    if (const auto code = recruitReady(r, PBot); !code.empty())
     {
-        return refuse("out");
+        return refuse(code);
+    }
+    CCharEntity* PTaker = nullptr;
+    if (pass)
+    {
+        if (const auto code = recruitReady(taker, PTaker); !code.empty())
+        {
+            return refuse(code);
+        }
     }
     if (!view.lockState.empty())
     {
@@ -5298,11 +6404,11 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("gone");
     }
-    const auto storedItem = stored->get<uint16>("itemid");
-    const auto storedQty  = stored->get<uint32>("quantity");
-    const auto signature  = stored->get<std::string>("signature");
-    const auto extraBytes = rawExtraOf(stored);
-    const auto extraValid = into ? blobToExtra(extraBytes) : charExtraOf(extraBytes);
+    const auto storedItem   = stored->get<uint16>("itemid");
+    const auto storedQty    = stored->get<uint32>("quantity");
+    const auto rowSignature = stored->get<std::string>("signature");
+    const auto extraBytes   = rawExtraOf(stored);
+    const auto extraValid   = into ? blobToExtra(extraBytes) : charExtraOf(extraBytes);
     if (storedItem != *itemId)
     {
         return refuse("stale");
@@ -5315,11 +6421,32 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("corrupt");
     }
-    const Extra extra = *extraValid;
+    std::string signature = rowSignature;
+    Extra       extra     = *extraValid;
     if (*qty > storedQty)
     {
         return refuse("qty");
     }
+
+    // (2026-12-21) out of a called recruit: the very stack in memory, which may be newer than its row (its extra bytes)
+    CItem* PLive = nullptr;
+    if (PBot != nullptr && !into)
+    {
+        auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+        PLive       = PCont != nullptr ? PCont->GetItem(from) : nullptr;
+        if (PLive == nullptr || PLive->getID() != storedItem || PLive->getQuantity() != storedQty)
+        {
+            return refuse("stale");
+        }
+        // (a piece it wears is marked busy: it comes off below, and must be free then)
+        if ((PLive->isBusy() && liveWornSlot(PBot, PLive) < 0) || itemInUse(PBot, PLive) || PLive->getCharPrice() != 0)
+        {
+            return refuse("rbusy");
+        }
+        signature = PLive->getSignature();
+        std::memcpy(extra.data(), PLive->m_extra, ExtraSize);
+    }
+
     const auto PItem = hydrate(storedItem, *qty, signature, extra);
     if (PItem == nullptr)
     {
@@ -5330,18 +6457,63 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse(code);
     }
-    if (into && *qty > PItem->getStackSize())
+    if ((into || pass) && *qty > PItem->getStackSize())
     {
         return refuse("stack"); // never a stack above the template's size in a character's container
     }
 
+    // what a recruit gets: which one, and its character in memory while it is called
+    const RecruitView& getter  = pass ? taker : r;
+    CCharEntity* const PGetter = pass ? PTaker : (into ? PBot : nullptr);
+    const bool         rare    = PItem->hasFlag(xi::ItemFlag::Rare);
+
+    // into a called recruit: the item it gets in memory (as a login builds it from the row written below)
+    std::unique_ptr<CItem> liveItem;
+    if (PGetter != nullptr)
+    {
+        liveItem = hydrate(storedItem, *qty, signature, extra);
+        if (liveItem == nullptr)
+        {
+            return refuse("unknown");
+        }
+    }
+    // a refusal that can be known now comes before a worn piece is taken off (the transaction looks again)
+    if (pass)
+    {
+        try
+        {
+            if (rare && recruitHas(getter.charid, storedItem, PGetter))
+            {
+                return refuse("rare");
+            }
+            if (recruitPlace(getter, PItem.get(), PGetter).second == 0)
+            {
+                return refuse("full");
+            }
+        }
+        catch (const std::exception& e)
+        {
+            ShowErrorFmt("[XITrove] recruit move {} by {}: {}", *reqid, PChar->getName(), e.what());
+            return refuse("busy");
+        }
+    }
+    if (PLive != nullptr)
+    {
+        liveTakeOff(PBot, PLive);
+        if (PLive->isBusy())
+        {
+            return refuse("rbusy");
+        }
+    }
+
+    uint8                     toLocation = 0;
+    uint8                     toSlot     = 0;
     uint32                    newRow = 0;
     uint64                    rev    = 0;
     std::string               result;
     std::optional<FenceIssue> fenceIssue;
     bool                      witnessSent = false;
     const uint32              left        = storedQty - *qty;
-    const bool                rare        = PItem->hasFlag(xi::ItemFlag::Rare);
 
     TxOutcome outcome = TxOutcome::NotCommitted;
     try
@@ -5351,7 +6523,11 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
             {
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
-                recruitStillOffline(r);
+                recruitStillSame(r, PBot);
+                if (pass)
+                {
+                    recruitStillSame(taker, PTaker);
+                }
 
                 XITROVE_FAULT(2, "item row lock");
                 std::unique_ptr<db::ResultSet> row;
@@ -5383,22 +6559,20 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 {
                     throw Refusal("gone");
                 }
-                if (row->get<uint16>("itemid") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != signature ||
+                if (row->get<uint16>("itemid") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != rowSignature ||
                     rawExtraOf(row) != extraBytes || row->get<uint32>("bazaar") != 0)
                 {
                     throw Refusal("stale");
                 }
 
                 XITROVE_FAULT(3, "capacity");
-                uint8 toLocation = 0;
-                uint8 toSlot     = 0;
-                if (into)
+                if (into || pass)
                 {
-                    if (rare && recruitHas(r.charid, storedItem))
+                    if (rare && recruitHas(getter.charid, storedItem, PGetter))
                     {
                         throw Refusal("rare");
                     }
-                    std::tie(toLocation, toSlot) = recruitPlace(r, PItem.get());
+                    std::tie(toLocation, toSlot) = recruitPlace(getter, PItem.get(), PGetter);
                     if (toSlot == 0)
                     {
                         throw Refusal("full");
@@ -5463,9 +6637,9 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 }
 
                 XITROVE_FAULT(5, "item insert");
-                if (into)
+                if (into || pass)
                 {
-                    recruitInsert(r.charid, toLocation, toSlot, storedItem, *qty, signature, extra);
+                    recruitInsert(getter.charid, toLocation, toSlot, storedItem, *qty, signature, extra);
                     newRow = recruitRowId(toLocation, toSlot);
                 }
                 else
@@ -5564,6 +6738,18 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     }
     forgetStock(store.mate);
 
+    // known committed: the memory of each called recruit follows
+    if (PLive != nullptr && !liveRemove(PBot, location, from, PLive, storedQty, *qty))
+    {
+        failClosed(PChar, fmt::format("recruit move {} committed but {}'s memory could not follow ({} {}/{})", *reqid, r.name, *dir, location, from));
+        return refuse("halted");
+    }
+    if (PGetter != nullptr && !liveInsert(PGetter, toLocation, toSlot, std::move(liveItem)))
+    {
+        failClosed(PChar, fmt::format("recruit move {} committed but {}'s memory could not follow ({} {}/{})", *reqid, getter.name, *dir, toLocation, toSlot));
+        return refuse("halted");
+    }
+
     sol::table out = resultTable(result);
     out["ok"]      = true;
     out["code"]    = "ok";
@@ -5598,7 +6784,7 @@ auto apiRecruitFill(CLuaBaseEntity* player, sol::object botArg, sol::object mate
         return refuse(view.lockState);
     }
     Store store;
-    if (const auto code = bagStore(PChar, *mateId, store); !code.empty())
+    if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
     {
         return refuse(code);
     }
@@ -5784,7 +6970,7 @@ auto apiRecruitEmpty(CLuaBaseEntity* player, sol::object botArg, sol::object mat
     Store store;
     if (*mateId != 0)
     {
-        if (const auto code = bagStore(PChar, *mateId, store); !code.empty())
+        if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
         {
             return refuse(code);
         }
@@ -5846,7 +7032,7 @@ auto apiRecruitEmpty(CLuaBaseEntity* player, sol::object botArg, sol::object mat
                 };
                 uint32 bagUsed   = store.mate != 0 ? countOf(true) : 0;
                 uint32 troveUsed = countOf(false);
-                const uint32 bagRoom   = store.mate != 0 ? configuredBagCapacity() : 0;
+                const uint32 bagRoom   = store.mate != 0 ? store.capacity : 0;
                 const uint32 troveRoom = view.capacity;
 
                 XITROVE_FAULT(3, "moves");
@@ -5971,6 +7157,1356 @@ auto apiRecruitEmpty(CLuaBaseEntity* player, sol::object botArg, sol::object mat
     out["trove"]   = toTrove;
     out["left"]    = left;
     out["rev"]     = static_cast<double>(rev);
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Craft storage: its size and the drop choice, the trove's materials moved over, and drops (2026-12-18)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Which drops go to the trove by themselves: a sum of these, a character's own choice, 0 (nothing) until it is made.
+const std::string DropVar       = "[WH]drops";
+constexpr uint32  DropCrystals  = 1; // crystals -> craft storage
+constexpr uint32  DropMaterials = 2; // crafting materials -> craft storage
+constexpr uint32  DropOther     = 4; // everything else -> the trove
+constexpr uint32  DropAll       = DropCrystals | DropMaterials | DropOther;
+
+auto dropChoice(const CCharEntity* PChar) -> uint32
+{
+    return static_cast<uint32>(PChar->getCharVar(DropVar)) & DropAll;
+}
+
+// {ok, rows, drops}. maskArg nil: only read; a number 0-7: the new choice.
+auto apiCraft(CLuaBaseEntity* player, const sol::object& maskArg = sol::lua_nil) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+    const bool set  = maskArg.valid() && maskArg.get_type() != sol::type::lua_nil;
+    const auto mask = set ? toUInt(maskArg, 0, DropAll) : std::optional<uint32>(0);
+    if (!mask)
+    {
+        return refuse("badreq");
+    }
+    if (!craftAvailable)
+    {
+        return refuse("nocraft");
+    }
+
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto used = db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_craft WHERE accid = ? AND owner = ?", view.accid, view.owner);
+    if (!used || !used->next())
+    {
+        return refuse("busy");
+    }
+    if (set)
+    {
+        PChar->setCharVar(DropVar, static_cast<int32>(*mask));
+    }
+
+    sol::table out = ::lua.create_table();
+    out["ok"]      = true;
+    out["code"]    = "ok";
+    out["rows"]    = used->get<uint32>("n");
+    out["drops"]   = dropChoice(PChar);
+    return out;
+}
+
+// Every plain material and crystal in the trove, into the craft storage: one transaction, like Merge Stacks, whose
+// record it uses (warehouse_merge, one row per stack that went, qty_after 0). Log op 'bmove'.
+auto apiCraftFill(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto scope = toText(scopeArg);
+    const auto reqid = toText(reqidArg);
+    if (!reqid || !validReqId(*reqid))
+    {
+        return refuse("badreq");
+    }
+    if (!craftAvailable || !mergeAvailable)
+    {
+        return refuse("nocraft");
+    }
+
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto params = fmt::format("bmove|actor={}|from=0|bag=craft|all", PChar->id);
+    if (!scope || !scopeMatches(PChar->id, *scope))
+    {
+        return refuse("epoch");
+    }
+    const auto earlier = findRequest(view.accid, *reqid);
+    if (!earlier)
+    {
+        return refuse("busy");
+    }
+    if (earlier->found)
+    {
+        return answerEarlier(*earlier, params);
+    }
+    if (!view.lockState.empty())
+    {
+        return refuse(view.lockState);
+    }
+    if (const auto code = transferBlock(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    std::string               result;
+    std::optional<FenceIssue> fenceIssue;
+    const Extra               noExtra{};
+
+    TxOutcome outcome = TxOutcome::NotCommitted;
+    try
+    {
+        outcome = runTransaction(
+            [&]
+            {
+                XITROVE_FAULT(1, "account lock");
+                openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
+
+                XITROVE_FAULT(2, "rows lock");
+                std::vector<MergeRow> rows;
+                uint32                before = 0;
+                {
+                    std::map<uint16, bool> known; // item -> may it be kept as a number
+                    const auto             all = must(db::preparedStmt("SELECT id, itemid, quantity, signature, extra, from_charid, CAST(stored_at AS CHAR) AS stored_text "
+                                                                                   "FROM warehouse_item WHERE accid = ? AND owner = ? ORDER BY itemid, id FOR UPDATE",
+                                                                       view.accid,
+                                                                       view.owner),
+                                                      "rows lock");
+                    while (all->next())
+                    {
+                        ++before;
+                        const auto bytes = blobToExtra(rawExtraOf(all));
+                        if (!all->get<std::string>("signature").empty() || !bytes || !plainBytes(bytes->data()))
+                        {
+                            continue;
+                        }
+                        MergeRow row;
+                        row.id       = all->get<uint32>("id");
+                        row.itemId   = all->get<uint16>("itemid");
+                        row.qty      = all->get<uint32>("quantity");
+                        row.fromChar = all->get<uint32>("from_charid");
+                        row.storedAt = all->get<std::string>("stored_text");
+                        auto found   = known.find(row.itemId);
+                        if (found == known.end())
+                        {
+                            found = known.emplace(row.itemId, craftable(hydrate(row.itemId, 1, "", noExtra).get())).first;
+                        }
+                        if (found->second && row.qty > 0)
+                        {
+                            rows.push_back(std::move(row));
+                        }
+                    }
+                }
+                if (rows.empty())
+                {
+                    throw Refusal("nothing");
+                }
+
+                XITROVE_FAULT(3, "rows change");
+                std::map<uint16, uint32> sums;
+                uint32                   pieces = 0;
+                for (const auto& row : rows)
+                {
+                    mustAffect(db::preparedStmt("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? AND quantity = ?", row.id, view.accid, view.owner, row.qty), 1, "fill delete");
+                    mustAffect(db::preparedStmt("INSERT INTO warehouse_merge (accid, reqid, item_row, itemid, qty_before, qty_after, from_charid_before, stored_at_before) "
+                                                "VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                                                view.accid,
+                                                *reqid,
+                                                row.id,
+                                                row.itemId,
+                                                row.qty,
+                                                row.fromChar,
+                                                row.storedAt),
+                               1,
+                               "fill record");
+                    sums[row.itemId] += row.qty;
+                    pieces += row.qty;
+                }
+
+                XITROVE_FAULT(4, "craft rows");
+                for (const auto& [itemId, qty] : sums)
+                {
+                    addCraft(view, itemId, qty);
+                }
+
+                XITROVE_FAULT(6, "revision");
+                const auto rev   = bumpRevision(view.accid);
+                const auto freed = static_cast<uint32>(rows.size());
+                result           = fmt::format("row=0|slot=0|qty={}|left={}|rev={}|freed={}|items={}", pieces, before - freed, rev, freed, sums.size());
+
+                XITROVE_FAULT(7, "witness");
+                mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
+                                            "VALUES (?, ?, ?, 'bmove', ?, ?, 0, 0, 0, ?, '', ?, 0, ?)",
+                                            view.accid,
+                                            PChar->id,
+                                            *reqid,
+                                            params,
+                                            result,
+                                            pieces,
+                                            noExtra,
+                                            rev),
+                           1,
+                           "witness");
+                XITROVE_FAULT(8, "before commit");
+            },
+            true);
+    }
+    catch (const ReplayFound&)
+    {
+        ensureNoOpenTransaction(PChar);
+        const auto logged = findRequest(view.accid, *reqid);
+        return logged && logged->found ? answerEarlier(*logged, params) : refuse("busy");
+    }
+    catch (const Refusal& refusal)
+    {
+        ensureNoOpenTransaction(PChar);
+        if (fenceIssue)
+        {
+            persistLock(view.accid, fenceIssue->state, fenceIssue->detail);
+        }
+        return refuse(refusal.code);
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] moving materials {} by {} failed: {}", *reqid, PChar->getName(), e.what());
+        ensureNoOpenTransaction(PChar);
+        return refuse("db");
+    }
+
+    if (const auto code = settleStored(PChar, outcome, view.accid, *reqid, params, "fill"); !code.empty())
+    {
+        return refuse(code);
+    }
+    sol::table out = resultTable(result);
+    out["ok"]      = true;
+    out["code"]    = "ok";
+    out["op"]      = "bmove";
+    out["replay"]  = false;
+    return out;
+}
+
+// Where a drop goes for this character: 0 = the inventory as always, otherwise the one choice that takes it.
+auto dropPlace(CCharEntity* PChar, uint16 itemId) -> uint32
+{
+    if (!moduleEnabled || !craftAvailable || halted() || PChar == nullptr)
+    {
+        return 0;
+    }
+    const auto choice = dropChoice(PChar); // (from memory: for a character that chose nothing this is the whole cost)
+    if (choice == 0)
+    {
+        return 0;
+    }
+
+    const auto PItem = xi::items::spawn(itemId);
+    if (PItem == nullptr)
+    {
+        return 0;
+    }
+    if (craftable(PItem.get()))
+    {
+        const auto kind = craftCrystals.contains(itemId) ? DropCrystals : DropMaterials;
+        if ((choice & kind) != 0)
+        {
+            return kind;
+        }
+        return 0; // (its own choice is off: "everything else" does not mean this one)
+    }
+
+    if ((choice & DropOther) == 0 || !itemPolicy(PItem.get(), false).empty() || !plainBytes(PItem->m_extra))
+    {
+        return 0;
+    }
+    // an item with charges gets its data when it is made for an inventory: it goes there
+    if (const auto* PUsable = dynamic_cast<const CItemUsable*>(PItem.get()); PUsable != nullptr && PUsable->getMaxCharges() > 0)
+    {
+        return 0;
+    }
+    return DropOther;
+}
+
+// A full trove is remembered for a few seconds, so a drop that waits in the pool does not count it on every tick.
+std::map<uint32, std::chrono::steady_clock::time_point> dropFull;
+
+auto dropWants(CCharEntity* PChar, uint16 itemId) -> bool
+{
+    try
+    {
+        const auto place = dropPlace(PChar, itemId);
+        if (place == 0)
+        {
+            return false;
+        }
+        const auto full = dropFull.find(PChar->id);
+        if (full != dropFull.end() && std::chrono::steady_clock::now() < full->second)
+        {
+            return false;
+        }
+        AccountView view;
+        bool        room = eligibility(PChar).empty() && loadAccount(PChar, view).empty() && view.lockState.empty();
+        if (room && place == DropOther)
+        {
+            const auto used = db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner);
+            room            = used && used->next() && used->get<uint32>("n") < view.capacity;
+        }
+        if (room)
+        {
+            dropFull.erase(PChar->id);
+        }
+        else
+        {
+            dropFull[PChar->id] = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        }
+        return room;
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] drop check failed: {}", e.what());
+        return false;
+    }
+}
+
+// A drop (qty: how many of it) into the craft storage or the trove, as the server's own operation ('badd': no inventory,
+// no generation). Allowed in combat: nothing of the character changes. "" = all of it stored; anything else = none of it.
+auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place, uint32 qty = 1) -> std::string
+{
+    if (qty == 0)
+    {
+        return "badreq";
+    }
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return code;
+    }
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return code;
+    }
+    if (!view.lockState.empty())
+    {
+        return view.lockState;
+    }
+
+    const Extra noExtra{};
+    const auto  PItem  = hydrate(itemId, 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return "badreq";
+    }
+    const uint32 stack = std::max<uint32>(1, PItem->getStackSize());
+    const bool  craft  = place != DropOther;
+    const auto  reqid  = serverReqId("d");
+    const auto  scope  = scopeFor(PChar->id);
+    const auto  params = fmt::format("badd|actor={}|bag={}|item={}|qty={}|why=drop", PChar->id, craft ? "craft" : "0", itemId, qty);
+
+    std::optional<FenceIssue> fenceIssue;
+    TxOutcome                 outcome = TxOutcome::NotCommitted;
+    try
+    {
+        outcome = runTransaction(
+            [&]
+            {
+                XITROVE_FAULT(1, "account lock");
+                openAccount(view.accid, PChar->id, scope, reqid, fenceIssue);
+
+                XITROVE_FAULT(4, "item row");
+                uint32 rowId = itemId;
+                if (craft)
+                {
+                    addCraft(view, itemId, qty);
+                }
+                else
+                {
+                    // onto plain stacks of the same item that have room, the rest in stacks of its own
+                    rowId       = 0;
+                    uint32 left = qty;
+                    if (mergeableItem(PItem.get()))
+                    {
+                        std::vector<std::pair<uint32, uint32>> room; // row id, how many more it holds
+                        const auto                             part = must(db::preparedStmt("SELECT id, quantity, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ? AND itemid = ? AND quantity < ? ORDER BY id FOR UPDATE",
+                                                                                            view.accid,
+                                                                                            view.owner,
+                                                                                            itemId,
+                                                                                            stack),
+                                                                           "drop stack");
+                        while (part->next())
+                        {
+                            const auto bytes = blobToExtra(rawExtraOf(part));
+                            if (part->get<std::string>("signature").empty() && bytes && plainBytes(bytes->data()))
+                            {
+                                room.emplace_back(part->get<uint32>("id"), stack - part->get<uint32>("quantity"));
+                            }
+                        }
+                        for (const auto& [id, more] : room)
+                        {
+                            if (left == 0)
+                            {
+                                break;
+                            }
+                            const auto add = std::min(left, more);
+                            mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = quantity + ? WHERE id = ? AND accid = ?", add, id, view.accid), 1, "drop add");
+                            left -= add;
+                            rowId = id;
+                        }
+                    }
+                    while (left > 0)
+                    {
+                        const auto add  = std::min(left, stack);
+                        const auto used = must(db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner), "capacity");
+                        if (!used->next() || used->get<uint32>("n") >= view.capacity)
+                        {
+                            throw Refusal("full");
+                        }
+                        mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, '', ?, ?)",
+                                                    view.accid,
+                                                    view.owner,
+                                                    itemId,
+                                                    add,
+                                                    noExtra,
+                                                    PChar->id),
+                                   1,
+                                   "item insert");
+                        const auto id = must(db::preparedStmt("SELECT LAST_INSERT_ID() AS id"), "item id");
+                        if (!id->next())
+                        {
+                            throw StatementFailed("no item id");
+                        }
+                        rowId = id->get<uint32>("id");
+                        left -= add;
+                    }
+                }
+
+                XITROVE_FAULT(6, "revision");
+                const auto rev    = bumpRevision(view.accid);
+                const auto result = fmt::format("row={}|slot=0|qty={}|left=0|rev={}", rowId, qty, rev);
+
+                XITROVE_FAULT(7, "witness");
+                mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
+                                            "VALUES (?, ?, ?, 'badd', ?, ?, ?, 0, ?, ?, '', ?, 0, ?)",
+                                            view.accid,
+                                            PChar->id,
+                                            reqid,
+                                            params,
+                                            result,
+                                            rowId,
+                                            itemId,
+                                            qty,
+                                            noExtra,
+                                            rev),
+                           1,
+                           "witness");
+                XITROVE_FAULT(8, "before commit");
+            },
+            true);
+    }
+    catch (const ReplayFound&)
+    {
+        ensureNoOpenTransaction(PChar);
+        return "busy";
+    }
+    catch (const Refusal& refusal)
+    {
+        ensureNoOpenTransaction(PChar);
+        if (fenceIssue)
+        {
+            persistLock(view.accid, fenceIssue->state, fenceIssue->detail);
+        }
+        return refusal.code;
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] storing the drop {} for {} failed: {}", itemId, PChar->getName(), e.what());
+        ensureNoOpenTransaction(PChar);
+        return "db";
+    }
+    return settleStored(PChar, outcome, view.accid, reqid, params, "drop");
+}
+
+auto takeDrops(CCharEntity* PChar, uint16 itemId, uint32 qty) -> bool
+{
+    try
+    {
+        const auto place = dropPlace(PChar, itemId);
+        if (place == 0)
+        {
+            return false;
+        }
+        const auto code = storeDrop(PChar, itemId, place, qty);
+        if (code == "halted")
+        {
+            return true; // (what the database did is not known, and the server stops: never a second one in the inventory)
+        }
+        if (!code.empty())
+        {
+            return false;
+        }
+        return true; // (no chat line of its own: the pool's "obtains" line says it, and the log is busy enough - owner 2026-12-19)
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] drop {} failed: {}", itemId, e.what());
+        return false;
+    }
+}
+
+auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
+{
+    return takeDrops(PChar, itemId, 1);
+}
+
+// (2026-12-26, Nyssara Veylith) XiTroveLoot(player, itemId, qty) -> true = stored: what a treasure casket hands out goes
+// where the same drop from a monster would, by the same choices. false = nothing was stored, and it is the inventory's.
+// A Rare item the character already holds is refused here as the treasure pool refuses it.
+auto apiLoot(CCharEntity* PChar, uint16 itemId, uint32 qty) -> bool
+{
+    if (PChar == nullptr || qty == 0 || qty > 99 || dropPlace(PChar, itemId) == 0)
+    {
+        return false;
+    }
+    const auto PItem = xi::items::spawn(itemId);
+    if (PItem == nullptr || (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, itemId)))
+    {
+        return false;
+    }
+    return takeDrops(PChar, itemId, qty);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Crafting straight out of storage (2026-12-19, owner: "a crafting interface in the trove that knows every recipe ...
+// maybe even start a craft directly in the trove")
+// ---------------------------------------------------------------------------------------------------------------------
+//
+//   XiTroveRecipe(player, id)  -> one recipe of synth_recipes, as the game loaded it
+//   XiTroveStock(player)       -> how many of each thing a recipe uses lie in the craft storage and in the trove
+//   XiTroveSynth(player, scope, reqid, recipe, put, outcome, lost) -> one craft, as ONE transaction
+//
+// The adapter (modules/custom/lua/xitrove_synth.lua) decides who may craft what and rolls the outcome; this part only
+// moves the things. What a craft uses comes out of the craft storage first, then the trove, then the inventory; what it
+// makes goes back into storage (put = 1: a material to the craft storage, anything else to the trove) or the inventory.
+// Either all of it happens or none: materials out, result in, revision, witness. The outcome is not part of `params`, so a
+// request sent again is answered with what it did the first time, whatever the adapter rolled meanwhile.
+// Equipment, weapons and furnishings are used only when they are plain: no signature, no augments, no data of their own.
+// Never used: what is worn, held by something else, in the bazaar, or in a squad mate's bag.
+
+struct SynthRecipeRow
+{
+    uint32                                   id      = 0; // (the table goes beyond 65535)
+    bool                                     desynth = false;
+    uint16                                   keyItem = 0;
+    std::array<uint8, 8>                     levels{};
+    uint16                                   crystal   = 0;
+    uint16                                   hqCrystal = 0;
+    std::array<uint16, 8>                    ingredients{};
+    std::array<std::pair<uint16, uint32>, 4> results{};
+    std::string                              tag;
+};
+std::map<uint32, SynthRecipeRow> synthTable;
+std::unordered_set<uint16>       synthUses; // every crystal and ingredient of every recipe
+
+void loadSynthTable()
+{
+    synthTable.clear();
+    synthUses.clear();
+    const auto rset = db::preparedStmt("SELECT ID, Desynth, KeyItem, Wood, Smith, Gold, Cloth, Leather, Bone, Alchemy, Cook, Crystal, HQCrystal, "
+                                       "Ingredient1, Ingredient2, Ingredient3, Ingredient4, Ingredient5, Ingredient6, Ingredient7, Ingredient8, "
+                                       "Result, ResultHQ1, ResultHQ2, ResultHQ3, ResultQty, ResultHQ1Qty, ResultHQ2Qty, ResultHQ3Qty, COALESCE(content_tag, '') AS tag FROM synth_recipes");
+    static constexpr std::array levels{ "Wood", "Smith", "Gold", "Cloth", "Leather", "Bone", "Alchemy", "Cook" };
+    static constexpr std::array parts{ "Ingredient1", "Ingredient2", "Ingredient3", "Ingredient4", "Ingredient5", "Ingredient6", "Ingredient7", "Ingredient8" };
+    static constexpr std::array made{ "Result", "ResultHQ1", "ResultHQ2", "ResultHQ3" };
+    static constexpr std::array count{ "ResultQty", "ResultHQ1Qty", "ResultHQ2Qty", "ResultHQ3Qty" };
+    while (rset && rset->next())
+    {
+        SynthRecipeRow row;
+        row.id        = rset->get<uint32>("ID");
+        row.desynth   = rset->get<uint32>("Desynth") != 0;
+        row.keyItem   = rset->get<uint16>("KeyItem");
+        row.crystal   = rset->get<uint16>("Crystal");
+        row.hqCrystal = rset->get<uint16>("HQCrystal");
+        row.tag       = rset->get<std::string>("tag");
+        for (std::size_t i = 0; i < 8; ++i)
+        {
+            row.levels[i]      = rset->get<uint8>(levels[i]);
+            row.ingredients[i] = rset->get<uint16>(parts[i]);
+            synthUses.insert(row.ingredients[i]);
+        }
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            row.results[i] = { rset->get<uint16>(made[i]), rset->get<uint32>(count[i]) };
+            if (row.results[i].first == 0) // (no such quality: the normal result, as the game gives it)
+            {
+                row.results[i].first = row.results[0].first;
+            }
+            if (row.results[i].second == 0)
+            {
+                row.results[i].second = std::max<uint32>(1, row.results[0].second);
+            }
+        }
+        synthUses.insert(row.crystal);
+        synthUses.insert(row.hqCrystal);
+        synthTable[row.id] = row;
+    }
+    synthUses.erase(0);
+}
+
+auto synthGear(uint16 itemId) -> bool
+{
+    const CItem* PItem = xi::items::lookup(itemId);
+    return PItem == nullptr || PItem->isType(ITEM_EQUIPMENT) || PItem->isType(ITEM_WEAPON) || PItem->isType(ITEM_FURNISHING);
+}
+
+// May a stored stack be used up by a craft? Its data must be readable, and a piece of equipment must be plain.
+template <typename R>
+auto synthUsable(const R& rset, bool gear) -> bool
+{
+    const auto bytes = blobToExtra(rawExtraOf(rset));
+    return bytes && (!gear || (rset->template get<std::string>("signature").empty() && plainBytes(bytes->data())));
+}
+
+auto apiRecipe(CLuaBaseEntity* player, const sol::object& idArg) -> sol::table
+{
+    if (const auto code = eligibility(toChar(player)); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto id    = toUInt(idArg, 1, 0xFFFFFF);
+    const auto found = id ? synthTable.find(*id) : synthTable.end();
+    if (!craftAvailable)
+    {
+        return refuse("nocraft");
+    }
+    if (found == synthTable.end())
+    {
+        return refuse("norecipe");
+    }
+    const auto& row = found->second;
+
+    sol::table out     = ::lua.create_table();
+    sol::table levels  = ::lua.create_table();
+    sol::table parts   = ::lua.create_table();
+    sol::table results = ::lua.create_table();
+    sol::table counts  = ::lua.create_table();
+    for (std::size_t i = 0; i < 8; ++i)
+    {
+        levels[i + 1] = row.levels[i];
+        if (row.ingredients[i] != 0)
+        {
+            parts.add(row.ingredients[i]);
+        }
+    }
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        results[i + 1] = row.results[i].first;
+        counts[i + 1]  = row.results[i].second;
+    }
+    out["ok"]          = true;
+    out["code"]        = "ok";
+    out["id"]          = row.id;
+    out["desynth"]     = row.desynth;
+    out["keyItem"]     = row.keyItem;
+    out["crystal"]     = row.crystal;
+    out["levels"]      = levels;
+    out["ingredients"] = parts;
+    out["results"]     = results;
+    out["counts"]      = counts;
+    out["enabled"]     = luautils::IsContentEnabled(row.tag);
+    return out;
+}
+
+auto apiStock(CLuaBaseEntity* player) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+    if (!craftAvailable)
+    {
+        return refuse("nocraft");
+    }
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    std::map<uint16, std::pair<uint64, uint64>> have; // item -> in the craft storage, in the trove
+    const auto                                  craft = db::preparedStmt("SELECT itemid, quantity FROM warehouse_craft WHERE accid = ? AND owner = ?", view.accid, view.owner);
+    while (craft && craft->next())
+    {
+        const auto itemId = craft->get<uint16>("itemid");
+        if (synthUses.contains(itemId))
+        {
+            have[itemId].first += craft->get<uint32>("quantity");
+        }
+    }
+    const auto trove = db::preparedStmt("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner);
+    while (trove && trove->next())
+    {
+        const auto itemId = trove->get<uint16>("itemid");
+        if (synthUses.contains(itemId) && synthUsable(trove, synthGear(itemId)))
+        {
+            have[itemId].second += trove->get<uint32>("quantity");
+        }
+    }
+    if (!craft || !trove)
+    {
+        return refuse("busy");
+    }
+
+    sol::table out  = ::lua.create_table();
+    sol::table rows = ::lua.create_table();
+    for (const auto& [itemId, qty] : have)
+    {
+        sol::table row = ::lua.create_table();
+        row["itemId"]  = itemId;
+        row["craft"]   = static_cast<double>(qty.first);
+        row["trove"]   = static_cast<double>(qty.second);
+        rows.add(row);
+    }
+    out["ok"]   = true;
+    out["code"] = "ok";
+    out["rev"]  = static_cast<double>(view.rev);
+    out["rows"] = rows;
+    return out;
+}
+
+enum class SynthPlace : uint8
+{
+    Craft,
+    Trove,
+    Inventory,
+};
+
+struct SynthUse
+{
+    SynthPlace  from   = SynthPlace::Craft;
+    uint32      row    = 0; // warehouse_item.id, or the inventory slot
+    uint16      itemId = 0;
+    uint32      before = 0;
+    uint32      qty    = 0;
+    CItem*      PItem  = nullptr; // (inventory) the claimed stack
+    uint32      fromChar = 0;     // (trove) for the record
+    std::string storedAt;
+};
+
+// `put`: the result goes into storage. `outcome`: 0 broke, 1 normal, 2-4 HQ1-HQ3. `lost`: in a break, which ingredients
+// are gone (bit 0 = the first); the crystal always is.
+auto apiSynth(CLuaBaseEntity* player, const sol::object& scopeArg, const sol::object& reqidArg, const sol::object& recipeArg, const sol::object& putArg,
+              const sol::object& outcomeArg, const sol::object& lostArg) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto scope    = toText(scopeArg);
+    const auto reqid    = toText(reqidArg);
+    const auto recipeId = toUInt(recipeArg, 1, 0xFFFFFF);
+    const auto put      = toUInt(putArg, 0, 1);
+    const auto outcome  = toUInt(outcomeArg, 0, 4);
+    const auto lost     = toUInt(lostArg, 0, 255);
+    if (!reqid || !validReqId(*reqid) || !recipeId || !put || !outcome || !lost)
+    {
+        return refuse("badreq");
+    }
+    if (!craftAvailable)
+    {
+        return refuse("nocraft");
+    }
+
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto params = fmt::format("synth|actor={}|recipe={}|put={}", PChar->id, *recipeId, *put);
+    if (!scope || !scopeMatches(PChar->id, *scope))
+    {
+        return refuse("epoch");
+    }
+    const auto earlier = findRequest(view.accid, *reqid);
+    if (!earlier)
+    {
+        return refuse("busy");
+    }
+    if (earlier->found)
+    {
+        return answerEarlier(*earlier, params);
+    }
+    if (!view.lockState.empty())
+    {
+        return refuse(view.lockState);
+    }
+    const auto found = synthTable.find(*recipeId);
+    if (found == synthTable.end())
+    {
+        return refuse("norecipe");
+    }
+    const auto& recipe = found->second;
+
+    // ---- what the craft needs, and where that lies. All of it must be there, also in a craft that breaks.
+    std::map<uint16, uint32> need;
+    for (const auto itemId : recipe.ingredients)
+    {
+        if (itemId != 0)
+        {
+            ++need[itemId];
+        }
+    }
+
+    struct Pile
+    {
+        std::vector<SynthUse> parts; // in the order they are used up
+        uint64                total = 0;
+    };
+    auto* PInventory = PChar->getStorage(xi::Container::Inventory);
+    bool  readable   = true;
+    auto  pileOf     = [&](uint16 itemId) -> Pile
+    {
+        Pile       pile;
+        const bool gear = synthGear(itemId);
+        auto       add  = [&pile](SynthUse part)
+        {
+            pile.total += part.before;
+            pile.parts.push_back(std::move(part));
+        };
+
+        const auto craft = db::preparedStmt("SELECT quantity FROM warehouse_craft WHERE accid = ? AND owner = ? AND itemid = ?", view.accid, view.owner, itemId);
+        if (craft && craft->next())
+        {
+            add({ .from = SynthPlace::Craft, .row = itemId, .itemId = itemId, .before = craft->get<uint32>("quantity") });
+        }
+        // the smallest stacks first: they leave the trove soonest
+        const auto trove = db::preparedStmt("SELECT id, quantity, signature, extra, from_charid, CAST(stored_at AS CHAR) AS stored_text FROM warehouse_item "
+                                            "WHERE accid = ? AND owner = ? AND itemid = ? ORDER BY quantity, id",
+                                            view.accid,
+                                            view.owner,
+                                            itemId);
+        while (trove && trove->next())
+        {
+            if (synthUsable(trove, gear))
+            {
+                add({ .from     = SynthPlace::Trove,
+                      .row      = trove->get<uint32>("id"),
+                      .itemId   = itemId,
+                      .before   = trove->get<uint32>("quantity"),
+                      .fromChar = trove->get<uint32>("from_charid"),
+                      .storedAt = trove->get<std::string>("stored_text") });
+            }
+        }
+        readable = readable && craft && trove;
+        for (uint8 slot = 1; slot <= PInventory->GetSize(); ++slot)
+        {
+            auto* PItem = PInventory->GetItem(slot);
+            if (PItem == nullptr || PItem->getID() != itemId || PItem->isBusy() || itemInUse(PChar, PItem) || PItem->getCharPrice() != 0)
+            {
+                continue;
+            }
+            if (gear && (!PItem->getSignature().empty() || !plainBytes(PItem->m_extra)))
+            {
+                continue;
+            }
+            add({ .from = SynthPlace::Inventory, .row = slot, .itemId = itemId, .before = PItem->getQuantity(), .PItem = PItem });
+        }
+        return pile;
+    };
+
+    std::map<uint16, Pile> piles;
+    piles[recipe.crystal] = pileOf(recipe.crystal);
+    uint16 crystal        = recipe.crystal;
+    if (piles[crystal].total < 1 && recipe.hqCrystal != 0)
+    {
+        crystal        = recipe.hqCrystal; // (only when it is the only one at hand)
+        piles[crystal] = pileOf(crystal);
+    }
+    ++need[crystal];
+    for (const auto& [itemId, qty] : need)
+    {
+        if (!piles.contains(itemId))
+        {
+            piles[itemId] = pileOf(itemId);
+        }
+        if (!readable)
+        {
+            return refuse("busy");
+        }
+        if (piles[itemId].total < qty)
+        {
+            return refuse("materials");
+        }
+    }
+
+    // ---- what is used up
+    std::map<uint16, uint32> spend;
+    ++spend[crystal];
+    std::string lostText;
+    for (std::size_t i = 0; i < recipe.ingredients.size(); ++i)
+    {
+        const auto itemId = recipe.ingredients[i];
+        if (itemId == 0 || (*outcome == 0 && ((*lost >> i) & 1) == 0))
+        {
+            continue;
+        }
+        ++spend[itemId];
+        if (*outcome == 0)
+        {
+            lostText += (lostText.empty() ? "" : ".") + std::to_string(itemId);
+        }
+    }
+    std::vector<SynthUse> uses;
+    bool                  inventory = false;
+    for (const auto& [itemId, qty] : spend)
+    {
+        uint32 left = qty;
+        for (auto part : piles[itemId].parts)
+        {
+            if (left == 0)
+            {
+                break;
+            }
+            part.qty = std::min(left, part.before);
+            left -= part.qty;
+            inventory = inventory || part.from == SynthPlace::Inventory;
+            uses.push_back(std::move(part));
+        }
+    }
+
+    // ---- where the result goes. Asked for every quality the recipe can give, so that the room never depends on the roll.
+    auto placeFor = [&](uint16 itemId) -> std::optional<SynthPlace>
+    {
+        const auto PItem = xi::items::spawn(itemId);
+        if (PItem == nullptr)
+        {
+            return std::nullopt;
+        }
+        if (*put == 0)
+        {
+            return SynthPlace::Inventory;
+        }
+        if (craftable(PItem.get()))
+        {
+            return SynthPlace::Craft;
+        }
+        // (an item with charges has data of its own from the start, and what the trove does not take cannot go there)
+        return itemPolicy(PItem.get(), false).empty() && plainBytes(PItem->m_extra) ? SynthPlace::Trove : SynthPlace::Inventory;
+    };
+    uint32 slotsTrove = 0;
+    bool   toBag      = false;
+    for (const auto& [itemId, qty] : recipe.results)
+    {
+        const auto place = placeFor(itemId);
+        if (!place)
+        {
+            return refuse("unknown");
+        }
+        const CItem* PLook = xi::items::lookup(itemId);
+        if (*place == SynthPlace::Trove)
+        {
+            slotsTrove = std::max(slotsTrove, (qty + PLook->getStackSize() - 1) / PLook->getStackSize());
+        }
+        else if (*place == SynthPlace::Inventory)
+        {
+            toBag = true;
+            if (qty > PLook->getStackSize())
+            {
+                return refuse("stack");
+            }
+            if (PLook->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, itemId))
+            {
+                return refuse("rare");
+            }
+        }
+    }
+
+    // Nothing of the character changes when all of it happens in storage: then it may be done in a fight, as a drop may.
+    if (inventory || toBag)
+    {
+        if (const auto code = transferBlock(PChar); !code.empty())
+        {
+            return refuse(code);
+        }
+    }
+
+    const auto madeId    = *outcome > 0 ? recipe.results[*outcome - 1].first : static_cast<uint16>(0);
+    const auto madeQty   = *outcome > 0 ? recipe.results[*outcome - 1].second : 0;
+    const auto madePlace = *outcome > 0 ? *placeFor(madeId) : SynthPlace::Craft;
+    auto       PMade     = *outcome > 0 ? xi::items::spawn(madeId) : nullptr;
+    Extra      madeExtra{};
+    if (PMade)
+    {
+        PMade->setQuantity(madeQty);
+        std::memcpy(madeExtra.data(), PMade->m_extra, ExtraSize);
+    }
+
+    uint8  target       = 0; // the inventory slot of the result
+    uint32 targetBefore = 0; // ...and what lies there already (0: a free slot)
+    if (toBag)
+    {
+        for (uint8 i = 1; i <= PInventory->GetSize() && target == 0; ++i)
+        {
+            if (PInventory->GetItem(i) == nullptr)
+            {
+                target = i;
+            }
+        }
+        if (target == 0)
+        {
+            return refuse("invfull");
+        }
+        // onto a plain stack of it that has room (never one this craft uses)
+        for (uint8 i = 1; i <= PInventory->GetSize() && madeId != 0 && plainBytes(madeExtra.data()) && !spend.contains(madeId); ++i)
+        {
+            const auto* PStack = PInventory->GetItem(i);
+            if (PStack != nullptr && PStack->getID() == madeId && !PStack->isBusy() && !itemInUse(PChar, PStack) && PStack->getCharPrice() == 0 &&
+                PStack->getSignature().empty() && plainBytes(PStack->m_extra) && PStack->getQuantity() + madeQty <= PStack->getStackSize())
+            {
+                target       = i;
+                targetBefore = PStack->getQuantity();
+                break;
+            }
+        }
+    }
+    const bool toInventory = *outcome > 0 && madePlace == SynthPlace::Inventory;
+    const bool touchesBag  = inventory || toInventory;
+
+    // claim every stack of the inventory this changes
+    std::unique_ptr<ItemClaimTransaction> claim;
+    if (inventory || (toInventory && targetBefore > 0))
+    {
+        claim        = ItemClaimTransaction::start(PChar);
+        bool claimed = claim != nullptr;
+        for (const auto& use : uses)
+        {
+            claimed = claimed && (use.from != SynthPlace::Inventory || claim->claimSlot(xi::Container::Inventory, static_cast<uint8>(use.row)) == use.PItem);
+        }
+        if (claimed && toInventory && targetBefore > 0)
+        {
+            claimed = claim->claimSlot(xi::Container::Inventory, target) != nullptr;
+        }
+        if (!claimed)
+        {
+            if (claim)
+            {
+                claim->rollback();
+            }
+            return refuse("busy");
+        }
+    }
+    auto release = [&claim]
+    {
+        if (claim)
+        {
+            claim->rollback();
+        }
+    };
+
+    static constexpr std::array outcomeNames{ "fail", "nq", "hq1", "hq2", "hq3" };
+    std::string                 result;
+    std::optional<FenceIssue>   fenceIssue;
+    uint32                      gen = 0;
+
+    TxOutcome settled = TxOutcome::NotCommitted;
+    try
+    {
+        settled = runTransaction(
+            [&]
+            {
+                XITROVE_FAULT(1, "account lock");
+                openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
+
+                XITROVE_FAULT(2, "capacity");
+                if (slotsTrove > 0)
+                {
+                    const auto used = must(db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner), "capacity");
+                    if (!used->next() || used->get<uint32>("n") + slotsTrove > view.capacity)
+                    {
+                        throw Refusal("full");
+                    }
+                }
+
+                // every row must still hold what was counted above, or nothing happens ("sync")
+                XITROVE_FAULT(3, "materials");
+                for (const auto& use : uses)
+                {
+                    const auto left = use.before - use.qty;
+                    if (use.from == SynthPlace::Craft)
+                    {
+                        mustAffect(left == 0 ? db::preparedStmt("DELETE FROM warehouse_craft WHERE accid = ? AND owner = ? AND itemid = ? AND quantity = ?", view.accid, view.owner, use.itemId, use.before)
+                                             : db::preparedStmt("UPDATE warehouse_craft SET quantity = ? WHERE accid = ? AND owner = ? AND itemid = ? AND quantity = ?", left, view.accid, view.owner, use.itemId, use.before),
+                                   1,
+                                   "material");
+                    }
+                    else if (use.from == SynthPlace::Trove)
+                    {
+                        mustAffect(left == 0 ? db::preparedStmt("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? AND itemid = ? AND quantity = ?", use.row, view.accid, view.owner, use.itemId, use.before)
+                                             : db::preparedStmt("UPDATE warehouse_item SET quantity = ? WHERE id = ? AND accid = ? AND owner = ? AND itemid = ? AND quantity = ?", left, use.row, view.accid, view.owner, use.itemId, use.before),
+                                   1,
+                                   "material");
+                        if (mergeAvailable) // the record of a stored stack that changed, as Merge Stacks and cfill keep it
+                        {
+                            mustAffect(db::preparedStmt("INSERT INTO warehouse_merge (accid, reqid, item_row, itemid, qty_before, qty_after, from_charid_before, stored_at_before) "
+                                                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                                        view.accid,
+                                                        *reqid,
+                                                        use.row,
+                                                        use.itemId,
+                                                        use.before,
+                                                        left,
+                                                        use.fromChar,
+                                                        use.storedAt),
+                                       1,
+                                       "material record");
+                        }
+                    }
+                    else
+                    {
+                        const auto slot = static_cast<uint8>(use.row);
+                        mustAffect(left == 0 ? db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?", PChar->id, slot, use.itemId, use.before)
+                                             : db::preparedStmt("UPDATE char_inventory SET quantity = ? WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?", left, PChar->id, slot, use.itemId, use.before),
+                                   1,
+                                   "material");
+                    }
+                }
+
+                XITROVE_FAULT(4, "result");
+                uint32 rowId = 0;
+                if (*outcome > 0 && madePlace == SynthPlace::Craft)
+                {
+                    addCraft(view, madeId, madeQty);
+                    rowId = madeId;
+                }
+                else if (*outcome > 0 && madePlace == SynthPlace::Trove)
+                {
+                    const auto size = PMade->getStackSize();
+                    uint32     left = madeQty;
+                    if (mergeableItem(PMade.get()))
+                    {
+                        const auto part = must(db::preparedStmt("SELECT id, quantity, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ? AND itemid = ? AND quantity + ? <= ? ORDER BY id FOR UPDATE",
+                                                                view.accid,
+                                                                view.owner,
+                                                                madeId,
+                                                                left,
+                                                                size),
+                                               "result stack");
+                        while (rowId == 0 && part->next())
+                        {
+                            const auto bytes = blobToExtra(rawExtraOf(part));
+                            if (part->get<std::string>("signature").empty() && bytes && plainBytes(bytes->data()))
+                            {
+                                rowId = part->get<uint32>("id");
+                            }
+                        }
+                    }
+                    if (rowId != 0)
+                    {
+                        mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = quantity + ? WHERE id = ? AND accid = ?", left, rowId, view.accid), 1, "result add");
+                        left = 0;
+                    }
+                    while (left > 0)
+                    {
+                        const auto n = std::min<uint32>(left, size);
+                        mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, '', ?, ?)",
+                                                    view.accid,
+                                                    view.owner,
+                                                    madeId,
+                                                    n,
+                                                    madeExtra,
+                                                    PChar->id),
+                                   1,
+                                   "result insert");
+                        const auto id = must(db::preparedStmt("SELECT LAST_INSERT_ID() AS id"), "result id");
+                        if (!id->next())
+                        {
+                            throw StatementFailed("no item id");
+                        }
+                        rowId = id->get<uint32>("id");
+                        left -= n;
+                    }
+                }
+                else if (toInventory && targetBefore > 0)
+                {
+                    mustAffect(db::preparedStmt("UPDATE char_inventory SET quantity = ? WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                                                targetBefore + madeQty,
+                                                PChar->id,
+                                                target,
+                                                madeId,
+                                                targetBefore),
+                               1,
+                               "result add");
+                }
+                else if (toInventory)
+                {
+                    const auto inserted = db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, '', ?)",
+                                                           PChar->id,
+                                                           target,
+                                                           madeId,
+                                                           madeQty,
+                                                           madeExtra);
+                    if (!inserted || inserted->rowsAffected() != 1)
+                    {
+                        throw Refusal("sync"); // (a row already in that slot: the database and memory disagree)
+                    }
+                }
+
+                XITROVE_FAULT(5, "generation");
+                if (touchesBag)
+                {
+                    gen = bumpGeneration(view.accid, PChar->id);
+                }
+
+                XITROVE_FAULT(6, "revision");
+                const auto  rev   = bumpRevision(view.accid);
+                const uint8 slot  = toInventory ? target : 0;
+                const auto* where = *outcome == 0 ? "-" : madePlace == SynthPlace::Craft ? "c" : madePlace == SynthPlace::Trove ? "t" : "i";
+                result            = fmt::format("row={}|slot={}|qty={}|left=0|rev={}|out={}|item={}|at={}|lost={}", rowId, slot, madeQty, rev, outcomeNames[*outcome], madeId, where, lostText.empty() ? "-" : lostText);
+
+                XITROVE_FAULT(7, "witness");
+                mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
+                                            "VALUES (?, ?, ?, 'synth', ?, ?, ?, ?, ?, ?, '', ?, ?, ?)",
+                                            view.accid,
+                                            PChar->id,
+                                            *reqid,
+                                            params,
+                                            result,
+                                            rowId,
+                                            slot,
+                                            madeId,
+                                            madeQty,
+                                            madeExtra,
+                                            gen,
+                                            rev),
+                           1,
+                           "witness");
+                XITROVE_FAULT(8, "before commit");
+            },
+            true);
+    }
+    catch (const ReplayFound&)
+    {
+        release();
+        ensureNoOpenTransaction(PChar);
+        const auto logged = findRequest(view.accid, *reqid);
+        return logged && logged->found ? answerEarlier(*logged, params) : refuse("busy");
+    }
+    catch (const Refusal& refusal)
+    {
+        release();
+        ensureNoOpenTransaction(PChar);
+        if (fenceIssue)
+        {
+            persistLock(view.accid, fenceIssue->state, fenceIssue->detail);
+        }
+        return refuse(refusal.code);
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] craft {} by {} failed: {}", *reqid, PChar->getName(), e.what());
+        release();
+        ensureNoOpenTransaction(PChar);
+        return refuse("db");
+    }
+
+    if (const auto code = settleStored(PChar, settled, view.accid, *reqid, params, "craft"); !code.empty())
+    {
+        release();
+        return refuse(code);
+    }
+
+    // known committed: the inventory follows, with no further database write
+    if (touchesBag)
+    {
+#ifdef XITROVE_TEST_HOOKS
+        if (faultIs("memory-fail"))
+        {
+            release();
+            failClosed(PChar, fmt::format("craft {} committed but memory could not follow (injected)", *reqid));
+            return refuse("halted");
+        }
+#endif
+        bool follows = !claim || claim->commit();
+        for (const auto& use : uses)
+        {
+            const auto slot = static_cast<uint8>(use.row);
+            if (!follows || use.from != SynthPlace::Inventory)
+            {
+                continue;
+            }
+            if (PInventory->GetItem(slot) != use.PItem)
+            {
+                follows = false;
+            }
+            else if (use.qty < use.before)
+            {
+                use.PItem->setQuantity(use.before - use.qty);
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(xi::Container::Inventory, slot, use.before - use.qty);
+            }
+            else
+            {
+                auto removed = PInventory->RemoveItem(slot);
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, xi::Container::Inventory, slot);
+            }
+        }
+        if (follows && toInventory)
+        {
+            if (targetBefore > 0)
+            {
+                PInventory->GetItem(target)->setQuantity(targetBefore + madeQty);
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(xi::Container::Inventory, target, targetBefore + madeQty);
+            }
+            else if (PInventory->GetItem(target) != nullptr || PInventory->InsertItem(std::move(PMade), target) != target)
+            {
+                follows = false;
+            }
+            else
+            {
+                PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(PInventory->GetItem(target), xi::Container::Inventory, target);
+            }
+        }
+        if (!follows)
+        {
+            failClosed(PChar, fmt::format("craft {} committed but the inventory could not follow", *reqid));
+            return refuse("halted");
+        }
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
+        PChar->updateCharVarCache(GenVar, static_cast<int32>(gen));
+#ifdef XITROVE_TEST_HOOKS
+        ++testHooks.memoryApplies;
+#endif
+    }
+
+    sol::table out  = resultTable(result);
+    sol::table used = ::lua.create_table();
+    for (const auto& use : uses)
+    {
+        sol::table one = ::lua.create_table();
+        one["from"]    = use.from == SynthPlace::Craft ? "c" : use.from == SynthPlace::Trove ? "t" : "i";
+        one["itemId"]  = use.itemId;
+        one["qty"]     = use.qty;
+        used.add(one);
+    }
+    out["ok"]     = true;
+    out["code"]   = "ok";
+    out["op"]     = "synth";
+    out["replay"] = false;
+    out["used"]   = used;
     return out;
 }
 
@@ -6102,6 +8638,15 @@ void registerTestApi()
         out["lastResolution"] = testHooks.lastResolution;
         return out;
     };
+    t["setRankCapacity"] = [](bool on)
+    {
+        testHooks.rankCapacity = on;
+    };
+    t["rankReached"] = [](uint32 accid) -> uint32
+    {
+        const auto rset = db::preparedStmt("SELECT rank_reached FROM warehouse_account WHERE accid = ?", accid);
+        return rset && rset->next() ? rset->get<uint32>("rank_reached") : 0;
+    };
     t["allowTestAccounts"] = [](bool allow)
     {
         testHooks.allowTestAccounts = allow;
@@ -6110,11 +8655,27 @@ void registerTestApi()
     {
         // as OnInit does when the setting is on: a world that is switched on has an epoch
         std::string problem;
-        moduleEnabled = enabled && ensureEpoch() && ensureOwnerColumn(problem);
+        moduleEnabled = enabled && ensureEpoch() && ensureOwnerColumn(problem) && ensureRankColumn(problem);
         mergeAvailable = moduleEnabled && checkEngines({ "warehouse_merge" }, problem);
         bagsAvailable  = moduleEnabled && checkEngines({ "warehouse_squad_item" }, problem);
         recruitsAvailable = bagsAvailable && checkEngines(RecruitTables, problem);
+        craftAvailable    = moduleEnabled && ensureCraftTable() && checkEngines({ "warehouse_craft" }, problem);
+        loadCraftItems();
+        if (craftAvailable && synthTable.empty()) // (a world that started with the setting off has not read the recipes)
+        {
+            loadSynthTable();
+        }
         stockCache.clear();
+        dropFull.clear();
+    };
+    // (2026-12-18) a drop, as the treasure pool asks for it
+    t["dropWants"] = [](CLuaBaseEntity* player, uint16 itemId)
+    {
+        return dropstore::Wants(toChar(player), itemId);
+    };
+    t["dropTake"] = [](CLuaBaseEntity* player, uint16 itemId)
+    {
+        return dropstore::Take(toChar(player), itemId);
     };
     // (2026-12-11) recruits' bags: a bot player's character for a test (the disposable test database only), offline,
     // with the default containers of a new character. -> its character id
@@ -6147,6 +8708,19 @@ void registerTestApi()
         return rset && rset->next() ? rset->get<uint32>("inventory") : 0;
     };
     // a session row, as a logged-in bot player has (bots.cpp upsertSessionRow); false removes it
+    // (2026-12-21) a character in the world made a bot player's (its account in the bots' range), as a called recruit is;
+    // accid given: put back. -> the account it had
+    t["asRecruit"] = [](uint32 charid, sol::optional<uint32> accid) -> uint32
+    {
+        const auto old = db::preparedStmt("SELECT accid FROM chars WHERE charid = ?", charid);
+        if (!old || !old->next())
+        {
+            return 0;
+        }
+        const auto had = old->get<uint32>("accid");
+        db::preparedStmt("UPDATE chars SET accid = ? WHERE charid = ?", accid.value_or(BotAccountBase + 950000 + (charid % 40000)), charid);
+        return had;
+    };
     t["setRecruitOnline"] = [](uint32 charid, bool online)
     {
         if (online)
@@ -6194,6 +8768,33 @@ void registerTestApi()
     {
         auto rset = db::preparedStmt("SELECT id, accid, owner_charid, mate_id, itemid, quantity, signature, extra, from_charid FROM warehouse_squad_item WHERE accid = ? ORDER BY id", accid);
         return testRows(rset, { "id", "accid", "owner_charid", "mate_id", "itemid", "quantity", "from_charid" }, { "signature" }, { "extra" });
+    };
+    // (2026-12-18) the craft storage of an account
+    t["craftRows"] = [](uint32 accid)
+    {
+        auto rset = db::preparedStmt("SELECT accid, itemid, quantity, owner FROM warehouse_craft WHERE accid = ? ORDER BY owner, itemid", accid);
+        return testRows(rset, { "accid", "itemid", "quantity" }, { "owner" }, {});
+    };
+    // a character's listings on the auction house, and their removal
+    t["auctionRows"] = [](uint32 charid)
+    {
+        auto rset = db::preparedStmt("SELECT itemid, stack, seller, price, seller_name FROM auction_house WHERE seller = ? ORDER BY id", charid);
+        return testRows(rset, { "itemid", "stack", "seller", "price" }, { "seller_name" }, {});
+    };
+    t["cleanAuction"] = [](uint32 charid)
+    {
+        db::preparedStmt("DELETE FROM auction_house WHERE seller = ?", charid);
+    };
+    t["setCraftRow"] = [](uint32 accid, uint16 itemid, uint32 quantity)
+    {
+        return db::preparedStmt("REPLACE INTO warehouse_craft (accid, owner, itemid, quantity) VALUES (?, '', ?, ?)", accid, itemid, quantity) != nullptr;
+    };
+    t["setCraftAvailable"] = [](sol::optional<bool> available)
+    {
+        // nil: as OnInit decides it (is the table there and InnoDB); true / false: as given
+        std::string problem;
+        craftAvailable = available ? *available : checkEngines({ "warehouse_craft" }, problem);
+        return craftAvailable;
     };
     // a squad mate of a test character (the disposable test database only): its id
     t["makeMate"] = [](uint32 charid, uint32 slot) -> uint32
@@ -6443,6 +9044,42 @@ void registerTestApi()
         Extra extra{};
         return db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, '', ?)", charid, slot, itemid, quantity, extra) != nullptr;
     };
+    // (2026-12-10) a plain stack into a container (Mog Satchel 5, Sack 6, Case 7), the way the game adds one: memory
+    // and its char_inventory row. -> the slot, or 0
+    t["addToContainer"] = [](CLuaBaseEntity* player, uint8 container, uint16 itemId, uint32 quantity) -> uint32
+    {
+        auto* PChar = toChar(player);
+        if (!PChar)
+        {
+            return 0U;
+        }
+        auto tx = ItemClaimTransaction::start(PChar);
+        if (!tx)
+        {
+            return 0U;
+        }
+        const auto slot = tx->give(static_cast<xi::Container>(container), itemId, quantity, Silence(true));
+        if (!slot || !tx->commit())
+        {
+            return 0U;
+        }
+        return *slot;
+    };
+    // what memory holds in a slot of any container: { itemId, qty } or nil
+    t["containerItem"] = [](CLuaBaseEntity* player, uint8 container, uint8 slot) -> sol::object
+    {
+        auto* PChar      = toChar(player);
+        auto* PContainer = PChar ? PChar->getStorage(static_cast<xi::Container>(container)) : nullptr;
+        auto* PItem      = PContainer ? PContainer->GetItem(slot) : nullptr;
+        if (!PItem)
+        {
+            return sol::lua_nil;
+        }
+        sol::table out = ::lua.create_table();
+        out["itemId"]  = PItem->getID();
+        out["qty"]     = PItem->getQuantity();
+        return out;
+    };
     // the in-memory item's extra bytes, without the database (a "dirty" item whose flush is still to come)
     t["setMemoryExtra"] = [](CLuaBaseEntity* player, uint8 slot, const std::string& extraHex, bool dirty)
     {
@@ -6685,6 +9322,7 @@ void registerTestApi()
         db::preparedStmt("DELETE FROM warehouse_log WHERE accid = ?", accid);
         db::preparedStmt("DELETE FROM warehouse_merge WHERE accid = ?", accid);
         db::preparedStmt("DELETE FROM warehouse_squad_item WHERE accid = ?", accid);
+        db::preparedStmt("DELETE FROM warehouse_craft WHERE accid = ?", accid);
         stockCache.clear();
         db::preparedStmt("DELETE FROM warehouse_char WHERE accid = ?", accid);
         db::preparedStmt("DELETE FROM warehouse_account WHERE accid = ?", accid);
@@ -6922,6 +9560,7 @@ class XiTroveModule : public CPPModule
         mergeAvailable = false;
         bagsAvailable  = false;
         recruitsAvailable = false;
+        craftAvailable = false;
         if (!settings::get<bool>("main.XITROVE_ENABLED"))
         {
             disabledReason = "main.XITROVE_ENABLED is off";
@@ -6940,8 +9579,12 @@ class XiTroveModule : public CPPModule
             }
             if (problem.empty())
             {
+                ensureRankColumn(problem);
+            }
+            if (problem.empty())
+            {
                 moduleEnabled = true;
-                ShowInfoFmt("[XITrove] on: {} stacks per account by default", configuredCapacity());
+                ShowInfoFmt("[XITrove] on: {} stacks per account by default{}", configuredCapacity(), rankCapacityOn() ? fmt::format(" ({} to {} by nation rank; squad bags {} to {})", troveCapacityFor(1), troveCapacityFor(RankMax), bagCapacityFor(1), bagCapacityFor(RankMax)) : "");
                 // Merge Stacks needs its own table. Without it (a database from before it, the SQL not imported yet)
                 // XITrove works as before and a merge is refused: it never runs without its record.
                 std::string mergeProblem;
@@ -6964,6 +9607,18 @@ class XiTroveModule : public CPPModule
                 {
                     ShowWarningFmt("[XITrove] recruits' bags are off: {}", recruitProblem);
                 }
+                // (2026-12-18) the craft storage, and the drops that go to the trove by themselves
+                std::string craftProblem;
+                craftAvailable = ensureCraftTable() && checkEngines({ "warehouse_craft" }, craftProblem);
+                if (craftAvailable)
+                {
+                    loadCraftItems();
+                    loadSynthTable();
+                }
+                else
+                {
+                    ShowWarningFmt("[XITrove] the craft storage is off: {}", craftProblem);
+                }
             }
             else
             {
@@ -6972,25 +9627,55 @@ class XiTroveModule : public CPPModule
             }
         }
 
+        dropstore::Set(&dropWants, &dropTake);
+        ::lua.set_function("XiTroveNoteUse", [](CLuaBaseEntity* player, CLuaItem* item)
+                           { noteRareUse(toChar(player), item != nullptr ? item->GetItem() : nullptr); });
+        ::lua.set_function("XiTroveLoot", [](CLuaBaseEntity* player, uint16 itemId, sol::optional<uint32> qty) -> bool
+                           { return apiLoot(toChar(player), itemId, qty.value_or(1)); });
+
+        // (2026-12-18) the craft storage (its rows through XiTroveBag*, with 4294967295 as the mate's id)
+        ::lua.set_function("XiTroveCraft", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiCraft(player, arg(va, 0)); }); });
+        ::lua.set_function("XiTroveCraftFill", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiCraftFill(player, arg(va, 0), arg(va, 1)); }); });
+        // (2026-12-19) crafting straight out of storage (the rules and the roll: modules/custom/lua/xitrove_synth.lua)
+        ::lua.set_function("XiTroveRecipe", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiRecipe(player, arg(va, 0)); }); });
+        ::lua.set_function("XiTroveStock", [](CLuaBaseEntity* player)
+                           { return guarded([&] { return apiStock(player); }); });
+        ::lua.set_function("XiTroveSynth", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiSynth(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5)); }); });
         ::lua.set_function("XiTroveInfo", [](CLuaBaseEntity* player)
                            { return guarded([&] { return apiInfo(player); }); });
         ::lua.set_function("XiTrovePage", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiPage(player, arg(va, 0), arg(va, 1)); }); });
         ::lua.set_function("XiTroveItem", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiItem(player, arg(va, 0)); }); });
+        // (2026-12-10) an optional last argument on InvSlot, Put and BagPut: the container the stack is in (depositSource)
         ::lua.set_function("XiTroveInvSlot", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiInvSlot(player, arg(va, 0)); }); });
+                           { return guarded([&] { return apiInvSlot(player, arg(va, 0), arg(va, 1)); }); });
+        ::lua.set_function("XiTroveSources", [](CLuaBaseEntity* player)
+                           { return guarded([&] { return apiSources(player); }); });
         // protocol 2: the scope (XiTroveScope) is the first argument of every request that changes or reports a transfer
         ::lua.set_function("XiTrovePut", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiPut(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5)); }); });
+                           { return guarded([&] { return apiPut(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), sol::lua_nil, arg(va, 6)); }); });
         ::lua.set_function("XiTroveTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4)); }); });
+        ::lua.set_function("XiTroveUse", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), sol::lua_nil, TakeFor::Use); }); });
+        ::lua.set_function("XiTroveDiscard", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), TakeFor::Discard); }); });
         ::lua.set_function("XiTroveStatus", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiStatus(player, arg(va, 0), arg(va, 1)); }); });
         ::lua.set_function("XiTroveVoid", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiVoid(player, arg(va, 0), arg(va, 1)); }); });
         ::lua.set_function("XiTroveMerge", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiMerge(player, arg(va, 0), arg(va, 1)); }); });
+        // (2026-12-14) the auction house from the trove: suggested prices, and one row put up
+        ::lua.set_function("XiTroveAhPrice", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiAhPrice(player, arg(va, 0)); }); });
+        ::lua.set_function("XiTroveList", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiList(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 7)); }); });
         // squad bags (the mate's id first; 0 is never a bag)
         ::lua.set_function("XiTroveBagsAvailable", []()
                            { return moduleEnabled && bagsAvailable && !halted(); });
@@ -7001,7 +9686,7 @@ class XiTroveModule : public CPPModule
         ::lua.set_function("XiTroveBagItem", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiItem(player, arg(va, 1), arg(va, 0)); }); });
         ::lua.set_function("XiTroveBagPut", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiPut(player, arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 0)); }); });
+                           { return guarded([&] { return apiPut(player, arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 0), arg(va, 7)); }); });
         ::lua.set_function("XiTroveBagTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiTake(player, arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 0)); }); });
         ::lua.set_function("XiTroveBagMove", [](CLuaBaseEntity* player, sol::variadic_args va)
@@ -7026,7 +9711,7 @@ class XiTroveModule : public CPPModule
         ::lua.set_function("XiTroveRecruitStock", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiRecruitStock(player, arg(va, 0)); }); });
         ::lua.set_function("XiTroveRecruitPut", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiRecruitPut(player, arg(va, 1), arg(va, 2), arg(va, 0), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6)); }); });
+                           { return guarded([&] { return apiRecruitPut(player, arg(va, 1), arg(va, 2), arg(va, 0), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 7)); }); });
         ::lua.set_function("XiTroveRecruitTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiRecruitTake(player, arg(va, 1), arg(va, 2), arg(va, 0), arg(va, 3), arg(va, 4), arg(va, 5)); }); });
         ::lua.set_function("XiTroveRecruitMove", [](CLuaBaseEntity* player, sol::variadic_args va)
@@ -7044,6 +9729,37 @@ class XiTroveModule : public CPPModule
         registerTestApi();
         ShowInfo("[XITrove] test hooks compiled in (xi_test only)");
 #endif
+    }
+
+    // (2026-12-28) a Rare item used out of the bags in a fight counts as well (see "Rare items in a fight")
+    void OnCharZoneIn(CCharEntity* PChar) override
+    {
+        fights.erase(PChar->id);
+        if (!moduleEnabled || PChar->PAI == nullptr)
+        {
+            return;
+        }
+        PChar->PAI->EventHandler.removeListener("XITROVE_RARE");
+        PChar->PAI->EventHandler.addListener("ITEM_USE", ::lua["XiTroveNoteUse"], "XITROVE_RARE");
+    }
+
+    void OnCharZoneOut(CCharEntity* PChar) override
+    {
+        fights.erase(PChar->id);
+    }
+
+    // a tracked fight is looked at now and then, so that its end is known when nobody asks
+    void OnTimeServerTick() override
+    {
+        for (auto it = fights.begin(); it != fights.end();)
+        {
+            auto* PChar = zoneutils::GetChar(it->first);
+            ++it; // (fightOf may remove the one it looked at)
+            if (PChar != nullptr)
+            {
+                fightOf(PChar);
+            }
+        }
     }
 };
 

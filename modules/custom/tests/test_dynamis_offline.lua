@@ -150,8 +150,10 @@ check(mods[xi.mobMod.GIL_BONUS] == -100 and mods[xi.mobMod.GIL_MAX] == -1, 'Dyna
 
 -- 3 and 4. deaths
 local function mob(id, name)
+    local vars = {}
     return { getID = function() return id end, getZoneID = function() return 186 end, getZone = function() return zones[186] end,
-             getName = function() return name end, getZoneName = function() return 'Dynamis-Bastok' end }
+             getName = function() return name end, getZoneName = function() return 'Dynamis-Bastok' end,
+             getLocalVar = function(_, k) return vars[k] or 0 end, setLocalVar = function(_, k, v) vars[k] = v end }
 end
 local z = zones[186]
 printed = {}
@@ -177,6 +179,26 @@ xi.dynamis.onStatueDeath(mob(17539073, 'Adamantking_Effigy'), nil, nobody)
 check(base.calls[#base.calls][1] == 'onStatueDeath' and base.calls[#base.calls][4].isKiller == true, 'an ownerless statue death reaches Phoenix\'s handler as a kill')
 xi.dynamis.onBossDeath(mob(17539449, 'GuDha_Effigy'), nil, nobody)
 check(base.calls[#base.calls][1] == 'onBossDeath' and base.calls[#base.calls][4].countedWithoutOwner == true, 'an ownerless boss death too')
+
+-- (2026-12-18, Discord Birkin07) a boss-type NM that is not the area's Mega Boss does not leave the win ???: its death
+-- goes the ordinary way (Phoenix's onBossDeath is what places the ???), once, and only on the killer's call
+do
+    local before = #base.calls
+    local attest = mob(17326586, 'Dagourmarche')
+    xi.dynamis.onBossDeath(attest, {}, bystander)
+    check(#base.calls == before, 'an attestation NM: a bystander\'s call does nothing')
+    xi.dynamis.onBossDeath(attest, {}, owned)
+    check(#base.calls == before + 1 and base.calls[#base.calls][1] == 'onMobDeath',
+        'an attestation NM\'s death is an ordinary NM death: the win ??? is not placed')
+    xi.dynamis.onBossDeath(attest, {}, owned)
+    check(#base.calls == before + 1, 'and it counts once')
+    xi.dynamis.onBossDeath(mob(17326608, 'Angra_Mainyu'), {}, owned)
+    check(base.calls[#base.calls][1] == 'onBossDeath', 'the Mega Boss still leaves the win ???')
+    local sword = mob(17330500, 'Animated_Longsword')
+    xi.dynamis.onBossDeath(sword, nil, nobody)
+    check(base.calls[#base.calls][1] == 'onMobDeath' and base.calls[#base.calls][4].countedWithoutOwner == true,
+        'an Animated weapon nobody owns still counts for the run, without the ???')
+end
 
 xi.dynamis.onMobDeath(mob(17539074, 'ZeVho_Fallsplitter'), {}, owned)
 check(z.vars['[DYNA]MegaBossSpawned'] == 1, 'third NM: the Mega Boss spawn fires')

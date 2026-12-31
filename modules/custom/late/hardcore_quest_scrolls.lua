@@ -22,7 +22,8 @@ local VAR = '[HCScroll]'          -- .. item id: 1 once the second copy (or the 
 local SPELL_KEY = 60000           -- squad.lua SQUAD_SPELL_KEY: a learned spell in squad_unlock
 
 -- { quest log, quest id table, quest, scroll item id, spell id }: every quest whose reward is a spell scroll
--- (scripts/quests, quest.reward), and the two older Crystal War NPC quests that give one
+-- Include legacy NPC rewards too. Eperdur and Rauteinot grant their scrolls
+-- directly from onEventFinish, outside the quest.reward tables.
 local QUESTS =
 {
     { 'BASTOK',      'bastok',     'ALTANAS_SORROW',                4731, 123 }, -- Teleport-Dem
@@ -35,11 +36,14 @@ local QUESTS =
     { 'OUTLANDS',    'outlands',   'ITS_NOT_YOUR_VAULT',            4961, 353 }, -- Tonko: Ichi
     { 'OUTLANDS',    'outlands',   'LIKE_A_SHINING_SUBLIGAR',       4955, 347 }, -- Kurayami: Ichi
     { 'OUTLANDS',    'outlands',   'LIKE_SHINING_LEGGINGS',         4958, 350 }, -- Dokumori: Ichi
+    { 'OUTLANDS',    'outlands',   'MISSIONARY_MAN',                4728, 120 }, -- Teleport-Yhoat
     { 'OUTLANDS',    'outlands',   'SECRET_OF_THE_DAMP_SCROLL',     4949, 341 }, -- Jubaku: Ichi
     { 'OUTLANDS',    'outlands',   'STOP_YOUR_WHINING',             4952, 344 }, -- Hojo: Ichi
     { 'OUTLANDS',    'outlands',   'THE_MISSING_PIECE',             4729, 121 }, -- Teleport-Altep
     { 'OUTLANDS',    'outlands',   'THE_SAHAGINS_STASH',            4946, 338 }, -- Utsusemi: Ichi
+    { 'SANDORIA',    'sandoria',   'HEALING_THE_LAND',              4730, 122 }, -- Teleport-Holla
     { 'SANDORIA',    'sandoria',   'INTERMEDIATE_TEAMWORK',         4994, 386 }, -- Mage's Ballad
+    { 'SANDORIA',    'sandoria',   'SORCERY_OF_THE_NORTH',          4747, 139 }, -- Teleport-Vahzl
     { 'SANDORIA',    'sandoria',   'THE_RUMOR',                     4853, 245 }, -- Drain
     { 'WINDURST',    'windurst',   'ACTING_IN_GOOD_FAITH',          4732, 124 }, -- Teleport-Mea
     { 'WINDURST',    'windurst',   'CURSES_FOILED_A_GOLEM',         4870, 262 }, -- Warp II
@@ -79,19 +83,28 @@ local function finished(player, row)
     return ok and done == true
 end
 
--- the squad learns the spell (squad.lua: what a scroll traded to a mate does); true when it knows it now
-local function squadLearns(player, spellId)
-    local unlocks = type(GetSquadUnlocks) == 'function' and GetSquadUnlocks(player:getID()) or nil
-    if unlocks and unlocks[SPELL_KEY + spellId] then
-        return true
-    end
-
-    if type(UnlockSquadItem) ~= 'function' then
+-- A previous trade may already have taught the squad. Keep the personal
+-- scroll pending if the character has neither learned nor kept a copy.
+local function squadLearns(player, itemId, spellId)
+    if type(GetSquadUnlocks) ~= 'function' then
         return false
     end
 
-    local ok = pcall(UnlockSquadItem, player:getID(), SPELL_KEY + spellId)
-    return ok
+    local key = SPELL_KEY + spellId
+    local unlocks = GetSquadUnlocks(player:getID())
+    if not unlocks then
+        return false
+    elseif unlocks[key] then
+        return player:hasSpell(spellId) or player:hasItem(itemId)
+    elseif type(UnlockSquadItem) ~= 'function' then
+        return false
+    end
+
+    -- UnlockSquadItem has no success result. Verify the insert before
+    -- writing the one-time marker so a failed insert retries next zone.
+    local ok = pcall(UnlockSquadItem, player:getID(), key)
+    local after = ok and GetSquadUnlocks(player:getID())
+    return after and after[key] == true
 end
 
 local function payOut(player)
@@ -106,7 +119,7 @@ local function payOut(player)
             if npcUtil.giveItem(player, itemId) then
                 player:setCharVar(VAR .. itemId, 1)
                 tell(player, string.format('A second %s for your squad (no auction house on this character): learn it, or trade it to a squad mate.', name))
-            elseif squadLearns(player, spellId) then
+            elseif squadLearns(player, itemId, spellId) then
                 player:setCharVar(VAR .. itemId, 1)
                 tell(player, string.format('Your squad learned the spell of the %s (no room for a second copy).', name))
             end

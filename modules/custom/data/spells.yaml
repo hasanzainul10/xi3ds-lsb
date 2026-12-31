@@ -1,0 +1,24 @@
+# XI: Forever Offline (2026-12-14, Maliciousmisery: "Hunter's Prelude ... was able to be cast on a single party member")
+# Until the December 2012 update these songs were single-target on a party member, cast in 4 seconds; that update
+# made them area songs (8 seconds) and gave Pianissimo its half cast time. Era rules: single target again, no
+# Pianissimo needed (it arrives later). https://www.bg-wiki.com/ffxi/Version_Update_(12/12/2012)
+
+spells:
+  hunters_prelude:   {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  archers_prelude:   {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  sinewy_etude:      {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  dextrous_etude:    {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  vivacious_etude:   {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  quick_etude:       {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  learned_etude:     {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  spirited_etude:    {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  enchanting_etude:  {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  herculean_etude:   {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  uncanny_etude:     {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  vital_etude:       {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  swift_etude:       {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  sage_etude:        {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  logical_etude:     {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  bewitching_etude:  {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  foe_sirvente:      {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}
+  adventurers_dirge: {cast_time: 4, targets: [self, player_party], aoe: null, aoe_ability: null}

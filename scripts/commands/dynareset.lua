@@ -18,6 +18,7 @@ local dynaZones =
     SANDORIA   = xi.zone.DYNAMIS_SAN_DORIA,
     JEUNO      = xi.zone.DYNAMIS_JEUNO,
     BEAUC      = xi.zone.DYNAMIS_BEAUCEDINE,
+    BEAUCEDINE = xi.zone.DYNAMIS_BEAUCEDINE,
     XARCABARD  = xi.zone.DYNAMIS_XARCABARD,
     VALKURM    = xi.zone.DYNAMIS_VALKURM,
     QUFIM      = xi.zone.DYNAMIS_QUFIM,
@@ -31,21 +32,18 @@ local function error(player, msg)
 end
 
 commandObj.onTrigger = function(player, zoneName)
-    local dynaZoneID = 0 --[[@as integer]]
-    zoneName = string.upper(zoneName)
-
-    -- Determine zone ID from parameter or use current zone
-    if zoneName and zoneName ~= nil and zoneName ~= '' then
-        -- Try to get zone from lookup table
-        if dynaZones[zoneName] then
-            dynaZoneID = dynaZones[zoneName]
-        else
+    local dynaZoneID
+    if not zoneName or zoneName == '' then
+        player:printToPlayer('No zone specified, please specify a zone name or ID.')
+        return
+    elseif string.match(zoneName, '^%d%d?%d?$') then
+        dynaZoneID = tonumber(zoneName)
+    else
+        dynaZoneID = dynaZones[string.upper(zoneName)]
+        if not dynaZoneID then
             error(player, string.format('Zone \'%s\' not found!', zoneName))
             return
         end
-    else
-        player:printToPlayer('No zone specified, please specify a zone name or ID.')
-        return
     end
 
     -- Check if it's a valid dynamis zone

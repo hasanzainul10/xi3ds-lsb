@@ -182,6 +182,7 @@ values:
   albatross_ring_effect: 153 # adds 30 seconds to mini - game time
   pelican_ring_effect:   154 # adds extra skillup roll for fishing
   fishing_skill_gain:    155 # food for fishing skill ups
+  fishing_skillup_rate:  1231 # % more fishing skill-up chance (XI: Forever Offline, the Pankration skill ring)
   # Chocobo riding, raising and digging
   dig_bypass_fatigue:     1074 # Chocobo digging modifier found in "Blue Race Silks". Modifier works as a direct percent.
   dig_rare_ability:       1133 # Chocobo digging modifier found in "Black Chocobo Suit" and "Denim Pants +1".
@@ -952,6 +953,14 @@ values:
   synth_success_rate_alchemy:       1104 # Success rate bonus (percent) for Alchemy, specifically.
   synth_success_rate_cooking:       1105 # Success rate bonus (percent) for Cooking, specifically.
   synth_skill_gain:                  852 # Synthesis skill gain rate
+  woodworking_skillup_rate:          1223 # % more Woodworking skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  smithing_skillup_rate:             1224 # % more Smithing skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  goldsmithing_skillup_rate:         1225 # % more Goldsmithing skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  clothcraft_skillup_rate:           1226 # % more Clothcraft skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  leathercraft_skillup_rate:         1227 # % more Leathercraft skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  bonecraft_skillup_rate:            1228 # % more Bonecraft skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  alchemy_skillup_rate:              1229 # % more Alchemy skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  cooking_skillup_rate:              1230 # % more Cooking skill-up chance (XI: Forever Offline, the Pankration skill ring)
   synth_speed_woodworking:          1106 # Escutcheon (Phase 3 & 4). Bonus to synth speed (Makes process faster. Assuming miliseconds)
   synth_speed_smithing:             1107 # Escutcheon (Phase 3 & 4). Bonus to synth speed (Makes process faster. Assuming miliseconds)
   synth_speed_goldsmithing:         1108 # Escutcheon (Phase 3 & 4). Bonus to synth speed (Makes process faster. Assuming miliseconds)
@@ -1285,4 +1294,4 @@ values:
 
   # The spares take care of finding the next ID to use so long as we don't forget to list IDs that have been freed up by refactoring.
   # 570 through 825 used by WS DMG mods these are not spares.
-  # SPARE IDs: 1223 and onward
+  # SPARE IDs: 1232 and onward

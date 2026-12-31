@@ -56,6 +56,14 @@ entity.onMobSpawn = function(mob)
     mob:setMobMod(xi.mobMod.BASE_DAMAGE_MULTIPLIER, 150)
 end
 
+-- Returning home roots Lioumere while idle. Only the first pull has a
+-- Pit Ambush to release that movement lock.
+entity.onMobEngage = function(mob, target)
+    if mob:getLocalVar('[Ambush]Done') == 1 then
+        mob:setMobMod(xi.mobMod.NO_MOVE, 0)
+    end
+end
+
 entity.onMobRoam = function(mob)
     local homeDistance = mob:checkDistance(home.x, home.y, home.z)
 

@@ -32,12 +32,12 @@ using Ids = std::initializer_list<uint16_t>;
 
 TEST_CASE("reaction: the conditions that react to what the enemy is doing", "[squad][reaction]")
 {
-    for (const uint16_t c : Ids{ 17, 18, 19, 20, 21, 29, 30, 31 }) // readying WS / MS / JA, casting, debuff, elements
+    for (const uint16_t c : Ids{ 17, 18, 19, 20, 21, 29, 30, 31, 155, 159, 160 }) // readying WS / MS / JA, casting, debuff, elements, watchlist, area move / spell
     {
         CHECK(IsReactionCondition(c));
     }
 
-    for (const uint16_t c : Ids{ 0, 1, 4, 9, 10, 12, 13, 14, 16, 22, 39, 50 }) // always, HP, MP, status, enmity, SC, MB, random, timer ...
+    for (const uint16_t c : Ids{ 0, 1, 4, 9, 10, 12, 13, 14, 16, 22, 39, 50, 150, 158, 161 }) // always, HP, MP, status, enmity, SC, MB, random, timer, scope, not fought, hate below the tank's ...
     {
         CHECK_FALSE(IsReactionCondition(c));
     }

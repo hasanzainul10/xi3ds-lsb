@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../schemas/mobs.schema.json
+
+# XI: Forever Offline (2026-12-27): the burner and its guard of Brenner (modules/ballista/lua/brenner_game.lua spawns
+# them for a match). They were mob groups 1443 and 1444 of this zone in the mob tables; the tables went with the
+# December 2026 update and this zone has no spawns of its own, so the two templates are kept here. The values are
+# those of the old rows (mob pools 1361 and 3190).
+
+templates:
+
+  Flammen-Brenner:
+    id:      1361
+    species: fortifications
+    attributes:
+      render:
+        look:
+          type:  standard
+          model: 1314
+        hitbox: 11
+      spawn:
+        type: [scripted]
+
+  Posten:
+    id:         3190
+    species:    spheroid
+    type:       [battlefield]
+    skill_list: spheroid
+    attributes:
+      combat:
+        skill: scythe
+      render:
+        look:
+          type:  standard
+          model: 1313
+        entity_flags: 3
+        hitbox:       5
+      behaviors:
+        aggressive: true
+        links:      true
+      spawn:
+        type: [scripted]
+
+spawns: {}

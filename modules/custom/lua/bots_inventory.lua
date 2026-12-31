@@ -289,9 +289,9 @@ end
 INV.rows, INV.dropRow, INV.sellRow = rows, dropRow, sellRow -- (the in-game test command and later modules)
 INV._rows = rows -- (tests)
 
-local function freeSlots(bot)
+local function freeSlots(bot, container)
     local ok, n = pcall(function()
-        return bot:getFreeSlotsCount()
+        return bot:getFreeSlotsCount(container)
     end)
 
     return ok and n or 0
@@ -353,7 +353,7 @@ function INV.scrollUse(bot, id)
     end
 
     local okO, scrollsOn = pcall(function()
-        return type(xi.bots) ~= 'table' or type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn()
+        return type(xi.bots) ~= 'table' or type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn(bot)
     end)
     if okO and not scrollsOn then
         return 'no', spell
@@ -399,9 +399,9 @@ if not okK or type(CONSUME) ~= 'table' then
 end
 
 INV.STOCK = { food = 2, hp = 1, mp = 1, elixir = 1, reraise = 1, sneak = 1, invisible = 1, warp = 1, cure = 4 }
-local CASTERS = { [3] = 2, [4] = 2, [5] = 3, [10] = 2, [15] = 2 } -- WHM BLM SMN BRD casters, RDM both (role bits)
-local TANKS = { [7] = 5, [13] = 5 }                               -- PLD NIN: tank and melee
-local MP_JOBS = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [10] = true, [15] = true, [16] = true }
+local CASTERS = { [3] = 2, [4] = 2, [5] = 3, [10] = 2, [15] = 2, [20] = 2, [21] = 2 } -- WHM BLM SMN BRD SCH GEO casters, RDM both (role bits)
+local TANKS = { [7] = 5, [13] = 5, [22] = 5 }                     -- PLD NIN RUN: tank and melee
+local MP_JOBS = { [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true, [22] = true }
 local stockCache = {} -- [botId] = { at, set = { [itemId] = amount } }
 
 local function roleOf(job)
@@ -800,8 +800,8 @@ local function gearToWardrobes(bot)
             -- (log: Mog Wardrobe n, not the container id: Wardrobe 1 is container 8)
             local placed = false
             for n, w in ipairs(WARDROBES) do
-                local _, free = rows(bot, w)
-                if (free or 0) > 0 then
+                -- Read the current count after each move without rebuilding every item.
+                if freeSlots(bot, w) > 0 then
                     if INV.DRY then
                         log(string.format('%s store %s in Mog Wardrobe %d', bot:getName(), nameOf(r.id), n))
                     elseif BotMoveItem(bot:getID(), C_INV, r.slot, w, r.qty or 1) then

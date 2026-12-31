@@ -64,6 +64,19 @@ local function addHandler(thirdLevel, thirdLevelKey, handler, metatable)
     table.insert(thirdLevel[thirdLevelKey], setmetatable({ handler = handler }, metatable))
 end
 
+-- These shorthand functions run as the first handler, not as an NPC trigger.
+-- Registration and removal must use the same key when a quest is refreshed.
+local function normalizeHandler(key, definition)
+    if
+        type(definition) == 'function' and
+        (key == 'onZoneIn' or key == 'onZoneOut' or key == 'afterZoneIn' or key == 'onFishingCheck')
+    then
+        return { definition }
+    end
+
+    return definition
+end
+
 -- Parse out handler information into a table for future lookup
 -- Table structure is:
 --  i.e. data[123]['Miene']['onTrigger'] =
@@ -88,26 +101,7 @@ local function addHandlers(secondLevel, lookupSecondLevel, checkFunc, container)
 
     -- Loop through the given second level table, and add them to lookup as needed
     for secondLevelKey, thirdLevel in pairs(secondLevel) do
-        -- The following keys are restricted in CI to function definitions, but to preserve
-        -- backwards-compatibility and ease of use in this system, wrap them in tables if
-        -- encountered.
-        local wrappedDefinitions =
-        {
-            'onZoneIn',
-            'onZoneOut',
-            'afterZoneIn',
-            'onFishingCheck',
-        }
-
-        for _, keyName in ipairs(wrappedDefinitions) do
-            if
-                secondLevelKey == keyName and
-                type(thirdLevel) == 'function'
-            then
-                thirdLevel = { thirdLevel }
-            end
-        end
-
+        thirdLevel = normalizeHandler(secondLevelKey, thirdLevel)
         lookupSecondLevel[secondLevelKey] = lookupSecondLevel[secondLevelKey] or {}
 
         -- If only given a function or an action definition as third level, that will default to be an onTrigger handler
@@ -127,6 +121,8 @@ local function removeHandlersMatching(secondLevel, lookupSecondLevel, condition)
     for secondLevelKey, thirdLevel in pairs(secondLevel) do
         if lookupSecondLevel[secondLevelKey] then
 
+            thirdLevel = normalizeHandler(secondLevelKey, thirdLevel)
+
             -- Take care of short-hand action definitions that are made into onTrigger handlers
             local onTriggerHandler = actionUtil.parseActionDef(thirdLevel)
             if onTriggerHandler then
@@ -136,8 +132,8 @@ local function removeHandlersMatching(secondLevel, lookupSecondLevel, condition)
             for thirdLevelKey, _ in pairs(thirdLevel) do
                 local entries = lookupSecondLevel[secondLevelKey][thirdLevelKey]
                 if entries then
-                    for i = 1, #entries do
-                        if entries[i] and condition(entries[i]) then
+                    for i = #entries, 1, -1 do
+                        if condition(entries[i]) then
                             table.remove(entries, i)
                         end
                     end
@@ -457,6 +453,9 @@ local function onHandler(data, secondLevelKey, thirdLevelKey, args, fallbackHand
         return result or fallbackResult
     end
 
+    -- A lone, opted-in default can wait for the legacy quest handler to decline.
+    local preferFallback = priority == Action.Priority.Default and #actions == 1 and actions[1].preferFallback
+
     -- Prioritize important actions from the handler system if applicable
     if
         not fallbackHandler or
@@ -464,7 +463,7 @@ local function onHandler(data, secondLevelKey, thirdLevelKey, args, fallbackHand
             #actions > 0 and                      -- only prioritize if there's actually actions to do
             (secondLevelKey == 'onZoneIn' or      -- play onZoneIn cs if given
             priority > Action.Priority.Event or   -- prioritize this if event is important enough
-            player:getLocalVar(fallbackVar) == 0) -- alternate between trying handler system and fallback handler
+            (not preferFallback and player:getLocalVar(fallbackVar) == 0))
         )
     then
         player:setLocalVar(fallbackVar, priority <= Action.Priority.Event and 1 or 0)

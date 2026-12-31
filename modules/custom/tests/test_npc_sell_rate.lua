@@ -49,6 +49,10 @@ check(call('xi.shop.onSellPriceCheck', player(), 1, 0) == 20, 'regular NPC shops
 -- Iron character stays at 1x
 check(call('xi.guildShops.onPlayerSell', player(1), {}, 4401, 3).price == 40, 'hardcore guild payout stays 1x')
 check(call('xi.guildShops.onSellList', player(2), {})[1].price == 40, 'hardcore guild list stays 1x')
+xi.hardcore = { ERA = 6 }
+check(call('xi.shop.onSellPriceCheck', player(6), 1, 0) == 10, 'an Era character sells at 1x')
+check(call('xi.shop.onSellPriceCheck', player(5), 1, 0) == 20, 'mode 5 is no mode: doubled')
+xi.hardcore = nil
 
 -- a refused sale is passed through
 originals['xi.guildShops.onPlayerSell'] = function() return { itemNo = 0, count = 0, sold = 0, tradeCode = -4 } end

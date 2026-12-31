@@ -1,0 +1,72 @@
+# Slits in the walking map between ground a body can get onto and the rest of its area. Read by gen_travel_mesh.py beside
+# travel_mesh_hand.txt, same format (bridge only). Without them a body that drops onto a beach, into a stream or a cellar has
+# no way back (Cape Teriggan's south beach). Every entry was tested on the collision mesh: the real ground followed across in
+# steps of 10 cm, each at most 0.4 yalm up or down, room for a body above it, nothing in the way, no door within 7 yalms.
+# Only those that matter are here, as in travel_mesh_ground.txt, and none joins two route points that were apart. One that
+# matches nothing on the walking map stops the generator.
+
+altaieu bridge -120.0 -0.1 448.0 -120.0 -0.1 448.5
+altaieu bridge -417.2 -0.1 -464.9 -417.0 -0.1 -465.1
+altaieu bridge -8.0 -0.1 522.3 -8.3 -0.1 522.5
+altaieu bridge -97.2 -0.1 -504.9 -97.0 -0.1 -505.1
+altaieu bridge 1.4 -0.1 607.9 1.0 -0.3 608.0
+altaieu bridge 112.0 -0.1 565.0 112.0 -0.1 565.0
+altaieu bridge 18.0 -0.1 -790.8 18.5 -0.1 -791.0
+altaieu bridge 455.7 -0.1 98.5 456.0 -0.6 98.0
+altaieu bridge 592.0 -0.1 -436.0 591.9 -0.1 -435.8
+altaieu bridge 632.2 -0.1 159.3 632.0 -0.5 159.6
+
+arrapago_reef bridge -100.4 -7.3 -348.4 -100.3 -7.4 -348.1
+arrapago_reef bridge -187.9 0.3 -480.4 -185.4 -2.1 -481.9
+arrapago_reef bridge -354.9 -0.9 342.1 -354.8 -0.8 342.0
+arrapago_reef bridge -416.4 -0.6 154.7 -416.4 -0.9 154.6
+arrapago_reef bridge -448.1 -18.9 455.6 -447.9 -18.7 455.1
+arrapago_reef bridge 297.6 -0.1 192.1 295.6 -2.3 192.6
+arrapago_reef bridge 382.6 -1.7 389.1 382.7 -1.8 389.1
+arrapago_reef bridge 43.4 -0.5 286.6 43.9 -0.7 286.7
+arrapago_reef bridge 433.6 -2.1 167.6 433.8 -2.4 167.6
+arrapago_reef bridge 465.6 -5.1 130.1 466.1 -5.1 129.9
+
+bhaflau_thickets bridge 113.5 -19.2 342.6 113.3 -19.7 342.7
+
+bibiki_bay bridge 312.7 -1.7 180.7 312.6 -2.0 181.0
+
+buburimu_peninsula bridge -264.4 20.2 -337.1 -264.8 20.0 -336.9
+
+cape_teriggan bridge 81.5 3.9 -172.6 81.7 3.8 -172.1
+
+chateau_doraguille bridge -107.8 0.0 76.4 -107.6 0.2 76.7
+
+dangruf_wadi bridge -207.3 5.7 542.3 -205.7 3.9 541.6
+
+dragons_aery bridge -11.0 -3.9 61.8 -10.8 -3.9 61.5
+
+jugner_forest bridge -172.5 -3.6 507.8 -172.2 -3.7 508.4
+jugner_forest bridge 183.5 3.0 -97.1 183.8 2.6 -96.7
+jugner_forest bridge 80.0 3.8 175.0 80.5 3.6 174.5
+jugner_forest bridge 84.5 6.3 178.3 83.0 4.2 177.0
+
+norg bridge -33.3 1.9 -8.4 -31.2 0.7 -7.9
+
+northern_san_doria bridge 115.5 3.2 119.8 115.2 2.7 120.3
+
+rabao bridge 153.8 7.8 43.3 153.6 7.8 43.1
+
+romaeve bridge -6.9 -28.4 59.9 -6.9 -28.2 59.5
+
+sauromugue_champaign bridge 62.7 -4.3 -213.9 61.7 -4.3 -213.9
+
+tavnazian_safehold bridge -68.5 -11.1 -7.9 -68.5 -11.5 -8.3
+
+valkurm_dunes bridge -856.0 -8.6 345.0 -856.0 -10.8 342.0
+valkurm_dunes bridge 319.5 4.0 -172.7 319.1 3.8 -172.1
+
+wajaom_woodlands bridge -214.3 -15.1 -389.8 -214.5 -15.1 -390.3
+wajaom_woodlands bridge -220.0 -23.7 0.5 -219.5 -23.4 0.2
+wajaom_woodlands bridge -89.8 -15.2 -349.2 -89.7 -15.2 -349.3
+wajaom_woodlands bridge 105.6 -21.3 54.6 105.7 -21.0 54.2
+wajaom_woodlands bridge 134.4 -29.3 265.4 134.3 -29.0 265.8
+
+windurst_woods bridge 3.2 2.4 94.3 3.2 0.4 92.4
+windurst_woods bridge 36.7 -0.8 96.4 38.7 -2.4 96.9
+windurst_woods bridge 47.2 -2.2 101.9 47.3 -2.2 101.2

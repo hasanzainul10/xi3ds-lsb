@@ -3,7 +3,8 @@
 -- window with all currently available common and gm commands ... maybe highlight new commands")
 --
 --   !help                 the topics, and one line on how to read them
---   !help <topic>         squad, gear, fight, camp, chat, bots, me, addons, gm (GM characters), new
+--   !help <topic>         squad, gear, fight, camp, chat, raid, bots, me, addons, gm (GM characters), new
+--   !help raid more       the second page of a topic that has one
 --   !help hint off | on   the reminder line at log in
 --
 -- At log in (not when zoning) one line says that !help exists, until "!help hint off". The texts follow the
@@ -16,7 +17,6 @@ local m = Module:new('xifo_help')
 local CH = xi.msg.channel.SYSTEM_3
 local HINT_OFF = '[Help]HintOff'
 local GUIDE = 'xiforever.com/guides/commands.html'
-local NEW_IN = 'v0.4.0'
 
 local TOPICS =
 {
@@ -36,6 +36,7 @@ local TOPICS =
         '!squad equip <slot> <item> [equip slot]  |  !squad unequip <slot> <equip slot | all>  |  !squad gear <slot>',
         'Equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back',
         '!squad autoequip on | off  |  !squad gearlock <slot> [<equip slot> | all] [on | off]',
+        '!squad autoequip never <item> | allow <item> | list  pieces auto-equip never puts on your mates',
         '!squad weapon <slot> main <type>  |  !squad lockstyle <slot> <item>',
         '!startergear me | squad  basic level 1 gear  |  !squad spells  spells learned from scrolls',
     } },
@@ -63,7 +64,18 @@ local TOPICS =
         'Summoners: /p Ifrit  |  /p all Shiva  |  /p release  |  /p avatar auto',
         '/p !note <text>  a memory for your mates\' journal  |  /p release  dead bot players go home',
     } },
+    -- (alliances, 2026-12-13) the raid calls, one line each: the lines are alliance_calls.lua's, read when asked.
+    -- (2026-12-14) Two pages: what a fight is led with (C.HELP), and "!help raid more" for the rest (C.HELP_MORE)
+    -- (2026-12-14) alliance = true: with alliances switched off (xi.squad.alliancesOn) the topic is not listed and answers
+    -- that they are off
+    { 'raid', 'leading an alliance, or one party (/p calls)', {
+        'The raid calls are not loaded on this server.',
+    }, alliance = true, lines = function(page)
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or {}
+        return page == 'more' and calls.HELP_MORE or calls.HELP
+    end },
     { 'bots', 'bot players and the living world', {
+        '/tell <Name> leave the ls  ask a bot wearing your linkpearl to leave your linkshell',
         '!bots list  |  !bots online <n>  |  !bots on | off  |  !bots invites on | off  |  !bots story <Name>',
         '!bots party  |  !bots gambit <Name> <Rule Set | off>  |  !bots set <Name> role ... | range ...',
         '!crowd  |  !crowd on | off | count  |  !crowd mark fish  |  !crowd unmark',
@@ -71,34 +83,47 @@ local TOPICS =
         '!rse <race | own>  |  !rse day  |  shout "need tele holla" and a bot White Mage may answer',
     } },
     { 'me', 'your character', {
+        '!newyear  check the New Year event (on | off | auto to force it)',
         '!hardcore  your run: mode, rates and milestones  |  /hcicons  the mode shields beside names',
         '!mounts  the mounts you have and how to earn the rest  |  /mount  ride one',
+        '!helm  your gathering skills and where they can rise  |  !helm mining  every mining area',
         '!choco  call your raised chocobo or send it home  |  !choco ride | stable | home',
         '!dropsub  Randomized only: take your support job off (Mog House or a Nomad Moogle)',
         '!deliverybox  everything waiting in your delivery box at once',
+        '!app  a pairing code for the XIFO app, for characters made on a PS2, New 3DS or phone (PC: the launcher\'s PAIR APP)',
         '!merits up <name> [n]  |  !merits down <name>  |  !merits <name>  raise past the era limits with Expanded merit caps (Mog House)',
         '!squadgearfix [yes]  after "Squad gets all gear" was on: take off what your squad wears but was never given',
         '!betagifts  any Forever gift you are missing (shirt, patch, track pants, gloves)',
         '!skip <nation | rank | fame | zilart | promy | cop | toau | all> [yes]  skip story steps (not Hardcore)',
     } },
     { 'addons', 'add-on commands (no "!")', {
+        '/stink pearl  replace a lost Stinkshell pearl  |  Equip in LS1 or LS2 for public chat with Discord, the app and the web',
+        '/l (LS1) or /l2 (LS2)  |  /sl <text> or Alt+L  |  /stink  members and chat  |  Unequip to leave',
+        '/trove  open the Trove  |  /trove bag <slot>  a squad mate\'s bag  |  /craftzilla  the crafting window',
         '/menu  the Squads menu  |  /sq  the Squad tab  |  /sq sheet <slot>  |  /menu scale <0.75-3>',
         '/gambits (or /gv2)  the Gambits window  |  /gambits on | off  |  /autobox  |  /fm',
         '/venture  the Ventures window  |  /venture size 1.5-4  |  /venture sound | music | volume 0-100',
         '/tm  Tetra Master  |  /tm play easy | normal | hard  |  /tm scale 1-4',
-        '/cb  Crystal Boy  |  /vanasync open  |  /port  the FFXIPort window (if installed)',
+        '/cb  Crystal Boy  |  /vanasync open  |  /port  the Port travel window (if installed)',
         '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
-    { 'new', 'new in ' .. NEW_IN, {
-        '!help  this list  |  !help hint off  stops the reminder at log in',
-        '!mounts  your mounts: earned from drops, NMs, battlefields and milestones, ridden with /mount',
-        '!squad random on  Randomized: fills every free squad slot with a new mate, each on its own job',
-        '!choco  your raised chocobo follows you  |  /weather  live weather and forecasts (add-on, off by default)',
-        '!mobinfo  for add-ons: monster levels and checks',
+    { 'new', 'recent commands', {
+        '!app  XIFO app code for Hub characters  |  xiforever.com/my-hub  your PS2, 3DS and phone characters in one place',
+        '!helm  your gathering skills, HELM points and where to go  (Gathering skills, on by default: RULES > Skills & crafting)',
+        '!newyear  New Year event status  |  /tell <Name> leave the ls  ask a bot to leave your linkshell',
+        '/trove  use the Craft tab for materials and crystals when crafting from storage',
+        'Stinkshell add-on  Equip the green pearl from login in LS1 (/l) or LS2 (/l2). Public across worlds, Discord, app and web.',
+        '/sl <text> (Alt+L) requires the pearl  |  /stink pearl  replace it  |  /stink ignore <Name>  |  /stink unignore <Name>',
+        '/craftzilla  the crafting window (add-on)  |  /gambits  your own gambits too: !gambits on | off',
+        '!pitbots  |  !pitwatch  |  !pitshop  the Pit ladders and Zandjarl\'s wares for jettons',
+        '!merits up <name> [n]  |  !merits down <name>  with Expanded merit caps (Mog House)',
+        '!bountyhunters on | off  Goblin Bounty Hunters in your world  |  !squad autoequip never <item>',
+        '!mounts  |  !choco  |  !squad random on  (Randomized)  |  !help hint off  stops the reminder at log in',
     } },
     { 'gm', 'GM commands (GM characters only)', {
         'GM commands start with ! too, e.g. !pos, !zone, !additem, !addkeyitem, !setplayerlevel, !exec.',
         '!homepoints [name] [all]  unlock every Home Point crystal for a character (all: also expansions switched off)',
+        '!helmspots next  walk through the gathering spots of the new areas and keep, move or drop them',
         'The full list with examples is in the Discord\'s #gm-commands channel.',
         'A Limit Break done by command: !exec player:setLevelCap(55)  (60, 65, 70, 75 for the later ones)',
     }, gmOnly = true },
@@ -116,7 +141,10 @@ end
 local function topicList(player)
     local names = {}
     for _, t in ipairs(TOPICS) do
-        if not t.gmOnly or isGM(player) then
+        if
+            (not t.gmOnly or isGM(player)) and
+            not (t.alliance and not xi.squad.alliancesOn())
+        then
             names[#names + 1] = t[1]
         end
     end
@@ -147,9 +175,12 @@ command.onTrigger = function(player, word, arg)
 
     if word ~= '' then
         for _, t in ipairs(TOPICS) do
-            if t[1] == word and (not t.gmOnly or isGM(player)) then
+            if t[1] == word and t.alliance and not xi.squad.alliancesOn() then
+                say(player, string.format('[Help] %s', xi.squad.ALLIANCES_OFF))
+                return
+            elseif t[1] == word and (not t.gmOnly or isGM(player)) then
                 say(player, string.format('[Help] %s: %s', t[1], t[2]))
-                for _, line in ipairs(t[3]) do
+                for _, line in ipairs(t.lines ~= nil and t.lines(arg) or t[3]) do
                     say(player, '  ' .. line)
                 end
 
@@ -163,7 +194,7 @@ command.onTrigger = function(player, word, arg)
 
     say(player, '[Help] Type !help <topic> for its commands. <slot> is the mate\'s number from !squad.')
     say(player, '[Help] Topics: ' .. topicList(player))
-    say(player, '[Help] New in ' .. NEW_IN .. ': !help new  |  Everything with examples: ' .. GUIDE)
+    say(player, '[Help] Newest commands: !help new  |  Everything with examples: ' .. GUIDE)
 end
 
 xi.module.registerCommand('help', command)

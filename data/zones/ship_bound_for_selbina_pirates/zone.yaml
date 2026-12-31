@@ -7,6 +7,7 @@ music:
   night:        106
   battle_solo:  101
   battle_party: 103
+weather: base_01
 
 transport:
   ship: 17707045
@@ -14,7 +15,7 @@ transport:
     pirates_to_selbina:
       dock: [-30.000, 0.000, 0.000, 192]
       places:
-        offshore: [-150.000, 0.000, -1000.000]
+        offshore: [-150.000, 0.000, -1000.000, 192]
       every:  1152
       offset:  172
       phases:
@@ -26,6 +27,7 @@ transport:
               after: 23
         - state:     cycling
           animation: animation_19
+          hide:      49
           moves:
             - to:    offshore
               after: 23

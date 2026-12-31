@@ -67,36 +67,46 @@ entity.onEventFinish = function(player, csid, option, npc)
     elseif csid == 190 then
         npcUtil.giveKeyItem(player, xi.keyItem.TUNING_FORK_OF_WATER)
     elseif csid == 112 then
-        local item = 0
-        if option == 1 then
-            item = xi.item.LEVIATHANS_ROD
-        elseif option == 2 then
-            item = xi.item.WATER_BELT
-        elseif option == 3 then
-            item = xi.item.WATER_RING
-        elseif option == 4 then
-            item = xi.item.EYE_OF_NEPT
+        -- An escaped menu or a refused reward must leave the whisper available.
+        if type(option) ~= 'number' or option < 1 or option > 6 or not player:hasKeyItem(xi.keyItem.WHISPER_OF_TIDES) then
+            return
         end
 
-        if player:getFreeSlotsCount() == 0 and (option ~= 5 or option ~= 6) then
-            player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, item)
-        else
-            if option == 5 then
-                npcUtil.giveCurrency(player, 'gil', 10000)
-            elseif option == 6 then
-                player:addSpell(xi.magic.spell.LEVIATHAN) -- Avatar
-                player:messageSpecial(ID.text.AVATAR_UNLOCKED, 0, 0, 2)
-            else
-                player:addItem(item)
-                player:messageSpecial(ID.text.ITEM_OBTAINED, item) -- Item
+        if option == 5 then
+            local gilBefore = player:getGil()
+            if not npcUtil.giveCurrency(player, 'gil', 10000) or player:getGil() <= gilBefore then
+                return
+            end
+        elseif option == 6 then
+            if player:hasSpell(xi.magic.spell.LEVIATHAN) then
+                return
             end
 
-            player:addTitle(xi.title.HEIR_OF_THE_GREAT_WATER)
-            player:delKeyItem(xi.keyItem.WHISPER_OF_TIDES) --Whisper of Tides, as a trade for the above rewards
-            player:setCharVar('TrialByWater_date', JstMidnight())
-            player:addFame(xi.fameArea.NORG, 60)
-            player:completeQuest(xi.questLog.OUTLANDS, xi.quest.id.outlands.TRIAL_BY_WATER)
+            player:addSpell(xi.magic.spell.LEVIATHAN) -- Avatar
+            if not player:hasSpell(xi.magic.spell.LEVIATHAN) then
+                return
+            end
+
+            player:messageSpecial(ID.text.AVATAR_UNLOCKED, 0, 0, 2)
+        else
+            local rewards =
+            {
+                xi.item.LEVIATHANS_ROD,
+                xi.item.WATER_BELT,
+                xi.item.WATER_RING,
+                xi.item.EYE_OF_NEPT,
+            }
+
+            if not rewards[option] or not npcUtil.giveItem(player, rewards[option]) then
+                return
+            end
         end
+
+        player:addTitle(xi.title.HEIR_OF_THE_GREAT_WATER)
+        player:delKeyItem(xi.keyItem.WHISPER_OF_TIDES) --Whisper of Tides, as a trade for the above rewards
+        player:setCharVar('TrialByWater_date', JstMidnight())
+        player:addFame(xi.fameArea.NORG, 60)
+        player:completeQuest(xi.questLog.OUTLANDS, xi.quest.id.outlands.TRIAL_BY_WATER)
     end
 end
 

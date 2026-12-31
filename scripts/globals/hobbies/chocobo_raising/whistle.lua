@@ -116,7 +116,7 @@ end
 
 ---@param card ExdataChocoboCard
 ---@return table
-local function chocoboFromCard(card)
+whistle.chocoboFromCard = function(card)
     local appearance = 0
     if card.strength and card.strength.trait then
         appearance = appearance + xi.chocoboRaising.appearance.LARGE_TALONS
@@ -246,8 +246,12 @@ whistle.register = function(player, chocobo)
         return false
     end
 
-    player:delGil(whistle.registrationPrice)
-    player:registerChocobo(whistle.registration(chocobo))
+    local registration = whistle.registration(chocobo)
+    if not player:delGil(whistle.registrationPrice) then
+        return false
+    end
+
+    player:registerChocobo(registration)
 
     return true
 end
@@ -389,6 +393,20 @@ whistle.giveQuestWhistle = function(player)
     return false
 end
 
+-- Hantileon's reward, shared by the cutscene and a remote hand-in.
+---@param player CBaseEntity
+---@return boolean
+whistle.finishSearch = function(player)
+    if xi.chocoboRaising.whistleProgress(player) ~= whistle.prog.FOUND then
+        return false
+    end
+
+    xi.chocoboRaising.setWhistleProgress(player, whistle.prog.DONE)
+    player:delKeyItem(xi.keyItem.DIRTY_HANDKERCHIEF)
+    player:delKeyItem(xi.keyItem.HANDKERCHIEF)
+    return whistle.giveQuestWhistle(player)
+end
+
 ---@param player CBaseEntity
 ---@return boolean
 whistle.receiveWhistle = function(player)
@@ -418,8 +436,11 @@ whistle.buyWhistle = function(player)
         return false
     end
 
-    player:delGil(whistle.replacementPrice)
-    player:addItem({ id = xi.item.CHOCOBO_WHISTLE })
+    if not player:purchaseItems({ xi.item.CHOCOBO_WHISTLE }, whistle.replacementPrice) then
+        player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, xi.item.CHOCOBO_WHISTLE)
+        return false
+    end
+
     player:messageSpecial(ID.text.ITEM_OBTAINED, xi.item.CHOCOBO_WHISTLE)
 
     return true
@@ -467,9 +488,7 @@ whistle.onEventFinish = function(player, csid, option)
                 player:messageSpecial(ID.text.NOT_HAVE_ENOUGH_GIL)
             elseif player:getFreeSlotsCount() == 0 then
                 player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, cardID)
-            else
-                player:delGil(xi.chocoboRaising.chococardPrice)
-                player:addItem({ id = cardID, exdata = exdata })
+            elseif xi.chocoboRaising.purchaseChococard(player, cardID, exdata) then
                 player:messageSpecial(ID.text.ITEM_OBTAINED, cardID)
             end
         elseif
@@ -477,7 +496,7 @@ whistle.onEventFinish = function(player, csid, option)
             card and
             xi.chocoboRaising.hasUserFlag(player, xi.chocoboRaising.userFlag.WHISTLE_QUEST_DONE)
         then
-            whistle.register(player, chocoboFromCard(card:getExData()))
+            whistle.register(player, whistle.chocoboFromCard(card:getExData()))
         elseif option == whistle.option.BUY_WHISTLE then
             whistle.buyWhistle(player)
         elseif option == whistle.option.RECEIVE_WHISTLE then

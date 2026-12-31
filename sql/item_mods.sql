@@ -716,6 +716,7 @@ INSERT INTO `item_mods` VALUES (10382,1,1); -- DEF: 1
 
 -- Dream Mittens +1
 INSERT INTO `item_mods` VALUES (10383,1,2); -- DEF: 2
+INSERT INTO `item_mods` VALUES (10383,947,30); -- INVISIBLE_DURATION: 30
 
 -- Cumulus Masque
 INSERT INTO `item_mods` VALUES (10384,1,1); -- DEF: 1
@@ -6687,6 +6688,7 @@ INSERT INTO `item_mods` VALUES (11366,114,3); -- ENFEEBLE: 3
 -- Nobushi Kyahan
 INSERT INTO `item_mods` VALUES (11367,1,18); -- DEF: 18
 INSERT INTO `item_mods` VALUES (11367,25,4); -- ACC: 4
+INSERT INTO `item_mods` VALUES (11367,73,4); -- STORETP: 4 (2026-12-15, Discord blitz)
 
 -- Hakke Habaki
 INSERT INTO `item_mods` VALUES (11368,1,12);  -- DEF: 12
@@ -29270,7 +29272,8 @@ INSERT INTO `item_mods` VALUES (15751,16,11); -- ICE_MEVA: 11
 INSERT INTO `item_mods` VALUES (15752,1,1); -- DEF: 1
 
 -- Dream Boots +1
-INSERT INTO `item_mods` VALUES (15753,1,2); -- DEF: 2
+INSERT INTO `item_mods` VALUES (15753,1,2);    -- DEF: 2
+INSERT INTO `item_mods` VALUES (15753,946,30); -- SNEAK_DURATION: 30
 
 -- Sprinters Shoes
 INSERT INTO `item_mods` VALUES (15754,1,1); -- DEF: 1
@@ -36464,6 +36467,7 @@ INSERT INTO `item_mods` VALUES (18115,73,1); -- STORETP: 1
 
 -- Engetsuto +1
 INSERT INTO `item_mods` VALUES (18116,25,3); -- ACC: 3
+INSERT INTO `item_mods` VALUES (18116,73,2); -- STORETP: 2 (2026-12-15, Discord blitz)
 
 -- Dark Mezraq
 INSERT INTO `item_mods` VALUES (18118,431,2);   -- ITEM_ADDEFFECT_TYPE: DEBUFF
@@ -38045,7 +38049,7 @@ INSERT INTO `item_mods` VALUES (18606,30,3); -- MACC: 3
 
 -- Ceres Spica
 INSERT INTO `item_mods` VALUES (18607,5,8);   -- MP: 8
-INSERT INTO `item_mods` VALUES (18607,374,1); -- CURE_POTENCY: 1
+INSERT INTO `item_mods` VALUES (18607,374,6); -- CURE_POTENCY: 6 (2026-12-15, Discord blitz: was 1)
 
 -- Atesh Pole
 INSERT INTO `item_mods` VALUES (18608,2,5);   -- HP: 5

@@ -40,7 +40,17 @@ WorldEngine::WorldEngine(Scheduler& scheduler, ZMQService& zmqService, EnableHTT
 , besiegedSystem_(std::make_unique<BesiegedSystem>(*this))
 , campaignSystem_(std::make_unique<CampaignSystem>(*this))
 , colonizationSystem_(std::make_unique<ColonizationSystem>(*this))
-, httpServer_(enableHTTPServer ? std::make_unique<HTTPServer>(scheduler_) : nullptr)
+, httpServer_(enableHTTPServer ? std::make_unique<HTTPServer>(scheduler_,
+                                                           // A character the PlayOnline lobby admitted (lobby_api.h): what
+                                                           // xi_connect tells this server over IPC when it admits one
+                                                           [this](const uint32 charId, const xi::ZoneId zoneId)
+                                                           {
+                                                               ipcServer_->handleMessage_CharZone(IPP(), ipc::CharZone{
+                                                                                                             .charId            = charId,
+                                                                                                             .destinationZoneId = zoneId,
+                                                                                                         });
+                                                           })
+                                : nullptr)
 {
     timeServerToken_ = scheduler_.intervalOnMainThread(
         kTimeServerTickInterval,
@@ -58,3 +68,13 @@ WorldEngine::WorldEngine(Scheduler& scheduler, ZMQService& zmqService, EnableHTT
 }
 
 WorldEngine::~WorldEngine() = default;
+
+void WorldEngine::onShutdown()
+{
+    // The HTTP server's listen() blocks a worker thread, so it has to stop before the
+    // scheduler joins its workers.
+    if (httpServer_)
+    {
+        httpServer_->stop();
+    }
+}

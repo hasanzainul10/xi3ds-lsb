@@ -1,4 +1,4 @@
-# Skill ranks as they were before the October 2014 and June 2015 updates.
+# Skill ranks as they were before the February 2012, October 2014 and June 2015 updates.
 
 skills:
   ranks:
@@ -12,3 +12,6 @@ skills:
     # https://forum.square-enix.com/ffxi/threads/47481-Jun-25-2015-%28JST%29-Version-Update
     archery:      {rng: a}
     marksmanship: {rng: a}
+    # Dragoon before the 13 February 2012 update: https://forum.square-enix.com/ffxi/threads/19828
+    evasion:      {drg: c_minus}
+    parry:        {drg: c}

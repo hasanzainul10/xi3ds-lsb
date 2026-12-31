@@ -336,7 +336,7 @@ xi.job_utils.rune_fencer.onSwordplayEffectGain = function(target, effect)
 
     if power > 0 then
         target:addMod(xi.mod.ACC, power)
-        target:addMod(xi.mod.EVASION, power)
+        target:addMod(xi.mod.EVA, power) -- (XI: Forever Offline, 2026-12-25) was xi.mod.EVASION, which does not exist: the 3 was never added, yet taken off when Swordplay ended
     end
 
     if subPower > 0 then
@@ -449,7 +449,8 @@ xi.job_utils.rune_fencer.useVallationValiance = function(player, target, ability
 
     if abilityID == xi.jobAbility.VALIANCE then -- apply effects to entire party (including target) (Valiance)
         local party    = player:getParty()
-        local duration = 180 + jobPointBonusDuration
+        -- (XI: Forever Offline, 2026-12-25) + the gear's seconds: the modifier existed, nothing read it
+        local duration = 180 + jobPointBonusDuration + player:getMod(xi.mod.VALIANCE_VALLATION_DURATION)
         local radius   = ability:getRadius()
 
         for _, member in pairs(party) do
@@ -460,7 +461,21 @@ xi.job_utils.rune_fencer.useVallationValiance = function(player, target, ability
             then
                 -- Valiance has no effect if Vallation is up, or no effect if Liement is up
                 member:delStatusEffectSilent(xi.effect.VALIANCE) -- Remove Valiance if it's already up. The new one will overwrite.
-                applyVallationValianceSDTMods(member, sdtTypes, sdtPower, xi.effect.VALIANCE, duration)
+
+                -- XI: Forever Offline (2026-12-25, optional jobs) at the level 75 cap, with Rune Fencer open without
+                -- Seekers of Adoulin (main.ENABLE_GEO_RUN): the rest of the party gets 10 % per rune, not 15 %
+                -- (30 % against one element with three runes; 45 % for a whole party was too much). The Rune Fencer
+                -- itself keeps 15 %.
+                local memberPower = sdtPower
+                local mainSettings = xi.settings.main
+                if
+                    member:getID() ~= player:getID() and
+                    (mainSettings.ENABLE_GEO_RUN == 1 or mainSettings.ENABLE_GEO_RUN == true)
+                then
+                    memberPower = math.floor(sdtPower * 10 / 15)
+                end
+
+                applyVallationValianceSDTMods(member, sdtTypes, memberPower, xi.effect.VALIANCE, duration)
 
                 if inspirationFCBonus > 0 then -- Inspiration FC is not applied unless Valiance is applied, tested on retail with 2 RUN in a party
                     member:addStatusEffect(xi.effect.FAST_CAST, { power = inspirationFCBonus, duration = duration, origin = player })
@@ -473,7 +488,7 @@ xi.job_utils.rune_fencer.useVallationValiance = function(player, target, ability
         if target:hasStatusEffect(xi.effect.LIEMENT) then -- no effect if Liement is up
             ability:setMsg(xi.msg.basic.JA_NO_EFFECT_2)
         else
-            local duration = 120 + jobPointBonusDuration
+            local duration = 120 + jobPointBonusDuration + player:getMod(xi.mod.VALIANCE_VALLATION_DURATION) -- (XI: Forever Offline: as above)
 
             target:delStatusEffectSilent(xi.effect.VALIANCE) -- Vallation overwrites Valiance
             applyVallationValianceSDTMods(target, sdtTypes, sdtPower, xi.effect.VALLATION, duration)
@@ -741,6 +756,10 @@ xi.job_utils.rune_fencer.usePflug = function(player, target, ability, action)
     end
 
     action:info(target:getID(), getSpecEffectElementWard(highestRune))
+
+    -- (XI: Forever Offline, 2026-12-26) + the gear's Pflug: the modifier existed (the level 99 Runeist Bottes carry it),
+    -- nothing read it
+    baseStrength = baseStrength + player:getMod(xi.mod.PFLUG)
 
     player:addStatusEffect(xi.effect.PFLUG, { power = baseStrength, duration = 120, origin = player, subPower = meritBonus })
 

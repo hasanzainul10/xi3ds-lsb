@@ -107,6 +107,10 @@ function actionUtil.parseActionDef(actionDef)
             action:setPriority(prio)
         end
 
+        if actionDef.preferFallback then
+            action.preferFallback = true
+        end
+
         -- Update door opening if specified
         local door = actionDef.open
         if door == nil then

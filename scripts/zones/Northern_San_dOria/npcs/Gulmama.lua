@@ -86,44 +86,49 @@ entity.onEventFinish = function(player, csid, option, npc)
     elseif csid == 718 then
         npcUtil.giveKeyItem(player, xi.keyItem.TUNING_FORK_OF_ICE)
     elseif csid == 709 then
-        local item = 0
-
-        if option == 1 then
-            item = xi.item.SHIVAS_CLAWS -- Shiva's Claws
-        elseif option == 2 then
-            item = xi.item.ICE_BELT -- Ice Belt
-        elseif option == 3 then
-            item = xi.item.ICE_RING -- Ice Ring
-        elseif option == 4 then
-            item = xi.item.BOTTLE_OF_RUST_B_GONE  -- Rust 'B' Gone
+        -- An escaped menu or a refused reward must leave the whisper available.
+        if type(option) ~= 'number' or option < 1 or option > 6 or not player:hasKeyItem(xi.keyItem.WHISPER_OF_FROST) then
+            return
         end
 
-        if player:getFreeSlotsCount() == 0 and (option ~= 5 or option ~= 6) then
-            player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, item)
-        else
-            if option == 5 then
-                npcUtil.giveCurrency(player, 'gil', 10000)
-            elseif option == 6 then
-                player:addSpell(xi.magic.spell.SHIVA) -- Avatar
-                player:messageSpecial(ID.text.SHIVA_UNLOCKED, 0, 0, 4)
-            else
-                player:addItem(item)
-                player:messageSpecial(ID.text.ITEM_OBTAINED, item) -- Item
+        if option == 5 then
+            local gilBefore = player:getGil()
+            if not npcUtil.giveCurrency(player, 'gil', 10000) or player:getGil() <= gilBefore then
+                return
+            end
+        elseif option == 6 then
+            if player:hasSpell(xi.magic.spell.SHIVA) then
+                return
             end
 
-            player:addTitle(xi.title.HEIR_OF_THE_GREAT_ICE)
-            player:delKeyItem(xi.keyItem.WHISPER_OF_FROST) --Whisper of Frost, as a trade for the above rewards
-            player:setCharVar('TrialByIce_date', JstMidnight())
-            player:addFame(xi.fameArea.SANDORIA, 60)
-            player:completeQuest(xi.questLog.SANDORIA, xi.quest.id.sandoria.TRIAL_BY_ICE)
-        end
-    elseif csid == 713 or csid == 712 then
-        if player:getFreeSlotsCount() ~= 0 then
-            player:addItem(xi.item.ICE_PENDULUM)
-            player:messageSpecial(ID.text.ITEM_OBTAINED, xi.item.ICE_PENDULUM)
-            player:setCharVar('ClassReunionProgress', 5)
+            player:addSpell(xi.magic.spell.SHIVA) -- Avatar
+            if not player:hasSpell(xi.magic.spell.SHIVA) then
+                return
+            end
+
+            player:messageSpecial(ID.text.SHIVA_UNLOCKED, 0, 0, 4)
         else
-            player:messageSpecial(ID.text.ITEM_CANNOT_BE_OBTAINED, xi.item.ICE_PENDULUM)
+            local rewards =
+            {
+                xi.item.SHIVAS_CLAWS,
+                xi.item.ICE_BELT,
+                xi.item.ICE_RING,
+                xi.item.BOTTLE_OF_RUST_B_GONE,
+            }
+
+            if not rewards[option] or not npcUtil.giveItem(player, rewards[option]) then
+                return
+            end
+        end
+
+        player:addTitle(xi.title.HEIR_OF_THE_GREAT_ICE)
+        player:delKeyItem(xi.keyItem.WHISPER_OF_FROST) --Whisper of Frost, as a trade for the above rewards
+        player:setCharVar('TrialByIce_date', JstMidnight())
+        player:addFame(xi.fameArea.SANDORIA, 60)
+        player:completeQuest(xi.questLog.SANDORIA, xi.quest.id.sandoria.TRIAL_BY_ICE)
+    elseif csid == 713 or csid == 712 then
+        if player:hasItem(xi.item.ICE_PENDULUM) or npcUtil.giveItem(player, xi.item.ICE_PENDULUM) then
+            player:setCharVar('ClassReunionProgress', 5)
         end
     end
 end

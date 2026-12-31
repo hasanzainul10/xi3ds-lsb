@@ -1,7 +1,7 @@
 local ID = zones[xi.zone.TAVNAZIAN_SAFEHOLD]
 
 return {
-    ['_0q1']                    = { messageSpecial = ID.text.DOOR_IS_LOCKED_TIGHT },
+    ['_0q1']                    = { messageSpecial = ID.text.DOOR_IS_LOCKED_TIGHT, preferFallback = true },
     ['_0qa']                    = { messageSpecial = ID.text.DOOR_IS_LOCKED_TIGHT },
     ['Angieurol']               = { event = 361 },
     ['Anteurephiaux']           = { event = 177 },

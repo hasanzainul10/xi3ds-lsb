@@ -83,6 +83,12 @@ constexpr auto SquadSpellRange(const float range) -> float
     return range >= SquadLongRangeFrom ? std::max(range, SquadCastFloor) + SquadExtraReach : range;
 }
 
+// PickAdds adds each mob's hitbox itself. The controller supplies zero walk unless the bot can step in.
+constexpr auto SquadAddSpellReach(const float range, const float casterHitbox, const float walk) -> float
+{
+    return SquadSpellRange(range) + casterHitbox + walk;
+}
+
 // The radius a spell cast by a squad mate spreads over: a buff song (the Pianissimo kind) SquadSongReach, a spell spreading
 // around its caster (radial, castable on oneself, never on an enemy: Protectra, the Bar spells, Cura ...) SquadAreaRadius.
 // Anything else, and every other caster: its own radius. Used by the rules (gambits_container.cpp), by the cast itself

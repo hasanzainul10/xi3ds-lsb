@@ -39,7 +39,8 @@ inline auto IsTank(uint32_t squadRole, bool mainJobPaladinOrRuneFencer) -> bool
         return mainJobPaladinOrRuneFencer;
     }
 
-    if (squadRole > 16 && squadRole <= 31)
+    // The fifth role (Healer) adds bit 16 to the stored mask, including Tank + Healer (33).
+    if (squadRole > 16 && squadRole <= 47)
     {
         return ((squadRole - 16) & 1u) != 0;
     }

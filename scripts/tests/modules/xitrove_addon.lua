@@ -320,6 +320,36 @@ describe('Module: xitrove addon end to end', function()
         end
     end)
 
+    it('(0.6.2) Store all and Withdraw all go several stacks to a request, each its own transfer', function()
+        local p = spawn()
+        local accid = accidOf(p)
+        for _ = 1, 6 do
+            p:addItem(item.WIND_CRYSTAL, 12)
+        end
+
+        local h = harness(p, nil, nil, { direct = true })
+        h.client.set_catalog(true)
+        h.settle()
+        h.client.select_inventory(slotOf(p, item.WIND_CRYSTAL))
+        h.settle()
+        assert(h.client.store_all() and h.client.confirm_store_all(), 'Store all: ' .. h.state().status.text)
+        h.settle(120)
+        local S = h.state()
+        assert(p:getItemCount(item.WIND_CRYSTAL) == 0 and troveQty(accid) == 72 and #XiTroveTest.troveRows(accid) == 6, 'all six stored: ' .. S.status.text)
+        assert(h.sent('putm') >= 1 and h.sent('put') == 0 and S.batch == nil and S.pending == nil, 'several to a request: putm ' .. h.sent('putm') .. ', put ' .. h.sent('put'))
+        assert(#XiTroveTest.logRows(accid) == 6, 'six entries in the request log')
+        assert(string.find(S.status.text, 'Stored 6 of 6', 1, true) ~= nil, 'status: ' .. S.status.text)
+
+        h.settle(30)
+        local row = rowOf(h, item.WIND_CRYSTAL)
+        assert(row ~= nil, 'the list shows them')
+        h.client.select_row(row)
+        h.settle()
+        assert(h.client.withdraw_all() and h.client.confirm_withdraw_all(), 'Withdraw all: ' .. h.state().status.text)
+        h.settle(120)
+        assert(p:getItemCount(item.WIND_CRYSTAL) == 72 and troveQty(accid) == 0 and h.sent('takem') >= 1 and h.sent('take') == 0, 'all six back: ' .. h.state().status.text)
+    end)
+
     it('full and partial deposit, full and partial withdrawal, with the database and the window state', function()
         local p = spawn()
         local charid, accid = p:getID(), accidOf(p)

@@ -12,6 +12,9 @@
 --
 -- The choice is saved (server variable XIFO_BOUNTY_HUNTERS_OFF), so it holds over restarts and updates. It is one
 -- choice for the whole world: a monster is shared, so it cannot be hidden from one player only. Default: on (no change).
+-- The launcher has the same switch (Rules > Notorious monsters; settings main.BOUNTY_HUNTERS, 1 = on). The last change
+-- wins: a server start follows the launcher's switch only when it differs from the start before (server variable
+-- XIFO_BOUNTY_HUNTERS_SWITCH remembers it), so a choice made with the command is not undone by the next start.
 -- Nothing depends on the hunters: their drops (Goblin Helm, Goblin Mail) come from many other goblins, and Windurst
 -- mission 2-2 counts any of about 20 Buburimu monsters.
 -----------------------------------
@@ -21,6 +24,7 @@ require('scripts/globals/goblin_bounty_hunter')
 local m = Module:new('bounty_hunters')
 
 local offVar       = 'XIFO_BOUNTY_HUNTERS_OFF'
+local switchVar    = 'XIFO_BOUNTY_HUNTERS_SWITCH' -- the launcher's switch at the last start: 0 = never seen, 1 = off, 2 = on
 local hunterName   = 'Goblin_Bounty_Hunter'
 local huntersZones =
 {
@@ -39,8 +43,30 @@ local bounty = xi.bountyHunters
 -- (read once from the database, then kept here; the command writes both)
 local off = nil
 
+-- the launcher's switch, when it was moved since the last start: it becomes the saved choice. The first time it is seen
+-- only "off" counts: "on" is just its default then, and must not undo a !bountyhunters off from before the switch existed.
+local function followLauncher()
+    local setting = xi.settings and xi.settings.main and xi.settings.main.BOUNTY_HUNTERS
+    if setting == nil then
+        return
+    end
+
+    local seen = setting == 0 and 1 or 2
+    local last = GetServerVariable(switchVar)
+    if seen == last then
+        return
+    end
+
+    if last ~= 0 or seen == 1 then
+        SetServerVariable(offVar, seen == 1 and 1 or 0)
+    end
+
+    SetServerVariable(switchVar, seen)
+end
+
 function bounty.isOff()
     if off == nil then
+        followLauncher()
         off = GetServerVariable(offVar) == 1
     end
 

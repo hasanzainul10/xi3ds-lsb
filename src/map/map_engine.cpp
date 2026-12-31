@@ -21,6 +21,8 @@
 
 #include "map_engine.h"
 
+#include "map_progress.h"
+
 #include "common/debug.h"
 #include "common/huffman.h"
 #include "common/ipp.h"
@@ -62,6 +64,7 @@
 
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
+#include "utils/conflictutils.h"
 #include "utils/fishingutils.h"
 #include "utils/gardenutils.h"
 #include "utils/guildutils.h"
@@ -80,6 +83,7 @@
 #include "common/compat3ds/openfiles.h"
 #include "common/lua.h"
 #endif
+#include <magic_enum/magic_enum.hpp>
 
 #include <cstdlib>
 #include <thread>
@@ -149,7 +153,6 @@ MapEngine::~MapEngine()
     battleutils::FreePetSkillList();
     fishingutils::CleanupFishing();
     guildutils::Cleanup();
-    mobutils::Cleanup();
     traits::ClearTraitsList();
 
     petutils::FreePetList();
@@ -238,16 +241,16 @@ auto MapEngine::init() -> Task<void>
     ShowInfo("do_init: loading plants");
     gardenutils::Initialize();
 
+    traits::LoadTraitsList();
+
     ShowInfo("do_init: loading spells");
     spell::LoadSpellList();
     mobSpellList::LoadMobSpellList();
-    automaton::LoadAutomatonSpellList();
-    automaton::LoadAutomatonAbilities();
+    automaton::LoadAutomatonData();
 
     guildutils::Initialize();
     charutils::LoadExpTable();
     charutils::CheckCharPointsQueries();
-    traits::LoadTraitsList();
     effects::LoadEffectsParameters();
     grade::LoadGrades();
     mobutils::LoadSpeciesData();
@@ -259,7 +262,6 @@ auto MapEngine::init() -> Task<void>
     battleutils::LoadPetSkillsList();
     petutils::LoadPetList();
     trustutils::LoadTrustList();
-    mobutils::LoadSqlModifiers();
     jobpointutils::LoadGifts();
     daily::LoadDailyItems();
     roeutils::UpdateUnityRankings();
@@ -269,7 +271,6 @@ auto MapEngine::init() -> Task<void>
 
     ShowInfo("do_init: loading zones");
     co_await zoneutils::Initialize(scheduler_, config_);
-    instanceutils::Initialize(config_);
 
     if (!config_.lazyZones)
     {
@@ -285,6 +286,8 @@ auto MapEngine::init() -> Task<void>
     {
         zoneutils::InitializeWeather(); // Need VanaTime initialized
     }
+
+    conflictutils::Initialize(); // Needs the zones and VanaTime up
 
     //
     // Queue up regular tasks for the Scheduler
@@ -341,13 +344,39 @@ auto MapEngine::init() -> Task<void>
             kTransportTickInterval,
             []()
             {
+                map_progress::mark(map_progress::Step::Ships);
                 ShipHandler::getInstance()->tick();
+                map_progress::mark(map_progress::Step::Elevators);
                 ElevatorHandler::getInstance()->tick();
+                map_progress::mark(map_progress::Step::ScheduledDone);
             });
 
-        persistVolatileServerVarsToken_ = scheduler_.intervalOnMainThread(kPersistVolatileServerVarsInterval, serverutils::PersistVolatileServerVars);
-        pumpIPCToken_                   = scheduler_.intervalOnMainThread(kIPCPumpInterval, message::handle_incoming);
-        flushStatisticsToken_           = scheduler_.intervalOnMainThread(kTimeServerTickInterval, std::bind(&MapNetworking::flushStatistics, networking_.get()));
+        persistVolatileServerVarsToken_ = scheduler_.intervalOnMainThread(
+            kPersistVolatileServerVarsInterval,
+            []()
+            {
+                map_progress::mark(map_progress::Step::SaveVars);
+                serverutils::PersistVolatileServerVars();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
+
+        pumpIPCToken_ = scheduler_.intervalOnMainThread(
+            kIPCPumpInterval,
+            []()
+            {
+                map_progress::mark(map_progress::Step::IPC);
+                message::handle_incoming();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
+
+        flushStatisticsToken_ = scheduler_.intervalOnMainThread(
+            kTimeServerTickInterval,
+            [this]()
+            {
+                map_progress::mark(map_progress::Step::NetworkStats);
+                networking().flushStatistics();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
 
         persistSweepToken_ = scheduler_.intervalOnMainThread(
             kPersistSweepInterval,
@@ -390,6 +419,7 @@ auto MapEngine::init() -> Task<void>
     {
         scheduler_.postToMainThread(watchdogUpdater());
         scheduler_.postToWorkerThread(watchdogWatcher());
+        scheduler_.postToWorkerThread(sampleProgress());
     }
 
     // If this was a "--rebuild-navmeshes" run, we're using xi_map more like a tool. So, bail
@@ -412,6 +442,33 @@ auto MapEngine::init() -> Task<void>
     application_.markLoaded();
 }
 
+// Observe independently of the kill timer. The eventual crash stack can show
+// normal work that resumed while the watchdog was flushing the log.
+auto MapEngine::sampleProgress() -> Task<void>
+{
+    map_progress::Sampler sampler{ timer::now(), {} };
+    while (!scheduler_.closeRequested())
+    {
+        co_await scheduler_.yieldFor(1s);
+        if (scheduler_.closeRequested())
+        {
+            co_return;
+        }
+
+        const auto now       = timer::now();
+        const auto heartbeat = watchdogLastUpdate_.load();
+        const auto previous  = sampler.previous;
+        if (heartbeat != timer::time_point{} && sampler.due(now, heartbeat))
+        {
+            const auto point = map_progress::read();
+            const auto age   = std::chrono::duration_cast<std::chrono::milliseconds>(now - heartbeat).count();
+            const auto gap   = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous).count();
+            ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={} char={}",
+                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
+        }
+    }
+}
+
 auto MapEngine::watchdogUpdater() -> Task<void>
 {
     // Run "forever"
@@ -421,6 +478,7 @@ auto MapEngine::watchdogUpdater() -> Task<void>
         // will kill the server from a worker thread.
         // We do this because if the main thread is blocked severely enough to trigger the watchdog,
         // your server is degraded - likely beyond repair.
+        map_progress::mark(map_progress::Step::Heartbeat);
         watchdogLastUpdate_ = timer::now();
 #ifdef XI_3DS
         if (luaStuckHooked.exchange(false))
@@ -475,6 +533,8 @@ auto MapEngine::watchdogWatcher() -> Task<void>
             {
                 ShowCriticalFmt("!!! INACTIVITY WATCHDOG HAS TRIGGERED !!!");
                 ShowCriticalFmt("Process main tick has taken {}ms or more.", period);
+                const auto point = map_progress::read();
+                ShowCriticalFmt("[map-progress] watchdog sequence={} last={} zone={} char={}", point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
                 ShowCriticalFmt("Killing Process!!!");
 
                 // Allow some time for logging to flush
@@ -497,6 +557,7 @@ void MapEngine::sessionCleanup() const
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::Sessions);
     networking().sessions().cleanupSessions(networking().ipp());
 
     zoneutils::ForEachZone(
@@ -510,6 +571,7 @@ void MapEngine::garbageCollect() const
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::Collect);
     luautils::garbageCollectFull();
 }
 
@@ -517,6 +579,7 @@ auto MapEngine::persistSweep() -> Task<void>
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::Persistence);
     PersistBatch batch;
 
     zoneutils::ForEachZone(

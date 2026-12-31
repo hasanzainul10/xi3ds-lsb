@@ -44,7 +44,7 @@ check(has(trustC, 'ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange())
 -- D2 ------------------------------------------------------------------------------------------------------------------
 check(has(reachH, 'constexpr float SquadAreaRadius    = 20.0f;') and has(reachH, 'constexpr float SquadSongReach     = 26.0f;'), 'D2: 20 and 26')
 check(has(reachH, '(validTargets & TargetSelf) != 0 && (validTargets & TargetEnemy) == 0'), 'D2: only spells around oneself, never on an enemy')
-check(has(battle, 'aoeType == SPELLAOE_RADIAL && PActionTarget == this && battleutils::PlaysBySquadRules(this)'),
+check(has(battle, 'aoeType == xi::SpellAoe::Radial && PActionTarget == this && battleutils::PlaysBySquadRules(this)'),
     'D2: the cast covers the widened area, around the squad caster only')
 check(has(gambC, 'constexpr float kSquadSongReach = gambits::reach::SquadSongReach;') and has(gambC, 'gambits::reach::SquadAreaSpellRadius(squadMate'),
     'D2: the rules use the same radius')
@@ -58,7 +58,7 @@ check(has(trustC, 'return gambits::reach::SquadAreaSpellRadius(true, true, false
 
 -- D5 ------------------------------------------------------------------------------------------------------------------
 check(has(gambH, 'bool OutOfPlace = false;'), 'D5: the gate flag')
-check(has(gambC, 'if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))'), 'D5: only support rules while out of place')
+check(has(gambC, 'if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules))'), 'D5: only support rules while out of place')
 check(has(trustC, 'm_GambitsContainer->OutOfPlace = false;') and has(trustC, 'm_GambitsContainer->OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking'),
     'D5: set each combat tick, reset first')
 check(has(trustC, 'trustDistance != TRUST_MOVEMENT_TYPE::MELEE') and has(trustH, 'OutOfPlaceYalms = { 3.0f }'), 'D5: melee mates are never held; 3-yalm threshold')

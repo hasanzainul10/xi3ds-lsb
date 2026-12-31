@@ -1,0 +1,119 @@
+# WotG-era notorious monsters in older areas (Nov 10, 2009 version update), for the launcher switch
+# "WotG-era NMs in older areas" (Rules > Expansions). The input of gen_wotg_nms_data.py, which writes
+#   modules/custom/data/wotg_nms/zones/<zone>/mobs.yaml  (loaded only while modules/init.txt lists custom/data/wotg_nms)
+#   modules/custom/sql/wotg_nms_recipes.sql              (tags the recipes below WOTG_NMS; main.ENABLE_WOTG_NMS opens them)
+# One line per template: zone folder <TAB> template name [<TAB> the one WOTG recipe that uses its drop].
+# Left out on purpose (2026-12-20 review): the Voidwalker NMs (abyssite, March 2010), the aptant-only NMs (no Synergy
+# here, so their loot is dead) and the scripted NMs nothing spawns (Flammeri, Sengann, Yal-un Eke, Venomfang,
+# Chelicerata, Fahrafahr the Bloodied).
+alzadaal_undersea_ruins	Boompadu
+alzadaal_undersea_ruins	Cookieduster_Lipiroon
+alzadaal_undersea_ruins	Oupire
+arrapago_reef	Euryale
+attohwa_chasm	Sekhmet
+aydeewa_subterrane	Lizardtrap
+batallia_downs	Eyegouger
+batallia_downs	Prankster_Maverix
+batallia_downs	Skirling_Liger
+beaucedine_glacier	Calcabrina	Reaver Grip
+beaucedine_glacier	Humbaba	Alacer Aketon
+bhaflau_thickets	Mahishasura
+bhaflau_thickets	Nis_Puk
+bibiki_bay	Shankha
+bibiki_bay	Splacknuck
+buburimu_peninsula	Backoo	Salutary Robe
+buburimu_peninsula	Wake_Warder_Wanda
+caedarva_mire	Aynu-Kaysey
+cape_teriggan	Killer_Jonny
+carpenters_landing	Tempest_Tigon
+castle_oztroja	Lii_Jixa_the_Somnolist
+castle_oztroja	Saa_Doyi_the_Fervid	Midare
+castle_zvahl_baileys	Likho	Severus Claws
+castle_zvahl_baileys	Marquis_Naberius	Menetrier's Alb
+castle_zvahl_baileys	Marquis_Sabnock
+crawlers_nest	Dynast_Beetle
+dangruf_wadi	Teporingo
+east_ronfaure	Rambukk	Serpette
+east_sarutabaruta	Duke_Decapod
+eastern_altepa_desert	Donnergugi	Zeal Cap
+eastern_altepa_desert	Nandi
+feiyin	Mind_Hoarder
+feiyin	Sluagh	Aumoniere
+fort_ghelsba	Kegpaunch_Doshgnosh
+garlaige_citadel	Frogamander
+garlaige_citadel	Hazmat
+garlaige_citadel	Hovering_Hotpot
+giddeus	Quu_Xijo_the_Illusory	Combat Mittens
+halvung	Copper_Borer
+inner_horutoto_ruins	Nocuous_Weapon
+inner_horutoto_ruins	Slendlix_Spindlethumb
+jugner_forest	Sappy_Sycamore
+jugner_forest	Supplespine_Mujwuj	Qi Staff
+king_ranperres_tomb	Ankou
+king_ranperres_tomb	Barbastelle
+king_ranperres_tomb	Gwyllgi
+konschtat_highlands	Ghillie_Dhu
+konschtat_highlands	Highlander_Lizard	Exactitude Mantle
+korroloka_tunnel	Thoon
+la_theine_plateau	Slumbering_Samwell	Mettle Leggings
+lower_delkfutts_tower	Tyrant	Tewhatewha
+lufaise_meadows	Flockbock	Fowler's Mantle
+mamook	Firedance_Magmaal_Ja
+maze_of_shakhrami	Gloombound_Lurker	Veldt Axe
+maze_of_shakhrami	Lesath
+maze_of_shakhrami	Trembler_Tabitha	Tyro Katars
+meriphataud_mountains	Chonchon
+meriphataud_mountains	Naa_Zeku_the_Unwaiting
+meriphataud_mountains	Patripatan
+misareaux_coast	Goaftrap
+misareaux_coast	Okyupete
+mount_zhayolm	Ignamoth
+north_gustaberg	Bedrock_Barry	Focus Collar
+oldton_movalpolos	Bugbear_Muscleman	Vivacity Coat
+ordelles_caves	Agar_Agar
+ordelles_caves	Bombast
+ordelles_caves	Donggu
+outer_horutoto_ruins	Ah_Puch
+outer_horutoto_ruins	Desmodont
+outer_horutoto_ruins	Legalox_Heftyhind	Passaddhi Staff
+palborough_mines	BeHya_Hundredwall	Griot Belt
+palborough_mines	QuVho_Deathhurler
+pashhow_marshlands	NiZho_Bladebender
+pashhow_marshlands	Toxic_Tamlyn	Tracker's Bow
+qufim_island	Qoofim
+qufim_island	Slippery_Sucker
+ranguemont_pass	Gloom_Eye
+ranguemont_pass	Hyakume
+ranguemont_pass	Mucoid_Mass
+rolanberry_fields	Eldritch_Edge
+rolanberry_fields	Ravenous_Crawler
+romaeve	Rogue_Receptacle
+sauromugue_champaign	Bashe
+sauromugue_champaign	Blighting_Brand
+sauromugue_champaign	Thunderclaw_Thuban
+south_gustaberg	Tococo
+tahrongi_canyon	Habrok
+tahrongi_canyon	Herbage_Hunter
+the_sanctuary_of_zitah	Bastet	Vela Justaucorps
+the_sanctuary_of_zitah	Elusive_Edwin
+the_sanctuary_of_zitah	Huwasi	Krousis Ring
+toraimarai_canal	Brazen_Bones
+uleguerand_range	Magnotaur
+upper_delkfutts_tower	Autarch
+valkurm_dunes	Hippomaritimus
+valkurm_dunes	Metal_Shears	Ranging Knife
+wajaom_woodlands	Gharial
+west_ronfaure	Amanita
+west_sarutabaruta	Numbing_Norman
+western_altepa_desert	Calchas
+western_altepa_desert	Dahu	Accura Cape
+western_altepa_desert	Picolaton
+xarcabard	Barbaric_Weapon
+xarcabard	Duke_Focalor	Smiting Scythe
+xarcabard	Timeworn_Warrior
+yhoator_jungle	Acolnahuacatl
+yhoator_jungle	Hoar-knuckled_Rimberry
+yhoator_jungle	Powderer_Penny
+yuhtunga_jungle	Bayawak
+yuhtunga_jungle	Koropokkur
+yuhtunga_jungle	Pyuu_the_Spatemaker	Brise-os

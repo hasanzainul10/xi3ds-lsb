@@ -1,0 +1,56 @@
+{
+ "spells": [
+  {
+   "name": "indi_frailty",
+   "id": 788,
+   "job": 21,
+   "level": [
+    76,
+    70
+   ],
+   "mp": [
+    147,
+    136
+   ]
+  },
+  {
+   "name": "indi_malaise",
+   "id": 790,
+   "job": 21,
+   "level": [
+    88,
+    72
+   ],
+   "mp": [
+    174,
+    140
+   ]
+  },
+  {
+   "name": "geo_frailty",
+   "id": 818,
+   "job": 21,
+   "level": [
+    80,
+    74
+   ],
+   "mp": [
+    294,
+    273
+   ]
+  },
+  {
+   "name": "geo_malaise",
+   "id": 820,
+   "job": 21,
+   "level": [
+    92,
+    75
+   ],
+   "mp": [
+    348,
+    276
+   ]
+  }
+ ]
+}

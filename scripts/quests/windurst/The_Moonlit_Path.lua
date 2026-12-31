@@ -42,7 +42,7 @@ local rewardItems =
 
 local function turnInOnEventFinish(player, csid, option, npc)
     -- Retail does not advance the quest on an escaped cutscene.
-    if option < 1 or option > 8 then
+    if option < 1 or option > 8 or not player:hasKeyItem(xi.keyItem.WHISPER_OF_THE_MOON) then
         return
     end
 
@@ -51,12 +51,30 @@ local function turnInOnEventFinish(player, csid, option, npc)
             return
         end
     elseif option == 6 then
-        npcUtil.giveCurrency(player, 'gil', 15000)
+        local gilBefore = player:getGil()
+        if not npcUtil.giveCurrency(player, 'gil', 15000) or player:getGil() <= gilBefore then
+            return
+        end
     elseif option == 7 then
+        if player:hasSpell(xi.magic.spell.FENRIR) or not player:hasJob(xi.job.SMN) then
+            return
+        end
+
         player:addSpell(xi.magic.spell.FENRIR, { silentLog = true })
+        if not player:hasSpell(xi.magic.spell.FENRIR) then
+            return
+        end
+
         player:messageText(npc, windurstWatersID.text.FENRIR_UNLOCKED, false, 6)
     elseif option == 8 then
+        if player:hasKeyItem(xi.keyItem.FENRIR_WHISTLE) or not player:hasKeyItem(xi.keyItem.TRAINERS_WHISTLE) then
+            return
+        end
+
         npcUtil.giveKeyItem(player, xi.keyItem.FENRIR_WHISTLE)
+        if not player:hasKeyItem(xi.keyItem.FENRIR_WHISTLE) then
+            return
+        end
     end
 
     quest:complete(player)
@@ -113,8 +131,10 @@ quest.sections =
             {
                 [32001] = function(player, csid, option, npc)
                     if player:getLocalVar('battlefieldWin') == xi.battlefield.id.MOONLIT_PATH then
-                        player:delKeyItem(xi.keyItem.MOON_BAUBLE)
                         npcUtil.giveKeyItem(player, xi.keyItem.WHISPER_OF_THE_MOON)
+                        if player:hasKeyItem(xi.keyItem.WHISPER_OF_THE_MOON) then
+                            player:delKeyItem(xi.keyItem.MOON_BAUBLE)
+                        end
                     end
                 end,
             },
@@ -171,11 +191,25 @@ quest.sections =
             {
                 [844] = function(player, csid, option, npc)
                     -- Retail does not advance the quest on an escaped cutscene.
-                    if option ~= 0 then
+                    if
+                        option ~= 0 or
+                        player:hasKeyItem(xi.keyItem.MOON_BAUBLE) or
+                        player:hasKeyItem(xi.keyItem.WHISPER_OF_THE_MOON)
+                    then
                         return
                     end
 
+                    -- Recheck the exchange at confirmation, before consuming any whispers.
+                    for _, whisper in ipairs(avatarWhispers) do
+                        if not player:hasKeyItem(whisper) then
+                            return
+                        end
+                    end
+
                     npcUtil.giveKeyItem(player, xi.keyItem.MOON_BAUBLE)
+                    if not player:hasKeyItem(xi.keyItem.MOON_BAUBLE) then
+                        return
+                    end
 
                     for _, whisper in ipairs(avatarWhispers) do
                         player:delKeyItem(whisper)

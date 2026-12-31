@@ -8,13 +8,16 @@
 -- leave.
 -- (2026-12-03, the user) This is now the choice !squad mount wait (char var SQUAD_MOUNT_WAIT = 1). By default the mates
 -- ride along on chocobos (mounts.lua rideLoop) and nothing here happens.
+-- (2026-12-12, Discord blitz) A mate that is out as a character waits too: it goes home and is called again. It comes back
+-- in a town as well, where the characters follow you, unless you chose !squad town on (squad_town.lua).
+-- With realistic travel nobody waits: they ride along (xi.squad.alwaysAlong).
 -- Needs squad.lua (xi.squad.callMate and the rest, set at its end); without it nothing changes.
 -----------------------------------
 require('modules/module_utils')
 
 local m = Module:new('squad_mount')
 
-local riding = {} -- [player id] = { mate ids in their order }: who waits for you to get off
+local riding = {} -- [player id] = { mate ids in their order, body = { [mate id] = true } }: who waits for you to get off
 local BACK_AFTER_MS = 1500
 
 local function ready()
@@ -24,7 +27,7 @@ end
 
 local function wanted(target)
     return target ~= nil and target:isPC() and target:getCharVar('SQUAD_MOUNT_WAIT') == 1 and
-        not (BotIsBot and BotIsBot(target:getID()))
+        not xi.squad.alwaysAlong() and not (BotIsBot and BotIsBot(target:getID()))
 end
 
 local function onMount(player)
@@ -33,6 +36,21 @@ local function onMount(player)
         local id = trust:getLocalVar('SQUAD_ID')
         if id > 0 and SquadDismissMate(trust) then
             out[id] = true
+        end
+    end
+
+    local body = {}
+    local recruits = rawget(xi, 'recruits')
+    if xi.squad.bodies and type(recruits) == 'table' and type(recruits.dismissMate) == 'function' then
+        local byId = {}
+        for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+            byId[mate.id] = mate
+        end
+
+        for _, b in ipairs(xi.squad.bodies(player)) do
+            if byId[b.mateId] and recruits.dismissMate(player, byId[b.mateId], 'mount') then
+                out[b.mateId], body[b.mateId] = true, true
+            end
         end
     end
 
@@ -48,6 +66,7 @@ local function onMount(player)
         end
     end
 
+    order.body = body
     riding[player:getID()] = order
 
     -- not "seen out" any more: changing areas while you ride must not call them in the next area
@@ -89,13 +108,28 @@ local function onDismount(player)
                 zoneOut[entity:getID()] = zoneOut[entity:getID()] or {}
                 local seen = zoneOut[entity:getID()]
                 for _, mate in ipairs(list) do
-                    seen[mate.id] = os.time()
+                    if entity:inMogHouse() or not order.body[mate.id] then
+                        seen[mate.id] = os.time()
+                    end
                 end
 
                 seen.mh = true
             end
 
-            return
+            if entity:inMogHouse() then
+                return
+            end
+
+            -- (in a town: only the characters come back now; with !squad town on chosen they wait outside too)
+            local keepOut = xi.squad.townKeepsOut and xi.squad.townKeepsOut(entity)
+            for i = #list, 1, -1 do
+                if not order.body[list[i].id] then
+                    table.remove(list, i)
+                elseif keepOut then
+                    xi.squad.townHold(entity, list[i].id)
+                    table.remove(list, i)
+                end
+            end
         end
 
         for index, mate in ipairs(list) do

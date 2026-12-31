@@ -14,6 +14,8 @@
 --     the next tally), so a band bought this period can't be recharged until the next one.
 --
 -- The tutorial's Conquest Promotion Voucher (Alaune / Gulldago / Selele) pays for one band of your choice.
+-- Zandjarl in The Colosseum sold them for jettons until 2026-12-12; he now sells Pankration's own experience rings
+-- instead (modules/pankration/lua/pankration_exp_rings.lua). xi.expBand below is kept for other modules.
 -- Buying: the era game's overseer list has lines for the Chariot and Empress Bands (not the Emperor Band, and the
 -- prices it shows are the era's). Picking either line opens this server's own band list with all three bands and the
 -- prices above. Recharging: trade the band to a Conquest Overseer; a part-used band costs that share of the price.
@@ -126,15 +128,45 @@ end
 -----------------------------------
 -- buying one: the overseer's band lines open the band list
 -----------------------------------
-local function buy(player, b)
+-- Why the player can't have a new band now, or nil: one band at a time, one purchase or recharge a period.
+local function blockedReason(player)
     local held = bandHeld(player)
     if held and xi.settings.main.ALLOW_MULTIPLE_EXP_RINGS ~= 1 then
-        say(player, string.format('You already have an experience band (%s). Only one at a time: trade it to an overseer to recharge it.', held.name))
-        return false
+        return string.format('You already have an experience band (%s). Only one at a time: trade it to an overseer to recharge it.', held.name)
     end
 
     if usedThisPeriod(player) then
-        say(player, 'You already bought or recharged an experience band this conquest period. Come back after the next conquest tally.')
+        return 'You already bought or recharged an experience band this conquest period. Come back after the next conquest tally.'
+    end
+
+    return nil
+end
+
+-- Gives a band that has been paid for, fully charged. Returns false if it couldn't be given (a full inventory).
+local function handOver(player, b)
+    if not npcUtil.giveItem(player, b.id) then
+        return false
+    end
+
+    freshBand(player)
+    say(player, string.format('%s: +%d%% experience for up to %d min (at most %d bonus experience), %d charges, %s between uses.',
+        b.name, b.power, b.minutes, b.cap, b.charges, everyText(b)))
+
+    return true
+end
+
+-- Pankration's jetton shop sells the bands too (modules/pankration/lua/pankration_shop.lua), under the same rules.
+xi.expBand =
+{
+    bands         = BANDS,
+    blockedReason = blockedReason,
+    handOver      = handOver,
+}
+
+local function buy(player, b)
+    local reason = blockedReason(player)
+    if reason then
+        say(player, reason)
         return false
     end
 
@@ -145,21 +177,18 @@ local function buy(player, b)
         return false
     end
 
-    if npcUtil.giveItem(player, b.id) then
-        if voucher then
-            player:delKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER)
-            say(player, 'Your Conquest Promotion Voucher paid for it.')
-        else
-            player:delCP(b.price)
-        end
-
-        freshBand(player)
-        say(player, string.format('%s: +%d%% experience for up to %d min (at most %d bonus experience), %d charges, %s between uses.',
-            b.name, b.power, b.minutes, b.cap, b.charges, everyText(b)))
-        return true
+    if not handOver(player, b) then
+        return false
     end
 
-    return false
+    if voucher then
+        player:delKeyItem(xi.keyItem.CONQUEST_PROMOTION_VOUCHER)
+        say(player, 'Your Conquest Promotion Voucher paid for it.')
+    else
+        player:delCP(b.price)
+    end
+
+    return true
 end
 
 local function bandList(player)
@@ -171,7 +200,7 @@ local function bandList(player)
         end })
     end
 
-    table.insert(options, { 'How do they differ?', function(p)
+    table.insert(options, { 'Details', function(p)
         for _, b in ipairs(BANDS) do
             say(p, string.format('%s: +%d%%, up to %d min and %d bonus exp a use, %d charges, %s between uses, %d CP.',
                 b.name, b.power, b.minutes, b.cap, b.charges, everyText(b), b.price))
@@ -182,7 +211,8 @@ local function bandList(player)
     table.insert(options, { 'Never mind', function(p)
     end })
 
-    sendMenu(player, { title = string.format('Experience bands (you have %d CP)', player:getCP()), options = options })
+    -- The entire quoted menu must fit in the 150-byte chat payload.
+    sendMenu(player, { title = string.format('EXP bands (%d CP)', player:getCP()), options = options })
 end
 
 m:addOverride('xi.conquest.overseerOnEventUpdate', function(player, csid, option, guardNation)

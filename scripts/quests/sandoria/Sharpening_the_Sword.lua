@@ -131,12 +131,20 @@ quest.sections =
     {
         check = function(player, status)
             return status == xi.questStatus.QUEST_COMPLETED and
-                player:getQuestStatus(xi.questLog.SANDORIA, xi.quest.id.sandoria.A_BOY_S_DREAM) == xi.quest.status.AVAILABLE
+                player:getQuestStatus(xi.questLog.SANDORIA, xi.quest.id.sandoria.A_BOYS_DREAM) == xi.questStatus.QUEST_AVAILABLE
         end,
 
         [xi.zone.NORTHERN_SAN_DORIA] =
         {
-            ['Ailbeche'] = quest:message(northID.text.AILBECHE_WHEN_FISHING):replaceDefault()
+            ['Ailbeche'] =
+            {
+                onTrigger = function(player, npc)
+                    -- The NPC handler checks the eligible Paladin, including an owned mate.
+                    if player:getMainJob() ~= xi.job.PLD or player:getMainLvl() < 50 then
+                        return quest:message(northID.text.AILBECHE_WHEN_FISHING):replaceDefault()
+                    end
+                end,
+            },
         },
     },
 }

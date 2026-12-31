@@ -1,0 +1,852 @@
+# Hops where the walking map is cut although the ground goes on. Read by gen_travel_mesh.py beside travel_mesh_hand.txt.
+# The walking map holds nothing steeper than 46 degrees, and breaks at lips and slits; the game lets a player walk up slopes
+# of about 60 (the only ways to many NPCs and camps need 57 to 59). They were found by following the collision mesh in steps
+# of half a yalm from every piece of the map that cannot be reached, or left, to the next piece, with room for a body: a
+# straight way, no climb over 2 yalms at a stretch, no door within 4 yalms, no reviewed block or snap beside it.
+# Only those that matter are here: each one is needed to get to, or back from, a person, a monster or more than 1,000 square
+# yalms of ground, or saves a long way round between two route points. None joins two route points that were apart. Add or remove lines by hand; one that matches nothing on the
+# walking map stops the generator.
+# Every line is one way: from the first point to the second.
+
+al_zahbi hop 119.50 2.69 121.07 119.50 7.67 122.00
+al_zahbi hop 18.00 -0.13 -27.43 18.00 -0.22 -28.43
+al_zahbi hop 19.50 -0.82 -31.43 19.47 -0.13 -32.75
+al_zahbi hop 51.15 -0.67 24.04 51.76 -0.58 23.50
+al_zahbi hop 51.76 -0.58 23.50 51.15 -0.67 24.04
+al_zahbi hop 73.50 -0.93 54.07 73.50 -0.86 53.50
+al_zahbi hop 77.41 -0.13 55.14 76.50 -0.63 55.00
+
+altar_room hop -345.50 23.80 45.00 -345.46 24.64 44.19
+
+arrapago_reef hop -326.39 -1.76 330.00 -327.00 -1.98 330.00
+arrapago_reef hop 239.50 0.95 560.11 240.11 0.95 559.61
+arrapago_reef hop 365.50 -0.63 471.50 366.04 -0.70 471.50
+arrapago_reef hop 562.11 -2.65 305.61 563.00 -3.11 305.50
+arrapago_reef hop 563.00 -3.11 305.50 562.11 -2.65 305.61
+
+attohwa_chasm hop 248.00 8.04 36.00 244.84 19.51 36.12
+attohwa_chasm hop 251.50 7.62 2.50 249.00 15.73 2.50
+attohwa_chasm hop 255.00 0.01 2.50 252.88 6.94 2.51
+attohwa_chasm hop 259.00 7.53 50.50 258.80 7.73 49.90
+attohwa_chasm hop 263.50 3.33 -104.50 263.40 15.17 -105.27
+attohwa_chasm hop 281.25 -0.04 64.70 278.00 0.13 65.00
+attohwa_chasm hop 388.00 0.23 34.50 389.00 6.93 37.00
+attohwa_chasm hop 389.00 6.93 37.00 391.50 15.73 37.50
+attohwa_chasm hop 391.88 16.01 42.47 392.57 17.05 43.09
+attohwa_chasm hop 392.50 17.13 43.50 392.87 19.88 45.08
+
+batallia_downs hop 222.00 2.91 -501.00 216.05 4.34 -499.56
+batallia_downs hop 224.50 2.38 -502.50 224.50 1.71 -502.00
+batallia_downs hop 257.00 2.43 -501.50 256.00 2.51 -502.50
+batallia_downs hop 260.00 3.31 -500.50 257.19 2.27 -500.96
+
+batallia_downs_s hop 289.35 -5.68 -177.23 290.00 -6.00 -177.00
+batallia_downs_s hop 292.50 -2.00 -179.50 292.00 -3.20 -179.00
+
+beaucedine_glacier hop -90.24 0.42 -370.27 -89.90 -0.07 -369.40
+beaucedine_glacier hop 160.50 -37.86 212.00 160.50 -21.64 211.00
+beaucedine_glacier hop 169.50 -19.34 159.50 170.39 -18.99 159.52
+beaucedine_glacier hop 170.67 -18.88 154.51 171.09 -17.68 152.63
+beaucedine_glacier hop 173.50 -16.39 150.50 173.70 -1.86 150.00
+beaucedine_glacier hop 25.50 -59.09 88.50 26.20 -58.07 88.00
+beaucedine_glacier hop 26.20 -58.07 88.00 26.00 -59.19 89.00
+beaucedine_glacier hop 49.50 -59.31 116.00 50.37 -58.84 116.29
+beaucedine_glacier hop 55.23 -57.63 145.41 55.70 -58.07 146.00
+beaucedine_glacier hop 88.00 -49.67 172.00 88.50 -41.58 172.00
+
+bhaflau_thickets hop 386.45 -17.69 292.71 386.50 -17.79 292.00
+bhaflau_thickets hop 569.00 -13.76 183.00 568.28 -13.39 183.01
+
+bibiki_bay hop 455.50 -5.02 744.50 456.37 -4.30 744.36
+
+buburimu_peninsula hop 24.08 0.66 -197.48 24.00 0.60 -198.00
+
+caedarva_mire hop -39.50 -0.19 -679.50 -40.00 -0.20 -680.30
+caedarva_mire hop -40.00 -0.20 -680.30 -39.50 -0.20 -679.80
+caedarva_mire hop 260.00 0.40 -679.50 260.50 0.20 -679.50
+caedarva_mire hop 260.02 0.02 -685.50 259.22 0.09 -685.36
+caedarva_mire hop 269.50 -5.20 -734.30 269.50 -5.67 -735.00
+caedarva_mire hop 270.02 -5.70 -734.54 269.50 -5.20 -734.30
+caedarva_mire hop 83.45 -0.37 -640.49 84.24 0.51 -640.51
+caedarva_mire hop 84.26 0.49 -640.01 83.57 -0.33 -639.45
+
+carpenters_landing hop -339.00 -0.37 574.50 -339.50 -1.19 574.50
+carpenters_landing hop -343.50 -1.20 504.50 -342.54 -0.30 504.54
+carpenters_landing hop -87.00 -2.15 -382.50 -87.00 -2.25 -383.00
+carpenters_landing hop -93.00 7.55 -364.00 -96.50 3.29 -364.00
+
+castle_oztroja_s hop -111.50 -13.26 10.50 -111.50 0.00 10.00
+castle_oztroja_s hop -98.50 -61.98 151.97 -98.50 -56.07 152.50
+
+castle_zvahl_baileys hop -110.80 -24.20 -68.60 -111.50 -4.20 -68.50
+castle_zvahl_baileys hop -12.50 -24.27 112.00 -12.44 -4.32 112.45
+castle_zvahl_baileys hop -127.00 -8.20 -92.00 -126.50 3.80 -92.00
+castle_zvahl_baileys hop -127.65 -24.38 -92.95 -127.50 -8.20 -92.50
+castle_zvahl_baileys hop -52.34 -0.13 13.98 -53.00 22.80 13.50
+castle_zvahl_baileys hop -55.00 0.06 28.00 -55.50 22.78 27.50
+castle_zvahl_baileys hop -60.00 0.19 11.00 -60.00 22.80 12.00
+castle_zvahl_baileys hop -68.00 -0.00 13.00 -68.00 22.80 13.00
+castle_zvahl_baileys hop 10.00 -24.20 131.00 10.00 -8.20 130.50
+castle_zvahl_baileys hop 12.50 -24.49 -72.00 12.50 -4.40 -72.50
+castle_zvahl_baileys hop 7.00 -8.20 132.00 6.50 3.80 132.00
+
+castle_zvahl_baileys_s hop -126.50 -8.22 131.50 -126.50 3.80 132.00
+castle_zvahl_baileys_s hop -127.50 -24.74 133.00 -127.50 -8.20 132.50
+castle_zvahl_baileys_s hop -60.00 0.18 29.00 -60.00 22.78 28.00
+castle_zvahl_baileys_s hop -68.00 -0.02 13.00 -68.00 22.80 13.00
+castle_zvahl_baileys_s hop -95.26 -19.86 39.49 -96.00 -4.10 40.50
+castle_zvahl_baileys_s hop 134.50 -24.60 12.58 134.50 -25.20 12.00
+
+castle_zvahl_keep_s hop -78.00 -16.93 -50.00 -78.00 -10.39 -49.50
+castle_zvahl_keep_s hop -80.27 -10.39 -17.50 -79.50 -0.19 -17.50
+castle_zvahl_keep_s hop -80.49 -16.46 -51.21 -80.50 -17.01 -50.50
+
+cirdas_caverns hop -179.00 23.62 -299.50 -179.00 23.20 -299.00
+cirdas_caverns hop 100.50 9.55 66.00 99.50 19.81 66.00
+cirdas_caverns hop 168.82 10.68 218.61 168.00 10.28 218.50
+cirdas_caverns hop 383.50 18.87 136.00 384.00 18.84 136.00
+cirdas_caverns hop 384.00 18.84 136.00 383.50 18.87 136.00
+cirdas_caverns hop 421.00 33.58 -259.50 421.00 33.20 -259.00
+
+cloister_of_tides hop 559.51 36.03 496.77 559.99 34.71 496.31
+
+crawlers_nest hop -26.16 -11.21 123.28 -24.16 -8.61 123.28
+
+dangruf_wadi hop -182.50 -11.61 293.50 -182.50 -11.55 293.00
+
+davoi hop 106.00 -2.44 -107.43 107.50 -3.95 -108.00
+davoi hop 108.00 -4.29 -108.50 108.00 -2.32 -107.43
+davoi hop 16.15 -1.89 -182.66 16.00 0.23 -181.93
+davoi hop 187.50 -3.92 -118.00 187.33 -2.72 -118.85
+davoi hop 72.83 -8.92 -147.59 73.06 -4.45 -146.33
+
+den_of_rancor hop 180.36 35.98 -71.12 181.04 34.47 -71.58
+
+dho_gates hop -204.67 -18.00 169.39 -203.50 -19.18 169.50
+dho_gates hop -310.58 0.34 -96.24 -310.47 -0.40 -95.31
+dho_gates hop -330.00 -0.81 -99.00 -330.00 -0.20 -99.96
+dho_gates hop -376.67 -40.82 184.09 -376.00 -30.18 184.00
+dho_gates hop -463.52 -50.84 62.98 -463.46 -40.05 63.67
+
+east_ronfaure hop 155.10 -45.78 -290.70 158.00 -45.30 -291.00
+east_ronfaure hop 171.00 -42.67 -285.00 173.50 -39.50 -285.00
+
+east_ronfaure_s hop 155.10 -45.78 -290.70 158.00 -45.30 -291.00
+east_ronfaure_s hop 171.18 -42.40 -285.05 173.50 -39.50 -285.00
+
+east_sarutabaruta hop 449.65 -5.64 315.91 450.50 -7.90 318.50
+
+eastern_adoulin hop -38.00 -1.05 -26.50 -38.00 -0.25 -25.72
+eastern_adoulin hop -38.50 -0.62 -37.50 -40.25 -0.64 -37.43
+eastern_adoulin hop 55.50 -40.25 -120.00 56.50 -40.85 -119.50
+eastern_adoulin hop 56.50 -40.85 -119.50 55.50 -40.25 -120.00
+
+eastern_altepa_desert hop -211.84 10.40 -182.15 -212.00 9.83 -181.50
+eastern_altepa_desert hop 255.68 -10.18 360.48 263.00 0.20 360.50
+
+foret_de_hennetiel hop -17.50 -0.40 -199.50 -18.27 -0.00 -199.48
+foret_de_hennetiel hop -17.50 -0.40 400.50 -18.00 -0.00 400.50
+foret_de_hennetiel hop -19.75 -0.29 388.22 -18.93 -1.27 387.46
+foret_de_hennetiel hop -399.48 -0.36 -22.18 -400.05 -0.00 -21.56
+foret_de_hennetiel hop -401.53 -0.00 -21.73 -401.50 -0.41 -22.50
+foret_de_hennetiel hop -61.18 -0.00 -204.95 -61.68 -0.26 -205.51
+foret_de_hennetiel hop 139.31 -0.00 226.46 138.44 -0.76 226.50
+foret_de_hennetiel hop 182.50 -0.40 240.50 182.00 -0.00 240.50
+foret_de_hennetiel hop 298.00 -0.43 -279.50 298.70 -0.00 -279.49
+foret_de_hennetiel hop 299.67 -0.33 -268.43 298.87 -1.29 -267.41
+foret_de_hennetiel hop 343.40 -1.76 -300.20 342.00 -3.85 -299.50
+
+fort_ghelsba hop 65.43 -60.60 47.08 65.50 -60.38 46.50
+
+garlaige_citadel_s hop 1.00 4.94 -102.00 2.00 5.53 -102.00
+
+ghelsba_outpost hop -123.00 -9.93 234.50 -123.01 -9.90 233.81
+ghelsba_outpost hop -168.83 -11.62 91.00 -169.38 -11.60 90.93
+ghelsba_outpost hop -172.33 -11.42 88.00 -179.42 -12.23 87.08
+ghelsba_outpost hop -180.33 -13.42 88.00 -179.42 -14.51 89.08
+ghelsba_outpost hop -185.16 -10.84 75.29 -185.94 -10.92 74.56
+ghelsba_outpost hop -185.94 -10.92 74.56 -185.16 -10.84 75.29
+
+giddeus hop -253.53 -3.22 -264.23 -253.50 -0.55 -263.00
+giddeus hop -59.12 -0.31 -422.50 -60.62 -2.80 -422.00
+giddeus hop -59.12 -3.00 -427.00 -59.00 -3.08 -427.50
+giddeus hop 72.50 7.86 97.00 73.00 7.88 97.00
+
+grand_palace_of_huxzoi hop 738.00 -2.48 461.50 737.12 -1.40 461.50
+
+grauberg_s hop -171.81 -26.42 -345.04 -171.50 -27.69 -346.00
+grauberg_s hop -180.50 -45.60 -210.50 -178.41 -38.79 -216.35
+grauberg_s hop -206.72 -21.73 -384.75 -212.00 -13.00 -385.00
+grauberg_s hop -643.69 -170.09 153.96 -643.00 -170.25 154.00
+grauberg_s hop -97.00 -14.87 509.00 -97.25 -14.77 508.25
+grauberg_s hop -98.50 -14.60 509.50 -98.50 -14.82 510.00
+grauberg_s hop 65.00 -13.80 447.00 65.00 -5.00 452.00
+grauberg_s hop 87.00 2.20 465.00 92.00 11.00 465.00
+
+gusgen_mines hop 211.00 -59.45 -102.00 210.50 -59.50 -102.00
+
+hazhalm_testing_grounds hop -130.95 -17.42 297.45 -128.32 -9.27 295.58
+hazhalm_testing_grounds hop -147.45 -157.42 -382.05 -152.09 -148.66 -383.71
+hazhalm_testing_grounds hop -226.95 24.58 16.45 -232.09 31.34 16.29
+hazhalm_testing_grounds hop -387.45 -137.42 -340.05 -391.46 -128.82 -335.55
+hazhalm_testing_grounds hop -413.02 -57.25 342.35 -407.80 -48.77 343.74
+hazhalm_testing_grounds hop -533.67 -75.26 104.37 -533.31 -68.96 108.07
+hazhalm_testing_grounds hop -627.00 -115.71 -176.50 -627.34 -108.58 -172.33
+hazhalm_testing_grounds hop 132.55 -187.42 -222.05 127.91 -178.66 -223.71
+hazhalm_testing_grounds hop 212.55 -207.42 19.95 208.00 -199.15 15.50
+hazhalm_testing_grounds hop 453.05 -225.80 -16.50 447.80 -218.94 -16.30
+
+ifrits_cauldron hop -20.50 39.53 17.00 -20.75 39.70 17.75
+ifrits_cauldron hop 177.00 -0.10 -31.00 177.00 -0.20 -31.50
+
+jade_sepulcher hop 334.00 -6.67 -140.50 334.50 -6.73 -140.50
+jade_sepulcher hop 334.50 -6.73 -140.50 334.00 -6.67 -140.50
+
+jugner_forest hop 117.50 -14.84 500.00 109.90 -9.41 499.52
+jugner_forest hop 131.00 -15.81 499.50 126.00 -15.21 500.00
+jugner_forest hop 203.09 -45.27 -504.49 202.87 -40.99 -497.48
+jugner_forest hop 584.08 -40.02 520.01 582.50 -38.21 520.50
+
+jugner_forest_s hop -43.02 5.35 337.85 -42.47 5.75 338.39
+jugner_forest_s hop 170.54 4.53 53.59 170.34 4.29 52.80
+jugner_forest_s hop 173.96 2.95 -68.95 173.48 2.58 -69.50
+
+kamihr_drifts hop -285.50 19.20 59.25 -284.89 19.57 58.46
+
+la_theine_plateau hop -311.00 25.82 342.50 -310.00 26.61 342.50
+la_theine_plateau hop -316.50 13.26 343.00 -312.00 25.55 342.50
+la_theine_plateau hop -318.00 11.55 343.50 -318.00 12.75 343.00
+la_theine_plateau hop 537.00 24.98 -534.00 536.93 27.20 -529.40
+
+lower_delkfutts_tower hop 624.50 15.80 18.00 624.50 15.92 17.50
+lower_delkfutts_tower hop 624.50 15.92 17.50 624.50 15.80 18.00
+
+lower_jeuno hop -49.00 -0.49 -51.00 -49.50 5.91 -51.00
+lower_jeuno hop -81.01 5.51 -107.83 -80.36 5.91 -108.08
+lower_jeuno hop -93.01 -0.49 -128.33 -92.76 -0.09 -129.15
+
+lufaise_meadows hop -462.50 -20.77 135.00 -463.50 -22.54 135.00
+lufaise_meadows hop -97.50 -20.77 65.00 -96.50 -22.55 65.00
+lufaise_meadows hop 22.50 -12.77 -215.00 24.00 -14.77 -215.00
+
+mamook hop -104.90 12.25 -66.82 -104.50 11.75 -66.00
+mamook hop -135.00 11.13 -72.00 -134.73 11.29 -72.79
+
+marjami_ravine hop -118.00 19.21 -146.50 -116.00 17.00 -146.50
+marjami_ravine hop -142.00 -16.52 16.50 -143.00 -17.34 16.50
+marjami_ravine hop -154.41 -17.04 92.38 -155.28 -16.51 93.05
+marjami_ravine hop -155.28 -16.51 93.05 -154.97 -17.10 91.96
+marjami_ravine hop -156.00 -17.20 91.19 -156.40 -17.60 90.18
+marjami_ravine hop -216.50 -23.97 -193.00 -216.50 -8.50 -186.81
+marjami_ravine hop -220.50 -45.23 -19.00 -213.91 -25.98 -19.53
+marjami_ravine hop -59.70 -1.89 -19.87 -58.00 -4.49 -20.50
+marjami_ravine hop 12.50 3.20 29.69 13.07 2.61 30.16
+marjami_ravine hop 185.00 -64.60 185.50 184.91 -52.23 178.84
+marjami_ravine hop 25.04 3.92 12.74 25.00 2.94 12.00
+marjami_ravine hop 68.00 18.72 -187.81 67.92 17.63 -186.96
+
+maze_of_shakhrami hop 108.81 19.45 -8.49 107.50 18.85 -7.49
+maze_of_shakhrami hop 126.00 19.65 -130.50 126.79 19.66 -130.43
+maze_of_shakhrami hop 126.79 19.66 -130.43 126.00 19.65 -130.50
+maze_of_shakhrami hop 41.00 18.85 214.51 41.80 18.65 214.51
+maze_of_shakhrami hop 41.80 18.65 214.51 41.00 18.85 214.51
+maze_of_shakhrami hop 49.80 18.45 149.01 50.14 19.15 150.36
+maze_of_shakhrami hop 50.14 19.15 150.36 49.80 18.45 149.01
+
+misareaux_coast hop -177.11 -15.91 598.06 -176.00 -16.00 598.00
+misareaux_coast hop 375.00 11.23 -462.50 375.00 9.45 -463.50
+misareaux_coast hop 495.00 11.23 -257.50 495.00 9.46 -256.50
+
+moh_gates hop 298.47 29.90 -260.41 298.50 39.90 -259.42
+
+monastic_cavern hop 107.34 -3.40 -146.06 105.39 -1.60 -145.61
+
+morimar_basalt_fields hop -100.24 0.98 -42.94 -99.50 0.41 -43.00
+morimar_basalt_fields hop -259.50 -46.92 442.50 -260.00 -47.60 443.00
+morimar_basalt_fields hop -260.00 -47.60 443.00 -259.50 -46.92 443.50
+morimar_basalt_fields hop -265.00 -48.19 147.50 -264.80 -47.60 146.60
+morimar_basalt_fields hop -340.60 -47.04 108.41 -341.00 -47.59 109.00
+morimar_basalt_fields hop -357.00 -47.71 100.50 -356.46 -47.29 100.14
+morimar_basalt_fields hop -40.50 0.31 180.50 -40.46 0.88 179.69
+morimar_basalt_fields hop -419.50 -47.65 240.50 -420.00 -47.12 240.50
+morimar_basalt_fields hop -421.05 -64.23 418.21 -420.71 -63.71 416.97
+morimar_basalt_fields hop -433.15 -46.82 223.53 -433.00 -47.70 222.50
+morimar_basalt_fields hop -44.20 1.10 140.74 -44.50 0.28 140.00
+morimar_basalt_fields hop -443.50 -47.12 260.00 -443.50 -47.45 260.50
+morimar_basalt_fields hop -99.50 0.42 -39.50 -100.27 1.08 -39.53
+morimar_basalt_fields hop 11.94 1.21 -12.41 12.00 0.40 -13.50
+morimar_basalt_fields hop 20.00 -15.72 -323.00 20.50 -14.92 -322.50
+morimar_basalt_fields hop 20.50 0.45 0.50 19.44 1.23 0.42
+morimar_basalt_fields hop 81.32 -15.05 -379.51 82.02 -15.62 -380.12
+
+navukgo_execution_chamber hop -24.50 -12.00 24.50 -24.50 -1.19 25.50
+navukgo_execution_chamber hop -45.50 -16.89 -17.00 -46.00 0.80 -17.00
+
+norg hop -19.00 -7.53 -29.93 -19.00 1.07 -30.50
+
+north_gustaberg hop -35.30 0.58 492.75 -34.50 0.50 492.50
+north_gustaberg hop -95.00 1.30 448.00 -95.29 1.73 448.75
+north_gustaberg hop 295.34 -24.46 724.88 298.99 -20.15 724.92
+north_gustaberg hop 299.00 -20.10 725.00 302.62 -9.76 724.97
+north_gustaberg hop 302.71 -64.86 472.34 303.00 -66.83 470.50
+north_gustaberg hop 309.50 -27.91 344.00 309.89 -2.32 334.01
+north_gustaberg hop 71.50 1.57 547.50 71.50 1.34 548.00
+north_gustaberg hop 80.50 0.10 548.00 80.50 0.50 547.50
+
+north_gustaberg_s hop -229.40 41.82 421.80 -229.50 41.30 421.00
+north_gustaberg_s hop -347.16 52.08 404.20 -347.00 51.90 403.50
+north_gustaberg_s hop -435.00 37.60 279.50 -435.50 38.10 279.50
+north_gustaberg_s hop -435.50 38.10 279.50 -435.00 37.60 279.50
+north_gustaberg_s hop -58.48 1.18 464.81 -57.78 0.67 463.75
+north_gustaberg_s hop 22.54 1.98 506.81 23.13 1.42 505.89
+north_gustaberg_s hop 329.50 -22.23 936.50 329.00 -22.10 936.50
+north_gustaberg_s hop 334.48 -23.48 938.37 334.00 -22.70 936.00
+
+ordelles_caves hop -117.50 -12.68 137.00 -124.00 -12.16 137.00
+
+port_windurst hop -176.10 -3.40 71.50 -177.00 -3.00 71.50
+port_windurst hop 16.00 -3.40 36.00 16.00 -3.00 35.00
+port_windurst hop 16.00 -3.40 76.00 16.00 -3.00 75.00
+port_windurst hop 17.00 -3.40 4.00 17.00 -3.00 5.00
+
+psoxja hop -336.50 15.81 -182.50 -336.50 31.81 -182.50
+psoxja hop -350.50 -0.17 -269.00 -350.50 16.07 -269.50
+
+qufim_island hop -227.61 -18.77 5.46 -227.50 -19.04 6.00
+qufim_island hop -273.04 -1.95 11.96 -273.00 -2.82 13.00
+qufim_island hop 77.00 -18.93 -66.53 77.00 -19.36 -66.00
+
+qulun_dome hop 4.99 25.33 -80.92 5.50 25.48 -81.05
+qulun_dome hop 6.00 25.48 -81.05 6.00 25.37 -80.50
+
+rabao hop 138.99 6.94 79.07 139.00 7.80 78.50
+
+riverne_site_a01 hop 53.50 2.57 322.00 54.26 2.97 321.97
+
+riverne_site_b01 hop 195.50 2.35 -508.00 195.47 2.84 -507.35
+
+rolanberry_fields hop -136.98 -23.32 -694.07 -136.94 -20.67 -689.47
+rolanberry_fields hop -456.98 -31.32 -334.07 -456.94 -28.67 -329.47
+rolanberry_fields hop -496.98 -23.32 105.93 -496.94 -20.67 110.53
+rolanberry_fields hop -663.23 -47.14 -494.11 -663.06 -44.67 -489.47
+rolanberry_fields hop 183.02 -31.32 -374.07 183.06 -28.67 -369.47
+rolanberry_fields hop 23.02 0.68 185.93 23.06 3.33 190.53
+rolanberry_fields hop 23.02 8.68 505.93 23.06 11.33 510.53
+rolanberry_fields hop 411.00 -33.92 74.93 411.00 -33.32 77.93
+rolanberry_fields hop 440.50 -47.92 16.43 441.00 -45.92 17.93
+rolanberry_fields hop 79.93 -55.98 -64.06 79.50 -54.32 -62.57
+
+rolanberry_fields_s hop -206.00 -14.42 -622.50 -205.86 -14.20 -621.69
+rolanberry_fields_s hop -263.18 -23.68 -636.00 -262.18 -23.46 -636.00
+rolanberry_fields_s hop -664.00 -20.21 -219.50 -664.00 -19.06 -218.50
+rolanberry_fields_s hop -696.98 -29.05 -457.53 -697.76 -28.38 -457.13
+
+rulude_gardens hop -13.00 1.65 120.00 -12.29 2.95 120.00
+rulude_gardens hop -4.29 0.75 88.51 -3.50 1.86 88.50
+
+sauromugue_champaign hop 231.50 14.04 -174.00 231.50 11.70 -175.00
+sauromugue_champaign hop 235.47 10.60 -178.47 235.50 8.30 -180.50
+
+sea_serpent_grotto hop -142.50 10.96 -221.00 -148.66 19.51 -220.86
+sea_serpent_grotto hop -229.19 29.65 -252.91 -230.27 39.84 -257.23
+sea_serpent_grotto hop -262.00 41.03 -295.50 -266.00 49.69 -296.57
+sea_serpent_grotto hop -357.67 15.32 -102.99 -356.59 15.47 -103.64
+sea_serpent_grotto hop 258.50 21.42 138.50 255.33 29.64 138.52
+sea_serpent_grotto hop 298.50 11.50 21.50 298.50 19.89 24.50
+
+south_gustaberg hop 150.95 -45.00 -459.54 149.45 -47.02 -459.50
+
+southern_san_doria hop -29.73 1.80 -85.99 -30.62 1.64 -86.00
+southern_san_doria hop -30.62 1.64 -86.00 -29.73 1.80 -85.99
+southern_san_doria hop -57.00 1.41 -29.50 -57.00 1.80 -30.59
+southern_san_doria hop -57.00 1.80 -30.59 -57.00 1.41 -29.50
+
+southern_san_doria_s hop -135.51 -9.00 21.06 -135.50 -2.49 20.50
+southern_san_doria_s hop 149.50 -7.00 59.50 149.56 -7.00 58.95
+southern_san_doria_s hop 149.56 -7.00 58.95 149.50 -7.00 59.50
+
+temple_of_uggalepih hop -32.00 -0.40 -130.00 -32.11 0.40 -129.47
+temple_of_uggalepih hop -32.00 0.40 -132.20 -32.00 -0.40 -131.20
+
+the_eldieme_necropolis_s hop 255.00 -32.78 21.50 255.50 -32.03 21.50
+
+the_sanctuary_of_zitah hop -202.04 -2.33 -266.76 -201.92 -0.99 -267.54
+the_sanctuary_of_zitah hop -216.58 -1.80 -434.33 -217.59 -2.04 -434.55
+the_sanctuary_of_zitah hop -297.28 -2.95 -427.03 -298.00 -2.15 -427.00
+the_sanctuary_of_zitah hop -299.09 -2.40 30.21 -298.88 -1.48 29.19
+the_sanctuary_of_zitah hop -502.58 -3.37 189.22 -503.50 -2.17 189.50
+the_sanctuary_of_zitah hop -536.51 -2.51 233.52 -536.37 -1.88 232.75
+the_sanctuary_of_zitah hop 233.00 -1.88 -171.00 234.08 -1.01 -170.97
+the_sanctuary_of_zitah hop 309.59 -2.60 136.98 307.09 -0.40 136.98
+the_sanctuary_of_zitah hop 418.00 -3.21 -251.00 418.23 -1.99 -251.95
+the_sanctuary_of_zitah hop 418.23 -1.99 -251.95 417.59 -3.40 -251.50
+the_sanctuary_of_zitah hop 654.50 -3.61 -186.00 649.59 -1.00 -186.00
+
+toraimarai_canal hop 147.13 12.67 -24.15 147.00 11.00 -22.98
+
+uleguerand_range hop -306.78 3.10 19.28 -307.67 2.90 19.72
+uleguerand_range hop -310.07 -59.10 -574.00 -308.78 -42.32 -573.78
+uleguerand_range hop -422.00 -31.96 -63.50 -423.07 -26.23 -68.00
+
+vunkerl_inlet_s hop -201.00 -32.45 650.50 -201.11 -30.80 649.35
+vunkerl_inlet_s hop -79.50 -31.96 243.50 -79.50 -31.77 244.00
+vunkerl_inlet_s hop 101.50 -31.65 90.00 101.40 -31.49 90.70
+
+wajaom_woodlands hop -153.00 -18.95 21.50 -153.87 -18.85 21.72
+wajaom_woodlands hop -153.07 -18.53 23.04 -152.18 -18.57 22.76
+wajaom_woodlands hop -193.98 -27.24 380.91 -194.60 -27.02 381.30
+wajaom_woodlands hop -205.89 -26.96 381.62 -206.66 -27.12 381.30
+wajaom_woodlands hop -24.50 -17.62 -87.00 -24.60 -16.70 -86.23
+wajaom_woodlands hop -303.00 -29.89 -9.00 -303.00 -29.30 -8.00
+wajaom_woodlands hop -339.50 -16.00 80.50 -340.27 -15.90 80.49
+wajaom_woodlands hop -49.94 -13.70 -654.58 -50.50 -13.08 -654.00
+wajaom_woodlands hop -499.01 -13.64 31.31 -499.01 -13.20 32.22
+wajaom_woodlands hop -559.54 -11.59 -59.69 -558.98 -11.70 -60.25
+wajaom_woodlands hop -67.02 -18.24 -288.23 -66.45 -18.10 -288.80
+wajaom_woodlands hop -695.50 -7.90 -108.50 -696.22 -8.08 -108.37
+wajaom_woodlands hop -696.22 -8.08 -108.37 -695.84 -7.90 -109.06
+wajaom_woodlands hop -740.00 -23.60 160.50 -739.25 -23.83 160.49
+wajaom_woodlands hop 106.57 -17.11 -189.56 106.25 -17.05 -188.75
+wajaom_woodlands hop 151.25 -16.40 379.25 151.00 -16.61 378.50
+wajaom_woodlands hop 178.01 -23.10 269.87 178.00 -23.11 270.50
+wajaom_woodlands hop 180.12 -19.60 -198.47 179.75 -19.57 -199.07
+wajaom_woodlands hop 292.02 -19.00 -68.27 292.00 -19.00 -67.50
+wajaom_woodlands hop 360.50 -15.70 -60.00 360.50 -15.70 -60.50
+wajaom_woodlands hop 689.16 -20.28 184.06 687.38 -18.22 184.58
+
+west_ronfaure hop -191.50 -10.95 -392.50 -190.00 -13.11 -392.50
+west_ronfaure hop -697.50 -44.95 54.00 -698.97 -43.85 49.20
+
+western_altepa_desert hop -39.99 1.80 -53.50 -40.00 12.20 -72.00
+western_altepa_desert hop -40.50 1.40 -52.00 -40.51 1.80 -52.99
+western_altepa_desert hop -659.25 2.38 -330.75 -659.50 1.50 -331.50
+
+windurst_walls hop -1.03 4.63 23.23 -1.00 1.71 21.00
+windurst_walls hop -34.00 -16.57 186.00 -34.50 -4.84 186.00
+
+windurst_waters hop 105.61 -0.33 37.67 107.50 -2.55 38.00
+
+windurst_woods hop -15.00 -10.54 130.00 -14.32 -0.74 127.73
+windurst_woods hop -2.23 2.80 -88.60 -0.26 2.80 -87.43
+
+woh_gates hop -19.29 30.48 216.67 -17.00 39.47 217.00
+woh_gates hop -88.17 30.64 199.67 -88.12 30.82 200.83
+woh_gates hop 18.50 30.39 262.50 17.41 39.85 263.06
+woh_gates hop 223.82 28.93 -14.57 224.50 39.76 -14.50
+woh_gates hop 57.00 30.24 271.00 57.00 30.20 270.50
+woh_gates hop 60.71 30.48 256.67 62.50 39.41 257.00
+
+xarcabard hop -146.00 -27.01 79.50 -146.53 -26.61 79.50
+xarcabard hop -148.00 -25.81 79.50 -149.00 -9.68 79.50
+xarcabard hop -249.93 -13.55 39.50 -250.50 -5.27 39.50
+
+yahse_hunting_grounds hop 412.50 4.10 116.50 411.85 4.10 116.49
+
+yorcia_weald hop 71.00 -0.40 -192.02 71.50 -1.74 -192.50
+
+zeruhn_mines hop 12.67 7.48 -55.22 13.00 7.15 -54.50
+zeruhn_mines hop 13.00 7.15 -54.50 12.67 7.48 -55.22
+
+# Found the other way round: by following the surfaces as a player walks them (45 degrees, steps of half a yalm, falls of at
+# most 15 yalms), wherever that goes on and the walking map, less what no player climbs, does not.
+arrapago_reef hop -6.10 -11.00 319.30 -3.10 -7.00 315.10
+batallia_downs hop 314.30 -0.49 -325.10 314.30 4.88 -323.10
+batallia_downs hop 325.70 -0.49 -326.90 325.70 4.88 -328.90
+beadeaux hop 225.50 16.60 -0.90 224.90 16.95 -1.50
+beadeaux hop 244.10 -3.24 -12.10 244.10 5.24 -11.90
+beadeaux hop 254.30 29.53 -12.10 254.10 29.48 -12.10
+bibiki_bay hop -397.50 -2.53 -397.30 -395.30 0.30 -398.10
+bibiki_bay hop -617.30 -1.14 -696.30 -618.30 -0.94 -695.30
+bostaunieux_oubliette hop -102.10 1.00 -179.10 -101.10 1.00 -180.10
+bostaunieux_oubliette hop -102.30 -0.02 -135.10 -103.30 -0.01 -136.10
+bostaunieux_oubliette hop -102.30 0.00 -95.10 -103.30 -0.00 -96.10
+bostaunieux_oubliette hop -102.30 0.02 -124.90 -102.30 0.04 -125.10
+bostaunieux_oubliette hop -103.10 1.03 -260.90 -102.90 1.04 -260.90
+bostaunieux_oubliette hop -103.30 -0.02 -123.90 -102.30 0.02 -124.90
+bostaunieux_oubliette hop -103.30 0.00 -87.70 -103.30 0.00 -87.90
+bostaunieux_oubliette hop -103.30 0.05 -109.70 -103.30 0.05 -109.90
+bostaunieux_oubliette hop -103.30 0.12 -129.30 -103.30 0.13 -129.50
+bostaunieux_oubliette hop -103.50 16.98 -269.70 -103.50 16.98 -269.90
+bostaunieux_oubliette hop -104.50 16.97 -263.50 -103.50 17.03 -264.50
+bostaunieux_oubliette hop -105.10 0.10 -137.50 -106.10 0.05 -136.50
+bostaunieux_oubliette hop -113.50 0.99 -260.90 -113.30 1.01 -260.90
+bostaunieux_oubliette hop -115.10 0.18 -137.50 -116.10 0.19 -136.50
+bostaunieux_oubliette hop -115.10 1.00 -180.50 -114.90 1.00 -180.50
+bostaunieux_oubliette hop -121.10 0.00 -136.50 -121.30 0.00 -136.50
+bostaunieux_oubliette hop -133.90 0.00 -136.70 -134.70 0.00 -137.50
+bostaunieux_oubliette hop -137.70 0.98 -260.90 -137.50 0.97 -260.90
+bostaunieux_oubliette hop -138.90 1.02 -227.10 -138.70 1.02 -227.30
+bostaunieux_oubliette hop -139.30 1.00 -204.90 -139.30 1.00 -205.10
+bostaunieux_oubliette hop -14.50 0.00 23.90 -14.30 0.00 24.10
+bostaunieux_oubliette hop -14.70 16.03 -192.30 -14.70 16.04 -192.50
+bostaunieux_oubliette hop -142.30 -0.01 -165.10 -143.30 0.00 -166.10
+bostaunieux_oubliette hop -142.30 0.00 -175.10 -143.30 -0.00 -176.10
+bostaunieux_oubliette hop -142.30 0.09 -155.10 -143.30 0.05 -156.10
+bostaunieux_oubliette hop -143.30 -0.03 -169.30 -143.30 -0.04 -169.50
+bostaunieux_oubliette hop -143.30 0.01 -143.90 -142.30 0.04 -144.90
+bostaunieux_oubliette hop -143.30 0.03 -153.90 -142.30 0.09 -154.90
+bostaunieux_oubliette hop -143.30 0.05 -189.70 -143.30 0.05 -189.90
+bostaunieux_oubliette hop -144.30 15.94 -245.10 -145.30 15.96 -246.10
+bostaunieux_oubliette hop -144.30 15.97 -225.10 -145.30 15.97 -226.10
+bostaunieux_oubliette hop -144.30 16.00 -235.10 -145.30 16.00 -236.10
+bostaunieux_oubliette hop -15.50 16.00 -156.90 -15.30 16.00 -156.70
+bostaunieux_oubliette hop -15.50 16.00 -187.10 -14.50 16.00 -188.10
+bostaunieux_oubliette hop -15.50 16.03 -173.10 -14.50 16.01 -174.10
+bostaunieux_oubliette hop -15.70 16.00 -154.90 -14.70 16.00 -153.90
+bostaunieux_oubliette hop -150.10 0.99 -259.10 -149.10 0.96 -260.10
+bostaunieux_oubliette hop -16.70 -0.02 -272.50 -16.70 -0.02 -272.30
+bostaunieux_oubliette hop -172.30 1.01 -260.70 -172.10 1.00 -260.90
+bostaunieux_oubliette hop -176.70 -0.01 -263.30 -176.50 -0.01 -263.30
+bostaunieux_oubliette hop -18.90 0.85 -98.90 -18.70 0.83 -98.70
+bostaunieux_oubliette hop -182.10 1.00 -259.10 -181.10 1.00 -260.10
+bostaunieux_oubliette hop -19.10 1.00 -230.10 -20.10 1.00 -229.10
+bostaunieux_oubliette hop -19.10 17.00 -206.50 -18.90 17.00 -206.50
+bostaunieux_oubliette hop -19.90 0.96 -149.10 -20.90 0.99 -150.10
+bostaunieux_oubliette hop -19.90 1.11 -143.70 -19.70 1.11 -143.90
+bostaunieux_oubliette hop -194.90 0.00 -262.30 -193.90 -0.00 -263.30
+bostaunieux_oubliette hop -195.10 1.00 -260.50 -194.90 1.00 -260.50
+bostaunieux_oubliette hop -20.10 1.01 -250.90 -19.10 1.00 -249.90
+bostaunieux_oubliette hop -20.50 1.00 -245.10 -20.50 1.00 -244.90
+bostaunieux_oubliette hop -207.70 0.05 -256.70 -207.50 0.05 -256.70
+bostaunieux_oubliette hop -21.10 1.00 -245.10 -21.30 1.00 -244.90
+bostaunieux_oubliette hop -21.30 1.10 -108.30 -21.30 1.09 -108.50
+bostaunieux_oubliette hop -21.30 1.10 -291.70 -21.30 1.09 -291.50
+bostaunieux_oubliette hop -214.90 -0.01 -257.70 -213.90 0.01 -256.70
+bostaunieux_oubliette hop -216.50 0.19 -243.90 -217.50 0.18 -244.90
+bostaunieux_oubliette hop -216.90 0.03 -232.30 -216.90 0.03 -232.50
+bostaunieux_oubliette hop -22.30 -0.02 -165.10 -22.30 -0.02 -165.30
+bostaunieux_oubliette hop -22.30 0.00 -175.10 -23.30 0.00 -176.10
+bostaunieux_oubliette hop -222.30 -0.01 -225.10 -223.30 0.01 -226.10
+bostaunieux_oubliette hop -223.30 0.00 -253.90 -222.30 0.00 -254.90
+bostaunieux_oubliette hop -223.30 0.05 -232.10 -223.30 0.05 -232.30
+bostaunieux_oubliette hop -226.10 0.00 -216.70 -225.30 0.00 -217.50
+bostaunieux_oubliette hop -23.30 0.07 -103.90 -23.90 -0.01 -103.30
+bostaunieux_oubliette hop -236.10 0.19 -223.30 -235.10 0.18 -222.30
+bostaunieux_oubliette hop -24.90 -0.04 -142.30 -23.90 -0.02 -143.30
+bostaunieux_oubliette hop -247.70 0.05 -216.70 -247.50 0.05 -216.70
+bostaunieux_oubliette hop -254.70 0.04 -222.50 -253.90 -0.03 -223.30
+bostaunieux_oubliette hop -254.90 -0.01 -217.70 -253.90 0.01 -216.70
+bostaunieux_oubliette hop -256.50 0.19 -203.90 -257.50 0.18 -204.90
+bostaunieux_oubliette hop -26.70 0.95 -138.50 -26.90 0.96 -138.50
+bostaunieux_oubliette hop -263.30 0.00 -213.90 -262.30 0.00 -214.90
+bostaunieux_oubliette hop -28.70 0.00 -335.10 -29.30 0.00 -335.70
+bostaunieux_oubliette hop -31.70 0.01 -303.30 -31.50 -0.01 -303.30
+bostaunieux_oubliette hop -32.10 0.05 -103.30 -32.30 0.05 -103.30
+bostaunieux_oubliette hop -34.90 -0.06 -142.30 -33.90 -0.09 -143.30
+bostaunieux_oubliette hop -37.50 -0.01 -136.50 -37.30 -0.01 -136.50
+bostaunieux_oubliette hop -4.30 17.07 -216.70 -4.10 17.06 -216.70
+bostaunieux_oubliette hop -43.90 -0.02 -336.70 -44.90 0.02 -337.70
+bostaunieux_oubliette hop -43.90 1.02 -338.70 -43.70 1.00 -338.70
+bostaunieux_oubliette hop -44.90 -0.02 -302.30 -43.90 -0.02 -303.30
+bostaunieux_oubliette hop -45.50 1.00 -99.50 -45.30 1.00 -99.50
+bostaunieux_oubliette hop -5.10 15.98 -137.70 -6.10 16.00 -136.70
+bostaunieux_oubliette hop -52.70 1.07 -298.70 -52.50 1.09 -298.70
+bostaunieux_oubliette hop -53.30 0.96 -99.50 -53.10 0.96 -99.50
+bostaunieux_oubliette hop -53.30 1.06 -338.70 -53.10 1.08 -338.70
+bostaunieux_oubliette hop -53.30 17.06 -258.70 -53.10 17.08 -258.70
+bostaunieux_oubliette hop -55.10 -0.02 -337.70 -56.10 -0.01 -336.70
+bostaunieux_oubliette hop -56.70 -0.03 -169.30 -56.70 -0.04 -169.50
+bostaunieux_oubliette hop -56.70 0.00 -203.10 -56.70 0.00 -203.30
+bostaunieux_oubliette hop -57.50 0.00 -215.10 -56.50 0.00 -216.10
+bostaunieux_oubliette hop -57.50 16.02 -155.10 -56.50 16.00 -156.10
+bostaunieux_oubliette hop -58.50 1.06 -303.50 -58.50 1.06 -303.70
+bostaunieux_oubliette hop -60.50 0.91 -340.50 -60.70 0.89 -340.70
+bostaunieux_oubliette hop -61.30 1.02 -268.70 -61.30 1.04 -268.90
+bostaunieux_oubliette hop -61.30 1.06 -207.70 -61.30 1.07 -207.90
+bostaunieux_oubliette hop -61.30 1.07 -208.10 -61.30 1.08 -208.30
+bostaunieux_oubliette hop -61.30 1.07 -217.90 -61.30 1.08 -218.10
+bostaunieux_oubliette hop -61.30 1.08 -269.50 -61.30 1.09 -269.70
+bostaunieux_oubliette hop -61.30 1.09 -261.70 -61.30 1.08 -261.90
+bostaunieux_oubliette hop -62.10 1.07 -260.10 -61.90 1.08 -260.30
+bostaunieux_oubliette hop -62.30 16.06 -149.50 -62.10 16.07 -149.30
+bostaunieux_oubliette hop -63.30 0.06 -169.30 -63.30 0.07 -169.50
+bostaunieux_oubliette hop -64.30 15.99 -149.30 -64.50 15.98 -149.30
+bostaunieux_oubliette hop -65.10 -0.03 -177.50 -66.10 0.00 -176.50
+bostaunieux_oubliette hop -65.10 16.00 -175.50 -66.10 16.00 -174.50
+bostaunieux_oubliette hop -67.10 15.98 -148.10 -68.10 16.03 -147.10
+bostaunieux_oubliette hop -68.30 16.01 -132.50 -67.30 15.97 -131.50
+bostaunieux_oubliette hop -68.50 16.05 -134.10 -68.50 16.04 -133.90
+bostaunieux_oubliette hop -72.50 1.00 -180.50 -72.30 1.00 -180.50
+bostaunieux_oubliette hop -75.10 -0.01 -177.50 -76.10 -0.01 -176.50
+bostaunieux_oubliette hop -75.10 1.00 -100.50 -74.90 1.00 -100.50
+bostaunieux_oubliette hop -75.10 15.99 -175.50 -76.10 15.99 -174.50
+bostaunieux_oubliette hop -8.10 16.00 -143.50 -7.90 16.00 -143.50
+bostaunieux_oubliette hop -87.10 15.97 -174.70 -87.30 15.97 -174.70
+bostaunieux_oubliette hop -93.90 16.00 -174.70 -94.90 16.00 -175.70
+bostaunieux_oubliette hop -94.90 -0.03 -97.50 -93.90 0.00 -96.50
+bostaunieux_oubliette hop -96.50 16.99 -224.50 -95.50 16.99 -223.50
+bostaunieux_oubliette hop -96.70 0.10 -91.90 -96.70 0.09 -92.10
+bostaunieux_oubliette hop -99.50 0.91 -140.50 -99.30 0.89 -140.70
+bostaunieux_oubliette hop 100.10 0.92 -181.30 100.30 0.90 -181.30
+bostaunieux_oubliette hop 100.50 0.91 -99.50 100.70 0.89 -99.30
+bostaunieux_oubliette hop 100.70 0.91 -219.50 100.90 0.89 -219.30
+bostaunieux_oubliette hop 101.10 1.00 -155.30 101.30 1.00 -155.10
+bostaunieux_oubliette hop 11.90 16.00 -147.10 12.90 16.03 -148.10
+bostaunieux_oubliette hop 19.10 1.00 -219.90 20.10 1.00 -220.90
+bostaunieux_oubliette hop 2.10 16.00 -143.50 2.30 16.00 -143.50
+bostaunieux_oubliette hop 20.10 1.00 -220.90 20.30 0.99 -220.90
+bostaunieux_oubliette hop 29.10 1.01 -220.10 30.10 1.00 -219.10
+bostaunieux_oubliette hop 29.10 17.13 -223.30 29.30 17.13 -223.30
+bostaunieux_oubliette hop 35.30 1.00 -220.70 35.50 1.00 -220.70
+bostaunieux_oubliette hop 4.90 1.00 -218.70 5.10 1.00 -218.50
+bostaunieux_oubliette hop 43.90 -0.02 -143.30 44.90 0.02 -142.30
+bostaunieux_oubliette hop 44.90 0.02 -142.30 45.10 0.04 -142.30
+bostaunieux_oubliette hop 49.90 0.99 -219.10 50.90 0.96 -220.10
+bostaunieux_oubliette hop 50.10 0.15 -143.30 50.30 0.16 -143.30
+bostaunieux_oubliette hop 54.90 17.10 -223.30 55.10 17.11 -223.30
+bostaunieux_oubliette hop 55.10 -0.02 -142.30 56.10 -0.01 -143.30
+bostaunieux_oubliette hop 56.70 -0.02 -203.90 57.70 -0.05 -204.90
+bostaunieux_oubliette hop 56.70 -0.03 -169.30 56.70 -0.04 -169.50
+bostaunieux_oubliette hop 56.70 0.00 -160.70 56.70 0.00 -160.90
+bostaunieux_oubliette hop 56.70 0.00 -200.70 56.70 0.00 -200.90
+bostaunieux_oubliette hop 56.70 0.05 -189.70 56.70 0.05 -189.90
+bostaunieux_oubliette hop 57.70 -0.01 -165.10 56.70 0.00 -166.10
+bostaunieux_oubliette hop 57.70 -0.04 -215.10 56.70 -0.02 -216.10
+bostaunieux_oubliette hop 57.70 0.00 -175.10 56.70 -0.00 -176.10
+bostaunieux_oubliette hop 57.70 0.14 -145.10 56.70 0.07 -146.10
+bostaunieux_oubliette hop 59.90 0.92 -101.30 59.70 0.90 -101.30
+bostaunieux_oubliette hop 61.30 1.06 -153.10 61.30 1.06 -152.90
+bostaunieux_oubliette hop 61.30 1.07 -72.10 61.30 1.07 -71.90
+bostaunieux_oubliette hop 62.50 -0.02 -165.10 63.50 -0.01 -166.10
+bostaunieux_oubliette hop 63.30 0.00 -163.10 63.30 0.00 -163.30
+bostaunieux_oubliette hop 63.30 0.10 -170.50 63.30 0.10 -170.70
+bostaunieux_oubliette hop 65.10 -0.03 -177.50 66.10 0.00 -176.50
+bostaunieux_oubliette hop 75.10 -0.01 -177.50 76.10 -0.01 -176.50
+bostaunieux_oubliette hop 83.90 -0.01 -176.50 84.90 -0.01 -177.50
+bostaunieux_oubliette hop 9.70 16.00 -143.50 10.70 16.00 -144.50
+bostaunieux_oubliette hop 98.70 1.02 -236.10 98.70 1.00 -236.30
+bostaunieux_oubliette hop 98.70 1.06 -226.70 98.70 1.08 -226.90
+bostaunieux_oubliette hop 98.70 1.06 -247.70 98.70 1.07 -247.90
+bostaunieux_oubliette hop 98.70 1.07 -248.10 98.70 1.08 -248.30
+bostaunieux_oubliette hop 98.70 1.07 -257.90 98.70 1.08 -258.10
+bostaunieux_oubliette hop 98.70 1.10 -171.70 98.70 1.09 -171.50
+bostaunieux_oubliette hop 99.50 1.00 -125.30 99.50 1.00 -125.10
+cape_teriggan hop -155.30 -0.98 450.90 -154.30 0.28 450.90
+carpenters_landing hop -254.30 -10.27 -333.50 -253.50 -10.16 -332.70
+carpenters_landing hop -255.50 -10.64 -332.10 -255.50 -10.63 -332.30
+carpenters_landing hop -256.50 -10.91 -333.10 -255.50 -10.64 -332.10
+carpenters_landing hop -281.90 -6.54 -343.70 -281.70 -6.53 -343.70
+castle_oztroja_s hop -165.90 -16.00 96.50 -166.50 -16.00 95.90
+castle_oztroja_s hop -273.50 -16.00 135.50 -273.50 -16.00 135.30
+castle_oztroja_s hop 6.50 -16.00 -104.50 6.50 -16.00 -104.70
+crawlers_nest hop -226.10 -0.43 206.90 -226.30 -0.43 206.90
+crawlers_nest_s hop 63.10 -0.48 -251.70 62.30 -0.48 -250.90
+crawlers_nest_s hop 65.30 -0.67 -250.10 65.10 -0.64 -250.30
+dangruf_wadi hop -246.70 0.57 -54.30 -246.90 0.66 -54.30
+den_of_rancor hop 192.90 13.22 167.50 195.10 12.26 170.30
+foret_de_hennetiel hop -17.50 0.42 -174.10 -17.10 -0.23 -180.10
+foret_de_hennetiel hop -32.10 -0.61 -180.90 -52.90 -1.26 -180.90
+foret_de_hennetiel hop -32.10 -0.61 -181.10 -52.90 -1.26 -181.10
+foret_de_hennetiel hop -339.10 -6.18 -140.50 -338.90 -6.18 -140.50
+foret_de_hennetiel hop -347.90 -2.42 229.30 -347.90 -2.43 229.10
+foret_de_hennetiel hop -379.90 0.84 -19.90 -380.10 -0.22 -22.90
+foret_de_hennetiel hop -380.10 -1.40 16.10 -380.10 -1.39 15.90
+foret_de_hennetiel hop -380.50 -0.95 2.30 -380.90 -0.68 -7.70
+foret_de_hennetiel hop -381.10 -0.90 0.10 -380.50 -1.40 16.10
+foret_de_hennetiel hop -381.30 -0.90 0.10 -380.50 -1.40 16.10
+foret_de_hennetiel hop -56.50 -1.40 -181.70 -56.70 -1.41 -181.90
+foret_de_hennetiel hop -56.70 -1.41 -181.90 -56.50 -1.40 -181.90
+foret_de_hennetiel hop 159.90 -0.85 259.10 147.10 -1.26 259.10
+foret_de_hennetiel hop 337.70 1.44 -259.70 342.90 -0.23 -260.10
+fort_ghelsba hop 55.50 -59.95 23.50 55.70 -48.80 23.50
+ghelsba_outpost hop -19.10 -25.81 414.90 -19.30 -25.75 414.90
+giddeus hop -64.30 -3.31 52.50 -64.30 7.92 52.30
+grauberg_s hop -274.70 31.99 -763.10 -274.50 32.03 -762.90
+grauberg_s hop -360.50 45.70 -793.70 -360.30 45.59 -793.50
+gusgen_mines hop -89.90 -20.24 303.50 -90.10 -20.21 303.50
+ifrits_cauldron hop -253.50 40.59 116.30 -253.50 43.25 116.10
+ifrits_cauldron hop -263.70 0.24 -71.90 -263.10 0.36 -71.30
+ifrits_cauldron hop -338.50 40.00 165.70 -338.50 40.00 165.50
+ifrits_cauldron hop -68.70 36.22 99.30 -68.10 48.47 99.50
+ifrits_cauldron hop 57.70 3.30 -222.70 57.70 3.28 -222.90
+jugner_forest hop -39.50 3.87 -385.50 -40.50 4.06 -384.50
+jugner_forest hop 20.90 2.82 -231.30 20.10 6.96 -233.50
+jugner_forest hop 216.70 -2.62 -382.70 217.30 6.77 -382.90
+jugner_forest hop 245.70 0.09 -163.70 245.90 0.10 -163.70
+jugner_forest hop 267.90 -12.31 -535.50 266.90 -12.31 -536.50
+jugner_forest hop 279.50 -12.99 -335.30 281.70 -7.47 -335.30
+jugner_forest hop 292.50 0.45 -196.70 292.70 0.47 -196.50
+jugner_forest hop 324.50 -13.45 -235.50 324.50 -7.82 -238.70
+konschtat_highlands hop -119.90 48.25 470.10 -120.10 48.22 470.30
+konschtat_highlands hop 552.70 16.93 429.50 552.70 22.48 434.30
+konschtat_highlands hop 576.10 17.55 457.90 576.10 22.49 462.30
+konschtat_highlands hop 579.70 16.90 460.50 582.30 22.54 460.50
+konschtat_highlands hop 673.30 23.43 186.70 673.30 23.31 186.10
+korroloka_tunnel hop -177.90 0.50 -43.30 -177.90 0.50 -43.50
+korroloka_tunnel hop -88.50 0.62 -95.50 -88.30 0.61 -95.50
+korroloka_tunnel hop 186.30 0.80 71.70 185.70 0.98 71.10
+korroloka_tunnel hop 205.90 -0.87 93.30 205.70 -1.36 93.10
+kuftal_tunnel hop 97.30 -6.06 -48.30 98.70 -3.63 -48.30
+la_theine_plateau hop 659.70 19.57 -112.70 663.10 24.10 -112.70
+la_theine_plateau hop 661.50 18.48 -116.50 661.50 23.96 -119.30
+maze_of_shakhrami hop -61.70 19.67 -65.30 -66.10 19.88 -65.30
+meriphataud_mountains hop 332.70 -3.78 95.50 332.70 -0.82 97.10
+morimar_basalt_fields hop 103.10 -27.46 381.90 103.30 -27.54 382.10
+morimar_basalt_fields hop 222.70 -11.93 -263.90 222.10 -11.54 -263.30
+palborough_mines hop -56.10 -15.73 252.50 -56.30 -15.68 252.70
+palborough_mines hop 303.30 -16.40 186.10 302.70 -16.37 186.70
+phomiuna_aqueducts hop -15.10 -0.04 22.50 -16.10 -0.02 23.50
+phomiuna_aqueducts hop -16.50 0.00 38.30 -16.50 0.00 38.50
+phomiuna_aqueducts hop -16.70 -0.05 50.10 -16.70 -0.06 50.30
+phomiuna_aqueducts hop -16.70 0.08 30.30 -16.70 0.07 30.50
+phomiuna_aqueducts hop -18.50 1.00 12.10 -18.50 1.00 11.90
+phomiuna_aqueducts hop -19.10 1.03 23.10 -18.90 1.03 22.90
+phomiuna_aqueducts hop -20.30 1.03 56.70 -20.50 1.03 56.90
+phomiuna_aqueducts hop -21.30 1.06 62.90 -21.30 1.06 63.10
+phomiuna_aqueducts hop -22.30 1.00 58.70 -21.30 1.03 57.70
+phomiuna_aqueducts hop -27.50 1.00 61.30 -27.30 0.98 61.30
+phomiuna_aqueducts hop -41.10 1.00 58.70 -41.30 1.00 58.70
+phomiuna_aqueducts hop -44.70 1.00 61.30 -44.50 1.00 61.30
+phomiuna_aqueducts hop -48.70 1.00 57.70 -47.70 1.00 58.70
+phomiuna_aqueducts hop -61.30 1.05 22.50 -61.30 1.06 22.30
+phomiuna_aqueducts hop -61.30 1.06 32.30 -61.30 1.07 32.10
+phomiuna_aqueducts hop -61.30 1.07 31.90 -61.30 1.07 32.10
+phomiuna_aqueducts hop -61.30 1.09 21.70 -61.30 1.08 21.90
+phomiuna_aqueducts hop -61.50 1.10 20.50 -61.70 1.09 20.30
+phomiuna_aqueducts hop -61.90 1.08 20.30 -61.90 1.08 20.50
+phomiuna_aqueducts hop -62.10 1.07 19.90 -62.90 1.06 19.10
+phomiuna_aqueducts hop -62.90 1.06 19.10 -62.10 1.07 19.90
+phomiuna_aqueducts hop -8.10 -0.06 23.30 -8.30 -0.07 23.30
+phomiuna_aqueducts hop 101.50 1.09 108.30 101.50 1.08 108.50
+phomiuna_aqueducts hop 103.90 0.01 96.70 104.70 0.02 97.50
+phomiuna_aqueducts hop 122.90 -0.02 96.70 123.10 -0.02 96.70
+phomiuna_aqueducts hop 125.10 -0.02 97.70 126.10 -0.00 96.70
+phomiuna_aqueducts hop 126.50 1.03 -221.50 125.50 0.99 -221.50
+phomiuna_aqueducts hop 132.50 1.09 98.70 132.30 1.11 98.70
+phomiuna_aqueducts hop 137.50 -0.02 84.90 136.50 0.00 83.90
+phomiuna_aqueducts hop 137.70 -0.01 74.90 136.70 0.00 73.90
+phomiuna_aqueducts hop 137.70 -0.02 94.90 136.70 0.00 93.90
+phomiuna_aqueducts hop 138.10 1.08 -140.30 138.10 1.08 -140.50
+phomiuna_aqueducts hop 138.10 1.08 -140.50 138.30 1.09 -140.70
+phomiuna_aqueducts hop 138.70 0.91 -179.90 138.70 0.90 -180.10
+phomiuna_aqueducts hop 138.70 1.05 -149.10 138.70 1.06 -149.30
+phomiuna_aqueducts hop 138.70 1.06 -166.90 138.70 1.06 -167.10
+phomiuna_aqueducts hop 14.90 -0.01 22.50 13.90 0.00 23.50
+phomiuna_aqueducts hop 140.50 1.01 63.50 140.70 1.02 63.30
+phomiuna_aqueducts hop 141.10 1.05 125.90 140.90 1.08 126.10
+phomiuna_aqueducts hop 141.30 1.01 -143.70 141.30 1.02 -143.50
+phomiuna_aqueducts hop 141.50 1.09 -171.70 141.50 1.08 -171.50
+phomiuna_aqueducts hop 142.30 -0.01 115.10 143.30 0.00 116.10
+phomiuna_aqueducts hop 142.30 -0.02 -235.10 143.30 -0.02 -236.10
+phomiuna_aqueducts hop 142.50 -0.00 105.10 143.50 -0.00 106.10
+phomiuna_aqueducts hop 142.50 -0.01 -225.50 143.10 0.00 -226.10
+phomiuna_aqueducts hop 142.50 -0.01 65.10 143.50 0.00 66.10
+phomiuna_aqueducts hop 142.50 0.00 -245.10 143.50 0.00 -246.10
+phomiuna_aqueducts hop 142.50 0.03 -255.30 142.50 0.02 -255.50
+phomiuna_aqueducts hop 143.30 -0.02 97.10 143.30 -0.02 97.30
+phomiuna_aqueducts hop 143.30 -0.06 92.10 143.30 -0.05 92.30
+phomiuna_aqueducts hop 143.50 0.00 78.30 143.50 0.00 78.50
+phomiuna_aqueducts hop 146.10 0.00 63.50 145.10 -0.03 62.50
+phomiuna_aqueducts hop 149.50 0.10 -223.30 149.30 0.10 -223.30
+phomiuna_aqueducts hop 151.90 -0.06 63.30 151.70 -0.07 63.30
+phomiuna_aqueducts hop 152.70 -0.02 136.70 152.90 -0.02 136.70
+phomiuna_aqueducts hop 154.90 -0.02 -222.50 153.90 -0.01 -223.50
+phomiuna_aqueducts hop 155.10 -0.02 137.70 156.10 -0.02 136.70
+phomiuna_aqueducts hop 155.50 1.10 -178.70 155.70 1.07 -178.70
+phomiuna_aqueducts hop 155.70 1.07 -178.70 155.90 1.05 -178.70
+phomiuna_aqueducts hop 157.70 1.02 -181.30 157.50 1.04 -181.30
+phomiuna_aqueducts hop 164.90 -0.01 -222.30 163.90 -0.01 -223.30
+phomiuna_aqueducts hop 165.10 0.00 137.70 166.10 0.00 136.70
+phomiuna_aqueducts hop 17.50 -0.04 24.70 16.70 -0.03 23.90
+phomiuna_aqueducts hop 172.50 1.00 -178.70 172.70 0.98 -178.70
+phomiuna_aqueducts hop 172.50 1.09 -181.30 172.30 1.11 -181.30
+phomiuna_aqueducts hop 175.30 0.00 137.50 176.10 -0.00 136.70
+phomiuna_aqueducts hop 178.70 1.05 155.90 178.70 1.02 156.10
+phomiuna_aqueducts hop 178.70 1.06 -212.90 178.70 1.05 -213.10
+phomiuna_aqueducts hop 178.70 1.06 146.10 178.70 1.06 146.30
+phomiuna_aqueducts hop 182.50 -0.01 -204.90 183.50 -0.01 -203.90
+phomiuna_aqueducts hop 183.30 -0.05 -189.90 183.30 -0.06 -189.70
+phomiuna_aqueducts hop 183.50 0.00 163.90 182.50 0.02 164.90
+phomiuna_aqueducts hop 189.50 -0.05 -216.70 189.30 -0.05 -216.70
+phomiuna_aqueducts hop 189.50 0.04 -223.30 189.30 0.03 -223.30
+phomiuna_aqueducts hop 194.90 -0.02 -222.30 193.90 -0.01 -223.30
+phomiuna_aqueducts hop 198.50 0.00 -223.30 198.30 0.00 -223.30
+phomiuna_aqueducts hop 199.50 0.00 -216.70 199.30 0.00 -216.70
+phomiuna_aqueducts hop 206.10 0.02 -216.50 205.10 0.06 -217.50
+phomiuna_aqueducts hop 216.10 0.01 -216.50 215.10 0.03 -217.50
+phomiuna_aqueducts hop 216.70 0.00 -229.90 216.70 0.01 -229.70
+phomiuna_aqueducts hop 216.70 0.00 -241.50 216.70 0.00 -241.30
+phomiuna_aqueducts hop 217.70 0.00 -254.90 216.70 0.00 -253.90
+phomiuna_aqueducts hop 218.70 1.06 -246.90 218.70 1.06 -247.10
+phomiuna_aqueducts hop 218.70 1.10 -230.90 218.70 1.11 -231.10
+phomiuna_aqueducts hop 222.50 0.00 -234.90 223.50 0.00 -233.90
+phomiuna_aqueducts hop 223.50 -0.04 -229.90 223.50 -0.04 -229.70
+phomiuna_aqueducts hop 223.50 0.05 -256.10 222.50 0.10 -255.10
+phomiuna_aqueducts hop 4.90 -0.02 22.50 3.90 0.00 23.50
+phomiuna_aqueducts hop 44.90 -0.01 257.70 43.90 -0.01 256.70
+phomiuna_aqueducts hop 67.10 -0.02 256.70 66.90 -0.02 256.70
+phomiuna_aqueducts hop 79.90 0.00 256.70 79.70 0.00 256.70
+phomiuna_aqueducts hop 85.10 -0.02 257.70 84.90 -0.01 257.70
+phomiuna_aqueducts hop 94.90 0.00 257.70 93.90 0.00 256.70
+phomiuna_aqueducts hop 97.50 -0.01 134.90 96.50 0.00 133.90
+phomiuna_aqueducts hop 97.50 0.00 104.70 96.70 -0.00 103.90
+phomiuna_aqueducts hop 97.70 0.00 114.90 96.70 0.00 113.90
+qufim_island hop 92.70 -17.54 -66.50 92.90 -17.54 -66.70
+rolanberry_fields hop 293.50 5.25 317.10 296.70 11.37 317.10
+sauromugue_champaign hop -164.90 11.66 149.10 -165.90 12.09 148.10
+sauromugue_champaign hop -182.30 2.36 174.50 -179.30 7.84 174.50
+sauromugue_champaign hop -234.50 8.60 264.70 -234.30 8.58 264.70
+sauromugue_champaign hop -79.90 4.27 44.90 -79.90 7.93 45.10
+south_gustaberg hop 544.70 -4.51 -616.50 544.70 -4.72 -615.50
+south_gustaberg hop 600.10 -0.01 -358.90 599.90 0.00 -359.10
+south_gustaberg hop 602.70 0.00 -352.70 601.70 0.00 -353.70
+tahrongi_canyon hop 179.70 41.41 501.70 179.70 43.18 500.50
+the_shrine_of_ruavitau hop 84.30 -17.88 -83.70 85.30 -15.57 -83.50
+toraimarai_canal hop -303.30 18.03 -10.10 -303.30 18.13 -10.30
+toraimarai_canal hop -312.70 16.50 7.90 -312.50 16.50 7.70
+toraimarai_canal hop -312.70 18.03 -10.10 -312.70 18.13 -10.30
+toraimarai_canal hop 150.30 8.07 -127.50 150.10 11.50 -127.50
+toraimarai_canal hop 159.10 12.50 -133.70 160.10 12.53 -134.70
+toraimarai_canal hop 160.50 10.74 -111.30 160.30 10.63 -111.30
+toraimarai_canal hop 167.50 8.07 -110.30 167.50 11.50 -110.10
+toraimarai_canal hop 173.70 12.50 -119.10 174.70 12.53 -120.10
+toraimarai_canal hop 47.30 16.50 -152.10 47.50 16.50 -152.30
+toraimarai_canal hop 47.30 18.03 -170.10 47.30 18.13 -170.30
+toraimarai_canal hop 66.30 24.50 -40.90 65.30 24.53 -39.90
+toraimarai_canal hop 72.30 20.04 -49.70 72.30 23.50 -49.90
+toraimarai_canal hop 80.90 24.50 -26.30 79.90 24.53 -25.30
+toraimarai_canal hop 89.70 20.04 -32.30 89.90 23.50 -32.30
+uleguerand_range hop -174.90 -87.76 -130.10 -174.30 -88.05 -131.30
+uleguerand_range hop -185.10 -87.76 -69.90 -185.70 -88.05 -68.70
+uleguerand_range hop -214.90 -95.76 -109.90 -214.30 -96.05 -108.70
+uleguerand_range hop -226.30 -33.70 -145.10 -228.50 -35.98 -145.70
+uleguerand_range hop -250.10 -79.76 -65.10 -251.50 -79.98 -65.70
+uleguerand_range hop -266.30 -41.70 -105.10 -268.50 -43.98 -105.70
+uleguerand_range hop -269.90 -79.76 14.90 -268.50 -79.98 14.30
+uleguerand_range hop -290.10 -71.76 -14.90 -291.50 -71.98 -14.30
+uleguerand_range hop -334.90 -95.76 10.10 -334.30 -96.05 11.30
+uleguerand_range hop -348.50 -103.98 -14.30 -348.30 -103.91 -14.30
+uleguerand_range hop -348.50 -19.98 -54.30 -348.30 -19.91 -54.30
+uleguerand_range hop 116.50 -94.10 463.50 116.70 -94.07 463.50
+uleguerand_range hop 131.50 -91.98 465.70 131.70 -91.91 465.70
+uleguerand_range hop 145.10 -83.76 490.10 145.70 -84.05 491.30
+uleguerand_range hop 251.50 -75.98 425.70 251.70 -75.91 425.70
+uleguerand_range hop 345.10 -67.76 469.90 345.70 -68.05 468.70
+uleguerand_range hop 373.70 -97.70 494.90 371.50 -99.98 494.30
+uleguerand_range hop 465.10 -27.76 189.90 465.70 -28.05 188.70
+uleguerand_range hop 494.90 -33.70 226.30 494.30 -36.05 228.70
+uleguerand_range hop 50.10 -31.76 -385.10 51.50 -31.98 -385.70
+uleguerand_range hop 505.70 -11.91 108.30 505.70 -11.84 108.10
+uleguerand_range hop 530.10 -11.76 134.90 531.50 -11.98 134.30
+uleguerand_range hop 54.90 -183.76 69.90 54.30 -184.05 68.70
+velugannon_palace hop -302.10 0.00 378.90 -302.70 0.00 379.50
+velugannon_palace hop -302.10 0.00 392.90 -302.70 0.00 393.50
+velugannon_palace hop -336.10 -17.75 407.70 -336.10 -17.75 407.50
+velugannon_palace hop -336.10 14.25 407.70 -336.10 14.25 407.50
+velugannon_palace hop -376.10 -1.75 367.70 -376.10 -1.75 367.50
+western_altepa_desert hop -26.70 10.20 114.70 -27.70 10.20 115.70
+western_altepa_desert hop -9.70 0.99 65.90 -9.50 11.02 65.90
+western_altepa_desert hop 555.50 0.39 12.90 554.50 0.29 13.90
+woh_gates hop 384.10 13.31 284.90 380.90 18.24 285.10
+yhoator_jungle hop 179.70 0.63 -143.10 179.90 13.49 -144.50
+yhoator_jungle hop 186.90 0.28 -152.90 187.10 10.71 -152.90
+yhoator_jungle hop 384.70 0.83 -507.30 384.90 12.80 -507.30
+yorcia_weald hop 388.90 -7.83 59.50 388.90 -7.87 59.30
+yorcia_weald hop 394.90 -9.54 294.50 395.10 -9.67 291.70
+yorcia_weald hop 421.10 -5.27 33.70 425.50 -2.62 33.70
+yorcia_weald hop 433.70 -5.27 -21.10 433.70 -2.62 -25.50
+yorcia_weald hop 434.50 -5.78 -29.90 434.70 -5.98 -30.10
+yuhtunga_jungle hop -115.90 0.57 215.30 -118.30 10.15 215.30
+yuhtunga_jungle hop -264.70 0.83 -372.70 -264.90 12.80 -372.70
+yuhtunga_jungle hop -592.70 0.40 -105.90 -592.50 12.80 -104.70
+yuhtunga_jungle hop 298.50 4.63 246.30 299.70 19.66 246.10

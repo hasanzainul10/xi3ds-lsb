@@ -108,7 +108,38 @@ private:
     TreasurePoolType m_TreasurePoolType;
 
     void checkTreasureItem(timer::time_point tick, uint8 SlotID);
+    auto allDecided(uint8 SlotID) const -> bool; // XI: Forever Offline (2026-12-15, Discord Syfin): see noshare below
+    auto noshareMayTake(uint8 SlotID) const -> bool; // XI: Forever Offline (2026-12-18, Discord Jaymz): a Rare nobody else can hold
 
     std::array<TreasurePoolItem, TREASUREPOOL_SIZE> m_PoolItems;
     std::vector<CCharEntity*>                       m_Members;
 };
+
+// XI: Forever Offline (2026-12-15, Discord Syfin): the characters that never get a drop from a treasure pool, as a trust
+// never did: no lot of theirs counts (a lot is taken as a pass), the draw among those who did not pass skips them, and
+// they count as having passed, so an item does not wait for them. Kept by character id in the map server's memory, so a
+// change of area keeps it; set by modules/custom/cpp/v2_body.cpp (V2BodyNoShare) for a squad mate's body that is called
+// out with "Gil and drops" on. With its owner's bag full, a drop nobody else can take is lost, as with a Classic mate.
+namespace noshare
+{
+
+void Set(uint32 charId, bool on);
+auto Has(uint32 charId) -> bool;
+
+} // namespace noshare
+
+// XI: Forever Offline (2026-12-18): a place drops can go to instead of the inventory, for a member who asked for it (the
+// XITrove module: modules/custom/cpp/xitrove.cpp; without it nothing here does anything). It is asked only for the
+// member the item goes to, after the lots, the passes and the Rare rule, so who gets a drop never changes by it.
+//   Wants: would this item go there for this member now? (then a full inventory does not stop the member)
+//   Take:  put one there. false = nothing was stored, and the item goes to the inventory as always.
+namespace dropstore
+{
+
+using Fn = auto (*)(CCharEntity* PChar, uint16 itemId) -> bool;
+
+void Set(Fn wants, Fn take);
+auto Wants(CCharEntity* PChar, uint16 itemId) -> bool;
+auto Take(CCharEntity* PChar, uint16 itemId) -> bool;
+
+} // namespace dropstore

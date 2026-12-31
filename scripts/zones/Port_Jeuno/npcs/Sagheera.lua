@@ -274,7 +274,7 @@ local tier2ChipValue = 10
 local cosmoReady = 2147483649 -- BITMASK for the purchase
 
 local function getCosmoCleanseTime(player)
-    local cosmoWaitTime = player:hasKeyItem(xi.keyItem.RHAPSODY_IN_MAUVE) and 3600 or math.floor((xi.settings.main.COSMO_CLEANSE_WAIT_HOURS or 20) * 3600) -- XI: Forever Offline: 71 hours, as Phoenix (upstream 72000 = 20 hours)
+    local cosmoWaitTime = player:hasKeyItem(xi.keyItem.RHAPSODY_IN_MAUVE) and 3600 or math.floor(((xi.questWaits and xi.questWaits.cosmoCleanseHours and xi.questWaits.cosmoCleanseHours()) or xi.settings.main.COSMO_CLEANSE_WAIT_HOURS or 20) * 3600) -- XI: Forever Offline: 71 hours, as Phoenix (upstream 72000 = 20 hours); 1 hour with Short quest waits on
     local eventOffset   = 259200 -- Phoenix: 72 hours the event adds to the time param before printing it
     local lastCosmoTime = player:getCharVar('Cosmo_Cleanse_TIME')
 

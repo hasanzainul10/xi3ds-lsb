@@ -946,6 +946,9 @@ local LINES = {
     bagfull   = { polite = { 'My bags are full. May I run to town to sell? I can be back in {time}.' }, casual = { 'my bags are full, ok if i run to town to sell? back in {time}', 'bags full :( can i go sell some stuff? back in {time}' }, terse = { 'bags full. go sell? back in {time}' } },
     selldone  = { polite = { 'Done, I sold {n} things ({gil} gil from the shop).' }, casual = { 'sold {n} things ({gil} gil from the shop)' }, terse = { 'sold {n}' } },
     sellbackn = { polite = { 'No shop would take what I have, and my auction listings are full. On my way back.' }, casual = { 'could not sell anything, my auction listings are full. heading back' }, terse = { 'sold nothing, coming' } },
+    -- (2026-12-15, Discord Syfin) nothing sold for another reason (bots_craft.lua C.unsoldReason): the real one
+    sellkept  = { polite = { 'I could not sell anything: all I carry is my own gear or things no one buys. On my way back.' }, casual = { 'couldnt sell anything, its all my own gear or stuff nobody buys. heading back' }, terse = { 'nothing to sell, coming' } },
+    sellnone  = { polite = { 'No shop would take what I have. On my way back.' }, casual = { 'could not sell anything, no shop wanted it. heading back' }, terse = { 'sold nothing, coming' } },
     sellback  = { polite = { 'I sold {n} things ({gil} gil from the shop). On my way back.' }, casual = { 'sold {n} things ({gil} gil from the shop), heading back', 'bags emptied, coming back' }, terse = { 'sold {n}, coming' } },
     tripshop  = { polite = { 'I would have to go back to town to shop for gear, I would be gone {time}. Shall I?' }, casual = { 'want me to run to town for gear? i\'d be gone {time}', 'i\'d have to go to town to shop, back in {time}. ok?' }, terse = { 'town for gear (gone {time}). ok?' } },
     shopdone  = { polite = { 'I found some upgrades: {n} new {pieces}.' }, casual = { 'got {n} {upgrades} :)', 'nice, {n} new {pieces}!' }, terse = { '{n} {upgrades}' } },
@@ -961,6 +964,7 @@ local LINES = {
     done      = { polite = { 'I have changed to {want}, as you asked.' }, casual = { 'switched to {want} like you asked :)', 'ok, on {want} now' }, terse = { '{want} now' } },
     ask       = { polite = { 'Would you like me to change to {want}?' }, casual = { 'want me on {want}?', 'you want me to go {want}?' }, terse = { '{want}?' } },
     low       = { polite = { 'My {job} is only level {lvl}. Do you still want it?' }, casual = { 'my {job} is only {lvl}, still want it?' }, terse = { '{job} {lvl}. sure?' } },
+    locked    = { polite = { 'I can\'t take {job}: {why}. Nothing changed.' }, casual = { 'can\'t do {job}, {why}. nothing changed' }, terse = { 'no {job}: {why}' } },
     lacks     = { polite = { 'I am sorry, I don\'t have {job} levelled. I have {jobs}.' }, casual = { 'i don\'t have {job} leveled, sorry. i have {jobs}' }, terse = { 'no {job}. {jobs}' } },
     invite    = { polite = { 'Please invite me first, then ask again.' }, casual = { 'invite me first and ask again :)' }, terse = { 'invite first' } },
     no        = { polite = { 'I would rather not, my {job} is only {lvl}. I mostly play {top}.' }, casual = { 'rather not, my {job} is only {lvl}. i mostly play {top}' }, terse = { 'nah, mostly {top}' } },
@@ -1061,9 +1065,11 @@ end
 -- ---- delivery (as bots_chat: a typing delay, then the tell or party line) -------------------------------------
 local outbox = {}
 local lastChannel = {} -- ['botId:player'] = 'party' | 'tell': where the follow-up of a later change goes
-local function queue(bot, to, channel, text, after)
+-- chatter: a line the bot says by itself (a full bag, a drop it wants, a thank-you), not an answer to something the player
+-- said. "No squad or bot chatter" (QUIET_CHATTER) drops it; an answer still goes out (xi.bots.answer, bots.lua).
+local function queue(bot, to, channel, text, after, chatter)
     outbox[#outbox + 1] = { at = os.time() + (after or 0) + math.max(1, math.floor(#text / TYPE_CPS)), botId = bot:getID(), to = to,
-        channel = channel, text = text }
+        channel = channel, text = text, chatter = chatter }
 end
 
 L.extend(xi.bots, 'onTick', 'jobtalk', function(onTick, ...)
@@ -1072,7 +1078,7 @@ L.extend(xi.bots, 'onTick', 'jobtalk', function(onTick, ...)
         for _, o in ipairs(outbox) do
             if o.at <= t then
                 if o.channel == 'party' then
-                    pcall(BotChat, o.botId, 4, o.text)
+                    pcall(o.chatter and BotChat or xi.bots.answer, o.botId, 4, o.text)
                 else
                     pcall(BotTell, o.botId, o.to, o.text)
                 end
@@ -1089,6 +1095,19 @@ L.extend(xi.bots, 'onTick', 'jobtalk', function(onTick, ...)
     end
 end)
 
+-- (2026-12-15, Discord Syfin: a mate whose bag held only its own gear blamed its auction listings) the line for a sell trip
+-- that sold nothing: 'sellbackn' (listings full), 'sellkept' (nothing it carries may be sold) or 'sellnone'
+local function unsoldKey(bot)
+    local okC, C = pcall(require, 'modules/custom/lua/bots_craft')
+    if not okC or type(C) ~= 'table' or type(C.unsoldReason) ~= 'function' then
+        return 'sellbackn' -- (as before)
+    end
+
+    local ok, why = pcall(C.unsoldReason, bot)
+    why = ok and why or nil
+    return (why == 'listings' and 'sellbackn') or (why == 'kept' and 'sellkept') or 'sellnone'
+end
+
 -- a queued change done (bot_job_request.lua): tell the player who asked, in the bot's voice
 api.onQueuedDone = function(bot, playerName, kind, want, soon, trip)
     if L.mode('jobtalk') ~= 'on' then
@@ -1103,7 +1122,7 @@ api.onQueuedDone = function(bot, playerName, kind, want, soon, trip)
         L.log('jobtalk', string.format('%s -> %s (%s): selling trip done, %d sold, %d gil, %d free', bot:getName(), playerName, channel, n,
             t.shopGil or 0, type(want) == 'table' and want.free or 0))
         pcall(xi.bots.diary, bot, string.format('went to town to sell, its bags full, because %s said yes', playerName), false)
-        queue(bot, playerName, channel, line(bot, n > 0 and 'sellback' or 'sellbackn', { n = n, gil = t.shopGil or 0 }))
+        queue(bot, playerName, channel, line(bot, n > 0 and 'sellback' or unsoldKey(bot), { n = n, gil = t.shopGil or 0 }))
         return
     end
 
@@ -1158,6 +1177,7 @@ local SUPPLY_ONE_AT = 60 -- (2026-12-04 review) one bot asks a player about supp
 local supplyAskAt = {} -- [player name] = os.time() a bot last asked it about supplies
 local bagAsked = {} -- ['botId:player'] = os.time() it asked
 local okCraft, CRAFT = pcall(require, 'modules/custom/lua/bots_craft')
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 local lastSupplyCheck, supplyWarned = 0, {}
 local supplyGilAt = {} -- ['botId:player'] = its gil when it asked for gil (more gil since: it asks again at once)
 local AMMO_WORD = { [25] = { [0] = 'arrows' }, [26] = { [0] = 'bolts', [1] = 'bullets' } }
@@ -1199,7 +1219,12 @@ local function supplyCheck()
                 -- asks (once per SELL_GAP), and a yes is a trip to town like shopping (bot_job_request.lua requestSell)
                 local name = player:getName()
                 local bagKey = string.format('%d:%s', id, name)
-                local sellable = okCraft and type(CRAFT) == 'table' and type(CRAFT.sellNow) == 'function' and
+                -- (2026-12-15, Discord Syfin / the owner) never a squad mate's body: its bag is the squad's, kept by the recruit
+                -- kit (squad_recruit_kit.lua K.squadBag, K.bagKeep), so no "may I go sell?" and no sell trip
+                local recruits = rawget(xi, 'recruits')
+                local kit = type(recruits) == 'table' and rawget(recruits, 'kit') or nil
+                local squadBag = type(kit) == 'table' and type(kit.squadBag) == 'function' and select(2, pcall(kit.squadBag, bot)) == true
+                local sellable = not squadBag and okCraft and type(CRAFT) == 'table' and type(CRAFT.sellNow) == 'function' and
                     type(CRAFT.hasSellables) == 'function' and type(api.requestSell) == 'function'
                 local okF, free = pcall(function()
                     return bot:getFreeSlotsCount()
@@ -1212,9 +1237,13 @@ local function supplyCheck()
                         confirms[bagKey] = { sell = true, at = os.time(), line = lastLine[name] }
                         local text = line(bot, 'bagfull', { time = api.tripText() })
                         L.log('jobtalk', string.format('%s (party) -> %s: bags full -> says: %s', bot:getName(), name, text))
-                        queue(bot, name, 'party', text, math.random(1, 3))
+                        queue(bot, name, 'party', text, math.random(1, 3), true)
                         return
                     end
+                end
+
+                if type(L.neverSpends) == 'function' and L.neverSpends(bot) then
+                    return -- (Squadmates V2, 2026-12-12) its supplies never run low
                 end
 
                 local what, n
@@ -1276,7 +1305,7 @@ local function supplyCheck()
                     text = line(bot, 'supplylow', { what = what, n = n, time = api.tripText() })
                 end
                 L.log('jobtalk', string.format('%s (party) -> %s: low on %s (%d) -> says: %s', bot:getName(), from, what, n, text))
-                queue(bot, from, 'party', text, math.random(1, 3))
+                queue(bot, from, 'party', text, math.random(1, 3), true)
             end)
         end
     end
@@ -1317,7 +1346,7 @@ local function offerCheck()
                 ask(bot, r.from, { main = r.main, sub = r.sub, at = os.time(), friend = true })
                 local text = line(bot, 'nowok', { job = string.lower(api.NAMES[r.main] or '?') })
                 L.log('jobtalk', string.format('%s (party) -> %s: now a friend, offers the job it declined -> says: %s', bot:getName(), r.from, text))
-                queue(bot, r.from, 'party', text, math.random(1, 3))
+                queue(bot, r.from, 'party', text, math.random(1, 3), true)
             end)
         end
     end
@@ -1337,9 +1366,10 @@ end)
 -- ahead" / "yes" (or "<name> take it") makes it lot and "no" keeps it out. The outcomes ('given', 'passed', 'rollwon',
 -- 'rolllost', 'taken', 'won') get a short reaction; small ones only sometimes, so a busy fight doesn't fill the chat.
 local JOB_WORDS = { 'warrior', 'monk', 'white mage', 'black mage', 'red mage', 'thief', 'paladin', 'dark knight',
-    'beastmaster', 'bard', 'ranger', 'samurai', 'ninja', 'dragoon', 'summoner', 'blue mage', 'corsair', 'puppetmaster' }
+    'beastmaster', 'bard', 'ranger', 'samurai', 'ninja', 'dragoon', 'summoner', 'blue mage', 'corsair', 'puppetmaster',
+    'dancer', 'scholar', 'geomancer', 'rune fencer' }
 local JOB_SHORT = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN',
-    'BLU', 'COR', 'PUP' }
+    'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local OUTCOME_LINE = { given = 'gotgiven', passed = 'thankspass', rollwon = 'rollwon', rolllost = 'rolllost', taken = 'taken', won = 'gotit' }
 local OUTCOME_CHANCE = { given = 0.5, passed = 1, rollwon = 1, rolllost = 1, taken = 0.7, won = 0.4 }
 
@@ -1370,7 +1400,7 @@ function L.lootSay(kind, d)
         confirms[string.format('%d:%s', bot:getID(), tostring(d.player))] = c
         local text = line(bot, what, vars)
         L.log('jobtalk', string.format('%s (party) -> %s: wants %s -> says: %s', bot:getName(), d.player, name, text))
-        queue(bot, d.player, 'party', text, math.random(1, 3) + (d.others or 0))
+        queue(bot, d.player, 'party', text, math.random(1, 3) + (d.others or 0), true)
         return
     end
 
@@ -1383,7 +1413,7 @@ function L.lootSay(kind, d)
 
         local text = line(bot, d.why == 'pool' and 'countpool' or 'countdown', { item = name, secs = d.secs or 15 })
         L.log('jobtalk', string.format('%s (party) -> %s: countdown %s (%s) -> says: %s', bot:getName(), d.player, name, tostring(d.why), text))
-        queue(bot, d.player, 'party', text, 0)
+        queue(bot, d.player, 'party', text, 0, true)
         return
     end
 
@@ -1395,7 +1425,7 @@ function L.lootSay(kind, d)
     if what and (d.big or math.random() < (OUTCOME_CHANCE[kind] or 1)) then
         local text = line(bot, what, { item = name })
         L.log('jobtalk', string.format('%s (party) -> %s: %s %s -> says: %s', bot:getName(), d.player, kind, name, text))
-        queue(bot, d.player, 'party', text, math.random(1, 4))
+        queue(bot, d.player, 'party', text, math.random(1, 4), true)
     end
 end
 
@@ -1419,7 +1449,7 @@ if type(INVL) == 'table' then
         if L.mode('jobtalk') == 'on' then
             local text = line(bot, 'learned', { spell = spellName })
             L.log('jobtalk', string.format('%s (party) -> %s: learned %s -> says: %s', bot:getName(), from.player, spellName, text))
-            queue(bot, from.player, 'party', text, math.random(1, 3))
+            queue(bot, from.player, 'party', text, math.random(1, 3), true)
         end
 
         if not shown then
@@ -1449,9 +1479,24 @@ local function doChange(bot, from, player, main, sub, friend)
         return 'yes', { want = want }, nil
     end
 
-    local ok, code, lines = api.request(player, bot, main, sub)
+    local ok, code, lines, jobs = api.request(player, bot, main, sub)
     if ok then
         refusedAsks[string.format('%d:%s', bot:getID(), tostring(from))] = nil -- (a change it agreed to replaces a declined one)
+    end
+
+    -- (2026-12-14, soak S: "go war/pld" made her WAR with no sub and she said "war/pld now") the answer names the jobs it has
+    -- (or will have) after the request, never the words of the request; a job its squad record cannot take refuses it all
+    -- (2026-12-15: only with alliances switched on; off, the words of the request, as in the release)
+    if
+        type(jobs) == 'table' and
+        jobs.main ~= nil and
+        xi.v2.party.alliancesOn()
+    then
+        want = wantText(jobs.main, jobs.sub)
+    end
+
+    if code == 'locked' and type(jobs) == 'table' then
+        return 'locked', { job = string.lower(api.NAMES[jobs.job] or '?'), why = tostring(jobs.why) }, nil
     end
 
     if ok and code == 'done' then
@@ -1486,7 +1531,7 @@ local function doSell(bot, from, player)
     if ok and code == 'done' then
         local t = task or {}
         local n = (t.shopped or 0) + (t.sold or 0)
-        return n > 0 and 'selldone' or 'sellbackn', { n = n, gil = t.shopGil or 0 }, nil
+        return n > 0 and 'selldone' or unsoldKey(bot), { n = n, gil = t.shopGil or 0 }, nil
     elseif ok and code == 'trip' then
         return 'tripgo', { time = api.tripText() }, string.format('went to town to sell, its bags full, because %s said yes', from)
     end
@@ -2359,7 +2404,20 @@ local function decide(bot, from, kind, main, sub, clear)
             end
         end
 
-        if level == 0 then
+        -- (2026-12-14) a member whose jobs its owner chooses (design 3.2): its squad record decides what it can take
+        -- (xi.botJob.request), not the levels on its character, and it does not turn its owner down
+        local ownerChooses = false
+        -- (2026-12-15: only with alliances switched on; off, as in the release)
+        if
+            xi.v2.party.alliancesOn() and
+            xi.v2.member and
+            type(xi.v2.member.control) == 'function' and
+            xi.v2.member.control(bot, 'job') == 'owner'
+        then
+            ownerChooses = select(2, xi.v2.member.cardOf(bot)) == player:getID()
+        end
+
+        if level == 0 and not ownerChooses then
             return 'lacks', { job = string.lower(api.NAMES[main] or '?'), jobs = names(all) }, nil
         end
 
@@ -2387,7 +2445,7 @@ local function decide(bot, from, kind, main, sub, clear)
             return backTo(bot, player, want)
         end
 
-        local friend = friendly(bot, from)
+        local friend = friendly(bot, from) or ownerChooses
         if not friend then
             if not api.inParty(bot, player:getID()) then
                 return 'invite', {}, nil
@@ -2401,7 +2459,7 @@ local function decide(bot, from, kind, main, sub, clear)
             end
 
             local window = math.floor(os.time() / 1800)
-            local agrees = isLiked or (level >= bot:getMainLvl() * 0.75 and hash(string.format('%s%d%d', bot:getName(), main, window)) % 2 == 0)
+            local agrees = isLiked or (level >= bot:getMainLvl() * 0.75 and hash(string.format('%s%d%d', okBorn and BORN.of(bot) or bot:getName(), main, window)) % 2 == 0)
             if not agrees then
                 local top = liked[1] and string.lower(liked[1].name) or string.lower(api.NAMES[bot:getMainJob()] or '?')
                 -- (2026-12-03, the user) say what would help (how well it knows you: bots_friends.lua's [BotF] points,

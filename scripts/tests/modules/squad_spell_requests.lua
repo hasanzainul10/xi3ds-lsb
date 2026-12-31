@@ -38,6 +38,8 @@ local function spawnMate(player, job, level)
     assert(mate ~= nil, 'the squad mate was not spawned')
     mate:renameEntity(name, true)
     mate:setLocalVar('SQUAD_ID', id)
+    -- Count the requested spells in isolation from autonomous Protectra and Shellra.
+    mate:removeAllGambits()
     mate:setPos(player:getXPos() + 1, player:getYPos(), player:getZPos() + 1)
     xi.test.world:tickEntity(player)
     xi.test.world:skipTime(2)

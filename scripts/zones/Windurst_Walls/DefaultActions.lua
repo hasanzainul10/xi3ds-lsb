@@ -1,7 +1,8 @@
 local ID = zones[xi.zone.WINDURST_WALLS]
 
 return {
-    ['_6n2']                 = { messageSpecial = ID.text.DOORS_SEALED_SHUT },
+    -- Let Class Reunion and Carbuncle Debacle try before playing the sealed-door line.
+    ['_6n2']                 = { messageSpecial = ID.text.DOORS_SEALED_SHUT, preferFallback = true },
     ['Anini']                = { event = 319 },
     ['Aromu-Oromu']          = { event = 300 },
     ['Augu-Maugu']           = { event = 260 },
@@ -30,7 +31,7 @@ return {
     ['Kobunono']             = { event = 10005 },
     ['Kohpo-Akuupo']         = { event = 261 },
     ['Komomo']               = { event = 290 },
-    ['Koru-Moru']            = { event = 193 },
+    ['Koru-Moru']            = { event = 193, preferFallback = true },
     ['Lala_Gohma']           = { event = 328 },
     ['Luuh_Koplehn']         = { event = 322 },
     ['Maan-Pokuun']          = { event = 293 },
@@ -49,7 +50,7 @@ return {
     ['Purakoko']             = { event = 318 },
     ['Purere']               = { event = 311 },
     ['Quentin']              = { event = 334 },
-    ['Shantotto']            = { event = 164 },
+    ['Shantotto']            = { event = 164, preferFallback = true },
     ['Six_of_Diamonds']      = { event = 265 },
     ['Suhie-Kaihie']         = { event = 291 },
     ['Takoda']               = { event = 332 },

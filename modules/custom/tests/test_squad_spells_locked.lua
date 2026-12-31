@@ -97,5 +97,142 @@ fresh.sheet(nil, { mjob = 10 }, 30, 0, 0, {}, { say = ctx.say, jobNames = { [10]
 check(table.concat(said, '\n'):find('squadsheet:lockedspell|battlefield_elegy|21|BRD', 1, true) ~= nil, 'BRD 30: the elegy at 21 is listed')
 check(table.concat(said, '\n'):find('boost', 1, true) == nil, 'no Abyssea spell in the sheet')
 
+-- (2026-12-18, Discord Kupo Nut) a mate out as a New body: a spell the character knows (body:hasSpell) is learned, so it
+-- is neither "missing" in the profile nor locked in the list; a Classic mate (no body) as before
+package.loaded['modules/custom/lua/core_spell_data'] = { SPELL = {
+    RAISE = { id = 12, lv = { [3] = 25 } },
+    HOLY  = { id = 21, lv = { [3] = 30 } },
+} }
+squadContentOn = nil
+local knows = { [12] = true }
+local body = { getID = function() return 16000020 end, getObjType = function() return 1 end,
+    hasSpell = function(_, id) return knows[id] == true end }
+local owner = { getID = function() return 21 end, getParty = function(self) return { self, body } end }
+xi = { objType = { TRUST = 4 }, squad = {}, v2 = { member = { cardOf = function(e)
+    if e == body then return 7, 21 end
+    return nil
+end } } }
+local withBody = dofile(SERVER .. '/modules/custom/lua/squad_spells_locked.lua')
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 3 }, 40, 0, 0, {}, { say = ctx.say, jobNames = { [3] = 'WHM' }, spellKey = 60000 })
+text = table.concat(said, '\n')
+check(text:find('lockedspell|raise', 1, true) == nil and text:find('lockedspell|holy|30|WHM', 1, true) ~= nil,
+    'sheet, a body: Raise it knows is not missing, Holy is: ' .. text)
+said = {}
+withBody.sheet(owner, { id = 8, mjob = 3 }, 40, 0, 0, {}, { say = ctx.say, jobNames = { [3] = 'WHM' }, spellKey = 60000 })
+check(table.concat(said, '\n'):find('lockedspell|raise', 1, true) ~= nil, 'sheet, a Classic mate (no body): Raise as before')
+said = {}
+withBody(owner, { { id = 7, mjob = 3, lvl = 40 } }, {}, ctx)
+text = table.concat(said, '\n')
+check(text:find('Raise') == nil and text:find('Holy') ~= nil, 'locked, only the body on WHM: Raise left out: ' .. text)
+said = {}
+withBody(owner, { { id = 7, mjob = 3, lvl = 40 }, { id = 8, mjob = 3, lvl = 40 } }, {}, ctx)
+check(table.concat(said, '\n'):find('Raise') ~= nil, 'locked, a Classic WHM too: Raise still locked for it')
+
+-- One V2 character knows a spell without the squad having the corresponding scroll.
+package.loaded['modules/custom/lua/core_spell_data'] = { SPELL = {
+    DIA_II        = { id = 24, lv = { [3] = 36, [5] = 31 } },
+    GRAVITY       = { id = 216, lv = { [5] = 21 } },
+    FIRE          = { id = 144, lv = { [4] = 13, [5] = 19 } },
+    KURAYAMI_ICHI = { id = 347, lv = { [13] = 19 } },
+} }
+knows = { [24] = true, [216] = true, [144] = true, [347] = true }
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 5 }, 40, 4, 20, {}, ctx)
+check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|2|dia_ii,gravity',
+    'personal RDM spells are distinct from the shared list, Fire is automatic on the support job')
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 5 }, 75, 3, 37, { [60144] = true, [60216] = true }, ctx)
+check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|1|dia_ii',
+    'a spell reached by both jobs counts once, shared scrolls never count')
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 13 }, 25, 0, 0, {}, ctx)
+check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|1|kurayami_ichi', 'personal ninjutsu is reported')
+knows[347] = nil
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 13 }, 25, 0, 0, {}, ctx)
+check(#said == 2 and said[1]:find('lockedspell|kurayami_ichi', 1, true) and said[2] == 'squadsheet:lockedlater|0|1|0|',
+    'a genuinely missing spell appears as a locked row and the server reports the row count')
+said = {}
+withBody.sheet(owner, { id = 8, mjob = 13 }, 25, 0, 0, {}, ctx)
+check(#said == 2 and said[2] == 'squadsheet:lockedlater|0', 'the Classic response is unchanged')
+do
+    -- New jobs wait for town on some worlds. An active body still plays its old jobs.
+    package.loaded['modules/custom/lua/core_spell_data'].SPELL.ASPIR = { id = 247, lv = { [4] = 25 } }
+    local card = { id = 7, mjob = 13, lvl = 25 }
+    local job, level, sub, subLevel, zone = 5, 31, 4, 15, 100
+    function owner:getZoneID()
+        return 100
+    end
+
+    function body:getZoneID()
+        return zone
+    end
+
+    function body:getMainJob()
+        return job
+    end
+
+    function body:getMainLvl()
+        return level
+    end
+
+    function body:getSubJob()
+        return sub
+    end
+
+    function body:getSubLvl()
+        return subLevel
+    end
+
+    local shared = { [60024] = true }
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1|0|1|gravity',
+        'RDM31/BLM15 has personal Gravity, automatic Fire, shared Dia II and future Aspir')
+    said = {}
+    withBody(owner, { card }, shared, ctx)
+    check(said[1]:find('Nothing is locked', 1, true) and said[2] and said[2]:find('1 more', 1, true),
+        'the locked command also follows the active jobs')
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, { [60024] = true, [60216] = true }, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1|0|0|', 'a newly shared spell leaves the personal count')
+    job, level, sub, subLevel = 13, 18, 0, 0
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1|0|0|', 'at synced NIN18 the scroll is for later')
+    level = 19
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 2 and said[1]:find('lockedspell|kurayami_ichi|19|', 1, true), 'at NIN19 the scroll is missing')
+    knows[347] = true
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|1|kurayami_ichi', 'a personally learned spell stays personal')
+    zone = 101
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 2 and said[2] == 'squadsheet:lockedlater|0', 'a body in another zone uses the same fallback as an absent mate')
+    check(card.mjob == 13 and card.lvl == 25 and shared[60216] == nil, 'no card or shared unlock is changed')
+    owner.getZoneID, body.getZoneID, body.getMainJob = nil, nil, nil
+end
+local sample = {}
+for i = 1, 4 do
+    sample[string.format('SPELL_%d', i)] = { id = i, lv = { [5] = 20 } }
+    knows[i] = true
+end
+
+package.loaded['modules/custom/lua/core_spell_data'] = { SPELL = sample }
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 5 }, 31, 0, 0, {}, ctx)
+check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|4|spell_1,spell_2,spell_3',
+    'at most three examples, all four spells counted, in stable order')
+sample[string.rep('A', 120)] = { id = 5, lv = { [5] = 20 } }
+knows[5] = true
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 5 }, 31, 0, 0, {}, ctx)
+check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|5|', 'omit examples that would overflow the chat line')
+xi = nil
+
 io.write(('squad_spells_locked: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

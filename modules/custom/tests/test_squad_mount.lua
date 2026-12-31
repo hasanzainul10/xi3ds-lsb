@@ -25,7 +25,9 @@ local outNow = { 11, 13 }
 SquadDismissMate = function(trust) dismissed[#dismissed + 1] = trust.id; return true end
 squadInTown = function(p) return p.town end
 local zoneOut = { [1] = { [11] = 1, [13] = 1, [12] = 1 } }
+local realistic = false
 xi.squad = {
+    alwaysAlong = function() return realistic end,
     squadTrusts = function()
         local list = {}
         for _, id in ipairs(outNow) do
@@ -81,6 +83,13 @@ dismissed, called = {}, {}
 local runner = player({ wait = 0 })
 call('xi.effects.mounted.onEffectGain', runner, {})
 check(#dismissed == 0, 'default (ride): nobody is sent off')
+
+-- realistic travel: "wait", saved for the other ways of travel, sends nobody off
+realistic = true
+call('xi.effects.mounted.onEffectGain', player(), {})
+check(#dismissed == 0, 'realistic travel: nobody is sent off')
+call('xi.effects.mounted.onEffectLose', me, {})
+check(#called == 0, '... nor called back')
 
 io.write(('squad_mount: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

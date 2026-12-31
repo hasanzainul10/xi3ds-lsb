@@ -308,6 +308,15 @@ local function pagedMenu(player, title, entries, page, backFunc, perPage)
                 later(playerArg, backFunc)
             else
                 playerArg:setFreezeFlag(false)
+                -- (2026-12-12, Pochy: Esc pressed quickly through the Ru'Lude Gardens guide's menus left the game locked)
+                -- the last cancel came, but the game was still waiting to be let go: once no menu of ours and no
+                -- event is open, let go (what the 20-second check below does when no cancel came at all)
+                playerArg:timer(600, function(e)
+                    if e:getLocalVar('[FT]MenuOpen') == 0 and not e:isInEvent() then
+                        e:setFreezeFlag(false)
+                        e:release()
+                    end
+                end)
             end
         end,
         onEnd = function(playerArg)
@@ -779,21 +788,10 @@ local function guideRegionMenu(player, currentZone)
     pagedMenu(player, string.format('Where to? (%s)', fee), entries, 1, nil, PER_PAGE_REGION)
 end
 
--- (2026-11-20, Yumainai: the Ru'Lude Gardens guide showed another NPC's lines and a menu with a blank choice) The era
--- game files replace an area's event file but not its text file. They were made for the October 2026 game version; the
--- November update added lines to some areas' text, so there the retail Survival Guide window (event 8500) points at
--- the wrong lines. In the areas listed here the guide opens our own menu instead, which needs nothing from the game
--- files. Take an area out again once the era files have caught up with the game version (Phoenix's Era-DATs).
+-- The launcher now aligns the Ru'Lude Gardens guide and dialog with the December client.
+-- Use the normal registration and event 8500 there too. Only list zones with a broken client event.
 local SURVIVAL_TEXT_ZONES =
 {
-    [xi.zone.RULUDE_GARDENS] = true,
-    -- (2026-11-26) the November update also moved the NPC ids of five areas down by one (Phoenix 9cbad2c446c). The
-    -- era event file of Northern San d'Oria still has the guide's window under the old id (17723825; the server's
-    -- guide is 17723824 now), so the retail window cannot open there: the same fault as Windurst Walls' Ancestry
-    -- Moogle, which locked the game (Ruri). Our own menu needs nothing from the game files.
-    -- (2026-11-28, the user: "make them go through the game") the launcher now gives the era event files the November
-    -- numbers at PLAY (launcher_era_shift.py), so the game's own window opens here again.
-    -- [xi.zone.NORTHERN_SAN_DORIA] = true,
 }
 
 local function guideTextMenu(player, zoneId, guide, ownLines)

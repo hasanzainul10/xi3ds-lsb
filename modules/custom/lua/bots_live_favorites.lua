@@ -30,19 +30,29 @@ end
 
 L.FEATURES.favorites = L.FEATURES.favorites or 'on'
 
-local NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP',
+                'DNC', 'SCH', 'GEO', 'RUN' } -- (2026-12-27) .. and the optional jobs, counted only while their switch is on (jobOpen)
+-- is this job open in this world? (bots_jobs.lua J.open: the era's 18 always, an optional job with its switch)
+local function jobOpen(job)
+    if job <= 18 then
+        return true
+    end
+
+    local okB, botJobs = pcall(require, 'modules/custom/lua/bots_jobs')
+    return okB and type(botJobs) == 'table' and type(botJobs.open) == 'function' and botJobs.open(job) == true
+end
 -- which jobs fit together (a job can be in several groups); a bot's other favorites come from its focus's groups first
 local FAMILY = {
-    { xi.job.WHM, xi.job.BLM, xi.job.RDM, xi.job.SMN, xi.job.BRD },  -- mages: WHM BLM RDM SMN BRD
+    { xi.job.WHM, xi.job.BLM, xi.job.RDM, xi.job.SMN, xi.job.BRD, 20, 21 },  -- mages: WHM BLM RDM SMN BRD, and SCH GEO
     -- (2026-12-03: no bot had Ranger as main job - its only family was the ranged one, which no starting job is in, so
     -- 53 Ranger unlocks never joined a bot's favorites) Ranger is a physical damage dealer too (RNG/WAR, THF/RNG)
-    { xi.job.WAR, xi.job.MNK, xi.job.DRK, xi.job.SAM, xi.job.DRG, xi.job.THF, xi.job.RNG }, -- melee: WAR MNK DRK SAM DRG THF RNG
-    { xi.job.PLD, xi.job.NIN, xi.job.WAR },         -- tanks: PLD NIN WAR
+    { xi.job.WAR, xi.job.MNK, xi.job.DRK, xi.job.SAM, xi.job.DRG, xi.job.THF, xi.job.RNG, 19, 22 }, -- melee: WAR MNK DRK SAM DRG THF RNG, and DNC RUN
+    { xi.job.PLD, xi.job.NIN, xi.job.WAR, 22 },     -- tanks: PLD NIN WAR, and RUN
     { xi.job.BLU, xi.job.DRG, xi.job.NIN, xi.job.THF, xi.job.RDM }, -- blue mage: BLU DRG NIN THF RDM
     { xi.job.PUP, xi.job.NIN, xi.job.BLU, xi.job.DRG, xi.job.MNK }, -- puppetmaster: PUP NIN BLU DRG MNK
     { xi.job.RNG, xi.job.COR, xi.job.NIN, xi.job.SAM },   -- ranged: RNG COR NIN SAM
     { xi.job.BST, xi.job.SMN, xi.job.PUP, xi.job.DRG },    -- pets: BST SMN PUP DRG
-    { xi.job.BRD, xi.job.COR, xi.job.RDM, xi.job.WHM },     -- support: BRD COR RDM WHM
+    { xi.job.BRD, xi.job.COR, xi.job.RDM, xi.job.WHM, 19, 21 }, -- support: BRD COR RDM WHM, and DNC GEO
 }
 local SIZE = { crafter = { 1, 2 }, gatherer = { 1, 2 }, merchant = { 1, 2 }, hunter = { 2, 3 }, allround = { 3, 4 } }
 local WEEK = 7 * 24 * 3600
@@ -57,12 +67,19 @@ R.ADOPT_ADVENTUROUS = R.ADOPT_ADVENTUROUS or 0.5
 R.ADOPT_OTHER = R.ADOPT_OTHER or 0.2
 R.ADOPT_CAUGHT_UP = R.ADOPT_CAUGHT_UP or 0.5
 R.ADV_WEIGHT = R.ADV_WEIGHT or { NIN = 10, PLD = 9, SAM = 9, BRD = 9, RNG = 8, DRG = 7, SMN = 7, COR = 6, DRK = 6, BLU = 5, BST = 4, PUP = 4 }
+-- (2026-12-27, the owner: a low weight, as Puppetmaster) the optional jobs, drawn only while their switch is on
+R.OPT_WEIGHT = R.OPT_WEIGHT or { DNC = 4, SCH = 4, GEO = 4, RUN = 4 }
 local ADVANCED = {}
 for name in pairs(R.ADV_WEIGHT) do
     ADVANCED[name] = true
 end
 
+for name in pairs(R.OPT_WEIGHT) do
+    ADVANCED[name] = true
+end
+
 local fav = {}
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 L.fav = fav
 fav.NAMES = NAMES
 
@@ -89,7 +106,7 @@ local function levelled(bot)
         end)
 
         lvl = (ok and tonumber(lvl)) or 0
-        if lvl > 0 then
+        if lvl > 0 and jobOpen(id) then
             out[#out + 1] = { job = id, level = lvl }
         end
     end
@@ -144,7 +161,7 @@ function fav.size(bot)
 
     local range = SIZE[style]
     local h = 0
-    for c in tostring(bot:getName()):gmatch('.') do
+    for c in tostring(okBorn and BORN.of(bot) or bot:getName()):gmatch('.') do
         h = (h * 31 + c:byte()) % 1000003
     end
 
@@ -219,7 +236,7 @@ local function read(bot)
     local out = {}
     for k = 1, math.min(var(bot, '[BotFav]n'), MAX) do
         local j = var(bot, string.format('[BotFav]%d', k))
-        if j >= 1 and j <= #NAMES then
+        if j >= 1 and j <= #NAMES and jobOpen(j) then -- (a favorite whose switch is off waits, it is not dropped)
             out[#out + 1] = j
         end
     end
@@ -679,7 +696,7 @@ then
             end)
             local options, total = {}, 0
             for i, n in ipairs(NAMES) do
-                local w = R.ADV_WEIGHT[n] or 0
+                local w = R.ADV_WEIGHT[n] or (i > 18 and jobOpen(i) and R.OPT_WEIGHT[n]) or 0
                 local okH, has = pcall(function()
                     return bot:hasJob(i)
                 end)
@@ -708,6 +725,10 @@ then
             pcall(function()
                 bot:unlockJob(job)
             end)
+            if type(jobs.unlockGift) == 'function' then
+                pcall(jobs.unlockGift, bot, job) -- (a Geomancer's Matre Bell)
+            end
+
             print(string.format('[bots] %s unlocked %s', bot:getName(), name))
             if type(BotChat) == 'function' and math.random() < 0.6 then
                 local said = { 'got ' .. name .. '!', name .. ' unlocked, so happy', 'finally ' .. name }

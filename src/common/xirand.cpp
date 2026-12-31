@@ -31,41 +31,64 @@
 
 #include <wincrypt.h>
 
+#include <string>
+
+// RtlGenRandom, the system's own generator (advapi32 exports it under this name). It needs no provider and no key
+// container. Declared here, as libsodium does, so <ntsecapi.h> is not pulled in.
+extern "C" BOOLEAN NTAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
+
 namespace
 {
 
+// (2026-12-25, Shaarp: xi_connect, xi_world and xi_search each stopped with exit code 0xE06D7363 right after
+// "Build type: Release", on every start) The first random number a thread asks for seeds its generator from
+// sysrandom(), and every server asks for one while it is still being constructed, before anything can catch it.
+// The old code opened the Windows user's default key container (no CRYPT_VERIFYCONTEXT) and, failing that, tried to
+// create one. Random bytes need no key container, and on a PC where that container can be neither opened nor made
+// both calls fail, so the server threw before it had logged a cause. Ask without a container first; the two old
+// ways stay as fallbacks, and the system generator is asked when the provider gives nothing at all.
 auto acquire_context(HCRYPTPROV* ctx) -> bool
 {
-    if (!CryptAcquireContext(ctx, nullptr, nullptr, PROV_RSA_FULL, 0))
+    if (CryptAcquireContext(ctx, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
     {
-        return CryptAcquireContext(ctx, nullptr, nullptr, PROV_RSA_FULL, CRYPT_NEWKEYSET);
+        return true;
     }
 
-    return true;
+    if (CryptAcquireContext(ctx, nullptr, nullptr, PROV_RSA_FULL, 0))
+    {
+        return true;
+    }
+
+    return CryptAcquireContext(ctx, nullptr, nullptr, PROV_RSA_FULL, CRYPT_NEWKEYSET) != FALSE;
+}
+
+auto providerRandom(BYTE* buffer, const DWORD length) -> bool
+{
+    HCRYPTPROV ctx = 0;
+    if (!acquire_context(&ctx))
+    {
+        return false;
+    }
+
+    const bool filled = CryptGenRandom(ctx, length, buffer) != FALSE;
+    CryptReleaseContext(ctx, 0); // a failed release takes nothing back: the bytes are already in the buffer
+
+    return filled;
 }
 
 } // namespace
 
 auto sysrandom(void* dst, size_t dstlen) -> size_t
 {
-    HCRYPTPROV ctx = 0;
-    if (!acquire_context(&ctx))
+    BYTE*       buffer = reinterpret_cast<BYTE*>(dst);
+    const DWORD length = static_cast<DWORD>(dstlen);
+
+    if (providerRandom(buffer, length) || SystemFunction036(buffer, length) != FALSE)
     {
-        throw std::runtime_error("Unable to initialize Win32 crypt library.");
+        return dstlen;
     }
 
-    BYTE* buffer = reinterpret_cast<BYTE*>(dst);
-    if (!CryptGenRandom(ctx, static_cast<DWORD>(dstlen), buffer))
-    {
-        throw std::runtime_error("Unable to generate random bytes.");
-    }
-
-    if (!CryptReleaseContext(ctx, 0))
-    {
-        throw std::runtime_error("Unable to release Win32 crypt library.");
-    }
-
-    return dstlen;
+    throw std::runtime_error("Unable to get random bytes from Windows (error " + std::to_string(GetLastError()) + ").");
 }
 #elif defined(__linux__) || defined(linux) || defined(__linux)
 

@@ -29,7 +29,7 @@ S.SPELLS = SPELLS
 
 local JOB_RANK  = { BLM = 1, RDM = 2, BRD = 3, WHM = 4, DRK = 5 } -- who sleeps first
 local SUB_EXTRA = 4            -- a support job's sleep comes after every main job's
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local EFFECT    = { SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193, SILENCE = 6 }
 local IMMUNE    = { dark = 0x1000, light = 0x800 } -- xi.immunity.DARK_SLEEP / LIGHT_SLEEP
 

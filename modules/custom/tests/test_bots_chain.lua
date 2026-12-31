@@ -112,7 +112,8 @@ local function m(hp, job) local b = bot({ hp = hp, job = job or 1 }) return b en
 local tgt = mob(); tgt.hp = 80
 check(not C.badFight({ m(90), m(80), m(70, 3) }, { tgt }, 0, tgt, 3), 'one monster, everyone fine: not bad')
 local dead = m(0); dead.alive = false
-check(C.badFight({ m(90), dead, m(70, 3) }, { tgt }, 0, tgt, 3), 'a member down: bad')
+check(not C.badFight({ m(90), dead, m(70, 3) }, { tgt }, 0, tgt, 3), 'a member down, the rest fine: not bad yet')
+check(C.badFight({ m(30), dead, m(70, 3) }, { tgt }, 0, tgt, 3), 'a member down and another under 35%: bad')
 check(not C.badFight({ m(90), m(70, 3) }, { tgt }, 0, tgt, 3), 'a member away (running back from its Home Point): not bad')
 check(not C.badFight({ m(30) }, { tgt }, 0, tgt, 1), 'alone at 30% HP: not yet')
 check(C.badFight({ m(20) }, { tgt }, 0, tgt, 1), 'alone at 20% HP, the monster at 80%: bad')
@@ -121,8 +122,10 @@ check(not C.badFight({ m(20) }, { weak }, 0, weak, 1), 'alone at 20% HP, the mon
 check(C.badFight({ m(30), m(20), m(70, 3) }, { tgt }, 0, tgt, 3), 'two members under 35%: bad')
 local whmDry = m(70, 3); whmDry.mp = 5
 check(C.badFight({ m(30), m(80), whmDry }, { tgt }, 0, tgt, 3), 'healer out of MP and someone low: bad')
-check(C.badFight({ m(90), m(80), m(70, 3) }, { tgt, mob(), mob() }, 0, tgt, 3), 'two adds awake, the target fresh: bad')
-check(not C.badFight({ m(90), m(80), m(70, 3) }, { tgt, mob(), mob() }, 2, tgt, 3), '... asleep: not bad')
+check(not C.badFight({ m(90), m(80), m(70, 3) }, { tgt, mob(), mob() }, 0, tgt, 3), 'two adds awake, the target fresh, nobody hurt: not bad yet')
+check(C.badFight({ m(30), m(80), m(70, 3) }, { tgt, mob(), mob() }, 0, tgt, 3), 'two adds awake, the target fresh, someone under 35%: bad')
+check(not C.badFight({ m(30), m(80), m(70, 3) }, { tgt, mob(), mob() }, 2, tgt, 3), '... asleep: not bad')
+check(not C.badFight({ m(90), m(80), m(70, 3) }, { tgt, mob() }, 0, tgt, 3), 'the Lisalienrine case (two goblins, nobody hit): not bad')
 
 -- 10. 2-hours
 local war = bot({ job = 1 })

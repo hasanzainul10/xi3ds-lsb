@@ -48,6 +48,10 @@ constexpr auto IsReactionCondition(const uint16_t condition) -> bool
         case 29: // CASTING_ELEMENT_MA
         case 30: // CAST_ELE_MA_SELF
         case 31: // CASTING_ELE_MA_AOE
+        case 90: // ENEMY_MOVE
+        case 155: // ENEMY_WATCH (alliances: the enemy starts something on a watchlist)
+        case 159: // READYING_MS_AOE (alliances, 2026-12-14: a TP move that hits an area)
+        case 160: // CASTING_MA_AOE (alliances, 2026-12-14: a spell that hits an area)
             return true;
         default:
             return false;

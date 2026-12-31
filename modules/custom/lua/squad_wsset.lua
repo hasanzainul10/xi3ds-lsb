@@ -46,13 +46,31 @@ local function hasBit(mask, n)
     return math.floor((tonumber(mask) or 0) / (2 ^ n)) % 2 == 1
 end
 
+-- (2026-12-14, gear swaps for squads, the owner's decision) THE WS GEAR SET IS GONE, for everyone: New mates, Classic
+-- mates and invited bots. Its place is taken by the named gear sets a rule can name (squad_gearsets.lua,
+-- modules/custom/v2/gearswap.lua): make a set and choose it on the weapon skill rule. Nothing is moved over.
+-- How it is switched off: no stored set is read any more (W.get answers an empty set), and the server no longer says it
+-- can do it (W.engineReady is false: gambits_squad.lua drops the word "wsset", so the Gambits editor does not show the
+-- section). Everything that used a set (the call of a Classic mate, the kit of a body, custom/v2/wsset.lua) then finds
+-- none and does nothing. The char vars SQUAD_WSX_* stay where they are, unread. The rest of this file and the map
+-- server's part (squad_wsset.h) are dead code now, left for a later cleanup.
+W.REMOVED = true
+
 function W.engineReady()
+    if W.REMOVED then
+        return false
+    end
+
     return type(rawget(_G, 'SquadSetWsSet')) == 'function' and type(rawget(_G, 'SquadWsSetEngine')) == 'function'
 end
 
 -- the stored set: { [slot] = itemId }
 function W.get(player, mateId, job)
     local set = {}
+    if W.REMOVED then
+        return set
+    end
+
     for slot = W.FIRST_SLOT, W.LAST_SLOT do
         local id = player:getCharVar(W.varName(mateId, job, slot))
         if id > 0 then

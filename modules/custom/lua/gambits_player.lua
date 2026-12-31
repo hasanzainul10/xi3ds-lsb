@@ -99,6 +99,12 @@ end
 local command = {}
 command.cmdprops = { permission = 0, parameters = 's' }
 command.onTrigger = function(player, line)
+    -- (2026-12-15) the session record: the command as typed
+    local record = rawget(xi, 'record')
+    if record ~= nil and next(record.sessions) ~= nil then
+        record.typed(player, 'gambits', string.format('!gambits %s', tostring(line or '')))
+    end
+
     local words = {}
     for w in string.gmatch(string.lower(line or ''), '%S+') do
         words[#words + 1] = w

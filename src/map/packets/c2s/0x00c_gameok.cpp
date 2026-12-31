@@ -58,6 +58,8 @@ auto GP_CLI_COMMAND_GAMEOK::validate(MapSession* PSession, const CCharEntity* PC
 
 void GP_CLI_COMMAND_GAMEOK::process(MapSession* PSession, CCharEntity* PChar) const
 {
+    ShowDebugFmt("Zone load: zone={} stage=gameok mog={}", static_cast<uint16>(PChar->getZone()), PChar->inMogHouse());
+
     // This is one of the first packets sent when zoning in and causes the server
     // to start rapidly sending a lot of information to initialize the client.
     //

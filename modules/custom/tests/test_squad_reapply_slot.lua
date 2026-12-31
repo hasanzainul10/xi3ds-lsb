@@ -1,7 +1,5 @@
--- "!squad reapply <slot>" (UI milestone, SV-1): one squad mate leaves and is called again; the others stay out. The
--- squad-wide "!squad reapply" is unchanged. The real squad.lua runs with stand-ins for the engine; no server, no
--- database, nothing is written. What is NOT run here: the spawn itself (callMate is followed only up to its first
--- check), so this is a test of the command's decisions, not of a mate appearing in the game.
+-- Reapplying old saved squad entities replaces them with V2 characters. Only selected
+-- squadmates are dismissed. Ordinary Trusts are left in place.
 --   luajit test_squad_reapply_slot.lua <server>/modules/custom/lua <server>/scripts/globals/gambits.lua
 --                                      <server>/scripts/enum/job_ability.lua <server>/sql
 --   Lua 5.4: lua -e "unpack = unpack or table.unpack" test_squad_reapply_slot.lua ...   (the server runs LuaJIT)
@@ -17,6 +15,13 @@ local prefix = base:sub(1, cut):gsub('__SQUAD_TEST = {}\n', "rawset(xi, 'squad',
 local body = [==[
 do
 local dismissed = {}
+local calls = {}
+xi.recruits = {
+    callMate = function(owner, mate, timed)
+        calls[#calls + 1] = { owner = owner, id = mate.id, timed = timed }
+        return true
+    end,
+}
 local function trust(id, name)
     local vars = { SQUAD_ID = id }
     local t = { name = name }
@@ -38,6 +43,8 @@ local function world(out)
     p.party, p.timers, p.cleared, p.locals = {}, {}, 0, {}
     for _, slot in ipairs(out or {}) do p.party[#p.party + 1] = trust(W.squad[slot].id, W.squad[slot].name) end
     function p:getPartyWithTrusts() return self.party end
+    function p:hasStatusEffect() return false end
+    function p:getZoneName() return 'Zone' end
     function p:clearTrusts() self.cleared = self.cleared + 1; self.party = {} end
     function p:timer(ms, fn) self.timers[#self.timers + 1] = { ms = ms, fn = fn } end
     function p:getLocalVar(k) return self.locals[k] or 0 end
@@ -84,20 +91,17 @@ check(has(said, 'Bran is already being called again') and #dismissed == sentOff 
 said = run(p, 'reapply', '3')
 check(#dismissed == sentOff + 1 and dismissed[#dismissed].name == 'Cato' and #p.timers == 2, 'Cato can be re-called while Bran is on its way')
 send_off(p)
--- the planned call: the mate is called (followed up to callMate's first check: a full party says so)
-local full = {}
-for i = 1, 6 do full[i] = trust(100 + i, 'Other' .. i) end
-local keepParty = p.party
-p.party = full
-local before = #p.printed
+-- The old card's automatic return is untimed and always goes to V2.
+local before
 p.timers[1].fn(p)
-check(has(table.concat(p.printed, '\n', before + 1), 'Your party is full'), 'when the wait is over callMate runs for Bran (stopped here at its "party is full" check)')
+check(#calls == 1 and calls[1].owner == p and calls[1].id == 8 and calls[1].timed == false,
+    'when the wait is over V2 receives the correct untimed request')
 check(p:getLocalVar('SQUAD_REAPPLY_8') == 0, 'and Bran can be re-called again afterwards')
 -- the mate was called by hand in the meantime: the planned call does nothing
 p.party = { trust(7, 'Mira'), trust(9, 'Cato') }
 before = #p.printed
 p.timers[2].fn(p)
-check(#p.printed == before, 'Cato is out again already when its wait ends: no second call, nothing said')
+check(#calls == 1 and #p.printed == before, 'Cato is out again already when its wait ends: no second call, nothing said')
 
 section('refusals: nothing is sent off')
 p = world({ 1 })
@@ -117,17 +121,27 @@ said = run(p, 'reapply', '1')
 check(has(said, 'could not be sent off') and p.cleared == 0, 'a map server without SquadDismissMate: refused, the squad is NOT cleared instead')
 SquadDismissMate = keepDismiss
 
-section('the squad-wide !squad reapply is as it was')
+section('reapply and dismiss leave unrelated Trusts alone')
 p = world({ 1, 3 })
 said = run(p, 'reapply')
-check(p.cleared == 1 and #dismissed == 0 and #p.timers == 2, 'no slot: clearTrusts once, a call planned for each of the two mates that were out')
+check(p.cleared == 0 and #dismissed == 2 and #p.timers == 2, 'no slot: only the two old squadmates are sent off for a V2 call')
 check(p.timers[1].ms == RECALL_WAIT_MS and p.timers[2].ms == RECALL_WAIT_MS + 1500, 'at RECALL_WAIT_MS and 1.5 s later')
 p = world({ 2 })
 said = run(p, 'reapply', 'all')
-check(p.cleared == 1 and #p.timers == 1, '"all" is the squad-wide form too')
+check(p.cleared == 0 and #dismissed == 1 and #p.timers == 1, '"all" is the squad-wide form too')
 p = world({})
+p.party[1] = trust(0, 'Ordinary')
 said = run(p, 'reapply')
-check(has(said, 'None of your squad mates are out') and p.cleared == 1, 'nobody out: the old answer')
+check(has(said, 'None of your squad mates are out') and p.cleared == 0 and #dismissed == 0, 'ordinary Trust stays out on reapply')
+p = world({ 1 })
+p.party[2] = trust(0, 'Ordinary')
+local sent = 0
+xi.recruits.dismissAllMates = function()
+    sent = sent + 1
+end
+
+said = run(p, 'dismiss', 'all')
+check(sent == 1 and #dismissed == 1 and dismissed[1].name == 'Mira' and p.cleared == 0, 'dismiss only squadmates and also ask V2')
 
 section('!squad sheet <slot> says whose sheet it is (the menu\'s Profile window can be on another mate by then)')
 do

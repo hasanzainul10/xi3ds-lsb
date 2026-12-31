@@ -30,9 +30,11 @@
 #include <set>
 
 #include "battleutils.h"
+#include "data/datasets/trusts/dataset.h"
 #include "data/loader.h"
 #include "mobutils.h"
 #include "itemutils.h"
+#include "utils/dataset_loader.h"
 
 #include "grades.h"
 #include "mob_spell_list.h"
@@ -57,27 +59,19 @@ namespace
 // Forward declarations
 //
 
-void BuildTrustData(uint32 TrustID);
 auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec* spec) -> CTrustEntity*;
 void LoadTrustStatsAndSkills(CTrustEntity* PTrust);
 void BuildSquadSkillsImpl(CTrustEntity* PTrust);
 
-// List of trusts that are essentially walking GEO bubbles that should not be targetable
-std::unordered_set<xi::Spell> passiveTrustIDs = {
-    xi::Spell::Sakura,
-    xi::Spell::Moogle,
-    xi::Spell::StarSibyl,
-    xi::Spell::KuyinHathdenna,
-    xi::Spell::Brygid,
-    xi::Spell::Kupofried,
-    xi::Spell::Cornelia,
-};
+// every trust captured on retail sends Speed 62 and SpeedBase 50
+constexpr uint8 kTrustSpeed          = 62;
+constexpr uint8 kTrustAnimationSpeed = 50;
 
 struct TrustData
 {
     uint32        trustID{};
     bool          isPassiveTrust{};
-    uint32        pool{};
+    uint8         messagePage{};
     look_t        look;        // appearance data
     std::string   name;        // script name string
     std::string   packet_name; // packet name string
@@ -114,45 +108,10 @@ struct TrustData
 
     uint16 m_MobSkillList{};
 
-    // magic stuff
-    uint16 spellList{};
-
-    // resists
-    int16 slash_sdt{};
-    int16 pierce_sdt{};
-    int16 hth_sdt{};
-    int16 impact_sdt{};
-
-    int16 magical_sdt{};
-
-    int16 fire_sdt{};
-    int16 ice_sdt{};
-    int16 wind_sdt{};
-    int16 earth_sdt{};
-    int16 thunder_sdt{};
-    int16 water_sdt{};
-    int16 light_sdt{};
-    int16 dark_sdt{};
-
-    int8 fire_res_rank{};
-    int8 ice_res_rank{};
-    int8 wind_res_rank{};
-    int8 earth_res_rank{};
-    int8 thunder_res_rank{};
-    int8 water_res_rank{};
-    int8 light_res_rank{};
-    int8 dark_res_rank{};
-
-    int8 paralyze_res_rank{};
-    int8 bind_res_rank{};
-    int8 silence_res_rank{};
-    int8 slow_res_rank{};
-    int8 poison_res_rank{};
-    int8 light_sleep_res_rank{};
-    int8 dark_sleep_res_rank{};
-    int8 blind_res_rank{};
-    int8 stun_res_rank{};
-    int8 gravity_res_rank{};
+    CMobSpellList*             spellList{};
+    HashMap<xi::Mod, int16>    resists;
+    HashMap<xi::Mod, int16>    mods;
+    HashMap<xi::MobMod, int16> mobMods;
 };
 
 HashMap<uint16, std::unique_ptr<TrustData>> g_PTrustData;
@@ -161,14 +120,82 @@ HashMap<uint16, std::unique_ptr<TrustData>> g_PTrustData;
 
 void trustutils::LoadTrustList()
 {
-    for (uint16 spellId = 0; spellId < MAX_SPELL_ID; ++spellId)
+    for (const auto& trust : xi::data::loadDataset<xi::data::datasets::trusts::Dataset>())
     {
-        const auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
-        if (PSpell != nullptr && PSpell->getSpellGroup() == xi::SpellGroup::Trust)
+        const auto  speciesId = std::to_underlying(trust.Species);
+        const auto& species   = mobutils::GetSpeciesData(speciesId);
+
+        auto attributes = species.MobAttributes;
+        xi::data::applyOverrides(attributes, trust.Attributes);
+
+        auto data = std::make_unique<TrustData>();
+
+        data->trustID        = std::to_underlying(trust.Id);
+        data->isPassiveTrust = trust.Passive;
+        data->messagePage    = trust.MessagePage;
+        data->name           = trust.Name;
+        data->packet_name    = trust.DisplayName;
+
+        if (attributes.Look)
         {
-            BuildTrustData(spellId);
+            data->look = look_t(attributes.Look->data());
         }
+
+        data->m_Species = speciesId;
+        data->mJob      = std::to_underlying(attributes.MainJob.value_or(xi::Job::NONE));
+        data->sJob      = std::to_underlying(attributes.SubJob.value_or(xi::Job::NONE));
+        data->spellList = [&]() -> CMobSpellList*
+        {
+            if (trust.Spells.empty())
+            {
+                return nullptr;
+            }
+
+            return mobSpellList::AddMobSpellList(trust.Spells);
+        }();
+
+        data->cmbSkill   = std::to_underlying(attributes.CombatSkill.value_or(xi::SkillType::None));
+        data->cmbDelay   = attributes.Delay.value_or(mobutils::kDefaultMobDelay);
+        data->cmbDmgMult = attributes.DamageMultiplier.value_or(mobutils::kDefaultMobDamageMultiplier);
+
+        data->name_prefix    = attributes.NamePrefix.value_or(0);
+        data->m_MobSkillList = [&]() -> uint16
+        {
+            if (trust.Skills.empty())
+            {
+                return 0;
+            }
+
+            return battleutils::AddMobSkillList(trust.Skills);
+        }();
+
+        data->modelSize       = attributes.ModelSize.value_or(0);
+        data->modelHitboxSize = attributes.Hitbox.value_or(0) / 10.0f;
+
+        data->EcoSystem = species.Ecosystem;
+
+        data->baseSpeed      = trust.Attributes.Speed.value_or(kTrustSpeed);
+        data->animationSpeed = trust.Attributes.AnimationSpeed.value_or(kTrustAnimationSpeed);
+
+        mobutils::ApplyStatRanks(*data, attributes.Stats);
+
+        data->resists = attributes.Resists;
+        data->mods    = attributes.Mods;
+        data->mobMods = attributes.MobMods;
+
+        g_PTrustData[data->trustID] = std::move(data);
     }
+}
+
+auto trustutils::GetMessagePage(const uint32 TrustID) -> std::optional<uint8>
+{
+    const auto itr = g_PTrustData.find(TrustID);
+    if (itr == g_PTrustData.end())
+    {
+        return std::nullopt;
+    }
+
+    return itr->second->messagePage;
 }
 
 auto trustutils::SpawnTrust(CCharEntity* PMaster, uint32 TrustID, const SquadSpec* spec) -> CTrustEntity*
@@ -212,135 +239,37 @@ void trustutils::BuildSquadSkills(CTrustEntity* PTrust)
     BuildSquadSkillsImpl(PTrust);
 }
 
+auto trustutils::ListTrustTemplates() -> std::vector<TrustTemplate>
+{
+    std::vector<TrustTemplate> templates;
+    templates.reserve(g_PTrustData.size());
+
+    for (const auto& entry : g_PTrustData)
+    {
+        const TrustData* data = entry.second.get();
+        if (data == nullptr)
+        {
+            continue;
+        }
+
+        templates.emplace_back(TrustTemplate{
+            .trustID    = data->trustID,
+            .mJob       = data->mJob,
+            .name       = data->name,
+            .skillCount = static_cast<uint16>(battleutils::GetMobSkillList(data->m_MobSkillList).size()),
+        });
+    }
+
+    std::ranges::sort(templates, {}, &TrustTemplate::trustID);
+    return templates;
+}
+
 namespace
 {
 
-void BuildTrustData(uint32 TrustID)
-{
-    const auto rset = db::preparedStmt("SELECT "
-                                       "mob_pools.poolid, "
-                                       "mob_pools.name, "
-                                       "mob_pools.packet_name, "
-                                       "mob_pools.modelid, "
-                                       "mob_pools.speciesid, "
-                                       "mob_pools.mJob, "
-                                       "mob_pools.sJob, "
-                                       "mob_pools.spellList, "
-                                       "mob_pools.cmbSkill, "
-                                       "mob_pools.cmbDelay, "
-                                       "mob_pools.cmbDmgMult, "
-                                       "mob_pools.name_prefix, "
-                                       "mob_pools.skill_list_id, "
-                                       "mob_pools.modelSize, "
-                                       "mob_pools.modelHitboxSize, "
-                                       "mob_resistances.slash_sdt, mob_resistances.pierce_sdt, "
-                                       "mob_resistances.h2h_sdt, mob_resistances.impact_sdt, "
-                                       "mob_resistances.magical_sdt, "
-                                       "mob_resistances.fire_sdt, mob_resistances.ice_sdt, "
-                                       "mob_resistances.wind_sdt, mob_resistances.earth_sdt, "
-                                       "mob_resistances.lightning_sdt, mob_resistances.water_sdt, "
-                                       "mob_resistances.light_sdt, mob_resistances.dark_sdt, "
-                                       "mob_resistances.fire_res_rank, mob_resistances.ice_res_rank, "
-                                       "mob_resistances.wind_res_rank, mob_resistances.earth_res_rank, "
-                                       "mob_resistances.lightning_res_rank, mob_resistances.water_res_rank, "
-                                       "mob_resistances.light_res_rank, mob_resistances.dark_res_rank, "
-                                       "mob_resistances.paralyze_res_rank, mob_resistances.bind_res_rank, "
-                                       "mob_resistances.silence_res_rank, mob_resistances.slow_res_rank, "
-                                       "mob_resistances.poison_res_rank, mob_resistances.light_sleep_res_rank, "
-                                       "mob_resistances.dark_sleep_res_rank, mob_resistances.blind_res_rank, "
-                                       "mob_resistances.stun_res_rank, mob_resistances.gravity_res_rank "
-                                       "FROM mob_pools, mob_resistances "
-                                       "WHERE mob_pools.poolid = ? "
-                                       "AND mob_pools.resist_id = mob_resistances.resist_id",
-                                       TrustID + 5000);
-
-    if (rset && rset->rowsCount())
-    {
-        while (rset->next())
-        {
-            auto data = std::make_unique<TrustData>();
-
-            data->trustID = TrustID;
-
-            if (passiveTrustIDs.contains(static_cast<xi::Spell>(data->trustID)))
-            {
-                data->isPassiveTrust = true;
-            }
-
-            data->pool        = rset->get<uint32>("poolid");
-            data->name        = rset->get<std::string>("name");
-            data->packet_name = rset->get<std::string>("packet_name");
-
-            db::extractFromBlob(rset, "modelid", data->look);
-
-            data->m_Species = rset->get<uint16>("speciesid");
-            data->mJob      = rset->get<uint8>("mJob");
-            data->sJob      = rset->get<uint8>("sJob");
-            data->spellList = rset->get<uint16>("spellList");
-
-            data->cmbSkill   = rset->get<uint8>("cmbSkill");
-            data->cmbDelay   = rset->get<uint16>("cmbDelay");
-            data->cmbDmgMult = rset->get<uint16>("cmbDmgMult");
-
-            data->name_prefix    = rset->get<uint8>("name_prefix");
-            data->m_MobSkillList = rset->get<uint16>("skill_list_id");
-
-            data->modelSize       = rset->getOrDefault<uint8>("modelSize", 0);
-            data->modelHitboxSize = std::max<float>(0.0f, rset->getOrDefault<float>("modelHitboxSize", 0) / 10.f);
-            const auto& species   = mobutils::GetSpeciesData(data->m_Species);
-
-            data->EcoSystem = species.Ecosystem;
-
-            data->baseSpeed      = 62;
-            data->animationSpeed = 50;
-
-            mobutils::ApplyStatRanks(*data, species.MobAttributes.Stats);
-
-            // resistances
-            data->slash_sdt  = rset->get<int16>("slash_sdt");
-            data->pierce_sdt = rset->get<int16>("pierce_sdt");
-            data->hth_sdt    = rset->get<int16>("h2h_sdt");
-            data->impact_sdt = rset->get<int16>("impact_sdt");
-
-            data->magical_sdt = rset->get<int16>("magical_sdt"); // Modifier 389, base 10000 stored as signed integer. Positives signify less damage.
-
-            data->fire_sdt    = rset->get<int16>("fire_sdt");      // Modifier 54, base 10000 stored as signed integer. Positives signify less damage.
-            data->ice_sdt     = rset->get<int16>("ice_sdt");       // Modifier 55, base 10000 stored as signed integer. Positives signify less damage.
-            data->wind_sdt    = rset->get<int16>("wind_sdt");      // Modifier 56, base 10000 stored as signed integer. Positives signify less damage.
-            data->earth_sdt   = rset->get<int16>("earth_sdt");     // Modifier 57, base 10000 stored as signed integer. Positives signify less damage.
-            data->thunder_sdt = rset->get<int16>("lightning_sdt"); // Modifier 58, base 10000 stored as signed integer. Positives signify less damage.
-            data->water_sdt   = rset->get<int16>("water_sdt");     // Modifier 59, base 10000 stored as signed integer. Positives signify less damage.
-            data->light_sdt   = rset->get<int16>("light_sdt");     // Modifier 60, base 10000 stored as signed integer. Positives signify less damage.
-            data->dark_sdt    = rset->get<int16>("dark_sdt");      // Modifier 61, base 10000 stored as signed integer. Positives signify less damage.
-
-            data->fire_res_rank    = rset->get<int8>("fire_res_rank");
-            data->ice_res_rank     = rset->get<int8>("ice_res_rank");
-            data->wind_res_rank    = rset->get<int8>("wind_res_rank");
-            data->earth_res_rank   = rset->get<int8>("earth_res_rank");
-            data->thunder_res_rank = rset->get<int8>("lightning_res_rank");
-            data->water_res_rank   = rset->get<int8>("water_res_rank");
-            data->light_res_rank   = rset->get<int8>("light_res_rank");
-            data->dark_res_rank    = rset->get<int8>("dark_res_rank");
-
-            data->paralyze_res_rank    = rset->get<int8>("paralyze_res_rank");
-            data->bind_res_rank        = rset->get<int8>("bind_res_rank");
-            data->silence_res_rank     = rset->get<int8>("silence_res_rank");
-            data->slow_res_rank        = rset->get<int8>("slow_res_rank");
-            data->poison_res_rank      = rset->get<int8>("poison_res_rank");
-            data->light_sleep_res_rank = rset->get<int8>("light_sleep_res_rank");
-            data->dark_sleep_res_rank  = rset->get<int8>("dark_sleep_res_rank");
-            data->blind_res_rank       = rset->get<int8>("blind_res_rank");
-            data->stun_res_rank        = rset->get<int8>("stun_res_rank");
-            data->gravity_res_rank     = rset->get<int8>("gravity_res_rank");
-
-            g_PTrustData[TrustID] = std::move(data);
-        }
-    }
-}
-
 // Squad mates: the spell list of the first (lowest id) non-passive trust whose main job is `job`.
 // A squad mate's sub job spells come from that list, at the sub level.
-auto SquadSubJobSpellList(uint8 job) -> uint16
+auto SquadSubJobSpellList(uint8 job) -> CMobSpellList*
 {
     const TrustData* best = nullptr;
     for (const auto& entry : g_PTrustData)
@@ -352,7 +281,12 @@ auto SquadSubJobSpellList(uint8 job) -> uint16
         }
     }
 
-    return best != nullptr ? best->spellList : 0;
+    if (best == nullptr)
+    {
+        return nullptr;
+    }
+
+    return best->spellList;
 }
 
 auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec* spec) -> CTrustEntity*
@@ -404,7 +338,6 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     PTrust->look  = trustData->look;
     PTrust->name  = trustData->name;
 
-    PTrust->m_Pool         = trustData->pool;
     PTrust->packetName     = trustData->packet_name;
     PTrust->m_name_prefix  = trustData->name_prefix;
     PTrust->m_Species      = trustData->m_Species;
@@ -486,6 +419,37 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         PTrust->SetSLevel(std::floor(PMaster->GetMLevel() / 2));
     }
 
+    // XI: Forever Offline: a squad mate is a player-like character (Humanoid, above), so it does not take its template's
+    // resistances: Gessho, the NIN template, is a Yagudo. Until trust data moved to data/trusts.yaml no trust was given
+    // any, so a squad mate is as it was. An ordinary trust gets its own, as upstream now gives them.
+    if (spec == nullptr)
+    {
+        for (const auto& [id, value] : trustData->resists)
+        {
+            PTrust->setModifier(id, value);
+        }
+    }
+
+    // XI: Forever Offline: a squad Dragoon borrows the body of the Dragoon trust template (Shikaree Z), and with it her
+    // modifier MPP +100 (data/trusts.yaml; mob_pool_mods before). That is her own trait, not a Dragoon's, so a squad Dragoon
+    // (local var SQUAD_ID, main job DRG) does not take it. Nothing else changes: the other modifiers, other squad jobs,
+    // ordinary trusts (Shikaree Z herself), and MP from the job, sub job and gear.
+    const bool squadDragoon = PTrust->GetLocalVar("SQUAD_ID") != 0 && PTrust->GetMJob() == xi::Job::DRG;
+    for (const auto& [id, value] : trustData->mods)
+    {
+        if (squadDragoon && id == xi::Mod::MPP)
+        {
+            continue;
+        }
+
+        PTrust->addModifier(id, value);
+    }
+
+    for (const auto& [id, value] : trustData->mobMods)
+    {
+        PTrust->setMobMod(id, value);
+    }
+
     LoadTrustStatsAndSkills(PTrust);
 
     // Use Mob formulas to work out base "weapon" damage, but scale down to reasonable values.
@@ -563,8 +527,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         PTrust->m_dualWield = true;
     }
 
-    auto* spellList = trustData->spellList != 0 ? mobSpellList::GetMobSpellList(trustData->spellList) : nullptr;
-    if (spellList != nullptr)
+    if (trustData->spellList)
     {
         mobutils::SetSpellList(PTrust, trustData->spellList);
     }
@@ -574,8 +537,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     // COR templates are like that), so a WAR/WHM still gets Cure and Protect from the sub job.
     if (spec != nullptr && spec->sJob != 0 && PTrust->SpellContainer != nullptr)
     {
-        const uint16 subListId = SquadSubJobSpellList(spec->sJob);
-        auto*        subList   = subListId != 0 ? mobSpellList::GetMobSpellList(subListId) : nullptr;
+        const auto* subList = SquadSubJobSpellList(spec->sJob);
         if (subList != nullptr)
         {
             const uint8 subLevel  = PTrust->GetSLevel();
@@ -604,7 +566,39 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     // level and the sub job at the sub level. This list is what the game checks when a spell is cast on request.
     if (spec != nullptr)
     {
-        auto*       known     = new CMobSpellList(Maybe<uint16>{});
+        // XI: Forever Offline (2026-12-28, optional jobs) A spell only the optional jobs learn up to level 75 (a Scholar's
+        // helices, storms and Klimaform, a Geomancer's -ra spells, a Rune Fencer's Foil): players are taught these at
+        // their level (optional_jobs_unlock.lua), their scrolls are sold in areas this world keeps closed and one has no
+        // scroll item at all (Anemohelix). So for a mate they count as known by level too: no scroll is asked for, with
+        // or without "spells from scrolls". Same rule as bots_party.lua ownSpell.
+        const auto optionalOwn = [](CSpell* PAsked) -> bool
+        {
+            if (PAsked == nullptr)
+            {
+                return false;
+            }
+
+            bool optional = false;
+            for (uint8 job = 1; job < MAX_JOBTYPE; ++job)
+            {
+                const uint8 at = PAsked->getJob(static_cast<xi::Job>(job));
+                if (at > 75)
+                {
+                    continue;
+                }
+
+                if (job <= 18)
+                {
+                    return false; // (an era job learns it: its scroll is the era's)
+                }
+
+                optional = optional || job <= 22;
+            }
+
+            return optional;
+        };
+
+        auto*       known     = new CMobSpellList(Maybe<xi::MobSpellList>{});
         const uint8 mainLevel = PTrust->GetMLevel();
         const uint8 subLevel  = PTrust->GetSLevel();
         const auto  mainJob   = PTrust->GetMJob();
@@ -635,7 +629,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 }
                 // (a job spell with no scroll is a monster's copy, e.g. Diaga II; blue magic and summons have none)
                 const auto  group    = PListed->getSpellGroup();
-                const bool  noScroll = group != xi::SpellGroup::Blue && group != xi::SpellGroup::Summoning &&
+                const bool  noScroll = group != xi::SpellGroup::Blue && group != xi::SpellGroup::Summoning && !optionalOwn(PListed) &&
                                       xi::items::lookup(static_cast<uint16>(0x1200 + static_cast<uint16>(entry.spellId))) == nullptr;
                 if ((jobOk && !noScroll) || noJob)
                 {
@@ -683,7 +677,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
             // (2026-11-18) a spell players learn comes on a scroll (item 4608 + spell id). One with no scroll item is a
             // monster's version that only shares the job levels in the data (wildthing: a RDM mate knew Diaga II).
             // Blue magic is learned from monsters, so it has no scrolls and is left alone.
-            if (group != xi::SpellGroup::Blue && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
+            if (group != xi::SpellGroup::Blue && !optionalOwn(PSpell) && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
             {
                 continue;
             }
@@ -707,7 +701,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         // squad has learned it; spells from below 18 stay automatic. Entries no job of the mate learns are kept.
         if (spec->spellScrolls)
         {
-            auto* kept = new CMobSpellList(Maybe<uint16>{});
+            auto* kept = new CMobSpellList(Maybe<xi::MobSpellList>{});
             for (const auto& entry : known->m_spellList)
             {
                 uint8 at = 255;
@@ -733,7 +727,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 const auto* PKept   = spell::GetSpell(entry.spellId);
                 const bool  geomancy = PKept != nullptr && PKept->getSpellGroup() == xi::SpellGroup::Geomancy;
                 const bool learned = std::ranges::find(spec->learnedSpells, static_cast<uint16>(entry.spellId)) != spec->learnedSpells.end();
-                if (at < 18 || at == 255 || learned || geomancy)
+                if (at < 18 || at == 255 || learned || geomancy || optionalOwn(spell::GetSpell(entry.spellId)))
                 {
                     kept->AddSpell(entry.spellId, entry.min_level, entry.max_level);
                 }
@@ -807,7 +801,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 set.push_back(PBlue);
             }
 
-            auto* setOnly = new CMobSpellList(Maybe<uint16>{});
+            auto* setOnly = new CMobSpellList(Maybe<xi::MobSpellList>{});
             for (const auto& entry : known->m_spellList)
             {
                 auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(entry.spellId));
@@ -823,11 +817,11 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
             known = setOnly;
 
             // stat bonuses and blue traits, the way blueutils::CalculateTraits works them out for a player
-            std::map<uint8, uint16> weights;
+            std::map<xi::Trait, uint16> weights;
             for (auto* PBlue : set)
             {
                 PTrust->addModifiers(&PBlue->modList);
-                weights[PBlue->getTraitCategory()] += PBlue->getTraitWeight();
+                weights[PBlue->getTrait()] += PBlue->getTraitPoints();
             }
 
             std::vector<CBlueTrait*> traitsToAdd;
@@ -839,7 +833,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                     {
                         auto* PBlueTrait = dynamic_cast<CBlueTrait*>(PTrait);
                         if (PTrait->getLevel() != 0 || !PBlueTrait || PBlueTrait->getCategory() != category || weight < PBlueTrait->getPoints() ||
-                            PBlueTrait->getJobPointsOnly())
+                            PBlueTrait->isGiftOnly())
                         {
                             continue;
                         }
@@ -897,29 +891,6 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     return PTrust;
 }
 
-// XI: Forever Offline: a squad Dragoon borrows the body of the Dragoon trust template (Shikaree Z), and with it her pool
-// modifier MPP +100 (mob_pool_mods). That is her own trait, not a Dragoon's, so a squad Dragoon (local var SQUAD_ID, main
-// job DRG) gives that MPP back right after mobutils::AddSqlModifiers added it. Nothing else changes: other pool modifiers,
-// other squad jobs, ordinary trusts (Shikaree Z herself), and MP from the job, sub job and gear.
-void RemoveTemplateMppFromSquadDragoon(CTrustEntity* PTrust)
-{
-    if (PTrust == nullptr || PTrust->GetLocalVar("SQUAD_ID") == 0 || PTrust->GetMJob() != xi::Job::DRG)
-    {
-        return;
-    }
-
-    if (const ModsList_t* PPoolMods = mobutils::GetMobPoolMods(PTrust->m_Pool))
-    {
-        for (const auto* mod : PPoolMods->mods)
-        {
-            if (mod->getModID() == xi::Mod::MPP)
-            {
-                PTrust->delModifier(xi::Mod::MPP, mod->getModAmount());
-            }
-        }
-    }
-}
-
 // (XI: Forever Offline, squad audit N1) a squad mate's skills, the way charutils::BuildingCharSkillsTable works them out
 // for a player who has capped every skill: the main job's cap at the main level when the main job has the skill, else
 // the sub job's cap at the sub level, plus the skill modifiers from gear and traits (mod = skill + 79). Combat skills
@@ -974,10 +945,6 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
         PTrust->addModifier(xi::Mod::MPP, 50);
         PTrust->addModifier(xi::Mod::STATUSRES, 25);
     }
-
-    // add mob pool mods ahead of applying stats
-    mobutils::AddSqlModifiers(PTrust);
-    RemoveTemplateMppFromSquadDragoon(PTrust);
 
     xi::Job mJob = PTrust->GetMJob();
     xi::Job sJob = PTrust->GetSJob();

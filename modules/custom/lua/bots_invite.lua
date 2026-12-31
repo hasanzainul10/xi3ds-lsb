@@ -20,11 +20,13 @@ local INVITE_AFTER  = { 6, 14 }   -- seconds between its tell and the invite
 local LEVEL_RANGE   = 3
 local SYNC_SPAN     = 10          -- a Level Sync party: everyone within 10 levels of each other (10+)
 
-local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
-local ROLE = { WAR = 'tank', PLD = 'tank', NIN = 'tank', WHM = 'healer', RDM = 'healer', BRD = 'support', SMN = 'support', COR = 'support' }
+local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+local ROLE = { WAR = 'tank', PLD = 'tank', NIN = 'tank', WHM = 'healer', RDM = 'healer', BRD = 'support', SMN = 'support', COR = 'support',
+               RUN = 'tank', SCH = 'healer', GEO = 'support' } -- (2026-12-27, the optional jobs; a Dancer deals damage)
 -- what a job can fill when a party asks (a Warrior or Ninja tanks or deals damage, a Red Mage heals, supports or melees)
 local CAN_FILL = { WAR = { 'tank', 'damage' }, NIN = { 'tank', 'damage' }, RDM = { 'healer', 'support', 'damage' }, DRK = { 'damage' },
-                   BLU = { 'damage', 'support' }, COR = { 'support', 'damage' } }
+                   BLU = { 'damage', 'support' }, COR = { 'support', 'damage' },
+                   RUN = { 'tank', 'damage' }, SCH = { 'healer', 'support', 'damage' }, GEO = { 'support', 'damage' }, DNC = { 'damage', 'support' } }
 
 local state
 local nextCheck = 0

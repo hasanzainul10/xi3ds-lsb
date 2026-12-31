@@ -8,6 +8,7 @@
   - Never the party's combat target: the player's battle target while the player is engaged, else the monster most squad
     mates are fighting (a camp the player is not fighting at). The caster's own target is an add like any other when it
     is not that one.
+  - Nor the monster the camp's puller brought, while it is the fight (FocusIsFight).
   - Not asleep (Sleep, Sleep II, Lullaby: either family), within the rule's spell reach, not reserved by another mate.
   - One caster at a time: a cast on an add reserves it (local vars on the monster) for ReserveSeconds; a refused cast
     releases it at once, an expired reservation is free again.
@@ -44,6 +45,15 @@ struct Candidate
 constexpr auto Eligible(const Candidate& c) -> bool
 {
     return !c.asleep && !c.isMainTarget && c.inReach && !c.reservedOther && !c.backedOff;
+}
+
+// (2026-12-18, Discord Jaymz) the monster the camp's puller brought (SQUAD_CAMP_FOCUS) is the fight, not an add: the add rules
+// ran on the pull. (2026-12-19, Discord tealeah) But a camp that still fights another monster has a link in it: it is an add
+// then, to be slept, unless somebody besides the caster already fights it (the caster itself is sent at it to sleep it).
+// partyFightsOther: the party's combat target is another monster
+constexpr auto FocusIsFight(const bool isFocus, const bool partyFightsOther, const bool othersFightIt, const bool sleepOnly) -> bool
+{
+    return isFocus && (!sleepOnly || !partyFightsOther || othersFightIt);
 }
 
 // a reservation on a monster: by (0 = none) until (seconds)

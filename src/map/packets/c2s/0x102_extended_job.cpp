@@ -165,26 +165,11 @@ void GP_CLI_COMMAND_EXTENDED_JOB::process(MapSession* PSession, CCharEntity* PCh
 
                 if (spell != nullptr)
                 {
-                    const uint8 mLevel = PChar->m_LevelRestriction != 0 && PChar->m_LevelRestriction < PChar->GetMLevel() ? PChar->m_LevelRestriction : PChar->GetMLevel();
-                    // XI: Forever Offline (2026-12-03, shamwow_guy): the support job's level follows "Support job level"
-                    // (map.SUBJOB_RATIO, the same steps as CBattleEntity::SetSLevel). It was always counted as half the main
-                    // level, so with the ratio at "equal" a 25RDM/25BLU could set Blue Magic only up to level 12.
-                    const uint8 sjRatio = settings::get<uint8>("map.SUBJOB_RATIO");
-                    uint8       sjCap   = mLevel == 1 ? 1 : static_cast<uint8>(mLevel / 2); // 1: half, the era
-                    if (sjRatio == 0)
-                    {
-                        sjCap = 0;
-                    }
-                    else if (sjRatio == 2)
-                    {
-                        sjCap = mLevel == 1 ? 1 : static_cast<uint8>((mLevel * 2) / 3);
-                    }
-                    else if (sjRatio == 3)
-                    {
-                        sjCap = mLevel;
-                    }
-
-                    const uint8 sLevel = PChar->GetSLevel() < sjCap ? PChar->GetSLevel() : sjCap;
+                    // XI: Forever Offline (2026-12-03, shamwow_guy; 2026-12-26 with LSB #12103): the levels the character has
+                    // right now. GetSLevel() already follows "Support job level" (map.SUBJOB_RATIO, CBattleEntity::SetSLevel)
+                    // and a level cap, so with the ratio at "equal" a 25RDM/25BLU can set Blue Magic up to level 25.
+                    const uint8 mLevel = PChar->GetMLevel();
+                    const uint8 sLevel = PChar->GetSLevel();
 
                     if (mLevel < spell->getJob(PChar->GetMJob()) && sLevel < spell->getJob(PChar->GetSJob()))
                     {

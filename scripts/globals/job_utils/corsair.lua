@@ -435,6 +435,12 @@ local function isSquadMate(entity)
     return entity ~= nil and entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') ~= 0
 end
 
+-- XI: Forever Offline (Squadmates V2, 2026-12-12): a squad mate's body with the "Supplies" perk at world levels 1 and 2 needs
+-- no cards either (squad_recruit_kit.lua K.freeSupplies sets the mark; a player never has it)
+local function hasFreeCards(entity)
+    return entity:getObjType() == xi.objType.PC and entity:getLocalVar('SQUAD_FREE_SUPPLIES') ~= 0
+end
+
 -- (squad ability checks) getMerit itself now answers for a squad mate: the owner's upgrades, for the mate's own job and level
 local function meritOf(entity, merit)
     return entity:getMerit(merit)
@@ -916,6 +922,7 @@ xi.job_utils.corsair.checkQuickDraw = function(player, ability)
 
     if
         not isSquadMate(player) and
+        not hasFreeCards(player) and
         not player:hasItem(data.cardAmmo, xi.inv.INVENTORY) and
         not player:hasItem(xi.item.TRUMP_CARD, xi.inv.INVENTORY)
     then
@@ -1031,7 +1038,7 @@ xi.job_utils.corsair.useElementalShot = function(actor, target, ability, action)
     end
 
     -- Handle card consumption. (XI: Forever Offline: a squad Corsair's cards are free)
-    if not isSquadMate(actor) and not actor:delItem(data.cardAmmo, 1) then
+    if not isSquadMate(actor) and not hasFreeCards(actor) and not actor:delItem(data.cardAmmo, 1) then
         actor:delItem(xi.item.TRUMP_CARD, 1)
     end
 

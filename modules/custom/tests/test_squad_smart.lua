@@ -21,7 +21,7 @@ xi = {
     mod = { MND = 1, VIT = 2, CURE_POTENCY = 3, CURE_POTENCY_II = 4, CURE_POTENCY_RCVD = 5 },
     skill = { HEALING_MAGIC = 33 },
     effect = { DIVINE_SEAL = 78, PETRIFICATION = 7, SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193, SILENCE = 6, PARALYSIS = 4, DOOM = 15,
-               CURSE_I = 9, CURSE_II = 20, BANE = 30, BLINDNESS = 5, POISON = 3, DISEASE = 8, PLAGUE = 31,
+               ADDENDUM_WHITE = 401, ENLIGHTENMENT = 416, CURSE_I = 9, CURSE_II = 20, BANE = 30, BLINDNESS = 5, POISON = 3, DISEASE = 8, PLAGUE = 31,
                -- (2026-12-10) the effects of the Erase action
                SLOW = 13, BIND = 11, WEIGHT = 12, ELEGY = 194, ADDLE = 21, NOCTURNE = 223, MAX_HP_DOWN = 144, MAX_MP_DOWN = 145,
                MAX_TP_DOWN = 189, BIO = 135, DIA = 134, REQUIEM = 192, BURN = 128, FROST = 129, CHOKE = 130, RASP = 131, SHOCK = 132,
@@ -34,6 +34,7 @@ xi = {
     settings = { main = { CURE_POWER = 1, USE_OLD_CURE_FORMULA = false } },
     weaponskill = { RAGING_AXE = 34, SMASH_AXE = 33, GALE_AXE = 35, TACHI_ENPI = 144, TACHI_GEKKO = 149, TACHI_YUKIKAZE = 148 },
     objType = { PC = 1 },
+    job = { SCH = 20 },
 }
 
 local function entity(t)
@@ -147,8 +148,32 @@ do
     check(S.curePower(low) == 30 and S.cureEstimates(low, target)[1].heals == 22, 'a level 10 healer: Cure heals 22')
 
     xi.settings.main.USE_OLD_CURE_FORMULA = true
+    local classic = S.cureEstimates(whm, target)
+    check(classic[1].heals == 33 and classic[2].heals == 94 and classic[3].heals == 195 and
+        classic[4].heals == 391 and classic[5].heals == 651, 'classic Cure I through V at power 483')
+    check(classic[6].heals == est[6].heals, 'Cure VI keeps the newer formula')
     target.hp = 1400 - 30
-    check(ids(S.cureFit(whm, target)) == '6 5 4 3 2 1', 'the older formula: no estimate, the highest tier first (as Best Cure)')
+    check(ids(S.cureFit(whm, target)) == '1', 'classic Cure fits exactly at the 10 percent allowance')
+    target.hp = 1400 - 29
+    check(#S.cureFit(whm, target) == 0, 'classic Cure would overheal')
+    local healer = entity({ stats = { [1] = 34, [2] = 39 }, skill = 97 })
+    target.hp = 1400 - 82
+    check(S.cureEstimates(healer, target)[2].heals == 90, 'classic Cure II at 97 skill')
+    check(ids(S.cureFit(healer, target)) == '2 1', 'classic Cure II first when 82 HP are missing')
+    healer.mods[3] = 20
+    healer.effects[78] = true
+    check(S.cureEstimates(healer, target)[2].heals == 216, 'classic potency and Divine Seal')
+    -- (2026-12-22) the received bonus comes after Divine Seal, in the spell's own order: 90, sealed 180, +15% = 207
+    -- (one folded factor gave 180 * 2.3 = 206.999... and an estimate of 206)
+    healer.mods[3] = 0
+    target.mods[5] = 15
+    check(S.cureEstimates(healer, target)[2].heals == 207, 'classic Cure II with Divine Seal and +15% received heals 207')
+    target.hp = 1400 - 188
+    check(ids(S.cureFit(healer, target)) == '1', 'with 188 missing, 207 is over the 10 percent allowance (206.8): only Cure')
+    target.hp = 1400 - 189
+    check(ids(S.cureFit(healer, target)) == '2 1', 'with 189 missing, 207 fits within 207.9')
+    target.mods[5] = nil
+    healer.effects[78] = nil
     xi.settings.main.USE_OLD_CURE_FORMULA = false
 end
 
@@ -221,6 +246,14 @@ do
     check(ids(S.cleanse(caster, sleeper, 2)) == '1', 'Sleep (Lullaby): Cure')
     local doomed = entity({ id = 42, effects = { [xi.effect.DOOM] = true, [xi.effect.PLAGUE] = true } })
     check(ids(S.cleanse(caster, doomed, 511)) == '20 19', 'Doom then Plague: Cursna Viruna')
+    -- (2026-12-26, Discord blitz) Doom goes before what stands above Curse in the list, and one Cursna does for both
+    doomed.effects[xi.effect.PARALYSIS] = true
+    doomed.effects[xi.effect.PETRIFICATION] = true
+    doomed.effects[xi.effect.CURSE_I] = true
+    check(ids(S.cleanse(caster, doomed, 511)) == '20 18 ' .. xi.magic.spell.PARALYNA .. ' 19', 'Doom before Petrification and Paralysis, Cursna once: ' .. ids(S.cleanse(caster, doomed, 511)))
+    check(ids(S.cleanse(caster, doomed, 511 - 16)) == '18 ' .. xi.magic.spell.PARALYNA .. ' 19', 'Doom / Curse not ticked: no Cursna')
+    doomed.effects[xi.effect.DOOM] = nil
+    check(ids(S.cleanse(caster, doomed, 511)) == '18 ' .. xi.magic.spell.PARALYNA .. ' 20 19', 'Curse alone keeps its place')
     local slowed = entity({ id = 43, flags = { [2] = true } })
     check(ids(S.cleanse(caster, slowed, 511)) == '143' and ids(S.cleanse(caster, slowed, 255)) == '', 'another erasable effect: Erase, only when "the rest" is ticked')
     check(#S.cleanse(caster, t, 0) == 0 and #S.cleanse(caster, t, 512) == 0 and #S.cleanse(caster, t, 1.5) == 0, 'a mask outside 1-511 gives nothing')
@@ -249,9 +282,50 @@ do
     check(S.spell(caster, t, arg, 2) == 3, 'asking for n = 2 without n = 1 reads the kept list (the map server always starts at 1)')
     check(S.spell(caster, t, arg, 1) == 3, 'n = 1 works the list out again: Cure III now')
     check(S.spell(nil, t, arg, 1) == 0 and S.spell(caster, nil, arg, 1) == 0, 'no caster or no target: 0')
-    check(S.spell(caster, t, 7 * 65536, 1) == 0, 'an unknown kind: 0')
+    check(S.spell(caster, t, 99 * 65536, 1) == 0, 'an unknown kind: 0')
     local broken = { getID = function() error('gone') end }
     check(S.spell(broken, t, arg, 1) == 0, 'an error inside is caught: 0 (the rule does not act)')
+end
+
+-- ---------------------------------------------------------------- what the caster has (2026-12-14, Discord Syfin)
+section('Only spells the caster has')
+do
+    -- job -> level, as data/spells.yaml (WHM 3, RDM 5, PLD 7, SCH 20)
+    local levels = { [1] = { [3] = 1, [5] = 3, [7] = 5, [20] = 5 }, [2] = { [3] = 11, [5] = 14, [7] = 17, [20] = 17 },
+        [3] = { [3] = 21, [5] = 26, [7] = 30, [20] = 30 }, [4] = { [3] = 41, [5] = 48, [7] = 55, [20] = 55 }, [5] = { [3] = 61 },
+        [6] = { [3] = 80 }, [14] = { [3] = 6, [20] = 10 }, [15] = { [3] = 9, [20] = 12 }, [143] = { [3] = 32, [20] = 39 } }
+    GetSpell = function(id) return { getLevel = function(_, job) return (levels[id] or {})[job] or 0 end } end
+    local function healer(main, mlvl, sub, slvl, unlearned)
+        local e = entity({ id = 70, stats = { [1] = 80, [2] = 60 }, skill = 200 })
+        function e:getObjType() return unlearned and 1 or 2 end
+        function e:hasSpell(id) assert(unlearned, 'a Trust has no list') return not unlearned[id] end
+        function e:getMainJob() return main end
+        function e:getMainLvl() return mlvl end
+        function e:getSubJob() return sub end
+        function e:getSubLvl() return slvl end
+        return e
+    end
+    local t = entity({ id = 71, hp = 32, maxhp = 1205 })
+    local function list(caster, arg)
+        local out = {}
+        for n = 1, 12 do out[#out + 1] = S.spell(caster, t, arg, n) ~= 0 and S.spell(caster, t, arg, n) or nil end
+        return table.concat(out, ' ')
+    end
+    local fit, all = S.arg(S.KIND.CUREFIT, 0), S.arg(S.KIND.CLEANSE, S.MASK_ALL)
+    check(list(healer(5, 75, 4, 37, {}), fit) == '4 3 2 1', '32 of 1205 HP, a Red Mage: Cure IV, not VI')
+    check(list(healer(3, 75, 4, 37, {}), fit) == '5 4 3 2 1', 'a White Mage 75: Cure V')
+    check(list(healer(3, 60, 4, 30, {}), fit) == '4 3 2 1', 'a White Mage 60: Cure IV')
+    check(list(healer(3, 75, 4, 37, { [5] = true }), fit) == '4 3 2 1', 'Cure V not learned: Cure IV')
+    check(list(healer(5, 75, 4, 37), fit) == '4 3 2 1', 'a Trust: by its level, no list is asked')
+    check(list(healer(1, 75, 3, 37, {}), fit) == '3 2 1', 'support job White Mage 37: Cure III')
+    check(list(healer(1, 75, 4, 37, {}), fit) == '', 'no healer: nothing')
+    t.effects = { [4] = true, [3] = true }
+    check(list(healer(3, 8, 4, 4, {}), all) == '14', 'Remove ailment without Paralyna: the next one it can, Poisona')
+    local sch = healer(20, 75, 5, 37, {})
+    check(list(sch, all) == '' and list(sch, fit) == '4 3 2 1', 'a Scholar without Addendum: White: cures only')
+    sch.effects[401] = true
+    check(list(sch, all) == '15 14', 'with it: Paralyna, Poisona')
+    GetSpell = nil
 end
 
 -- ---------------------------------------------------------------- preferred weapon skills
@@ -303,7 +377,7 @@ do
     check(gh:find('SQUAD_PICK          = 21,', 1, true) ~= nil, 'G_SELECT::SQUAD_PICK = 21')
     check(gc:find('return SquadPickSpell(resolvedTarget, action.select_arg);', 1, true) ~= nil
         and gc:find('luautils::callGlobal<uint32>("xi.squad.smartSpell", POwner, target, arg, n)', 1, true) ~= nil
-        and gc:find('Spells()->GetAvailable(static_cast<SpellID>(id))', 1, true) ~= nil,
+        and gc:find('Spells()->GetAvailable(static_cast<xi::Spell>(id))', 1, true) ~= nil,
         'the engine asks xi.squad.smartSpell for candidates and takes the first it can cast')
     local gl = readAll(ROOT .. '/scripts/globals/gambits.lua') or ''
     check(gl:find('SQUAD_PICK          = 21,', 1, true) ~= nil, 'gambits.lua: ai.s.SQUAD_PICK = 21')
@@ -335,8 +409,11 @@ do
         and cpp:find('PChar->SetLocalVar("SQUAD_WSP_REV", PChar->GetLocalVar("SQUAD_WSP_REV") + 1);', 1, true) ~= nil
         and cpp:find('::lua.set_function("SquadPreferWeaponSkillsChar"', 1, true) ~= nil,
         'SquadPreferWeaponSkills takes a character: the list on it, the counter up, the marker')
-    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"));', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
-        and cc:find('if (!listed.empty())', 1, true) ~= nil,
+    -- (2026-12-26, optional jobs) the list's counter is no longer the last thing the controller compares: a Scholar's
+    -- Addendum follows it (grimoire), so the line does not end there
+    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"), grimoire);', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
+        and cc:find('put(container.tp_skills, listed.empty() ? usable : listed);', 1, true) ~= nil
+        and cc:find('put(container.usable_skills, usable);', 1, true) ~= nil,
         'the character controller builds its weapon skills again when the list changes, the most preferred last, all of them when none is usable')
     local gmem = readAll(ROOT .. '/modules/custom/lua/gambits_member.lua') or ''
     check(gmem:find('P.apply(leader, member, M.memberId(member, leader), member:getMainJob())', 1, true) ~= nil,

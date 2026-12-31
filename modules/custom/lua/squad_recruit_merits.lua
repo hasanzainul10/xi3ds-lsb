@@ -16,6 +16,7 @@
 -- Exp or limit points (decided 2026-12-10): a recruit follows its owner's switch. While the owner is level 75 or more
 -- on its job (so it can use the switch), the recruit is put on the owner's choice at each pass. Needs BotMeritMode
 -- (bots.cpp, the recruits rebuild batch); without it a recruit earns limit points once its exp is full, as any player.
+-- (2026-12-15) While the owner is below 75, a recruit whose own job is 75 or more is put on limit points.
 --
 -- The launcher and the app (the game may be closed, the recruit away):
 --   * the SHEET: squad_recruit_merits_sheet.txt, written here whenever something changed. What they show.
@@ -34,7 +35,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('squad_recruit_merits')
+local m = {} -- (a plain table: this file overrides nothing, and a Module:new with no overrides logs "No overrides declared" as an error at every server start)
 
 xi = xi or {}
 xi.recruits = xi.recruits or {}
@@ -313,6 +314,14 @@ M.spend = function(bot, meritId, n, lower)
         return 0, tonumber(before.count) or 0, 'fight'
     end
 
+    -- (its merits are not its own now: a change would be saved with every merit at its maximum, or be undone)
+    local okI, id = pcall(bot.getID, bot)
+    if M.fullMerits() then
+        return 0, tonumber(before.count) or 0, 'full'
+    elseif okI and M.setting(id) then
+        return 0, tonumber(before.count) or 0, 'setting'
+    end
+
     local made, count = 0, tonumber(before.count) or 0
     for _ = 1, math.max(1, math.min(tonumber(n) or 1, M.MAX_STEP)) do
         local ok, now = pcall(bot.raiseMerit, bot, meritId, lower and true or nil)
@@ -349,8 +358,22 @@ end
 -- a recruited bot player's merits (it is a character of one world).
 M.IN_VAR     = '[RM]in' -- a recruit's local variable: 1 = it was brought to the record since it logged in
 M.CARRY_EVERY = 30      -- seconds between two full looks at a character whose merit points did not change
+-- (2026-12-22, Discord Kluze: FFXI-4001 at every log in) Each raise or lower saves the whole merit table (about 300
+-- queries, some 25 ms). Done in one go, a mate far from its record held the map server up until its watchdog ended it.
+-- So it is done a little at a time: all mates together get this much of one second.
+M.WORK_VAR   = '[RM]at'   -- a recruit's local variable: 1 = bringing it to the record began since it logged in
+M.FULL_VAR   = '[RM]full' -- ... 1 = it was in the world with Full merits on since it logged in (its merits are not its own)
+M.MATCH_MAX  = 15         -- raises and lowers in one second, at most
+M.MATCH_S    = 0.15       -- seconds of work in one second, at most (the one that passes it is finished)
 
+local matching = {} -- [bot id] = what is left to do until its character is as the record says (begin, bring)
 local base, lookedAt = {}, {} -- [bot id] = its character when the record was last brought in line: { points, m = { [merit id] = n } }
+
+-- the launcher's "Full merits" (map.FULL_MERITS)
+M.fullMerits = function()
+    local ok, v = pcall(function() return xi.settings.map.FULL_MERITS end)
+    return ok and (v == true or (tonumber(v) or 0) ~= 0)
+end
 
 local function snapshot(bot)
     local snap = { points = tonumber(bot:getMeritCount()) or 0, m = {} }
@@ -392,37 +415,140 @@ local function recordOf(owner, mate)
     return rec
 end
 
--- its character brought to the record: down first (that gives points back), then up. A merit this world will not
--- raise that far stays where the world allows; the record is not touched.
-local function bring(bot, rec)
-    local have = snapshot(bot).m
-    for merit, n in pairs(have) do
-        for _ = 1, n - (rec.m[merit] or 0) do
-            pcall(bot.raiseMerit, bot, merit, true)
-        end
-    end
-
-    for merit, want in pairs(rec.m) do
-        local count = math.min(have[merit] or 0, want)
-        while count < want do
-            pcall(bot.setMerits, bot, 250) -- (a raise costs merit points; what it really has is set below)
-            local ok, now = pcall(bot.raiseMerit, bot, merit)
-            now = ok and tonumber(now) or nil
-            if now == nil or now <= count then
-                break
-            end
-
-            count = now
-        end
-    end
-
-    pcall(bot.setMerits, bot, math.max(0, math.min(250, rec.points)))
-end
-
 local function add(owner, name, delta)
     if delta ~= 0 then
         owner:setCharVar(name, math.max(0, (tonumber(owner:getCharVar(name)) or 0) + delta))
     end
+end
+
+-- its character brought to the record, a little at each pass: down first (that gives its groups room), then up. A merit
+-- this world will not raise that far stays where the world allows; the record is not touched. What is left to do is kept
+-- in matching[bot id]. True when it is done.
+local budget = { t = nil, n = 0, s = 0 } -- what all mates together used of this second
+
+local wishWait = {} -- [bot id] = a whole launcher or app wish is waiting for the next second
+
+local function resetBudget(t)
+    if budget.t ~= t then
+        budget.t, budget.n, budget.s = t, 0, 0
+    end
+end
+
+local function begin(bot, owner, mate, rec)
+    local have, st = snapshot(bot).m, { owner = owner:getID(), mate = mate, points = math.max(0, math.min(250, rec.points)), todo = {} }
+    for merit, n in pairs(have) do
+        if n > (rec.m[merit] or 0) then
+            st.todo[#st.todo + 1] = { merit = merit, count = n, want = rec.m[merit] or 0, lower = true }
+        end
+    end
+
+    for merit, want in pairs(rec.m) do
+        if want > (have[merit] or 0) then
+            st.todo[#st.todo + 1] = { merit = merit, count = have[merit] or 0, want = want, lower = false }
+        end
+    end
+
+    table.sort(st.todo, function(a, b)
+        if a.lower ~= b.lower then
+            return a.lower
+        end
+
+        return a.merit < b.merit
+    end)
+    st.at = 1
+    pcall(bot.setMerits, bot, st.points)
+    st.points = tonumber(bot:getMeritCount()) or st.points
+    return st
+end
+
+-- a merit point it earned since the last pass goes to the record now (in a fight too: it may log out before the rest)
+local function earned(bot, owner, st)
+    local points = tonumber(bot:getMeritCount()) or st.points
+    add(owner, 'SQUAD_RMP_' .. st.mate, points - st.points)
+    st.points = points
+end
+
+local function bring(bot, owner, st, t)
+    earned(bot, owner, st)
+    resetBudget(t)
+
+    local okH, hp, mp = pcall(function() return bot:getHP(), bot:getMP() end)
+    local raised, changed = false, false
+    while st.todo[st.at] ~= nil and budget.n < M.MATCH_MAX and budget.s < M.MATCH_S do
+        local w, c0 = st.todo[st.at], os.clock()
+        if not w.lower then
+            pcall(bot.setMerits, bot, 250) -- (a raise costs merit points; what it really has is set below)
+            raised = true
+        end
+
+        local ok, now = pcall(bot.raiseMerit, bot, w.merit, w.lower or nil)
+        now = ok and tonumber(now) or nil
+        if now == nil or now < 0 or (w.lower and now >= w.count) or (not w.lower and now <= w.count) then
+            st.at = st.at + 1 -- (the server said no: its maximum, or its group is full. Not asked again.)
+        else
+            w.count, changed = now, true
+            budget.n = budget.n + 1
+            if w.count == w.want then
+                st.at = st.at + 1
+            end
+        end
+
+        budget.s = budget.s + math.max(0, os.clock() - c0)
+    end
+
+    if raised then
+        pcall(bot.setMerits, bot, st.points)
+    end
+
+    if changed and okH then -- (a raise fills its HP and MP: over many passes that would be free healing)
+        pcall(bot.setHP, bot, hp)
+        pcall(bot.setMP, bot, mp)
+    end
+
+    return st.todo[st.at] == nil
+end
+
+-- still being brought to its record
+M.setting = function(id)
+    return matching[id] ~= nil
+end
+
+-- ... and not waiting for a fight to end: squad_recruits.lua looks again in a second
+M.busy = function(id)
+    return wishWait[id] == true or (matching[id] ~= nil and not matching[id].wait)
+end
+
+-- Full merits on: every merit is at its maximum in memory only, so neither its merits nor the record's are touched.
+-- Only its merit points are kept in line. (It stays so until its next log in, when its merits are its own again.)
+local function carryPoints(id, bot, owner, mate)
+    local okL, seen = pcall(bot.getLocalVar, bot, M.FULL_VAR)
+    if not okL then
+        return
+    end
+
+    if seen ~= 1 or base[id] == nil or not base[id].full then
+        local rec = recordOf(owner, mate)
+        if rec == false then
+            return
+        end
+
+        if rec ~= nil and type(bot.setMerits) == 'function' then
+            pcall(bot.setMerits, bot, math.max(0, math.min(250, rec.points)))
+        end
+
+        base[id] = { points = tonumber(bot:getMeritCount()) or 0, m = {}, full = true, record = rec ~= nil }
+        matching[id] = nil
+        pcall(bot.setLocalVar, bot, M.FULL_VAR, 1)
+        pcall(bot.setLocalVar, bot, M.IN_VAR, 0)
+        return
+    end
+
+    local points = tonumber(bot:getMeritCount()) or base[id].points
+    if base[id].record then
+        add(owner, 'SQUAD_RMP_' .. mate, points - base[id].points)
+    end
+
+    base[id].points = points
 end
 
 -- each pass. True when its character was changed (its sheet is read again).
@@ -439,10 +565,26 @@ M.carry = function(id, bot, owner, e, t)
         return false
     end
 
-    if inNow ~= 1 or base[id] == nil then
+    local okF, full = pcall(bot.getLocalVar, bot, M.FULL_VAR)
+    if M.fullMerits() or (okF and full == 1) then
+        carryPoints(id, bot, owner, mate)
+        return false
+    end
+
+    if inNow ~= 1 or base[id] == nil or base[id].full then
         local okE, engaged = pcall(bot.isEngaged, bot)
-        if okE and engaged then
-            return false -- (a raise fills its HP and MP: never in a fight. Nothing is recorded until it is done.)
+        local okD, hp = pcall(bot.getHP, bot)
+        if (okE and engaged) or (okD and (tonumber(hp) or 1) <= 0) then
+            local st = matching[id]
+            local okW, begun = pcall(bot.getLocalVar, bot, M.WORK_VAR)
+            if st ~= nil then
+                st.wait = true
+                if okW and begun == 1 and st.owner == owner:getID() and st.mate == mate then
+                    earned(bot, owner, st)
+                end
+            end
+
+            return false -- (a raise fills its HP and MP: never in a fight, nor while it is knocked out)
         end
 
         local rec = recordOf(owner, mate)
@@ -455,8 +597,21 @@ M.carry = function(id, bot, owner, e, t)
                 return false -- (this map server cannot set merits: the character and the record are both left alone)
             end
 
-            bring(bot, rec)
+            local okW, begun = pcall(bot.getLocalVar, bot, M.WORK_VAR)
+            local st = matching[id]
+            if st == nil or not okW or begun ~= 1 or st.owner ~= owner:getID() or st.mate ~= mate then
+                st = begin(bot, owner, mate, rec)
+                matching[id] = st
+                pcall(bot.setLocalVar, bot, M.WORK_VAR, 1)
+            end
+
+            st.wait = nil
+            if not bring(bot, owner, st, t) then
+                return false -- (the rest at the next passes; its merits are not recorded until it is done)
+            end
         end
+
+        matching[id] = nil
 
         base[id], lookedAt[id] = snapshot(bot), t
         if rec == nil then
@@ -524,6 +679,15 @@ M.pass = function(id, bot, owner, e, t, inParty)
         if (BotMeritMode(id) and true or false) ~= want then
             BotMeritMode(id, want)
         end
+    elseif inParty and type(BotMeritMode) == 'function' then
+        -- (2026-12-15, Discord Albe: "level 49 with 4 level 75 squad members, they do not gain limit points"; Hurami:
+        -- fix it) an owner below 75 has no switch to follow. A mate whose own job is 75 or more plays at its owner's
+        -- level (levelLimit, like Level Sync) and can't level any further, so it earns limit points, as a 75 under
+        -- Level Sync does; the exp it would get is of no use to it. Back on the owner's choice once the owner is 75.
+        local okL, own = pcall(function() return bot:getJobLevel(bot:getMainJob()) end)
+        if okL and (tonumber(own) or 0) >= 75 and not BotMeritMode(id) then
+            BotMeritMode(id, true)
+        end
     end
 
     -- an enlisted mate's merits are its record's (M.carry): first its character to the record, then the wishes
@@ -540,14 +704,28 @@ M.pass = function(id, bot, owner, e, t, inParty)
         dirty = refresh(id, bot, e, t)
     end
 
+    resetBudget(t)
+    wishWait[id] = nil
     local last, wished = sheets[id].last or 0, false
     for _, w in ipairs(readWishes()) do
         if w.bot == id and w.id > last then
             local result, count = 'notyours', 0
             if w.owner == e.owner then
-                local made, now, why = M.spend(bot, w.merit, math.abs(w.delta), w.delta < 0)
-                if why == 'fight' then
-                    break -- (it waits for the fight to end; nothing is marked)
+                -- A wish has one result and one receipt. Leave it pending until it can run in full.
+                local steps = math.min(M.MAX_STEP, math.abs(w.delta))
+                if budget.n + steps > M.MATCH_MAX or budget.s >= M.MATCH_S then
+                    wishWait[id] = true
+                    break
+                end
+
+                local started = os.clock()
+                local made, now, why = M.spend(bot, w.merit, steps, w.delta < 0)
+                budget.s = budget.s + math.max(0, os.clock() - started)
+                budget.n = budget.n + math.max(1, made)
+                if why == 'fight' or why == 'setting' then
+                    break -- (it waits for the fight to end, or for its merits to be as its record says; nothing is marked)
+                elseif why == 'full' then
+                    why = 'refused' -- (the launcher and the app know this word)
                 end
 
                 count = now
@@ -564,7 +742,15 @@ M.pass = function(id, bot, owner, e, t, inParty)
         sheets[id].text = nil -- (written again below, with what the wishes changed)
     end
 
-    if wished or t - (readAt[id] or 0) >= M.READ_EVERY then
+    -- A job change replaces both job groups. Publish the current rows on
+    -- this pass, keeping the usual interval for unchanged recruits.
+    local sheet = sheets[id]
+    if
+        wished or
+        t - (readAt[id] or 0) >= M.READ_EVERY or
+        sheet.job ~= bot:getMainJob() or
+        sheet.level ~= bot:getMainLvl()
+    then
         if refresh(id, bot, e, t) then
             dirty = true
         end
@@ -581,7 +767,7 @@ end
 M.forget = function(id)
     load()
     readAt[id] = nil
-    base[id], lookedAt[id] = nil, nil
+    base[id], lookedAt[id], matching[id], wishWait[id] = nil, nil, nil, nil
     if sheets[id] ~= nil then
         sheets[id] = nil
         save()
@@ -656,6 +842,8 @@ local REASONS = {
     nomerit = 'this world has no such merit',
     nobuild = 'this map server cannot raise merits from a command (it needs a rebuild)',
     fight   = 'it is in a fight',
+    setting = 'its merits are still being set from its record, try again in a few minutes',
+    full    = 'Full merits is on, so every merit is at its maximum already',
     refused = 'not enough merit points, the merit is at its maximum, or its group is full',
     floor   = 'it has no upgrade left to lower',
 }
@@ -705,7 +893,7 @@ M.command = function(player, action, words)
 
     if not id then
         tell(player, args[1] == nil and 'Usage: !recruit merits <Name>   !recruit merit <Name> <merit> [n]   !recruit merit <Name> <merit> down [n]'
-            or string.format('You have no recruit called %s.', args[1]))
+            or string.format((type(R.plansOn) == 'function' and R.plansOn(player)) and 'You have no recruited squadmate called %s.' or 'You have no recruit called %s.', args[1]))
         return false
     end
 

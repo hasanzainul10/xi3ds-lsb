@@ -61,6 +61,11 @@ TEST_CASE("IsTank: the Gambits target Tank's rule")
     CHECK_FALSE(IsTank(16 + 2, true)); // a Paladin ticked as Melee only
     CHECK(IsTank(16, true));           // nothing ticked: by job
     CHECK_FALSE(IsTank(16, false));
+    CHECK(IsTank(33, false));         // Tank + Healer
+    CHECK(IsTank(47, false));         // all five roles
+    CHECK_FALSE(IsTank(32, true));    // Healer only
+    CHECK_FALSE(IsTank(49, false));   // outside the stored mask
+    CHECK(pickId({ member(1, false, true, 200), member(2, IsTank(33, false)) }) == 2);
 }
 
 TEST_CASE("Trick Attack: a tank receives it, wherever it stands")

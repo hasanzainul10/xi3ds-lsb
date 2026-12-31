@@ -459,12 +459,12 @@ describe('Squad player mechanics', function()
             local player = spawnPlayer(cfg)
             local mate   = spawnMate(player, cfg)
 
-            mate:useJobAbility(xi.ja.FIGHTERS_ROLL, mate)
+            mate:useJobAbility(xi.jobAbility.FIGHTERS_ROLL, mate)
             xi.test.world:tickEntity(mate)
             xi.test.world:skipTime(3)
             local fighters = mate:hasStatusEffect(xi.effect.FIGHTERS_ROLL)
 
-            mate:useJobAbility(xi.ja.CHAOS_ROLL, mate)
+            mate:useJobAbility(xi.jobAbility.CHAOS_ROLL, mate)
             xi.test.world:tickEntity(mate)
             xi.test.world:skipTime(3)
             local chaos = mate:hasStatusEffect(xi.effect.CHAOS_ROLL)
@@ -478,6 +478,7 @@ describe('Squad player mechanics', function()
 
         it('keeps the per-ability recast of an ordinary trust (Qultada)', function()
             local player = spawnPlayer({ job = xi.job.SMN, level = 75 })
+            xi.test.world:setSetting('main.ENABLE_TRUST_CASTING', 1)
             player:addSpell(xi.magic.spell.QULTADA)
             player.actions:useSpell(player, xi.magic.spell.QULTADA)
             xi.test.world:tickEntity(player)
@@ -493,10 +494,10 @@ describe('Squad player mechanics', function()
             assert(qultada, 'Qultada was not summoned')
             assert(not isSquadMate(qultada), 'an ordinary trust is reported as a squad mate')
 
-            qultada:useJobAbility(xi.ja.FIGHTERS_ROLL, qultada)
+            qultada:useJobAbility(xi.jobAbility.FIGHTERS_ROLL, qultada)
             xi.test.world:tickEntity(qultada)
             xi.test.world:skipTime(3)
-            qultada:useJobAbility(xi.ja.CHAOS_ROLL, qultada)
+            qultada:useJobAbility(xi.jobAbility.CHAOS_ROLL, qultada)
             xi.test.world:tickEntity(qultada)
             xi.test.world:skipTime(3)
 
@@ -563,7 +564,7 @@ describe('Squad player mechanics', function()
         end
 
         it('N5: Quick Draw uses the player charges (2) for a squad Corsair', function()
-            local cfg    = { job = xi.job.COR, level = 75 }
+            local cfg    = { job = xi.job.COR, level = 75, equip = { [xi.slot.RANGED] = xi.item.TRUMP_GUN, [xi.slot.AMMO] = xi.item.BULLET } }
             local player = spawnPlayer(cfg)
             local mate   = spawnMate(player, cfg)
             local mob    = player.entities:moveTo('Forest_Hare')
@@ -598,6 +599,8 @@ describe('Squad player mechanics', function()
             local squadEffect = mate:hasStatusEffect(xi.effect.BERSERK)
 
             local owner = spawnPlayer({ job = xi.job.SMN, level = 75 })
+            -- (2026-12-21) regular Trusts are off in XI: Forever Offline; this test needs one, so it turns casting on for itself
+            xi.test.world:setSetting('main.ENABLE_TRUST_CASTING', 1)
             owner:addSpell(xi.magic.spell.NAJI)
             owner.actions:useSpell(owner, xi.magic.spell.NAJI)
             xi.test.world:tickEntity(owner)
@@ -777,7 +780,7 @@ describe('Squad player mechanics', function()
 
             -- one rule only: Berserk (WAR sub job) while Chaos Roll is "on cooldown"
             mate:removeAllGambits()
-            mate:addGambit(ai.t.SELF, { ai.c.JA_ON_COOLDOWN, xi.ja.CHAOS_ROLL }, { ai.r.JA, ai.s.SPECIFIC, xi.ja.BERSERK })
+            mate:addGambit(ai.t.SELF, { ai.c.JA_ON_COOLDOWN, xi.jobAbility.CHAOS_ROLL }, { ai.r.JA, ai.s.SPECIFIC, xi.jobAbility.BERSERK })
 
             player:setCharVar('TrustEngageType', 1)
             mob:updateEnmity(player)
@@ -790,7 +793,7 @@ describe('Squad player mechanics', function()
 
             local beforeRoll = mate:hasStatusEffect(xi.effect.BERSERK)
 
-            useAbility(mate, xi.ja.FIGHTERS_ROLL, mate)
+            useAbility(mate, xi.jobAbility.FIGHTERS_ROLL, mate)
             for _ = 1, 8 do
                 xi.test.world:skipTime(1)
                 xi.test.world:tick()
@@ -805,7 +808,7 @@ describe('Squad player mechanics', function()
             assert(afterRoll, 'JA_ON_COOLDOWN Chaos Roll stayed false while the shared Phantom Roll recast ran')
         end)
 
-        it('N8: the squad Black Mage bonuses stay (MATT, MACC, magic haste)', function()
+        it('N8: the squad Black Mage has the same MATT, MACC and magic haste as a player', function()
             local cfg    = ratingCases[5]
             local player = spawnPlayer(cfg)
             local mate   = spawnMate(player, cfg)
@@ -814,12 +817,13 @@ describe('Squad player mechanics', function()
             {
                 playerMATT = player:getMod(xi.mod.MATT), squadMATT = mate:getMod(xi.mod.MATT),
                 playerMACC = player:getMod(xi.mod.MACC), squadMACC = mate:getMod(xi.mod.MACC),
-                squadHaste = mate:getMod(xi.mod.HASTE_MAGIC),
+                playerHaste = player:getMod(xi.mod.HASTE_MAGIC), squadHaste = mate:getMod(xi.mod.HASTE_MAGIC),
             }
-            report('N8|BLM50_bonus', values)
-            assert(values.squadMATT - values.playerMATT >= 5, 'the squad BLM Magic Attack bonus is gone')
-            assert(values.squadMACC - values.playerMACC >= 5, 'the squad BLM Magic Accuracy bonus is gone')
-            assert(values.squadHaste >= 1000, 'the squad BLM magic haste is gone')
+            -- The hidden squad bonus was removed when Gambits became the default.
+            report('N8|BLM50_parity', values)
+            assert(values.squadMATT == values.playerMATT, 'squad BLM Magic Attack differs')
+            assert(values.squadMACC == values.playerMACC, 'squad BLM Magic Accuracy differs')
+            assert(values.squadHaste == values.playerHaste, 'squad BLM magic haste differs')
         end)
     end)
 
@@ -830,6 +834,7 @@ describe('Squad player mechanics', function()
         for _, spell in ipairs({ xi.magic.spell.NAJI, xi.magic.spell.CURILLA, xi.magic.spell.NAJA_SALAHEEM, xi.magic.spell.AYAME, xi.magic.spell.KUPIPI }) do
             it('keep the trust ratings (trust spell ' .. spell .. ')', function()
                 local player = spawnPlayer({ job = xi.job.SMN, level = 75 })
+                xi.test.world:setSetting('main.ENABLE_TRUST_CASTING', 1)
                 player:addSpell(spell)
                 player.actions:useSpell(player, spell)
                 xi.test.world:tickEntity(player)

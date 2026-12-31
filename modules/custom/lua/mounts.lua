@@ -571,6 +571,28 @@ function M.rideLoop(player)
 end
 
 -----------------------------------
+-- (2026-12-18, Discord Hasuko: "rented a rental chocobo, expected squad to mount up as with /mount") The ride-along
+-- started only from /mount (xi.player.onPlayerMount, below) and from riding into a new area. A rental chocobo, a
+-- chocobo whistle and the chocobo companion give the Mounted effect without it, so the mates ran behind on foot. It
+-- starts from the effect itself now, however you got on (M.rideLoop runs once per player whoever starts it).
+-----------------------------------
+m:addOverride('xi.effects.mounted.onEffectGain', function(target, effect)
+    super(target, effect)
+
+    local ok, err = pcall(function()
+        if target ~= nil and target:isPC() and not isBot(target) then
+            target:timer(500, function(p)
+                pcall(M.rideLoop, p)
+            end)
+        end
+    end)
+
+    if not ok then
+        print('[mounts] ride along (effect): ' .. tostring(err))
+    end
+end)
+
+-----------------------------------
 -- switched off: only chocobos can be ridden (the mounts you have stay, for when it's on again)
 -----------------------------------
 m:addOverride('xi.player.onPlayerMount', function(player)

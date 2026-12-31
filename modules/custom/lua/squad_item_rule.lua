@@ -35,8 +35,21 @@ for itemId, info in pairs(juice.items) do
     U.BY_NAME[key(info.name)], U.NAME_OF[itemId] = itemId, key(info.name)
 end
 
+-- (Squadmates V2, 2026-12-12) any other usable item that can be unlocked for the squad, by its xi.item name
+-- (BOTTLE_OF_PSYCHOANIMA): a squad mate's body uses it (custom/v2/items.lua, gambits_member.lua); a Classic squad mate
+-- keeps the lists above (U.use answers 'unknown' for anything else)
 function U.itemId(name)
-    return U.BY_NAME[name]
+    local id = U.BY_NAME[name]
+    if id == nil then
+        local v2 = rawget(xi, 'v2')
+        local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+        local other = type(IT) == 'table' and IT.idOf(name) or nil
+        if other and IT.why(other) == nil then
+            id = other
+        end
+    end
+
+    return id
 end
 
 -- the names a rule may use, sorted (the editor's list: squad_rulesets.lua, gambits_squad.lua)
@@ -89,8 +102,6 @@ end
 
 -- Uses the item on the mate. true = used (gone from its stock), false + why.
 -- deps (tests only) = { script = function(itemId) -> table with onItemUse }
--- deps.user: the entity the item works on, when mob is a stand-in (gambits_member.lua M.useTraded: a squad mate's body answers
--- as its card through a Lua table, but the item's script and the juice need the real character)
 function U.use(mob, itemId, deps)
     deps = deps or {}
     local owner = mob:getMaster()
@@ -153,11 +164,10 @@ function U.use(mob, itemId, deps)
         owner:setCharVar(var, left)
     end
 
-    local user = deps.user or mob
     if med then
-        pcall(script.onItemUse, user)
+        pcall(script.onItemUse, mob)
     else
-        juice.applyEffect(user, drink)
+        juice.applyEffect(mob, drink)
     end
 
     mob:setLocalVar('SQUAD_ITEM_TOLD_' .. itemId, 0)

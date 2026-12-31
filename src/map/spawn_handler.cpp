@@ -86,6 +86,27 @@ auto spawnWindowOf(const CMobEntity* PMob) -> Maybe<SpawnWindow>
     return std::nullopt;
 }
 
+// (XI: Forever Offline) A lottery NM: a notorious monster that shares its spawn slot with its placeholders and has a
+// spawn chance there.
+auto isLotteryNotorious(CMobEntity* PMob) -> bool
+{
+    if ((PMob->m_Type & xi::MobType::Notorious) == xi::MobType::Normal)
+    {
+        return false;
+    }
+
+    const SpawnSlot* slot = PMob->GetSpawnSlot();
+    if (!slot)
+    {
+        return false;
+    }
+
+    return std::ranges::any_of(slot->GetEntries(), [PMob](const SpawnSlotEntry& entry)
+                               {
+                                   return entry.mob == PMob && entry.spawnChance > 0;
+                               });
+}
+
 } // namespace
 
 SpawnHandler::SpawnHandler(CZone* PZone)
@@ -125,7 +146,14 @@ void SpawnHandler::registerForRespawn(CMobEntity* PMob, const Maybe<timer::durat
     // (XI: Forever Offline, 2026-12-06, P, Syfin, Jaymz) main.MOB_RESPAWN_RATE: a regular monster's own respawn wait
     // times this (1 = the era, 0.5 = half; never under 30 seconds). Notorious monsters (main.NM_TIMED_RESPAWN), ones that
     // wait an hour or more, scripted spawns and a wait the game set on purpose (deaggro, scripts) keep theirs.
-    if (!respawnTime.has_value() && (PMob->m_Type & xi::MobType::Notorious) == xi::MobType::Normal &&
+    //
+    // (2026-12-24, Blastinrails: "nm phs in dungeon areas only repop when i reload the world ... other mobs repop quick")
+    // When a lottery NM dies, its spawn slot waits the NM's own respawn before a placeholder comes back. That is the
+    // placeholder's era wait (5 minutes in most areas, up to 16 in a dungeon), and it was left out here because the NM is
+    // notorious: with this setting turned down every monster was back in a minute or two except the placeholder after
+    // its NM. What comes back is a regular monster, so that wait follows this setting too, with the same floor. How
+    // soon the NM itself may win the slot again is the slot's cooldown (main.NM_LOTTERY_COOLDOWN), as before.
+    if (!respawnTime.has_value() && ((PMob->m_Type & xi::MobType::Notorious) == xi::MobType::Normal || isLotteryNotorious(PMob)) &&
         PMob->m_SpawnType != xi::SpawnType::Scripted && PMob->m_RespawnTime > 0s && PMob->m_RespawnTime < std::chrono::seconds(3600))
     {
         const float rate = settings::get<float>("main.MOB_RESPAWN_RATE");
@@ -133,6 +161,22 @@ void SpawnHandler::registerForRespawn(CMobEntity* PMob, const Maybe<timer::durat
         {
             const auto scaled = std::chrono::duration_cast<timer::duration>(std::chrono::duration<double>(timer::count_seconds(duration) * std::min(rate, 10.0f)));
             duration          = std::max<timer::duration>(scaled, std::chrono::seconds(30));
+        }
+    }
+
+    // (XI: Forever Offline, 2026-12-12, Sethy: Adaman Quadav kept its 20 minutes at "Timed NM wait" 0.05) A notorious
+    // monster whose wait comes from the zone data, with no script setting it, was reached by neither setting: the one
+    // above skips notorious monsters, and "Timed NM wait" (main.NM_TIMED_RESPAWN) was only applied where a script
+    // calls setRespawnTime. It is applied here for those: never under a minute, never to a lottery slot (the lottery
+    // settings cover those), never twice (m_RespawnSetByScript), and not to a wait the game set on purpose.
+    else if (!respawnTime.has_value() && (PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal &&
+             !PMob->m_RespawnSetByScript && PMob->GetSpawnSlot() == nullptr && PMob->m_RespawnTime > 0s)
+    {
+        const float rate = settings::get<float>("main.NM_TIMED_RESPAWN");
+        if (rate > 0.0f && rate != 1.0f)
+        {
+            const auto scaled = std::chrono::duration_cast<timer::duration>(std::chrono::duration<double>(timer::count_seconds(duration) * rate));
+            duration          = std::max<timer::duration>(scaled, std::chrono::seconds(60));
         }
     }
 

@@ -126,6 +126,16 @@ class CLuaStatusEffect;
 class CLuaTradeContainer;
 class CLuaZone;
 
+class ConflictInstance;
+class ConflictEntry;
+
+namespace conflict
+{
+
+class Timeline;
+
+}
+
 struct action_t;
 struct action_target_t;
 struct action_result_t;
@@ -228,6 +238,8 @@ auto GetContainerFilenamesList() -> std::vector<std::string>;
 // Lua script loading: read a file from disk into the Lua state, and look up the object it
 // returned. Loading happens once per (re)load; the lookup walks the live Lua state.
 //
+
+auto GetZoneScriptPath(std::string_view zoneName) -> std::string;
 
 void LoadLuaObjectFromFile(const std::string& filename, bool overwriteCurrentEntry = false);
 auto GetLuaObjectFromFilename(const std::string& filename) -> sol::table;
@@ -390,6 +402,8 @@ void SetTimeOffset(int32 offset); // Manipulate earth time forward or backward b
 void StartElevator(xi::Elevator elevatorID);
 auto GetElevatorState(xi::Elevator elevatorID) -> int16; // Reaches Lua as xi.elevatorState, or -1 when there is no such elevator.
 
+auto GetVoyageDeparture(xi::ZoneId zoneId) -> Maybe<uint32>; // When the leg under way left port. 0 between legs, nil if no leg crosses the zone.
+
 auto GetServerVariable(const std::string& name) -> int32;
 void SetServerVariable(const std::string& name, int32 value, const sol::object& expiry);
 auto GetVolatileServerVariable(const std::string& varName) -> int32;
@@ -419,6 +433,20 @@ void OnZoneOut(CCharEntity* PChar);
 void AfterZoneIn(CBaseEntity* PChar);
 void OnZoneInitialize(xi::ZoneId ZoneID);
 void OnZoneTick(CZone* PZone);
+
+// Conflict (Ballista) calls into the xi.conflict script table.
+using ShortGateBreach = xi::Flag<struct ShortGateBreachTag>;
+using HadGateBreach   = xi::Flag<struct HadGateBreachTag>;
+
+void ConflictSetup(ConflictInstance* instance);
+void ConflictCleanup(ConflictInstance* instance);
+void ConflictUpdateRookState(ConflictInstance* instance);
+auto ConflictGetRookIds(ConflictInstance* instance) -> std::vector<uint32>;
+auto ConflictDistributeInitialItems(CCharEntity* PChar) -> bool;
+void ConflictGameHint(CCharEntity* PChar);
+void ConflictReturnToCamp(CCharEntity* PChar);
+void OnConflictGateBreach(ConflictEntry* entry, conflict::Timeline* timeline, ShortGateBreach shortGateBreach, HadGateBreach alreadyHad);
+void OnConflictQuarry(CCharEntity* PChar);
 
 void OnTriggerAreaEnter(CCharEntity* PChar, const std::unique_ptr<ITriggerArea>& PTriggerArea); // when player enters a trigger area in a zone
 void OnTriggerAreaLeave(CCharEntity* PChar, const std::unique_ptr<ITriggerArea>& PTriggerArea); // when player leaves a trigger area in a zone
@@ -532,7 +560,7 @@ auto OnFishingCheck(CCharEntity* PChar, uint8 areaId) -> std::vector<uint32>;
 
 auto OnCanUseSpell(CBattleEntity* PChar, CSpell* Spell) -> bool; // triggers when CanUseSpell is invoked on spell.cpp for PCs only
 
-auto GetCachedInstanceScript(uint16 instanceId) -> sol::table;
+auto GetCachedInstanceScript(xi::ZoneId zoneId, const std::string& name) -> sol::table;
 
 void OnInstanceZoneIn(CCharEntity* PChar, CInstance* PInstance);
 void AfterInstanceRegister(CBaseEntity* PChar);                                // triggers after a character is registered and zoned into an instance (the first time)
@@ -563,6 +591,7 @@ auto GetFurthestValidPosition(CLuaBaseEntity* fromTarget, float distance, float 
 void OnPlayerDeath(CCharEntity* PChar);
 void OnPlayerLevelUp(CCharEntity* PChar);
 void OnPlayerLevelDown(CCharEntity* PChar);
+auto KeepsLevelOnFall(CCharEntity* PChar) -> bool; // XI: Forever Offline (2026-12-19)
 void OnPlayerMount(CCharEntity* PChar);
 void OnPlayerEmote(CCharEntity* PChar, xi::Emote emote);
 void OnPlayerVolunteer(CCharEntity* PChar, const std::string& text);
@@ -595,6 +624,8 @@ auto GetItemIDByName(const std::string& name) -> uint16;
 auto SendItemToDeliveryBox(const std::string& playerName, uint16 itemId, uint32 quantity, const std::string& senderText) -> SendToDBoxReturnCode;
 
 auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table) -> CBaseEntity*;
+
+auto GetNextBallistaInfo() -> sol::table;
 
 // Fishing Contest
 auto GetFishingContest() -> sol::table;

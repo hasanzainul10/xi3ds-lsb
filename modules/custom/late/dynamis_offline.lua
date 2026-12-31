@@ -143,8 +143,32 @@ m:addOverride('xi.dynamis.onStatueDeath', function(mob, player, optParams)
     return super(mob, player, forTheRun(optParams))
 end)
 
+-- (2026-12-18, Discord Birkin07: "Dynamis Beaucedine, Attestation Mob Dagourmarche left the mission KI ??? on the
+-- ground when he died") Phoenix's onBossDeath puts the area's win ??? where the monster fell, and it is the death
+-- handler of every monster its Dynamis module lists as a boss: the five attestation NMs of Beaucedine, the Animated
+-- weapons of Xarcabard, the dragons of Buburimu, three more in Qufim. Any of them left the ??? that gives the win key
+-- item and title, with the area's real boss still alive. Only the Mega Boss leaves it now; the others' deaths do
+-- everything else they did (the time they add, "this NM is dead", what waits for them).
+local MEGA_BOSS =
+{
+    Overlords_Tombstone = true, GuDha_Effigy = true, Tzee_Xicu_Idol = true, Goblin_Golem = true,     -- the four cities
+    Angra_Mainyu = true, Dynamis_Lord = true,                                                        -- Beaucedine, Xarcabard
+    Cirrate_Christelle = true, Apocalyptic_Beast = true, Antaeus = true,                             -- Valkurm, Buburimu, Qufim
+}
+
 m:addOverride('xi.dynamis.onBossDeath', function(mob, player, optParams)
-    return super(mob, player, forTheRun(optParams))
+    local params = forTheRun(optParams)
+    if MEGA_BOSS[mob:getName()] then
+        return super(mob, player, params)
+    end
+
+    -- (as Phoenix's handler: the killer's call only, once per monster)
+    if not params.isKiller or mob:getLocalVar('deathTriggered') == 1 then
+        return
+    end
+
+    mob:setLocalVar('deathTriggered', 1)
+    return xi.dynamis.onMobDeath(mob, player, params)
 end)
 
 -----------------------------------

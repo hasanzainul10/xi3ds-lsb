@@ -54,6 +54,36 @@ local playoutHandlers =
 -----------------------------------
 -- Global Functions
 -----------------------------------
+-- Both the trade window and the stable resolve cures first and preserve
+-- the selected order within a category. A tonic is always served alone.
+xi.chocoboRaising.mealOrder = function(offered)
+    local maxItemsEaten = 4
+    table.sort(offered, function(left, right)
+        local leftCategory  = xi.chocoboRaising.validFoods[left.id].category
+        local rightCategory = xi.chocoboRaising.validFoods[right.id].category
+
+        if leftCategory ~= rightCategory then
+            return leftCategory < rightCategory
+        end
+
+        return left.order < right.order
+    end)
+
+    local tradedItems = {}
+    for _, entry in ipairs(offered) do
+        if xi.chocoboRaising.validFoods[entry.id].alone then
+            tradedItems = { entry.id }
+            break
+        end
+
+        if #tradedItems < maxItemsEaten then
+            table.insert(tradedItems, entry.id)
+        end
+    end
+
+    return tradedItems
+end
+
 ---@param player CBaseEntity
 ---@param npc CBaseEntity
 ---@param trade CTradeContainer
@@ -119,7 +149,6 @@ xi.chocoboRaising.onTrade = function(player, npc, trade)
     end
 
     -- At most 4, cures then chocolixirs, stat items and food; a chocotonic alone; non-food is left.
-    local maxItemsEaten = 4
     local offered       = {}
 
     for slotId = 0, 7 do
@@ -134,29 +163,7 @@ xi.chocoboRaising.onTrade = function(player, npc, trade)
         end
     end
 
-    table.sort(offered, function(left, right)
-        local leftCategory  = xi.chocoboRaising.validFoods[left.id].category
-        local rightCategory = xi.chocoboRaising.validFoods[right.id].category
-
-        if leftCategory ~= rightCategory then
-            return leftCategory < rightCategory
-        end
-
-        return left.order < right.order
-    end)
-
-    local tradedItems = {}
-    for _, entry in ipairs(offered) do
-        if xi.chocoboRaising.validFoods[entry.id].alone then
-            tradedItems = { entry.id }
-            break
-        end
-
-        if #tradedItems < maxItemsEaten then
-            table.insert(tradedItems, entry.id)
-        end
-    end
-
+    local tradedItems = xi.chocoboRaising.mealOrder(offered)
     local eaten = {}
     for _, id in ipairs(tradedItems) do
         eaten[id] = (eaten[id] or 0) + 1
@@ -261,11 +268,17 @@ end
 ---@param player CBaseEntity
 ---@param csOffset integer
 ---@param chocoState ChocoboState
-xi.chocoboRaising.onRaisingEventPlayout = function(player, csOffset, chocoState)
+xi.chocoboRaising.playCareEffect = function(player, csOffset, chocoState)
     local handler = playoutHandlers[csOffset]
     if handler then
         handler(player, chocoState)
     end
+end
 
+---@param player CBaseEntity
+---@param csOffset integer
+---@param chocoState ChocoboState
+xi.chocoboRaising.onRaisingEventPlayout = function(player, csOffset, chocoState)
+    xi.chocoboRaising.playCareEffect(player, csOffset, chocoState)
     xi.chocoboRaising.updateChocoState(player, chocoState)
 end
