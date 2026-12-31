@@ -1,42 +1,82 @@
 # The modules of the 3DS offline server (XI_LITE), when CMake's
 # XI_MODULES_INIT names this file. The server reads it from the card under
-# the same name. It is init.txt without the world bots, crowds, bazaar
-# sellers, XI Trove, packet capture and the GM test NPCs, which are too big
-# for the 3DS's memory (squad and hardcore run without them), and without
-# phoenix_ac, a private submodule the kit never checks out. Recruits are
-# left out too, as they are world bot players, and so are Craftzilla (the
-# crafting window's recipe table alone takes 4 MB) and the out-of-era
-# weddings. custom/late is listed file by file to leave out Craftzilla.
-# Dynamis is left out as well: with it, the server runs out of memory
-# loading the mobs of a field zone.
+# the same name. It is init.txt without what is too big for the 3DS's memory
+# or needs the PC: the world bots and their recruits, crowds, bazaar
+# sellers, XI Trove, packet capture, the GM test NPCs, Craftzilla (its
+# recipe table alone takes 4 MB), Dynamis (the server runs out of memory
+# loading a field zone's mobs with it), Pankration, the Ballista and Brenner
+# matches (played with bots), alliances (off in the kit too), StinkShell and
+# the companion app's bridges. phoenix_ac is a private submodule the kit
+# never checks out, and the weddings are out of era. custom/late is listed
+# file by file to leave some of it out.
+
+# YAML - ORDER MATTERS, keep above every other line since any phoenix/* or era/* line also enables that module's data folder
 era/data
 phoenix/data
-era/data/wotg
 era/data/rov
 era/data/soa
+era/data/abyssea
+# Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
+era/data/abyssea/pieujes_decision
+era/data/wotg
+
+# WotG-era notorious monsters in older areas (Nov 2009): a data patch that loads them while ENABLE_WOTG is off
+# (modules/custom/tools/wotg_nms_list.txt). Off by default; the launcher's Rules > Expansions switch uncomments it
+# and sets main.ENABLE_WOTG_NMS for their recipes (custom/sql/wotg_nms_recipes.sql).
+# custom/data/wotg_nms
+# Optional jobs (2026-12-25): Scholar and Dancer (main.ENABLE_SCH_DNC), Geomancer and Rune Fencer (main.ENABLE_GEO_RUN).
+# The patch only moves their abilities, traits and spells to content tags of their own, so it is always listed: with
+# both settings 0 nothing of the four jobs loads, as before.
+custom/data/optional_jobs
+# their level 75 gear (Geomancer's and Rune Fencer's artifact, +1 and relic armour; modules/custom/tools/gen_optional_jobs_gear.py)
+custom/sql/optional_jobs_gear.sql
+
+# Sql
 phoenix/sql
 era/sql/rov
 era/sql/abyssea
 era/sql/soa
-era/sql/wotg
+
+# CPP
 custom/cpp/ah_pagination.cpp
+
+# Lua
 custom/lua/garrison_placeholder_data.lua
 custom/lua/quest_workarounds.lua
 custom/lua/claim_shield.lua
 custom/lua/moghouse_exit_homepoint.lua
 era/lua
+
+# Phoenix modules
 phoenix/cpp
 phoenix/lua
+
+# phoenix_ac is Phoenix's own staff module, an empty folder in this project: listed, it is three errors at every start.
+# phoenix_ac/cpp
+# phoenix_ac/lua
+# phoenix_ac/sql
+
+# Dynamis
+
+# Squad mates
 custom/cpp/squad.cpp
+# Hardcore modes (Iron / Steel / Silver): auction house, trade, delivery and party rules (rules and rates: custom/late/hardcore.lua)
 custom/cpp/hardcore.cpp
+# Hardcore cosmetic wardrobe: Mog Wardrobe 8 for costumes only, open from the start with classic bags (Lua half: custom/late/hardcore_wardrobe.lua)
 custom/cpp/hardcore_wardrobe.cpp
+# !deliverybox: the whole delivery box into the inventory at once (Quaiton, 2026-11-26)
 custom/cpp/delivery_take.cpp
 custom/lua/delivery_take.lua
 custom/lua/squad.lua
+# (2026-12-05, VirtualReality's squad gear lab) item details from memory, and !squadown: the owned set and the kept stat sheet for the Squads menu (servermenu squadkeep.lua)
 custom/lua/squad_owned.lua
+# Party chat commands (thin squad.cpp: the chat decisions are in this file; it needs the rebuilt map server)
 custom/lua/squad_logic.lua
+# Job ability rules for party chat commands (thin squad.cpp step 2: the rules are squad_ability_rules.lua, called from this file)
 custom/lua/sq_logic.lua
+# Fixes for the party chat requests (one answer, no double casts, honest failures, ...). Each is switched off by !sqreq off
 custom/lua/squad_requests.lua
+# Revamped hook points: empty placeholder files (REVAMPED_STUB), they do nothing. Add-ons replace them. See docs/REVAMPED-HOOKS.md
 custom/lua/xk_profiles.lua
 custom/lua/xk_uses.lua
 custom/lua/xk_translate.lua
@@ -73,43 +113,117 @@ custom/lua/sq_profile.lua
 custom/lua/sq_gate.lua
 custom/lua/squad_space.lua
 custom/lua/squad_chain.lua
+# Gambits v2: the in-game Squad Rule Set editor's server side (!gsq, GambitsV2 addon); needs custom/lua/squad.lua above
 custom/lua/gambits_squad.lua
+# Unified gambits (2026-12-05): !gambits, the squad mates' gambit engine for your own character (gambits_member.lua: shared with bots)
 custom/lua/gambits_player.lua
+# Jon Tanta (2026-11-21): training dummies (off unless switched on), !idle, Actions ON/OFF, Bard walking
 custom/lua/squad_sandbox.lua
+# (2026-11-30, Tetsu) squad mates wait while you ride a mount and come back when you get off (!squad mount on | off)
 custom/lua/squad_mount.lua
 custom/lua/squad_idle.lua
+custom/lua/squad_town.lua
 custom/lua/squad_actions.lua
 custom/lua/squad_bard_walk.lua
+# (2026-12-03, from Levi Masterson's squad_puppet.lua) a squad Puppetmaster's own automaton: frame, head, attachments,
+# maneuvers (!squad puppet; the Squads menu's Automaton view). Needs custom/lua/squad.lua above
 custom/lua/squad_puppet.lua
+# (2026-12-03) Cipher looks: a squad mate drawn as a story character of its own race (Lion, Zeid, Shantotto, ...). The
+# Ciphers come from battlefields, NMs, quests, missions and Ventures; trade one to a mate (!squad cipher; the Squads
+# menu's Gear view, Look). Needs custom/lua/squad.lua above; the look itself needs the rebuilt map server (squad.cpp)
 custom/lua/squad_ciphers.lua
 custom/sql/squad.sql
+
+# Fast travel
+# fast travel moved to custom/late (end of this file) so its Survival Guide override loads last
+
+# Fields/Grounds of Valor without Field Support or prowess buffs
 custom/lua/fov_no_buffs.lua
+
+# Casket changes
 custom/lua/casket_tweaks.lua
 custom/lua/extra_caskets.lua
 custom/lua/era_automaton.lua
+# Survival Guides carry their own name (the era name lists show a neighbour's: "Summoner"; Syfin, 2026-11-26)
 custom/lua/survival_guide_names.lua
 custom/lua/gambit_status.lua
+
+# Era experience tables
 custom/lua/era_exp.lua
+# Era Aquaveil (2026-12-18): a flat 25% cut in spell interruption for the whole duration, not one blocked interruption (needs the rebuilt map server)
+custom/lua/era_aquaveil.lua
+
+# Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
+
+# Seasonal events switch: by date / always on / off (launcher, CONFIG > Rates; writes custom/lua/events_config.lua)
 custom/lua/events_mode.lua
+
+# Horro's Visit: the Dragon Quest X slime event (dates in the file, or the Seasonal events switch)
 custom/lua/horros_visit.lua
+
+# Starlight Celebration things to do (ported from AirSkyBoat): presents, greetings, Goblin Merrymakers, Boot Camp, token and vendor moogles
 custom/lua/starlight_smilebringers.lua
+
+# Doll Festival (Feb 23 - Mar 14): festival moogles and rice cakes, decorations, the 2007 delivery (!dollpeek checks the decorations)
 custom/lua/doll_festival.lua
+
+# (2026-12-23, Hurami: "replace our New Year event with Phoenix's") Phoenix's 2007 New Year event runs instead
+# (modules/phoenix/lua/events/new_year_2007.lua, loaded with phoenix/lua; custom/late/new_year_phoenix.lua gives it the
+# launcher's switches and !newyear). Our own New Year, kept here switched off:
+# New Year (Dec 31 - Jan 15): the year's zodiac family, built in phases (!newyear shows it, the launcher's New Year switch)
+# custom/lua/new_year.lua
+# New Year phase 1: the year's lucky creature family walks each of the 25 field zones; trade it anything (!newyear where)
+# custom/lua/new_year_creatures.lua
+# New Year phase 2: a New Year's Gift to Jeanparmand, Bunta or Pyru-Copyru for a Battledore; Dilauriome's Hoary Spire
+# custom/lua/new_year_gifts.lua
+# New Year phase 3: the Tenshodo card hunt (Overturned Soil, Goblin Riders, card moogles in the three nations; !newyear soil)
+# custom/lua/new_year_cards.lua
+# New Year phase 4: the towns (New Year stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah's cowbells)
+# custom/lua/new_year_towns.lua
+# New Year phase 5: town talk, squad mates, bot players, the chat AIs and a New Year's Day package
+# custom/lua/new_year_world.lua
+# New Year phase 6: the Snake's tokens and the town decorations (!newyear peek)
+# custom/lua/new_year_extras.lua
+
+# Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
+
+# Goblin Tailor: any race
 custom/lua/rse.lua
+
+# Artifact quests: a party mate's job counts
 custom/lua/af_party.lua
 custom/lua/no_voidwatch.lua
+
+# Crystal Boy: Gobbiebag quests give the Crystal Boy and cartridges (+ GM !cbfame)
 custom/lua/crystalboy_quests.lua
+# Duel Recollection (8110): a one-time thank-you copy in the delivery box of every character that already exists
+custom/lua/duel_recollection_gift.lua
+
+# Tetra Master: card matches against the computer (!tm; the tetramaster addon draws the board). Art: Nalfey
 custom/lua/tetramaster.lua
+
+# Casino Dealer: NPCs in the 3 starting cities and Lower Jeuno; trade gil, roll against the dealer, win and your gil is doubled
 custom/lua/casino_dealer.lua
+
+# Crystal Boy items
 custom/sql/crystalboy_items.sql
 custom/sql/casket_costume_models.sql
+
+# Forever Beta Shirt (item 25725): own look (model 399), Chariot Band exp bonus, 5 charges, no recharge
 custom/sql/forever_beta_shirt.sql
 custom/lua/forever_beta_shirt.lua
 custom/lua/chocobo_egg_gift.lua
+# Anniversary Ring for every character that has none (Dec 13 2026), once, by delivery box
+custom/lua/anniversary_ring_gift.lua
+# Chocobo Companion: your chocobo follows you, talk to it to ride (Dallan's idea, on Phoenix Chocobo Raising)
 custom/lua/chocobo_companion.lua
+# Mounts: retail /mount with every mount earned in classic content (drops, milestones, battlefields); !mounts
 custom/lua/mounts.lua
+# Wyvern names and colours: Fouvia in Norg for every job and for squad wyverns; colours unlock by weather (C++: petutils.cpp applyWyvernLook)
 custom/lua/wyvern_looks.lua
+# Chocobo Raising pace: launcher Rules > Travel (0 = the era, a real day a raising day)
 custom/lua/chocobo_raising_pace.lua
 custom/sql/forever_patch.sql
 custom/lua/forever_patch.lua
@@ -117,35 +231,111 @@ custom/sql/forever_jeans.sql
 custom/lua/forever_jeans.lua
 custom/sql/forever_gloves.sql
 custom/lua/forever_gloves.lua
+# Forever Whistle (23875): the beta mount whistle, 15 charges (game files: FFXISOLO\forever_whistle.py)
 custom/sql/forever_whistle.sql
 custom/lua/forever_whistle.lua
+# Skateboard: mount 51 (the game's 50), key item 3122; towns and dungeons too; /jump = ollie (game files: FFXISOLO\forever_skateboard.py)
 custom/lua/skateboard.lua
+# Forever Ring: Kupofried's Ring as the Forever Ring (+67%, 24 h, 8000, 3 charges, never recharged)
 custom/lua/forever_ring.lua
+# The tutorial (Alaune / Gulldago / Selele) our way: no Records of Eminence or Trust steps, the Forever Ring at the end
 custom/lua/tutorial_forever.lua
 custom/lua/psoxja_caps.lua
+# Stringcutter (23030) and Carbuncle's Crescent (23031): standalone weapons, the game files from the kit's weapons/ (launcher)
 custom/sql/hurami_standalone_weapons.sql
+# Ferrywake (23032): bamboo fishing polearm, a Ventures find; ForeverPole (23033): purple fishing polearm, Fishing +1, free fishing image support
 custom/sql/hurami_ferrywake.sql
 custom/sql/foreverpole.sql
 custom/lua/foreverpole.lua
+# FOXI Polo (25723): the Worker Tunica's stats at level 1; a Ventures find and in every squad (game files: FFXISOLO\polo)
 custom/sql/foxi_polo.sql
+# Shelved gear comes off every squad (the FOXI Polo, 2026-11-29)
 custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
+# WotG-era NM recipes: tagged WOTG_NMS, so main.ENABLE_WOTG_NMS (launcher, Rules > Expansions) opens them
+custom/sql/wotg_nms_recipes.sql
+# Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
+# Cosmetic pieces get the stats their item text promises: DEF, Poroggo Coat +1's rain bonus and a few more (2026-12-17)
+custom/sql/cosmetic_item_stats.sql
+# 44 weapons below level 75 whose added effect did nothing (2026-12-12): the SQL marks them, the Lua has the effects
+custom/sql/weapon_added_effects.sql
+custom/lua/weapon_added_effects.lua
+
+# Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
+# AFK bazaars by the Auction House (1-4 per town, new every day), the collector and the crafter in Lower Jeuno
+
+# XITrove: account-wide item storage (M1 server backend). Off unless main.XITROVE_ENABLED = true; the tables are
+# kept (never dropped) when it is off. xitrove.cpp needs a rebuild.
+# XITrove M2: the !trove chat command the XITrove addon talks to (Lua only; it calls the C++ module above)
+
+# Bot players (step 4): real characters with no game window (bots.cpp needs a rebuild)
+
+# Squadmates V2 (2026-12-11, step 2): V2's own folder is custom/v2. Bot code reaches the squad's shared party services
+# only through xi.v2.party (custom/v2/party.lua, loaded by the bot files with require, so it is not listed here);
+# V1's closed parts are listed in custom/v1_closed.txt
+# Bot players, "Live" (bot-live handoff): these extend the bot modules above through their public tables (L.extend in
+# bots_live.lua, which holds the feature switches). bot_job_request.lua first: it provides xi.botJob for job talk.
+# Recruits (stage 1): a bot player you own, in the Squads menu while it is away too (!recruit). Needs custom/lua/bots.lua above;
+# bots_life.lua asks it who is a recruit
+# Squadmates V2 (2026-12-11): who is whose is kept in the database (table squad_body), not in a file; squad_recruits.lua
+# reads the old file once. The .cpp needs a rebuilt map server (an older one: the file is used, as before)
 custom/cpp/squad_body.cpp
 custom/sql/squad_body.sql
+# (2026-12-19) your invited bot players stay in your party over a log out or a restart (char vars [Keep]Bot1-5); needs custom/lua/bots.lua above
+# (2026-12-15) XIFO app: change your gear and your squad mates' gear from the Me tab; the game carries it out (needs custom/lua/squad.lua above)
+# Gambits in the XIFO app (2026-12-18): the lines of the app's Gambits page reach gambits_squad.lua and squad.lua through this
+# (the same code a typed line reaches); needs custom/lua/gambits_squad.lua and custom/lua/squad.lua above
+# Paired XIFO stable. Uses the server raising rules and the active raising pace.
+# Squadmates V2 step 3 (2026-12-11): the body. Its exp is paid into its squad row by the squad's rules (custom/v2/body.lua,
+# after custom/lua/squad.lua above); what a perk gives is laid over in memory, never written (v2_body.cpp: a rebuilt map
+# server; an older one writes as before)
 custom/cpp/v2_body.cpp
 custom/v2/body.lua
+# Squadmates V2 step 5b (2026-12-11): the perk "Resting: fast" (after the era's healing tick, which it calls first)
 custom/v2/rest.lua
+# Squadmates V2 (2026-12-11, Gambits on bot bodies B): a squad mate's WS gear set worn by its body (the gambit engine calls it)
 custom/v2/wsset.lua
+# Squadmates V2 (2026-12-16, Discord Yurial): "Best" weapon skill by estimated damage; the gambit engine asks it when a bot's
+# weapon skill list is built (custom/lua/squad_ws_data.lua is read with require, not listed)
+custom/v2/wsrank.lua
+# Squadmates V2 (2026-12-12): every usable item can be unlocked for the squad by trading one (custom/v2/items.lua; after the
+# bot files above: it wraps xi.bots.onGift for a squad mate's body, and the Ex trade needs the rebuilt map server)
+custom/v2/items.lua
+# Alliances (2026-12-13): up to three parties of squadmates and bots under one player. alliance.lua holds the shared state
+# (xi.alliance) and loads first; the others use it. After the bot and recruit files above; all Lua, no rebuild for these lines
+# the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)
+# An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
+# Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.
 custom/lua/squad_reload.lua
+
+# Weddings (2009 wedding service, out of era on purpose; ported from KiplingFFXI). Dev launcher: Era > Out-of-era content
+
+# Pankration (Sept 2007, in era): The Colosseum's Pit (modules/pankration/README.md). Launcher: Rules > Expansions
+
+# Ballista and Brenner (2026-12-21): !pvp, matches against bot players that real players can join, scheduled matches
+# on the hub, and the points shops (modules/ballista/README.md).
+# Needs custom/lua/bots.lua above and the match engine (scripts/globals/conflict). The order matters.
+
+# Besieged and the Astral Candescence (Ranyxia). Includes zone data, battlefield SQL and the region map.
+besieged/cpp/besieged_map.cpp
+besieged/sql/candescence.sql
+besieged/lua/besieged.lua
+
+# Loaded LAST: overrides here win over the era/phoenix folders above (fast travel, always on)
 custom/late/assault_rate.lua
+custom/late/beadeaux_squad_curse.lua
+custom/late/beastmen_kings_respawn.lua
 custom/late/betagifts.lua
+custom/late/call_timer_town.lua
+custom/late/casket_take_all.lua
 custom/late/clock_guard.lua
 custom/late/comforts.lua
 custom/late/conquest_own_first.lua
 custom/late/coop.lua
 custom/late/corsair_roll_orphans.lua
+custom/late/crafting_torques.lua
 custom/late/door_keys.lua
 custom/late/drop_subjob.lua
 custom/late/exp_band.lua
@@ -159,7 +349,12 @@ custom/late/guild_all_contracts.lua
 custom/late/hardcore.lua
 custom/late/hardcore_quest_scrolls.lua
 custom/late/hardcore_wardrobe.lua
+custom/late/helm_areas.lua
+custom/late/helm_remedy.lua
+custom/late/helm_shop.lua
+custom/late/helm_skills.lua
 custom/late/help_command.lua
+custom/late/instance_squad_mates.lua
 custom/late/land_kings.lua
 custom/late/level_cap_fix.lua
 custom/late/level_sync_penalty_offline.lua
@@ -167,10 +362,20 @@ custom/late/merits_command.lua
 custom/late/mhaura_parchment.lua
 custom/late/mission_extras.lua
 custom/late/mob_info.lua
+custom/late/mog_locker_fee.lua
 custom/late/moghouse_exits.lua
+custom/late/new_year_phoenix.lua
 custom/late/nm_timers.lua
 custom/late/npc_sell_rate.lua
 custom/late/op_warp_jeuno.lua
+custom/late/optional_jobs_af.lua
+custom/late/optional_jobs_limbus.lua
+custom/late/optional_jobs_relic.lua
+custom/late/optional_jobs_relic_weapon.lua
+custom/late/optional_jobs_unlock.lua
+custom/late/ported_quests.lua
+custom/late/ps2_menu.lua
+custom/late/pup_harlequin.lua
 custom/late/quest_waits.lua
 custom/late/quested_weaponskills.lua
 custom/late/regime_era_pages.lua

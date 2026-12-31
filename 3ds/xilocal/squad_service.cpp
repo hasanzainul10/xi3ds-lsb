@@ -87,15 +87,20 @@ constexpr int            VERSION = 1;
 constexpr int    MIN_APP  = 1;
 constexpr size_t MAX_LINE = 4096;
 
-constexpr std::array<const char*, 18> JOBS = { "WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST",
-                                               "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU", "COR", "PUP" };
+constexpr std::array<const char*, 22> JOBS = { "WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK",
+                                               "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU",
+                                               "COR", "PUP", "DNC", "SCH", "GEO", "RUN" };
+// The optional jobs, each pair open only while its switch in main.lua is on.
+constexpr int FIRST_OPTIONAL_JOB = 19;
 // char_jobs' columns, in job order.
 constexpr std::array<const char*, 22> JOB_COLUMNS = { "war", "mnk", "whm", "blm", "rdm", "thf", "pld", "drk",
                                                       "bst", "brd", "rng", "sam", "nin", "drg", "smn", "blu",
                                                       "cor", "pup", "dnc", "sch", "geo", "run" };
 constexpr std::array<const char*, 5> ROLES = { "auto", "tank", "damage", "healer", "support" };
 constexpr std::array<const char*, 3> MODES = { "balanced", "aggressive", "conserve" };
-constexpr std::array<const char*, 5> HC_MODES = { "", "Iron", "Steel", "Silver", "Randomized" };
+// By [HC]Mode: 5 is not a mode, 6 is Era.
+constexpr std::array<const char*, 7> HC_MODES = { "", "Iron", "Steel", "Silver", "Randomized", "", "Era" };
+constexpr int                        HC_ERA   = 6;
 constexpr std::array<const char*, 9> RACES = { "", "Hume", "Hume", "Elvaan", "Elvaan", "Tarutaru", "Tarutaru", "Mithra", "Galka" };
 constexpr std::array<const char*, 3> NATIONS = { "San d'Oria", "Bastok", "Windurst" };
 constexpr std::array<std::array<int, 3>, 3> START_ZONES = { { { 230, 231, 232 }, { 234, 235, 236 }, { 238, 240, 241 } } };
@@ -297,6 +302,15 @@ auto unlockedMask(unsigned charid) -> unsigned
     return rset && rset->next() ? rset->getOrDefault<unsigned>("unlocked", 0) : 0;
 }
 
+auto optionalJobOpen(int job) -> bool
+{
+    if (job < FIRST_OPTIONAL_JOB)
+    {
+        return true;
+    }
+    return settings::get<bool>(job <= 20 ? "main.ENABLE_SCH_DNC" : "main.ENABLE_GEO_RUN");
+}
+
 // WAR to THF from the start; the rest once unlocked on the character.
 auto unlockedJobs(unsigned charid) -> std::set<int>
 {
@@ -304,7 +318,7 @@ auto unlockedJobs(unsigned charid) -> std::set<int>
     const unsigned mask = unlockedMask(charid);
     for (int job = 7; job <= static_cast<int>(JOBS.size()); ++job)
     {
-        if (mask >> job & 1)
+        if (mask >> job & 1 && optionalJobOpen(job))
         {
             jobs.insert(job);
         }
@@ -510,6 +524,24 @@ auto jobOf(const json& req, const char* key) -> int
     return job;
 }
 
+// No two of a character's mates share a name, whatever its case.
+void requireFreeName(unsigned charid, const std::string& name, unsigned besides = 0)
+{
+    const auto fold = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
+        return text;
+    };
+    const auto rset = db::preparedStmt("SELECT id, name FROM squad_mate WHERE charid = ?", charid);
+    while (rset && rset->next())
+    {
+        const auto other = rset->get<std::string>("name");
+        if (fold(other) == fold(name) && rset->get<unsigned>("id") != besides)
+        {
+            throw Refused("You already have a squadmate named " + other + ". Pick another name.");
+        }
+    }
+}
+
 void setJobLevel(unsigned mate, int job, int level)
 {
     db::preparedStmt("REPLACE INTO squad_job (squad_id, job, level, exp) VALUES (?, ?, ?, 0)",
@@ -531,6 +563,7 @@ void newMate(unsigned charid, const json& req)
     }
     const auto name = mateName(req);
     requireUnlocked(charid, { job });
+    requireFreeName(charid, name);
 
     std::set<int> taken;
     const auto    rset = db::preparedStmt("SELECT slot FROM squad_mate WHERE charid = ?", charid);
@@ -547,9 +580,11 @@ void newMate(unsigned charid, const json& req)
     {
         throw Refused("Your squad is full (" + std::to_string(MAX_SLOTS) + "). Delete one first.");
     }
+    // A new mate is of its player's nation.
+    const auto nation = db::preparedStmt("SELECT nation FROM chars WHERE charid = ?", charid);
     db::preparedStmt("INSERT INTO squad_mate (charid, slot, name, race, face, nation, mjob, sjob, template) "
-                     "VALUES (?, ?, ?, 1, 0, 0, ?, 0, 0)",
-                     charid, slot, name, job);
+                     "VALUES (?, ?, ?, 1, 0, ?, ?, 0, 0)",
+                     charid, slot, name, nation && nation->next() ? nation->getOrDefault<int>("nation", 0) : 0, job);
     const auto made = db::preparedStmt("SELECT id FROM squad_mate WHERE charid = ? AND slot = ?", charid, slot);
     if (!made || !made->next())
     {
@@ -654,7 +689,9 @@ auto doMate(unsigned charid, const std::string& what, const json& req) -> json
     }
     else if (what == "mate_rename")
     {
-        db::preparedStmt("UPDATE squad_mate SET name = ? WHERE id = ?", mateName(req), mate);
+        const auto name = mateName(req);
+        requireFreeName(charid, name, mate);
+        db::preparedStmt("UPDATE squad_mate SET name = ? WHERE id = ?", name, mate);
     }
     else if (what == "mate_jobs")
     {
@@ -679,12 +716,14 @@ struct Pending
     std::string name;
     int         mode  = 0;
     bool        perma = false;
+    bool        plus  = false;
 };
 
 // The pending list, from the file hardcore.lua reads.
 auto readPending() -> std::vector<Pending>
 {
-    static const std::regex entry(R"re(\{\s*name\s*=\s*"([A-Za-z]+)"\s*,\s*mode\s*=\s*(\d)(\s*,\s*perma\s*=\s*1)?)re");
+    static const std::regex entry(
+        R"re(\{\s*name\s*=\s*"([A-Za-z]+)"\s*,\s*mode\s*=\s*(\d)(\s*,\s*perma\s*=\s*1)?(\s*,\s*plus\s*=\s*1)?)re");
 
     std::vector<Pending> out;
     std::ifstream        file(PENDING_FILE);
@@ -693,7 +732,7 @@ auto readPending() -> std::vector<Pending>
     const auto body = text.str();
     for (auto it = std::sregex_iterator(body.begin(), body.end(), entry); it != std::sregex_iterator(); ++it)
     {
-        out.push_back({ (*it)[1].str(), std::stoi((*it)[2].str()), (*it)[3].matched });
+        out.push_back({ (*it)[1].str(), std::stoi((*it)[2].str()), (*it)[3].matched, (*it)[4].matched });
     }
     return out;
 }
@@ -707,17 +746,17 @@ void writePending(const std::vector<Pending>& list)
     for (size_t i = 0; i < list.size(); ++i)
     {
         file << (i ? ", " : "") << "{ name = \"" << list[i].name << "\", mode = " << list[i].mode
-             << (list[i].perma ? ", perma = 1" : "") << " }";
+             << (list[i].perma ? ", perma = 1" : "") << (list[i].plus ? ", plus = 1" : "") << " }";
     }
     file << " }\n";
 }
 
-void addPending(const std::string& name, int mode, bool perma)
+void addPending(const std::string& name, int mode, bool perma, bool plus = false)
 {
     auto list = readPending();
     std::erase_if(list, [&](const Pending& p)
                   { return lowered(p.name) == lowered(name); });
-    list.push_back({ name, mode, perma && mode == 4 });
+    list.push_back({ name, mode, perma && mode == 4, plus && mode == HC_ERA });
     writePending(list);
 }
 
@@ -825,7 +864,10 @@ auto doHardcoreList(unsigned accid) -> json
         }
         const long start = var("[HC]Start");
         const long dead  = var("[HC]Dead");
-        list.push_back({ { "char", h.charid }, { "name", h.name }, { "mode", HC_MODES[mode] }, { "job", jobName(mjob) },
+        const bool plus = mode == HC_ERA && var("[HC]Plus");
+        const auto name = plus ? std::string("Era+")
+                               : std::string(mode >= 0 && mode < static_cast<int>(HC_MODES.size()) ? HC_MODES[mode] : "");
+        list.push_back({ { "char", h.charid }, { "name", h.name }, { "mode", name }, { "job", jobName(mjob) },
                          { "level", level }, { "dead", dead != 0 }, { "deaths", var("[HC]Deaths") },
                          { "perma", mode == 3 || (mode == 4 && var("[HC]Perma")) },
                          { "survived", start ? survivalText((dead ? dead : now) - start) : "" } });
@@ -945,7 +987,7 @@ auto createRandomized(const Account& acc, const std::string& name) -> json
 auto doHardcoreCreate(const Account& acc, const json& req) -> json
 {
     const int mode = intOf(req, "mode");
-    if (mode < 1 || mode > 4)
+    if ((mode < 1 || mode > 4) && mode != HC_ERA)
     {
         throw Refused("No such mode.");
     }
@@ -970,7 +1012,7 @@ auto doHardcoreCreate(const Account& acc, const json& req) -> json
         return made;
     }
     const auto it = ready.find(lowered(name));
-    addPending(name, mode, perma);
+    addPending(name, mode, perma, req.value("plus", false));
     return { { "made", false }, { "char", it == ready.end() ? 0 : it->second }, { "name", name } };
 }
 

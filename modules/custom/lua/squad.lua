@@ -6003,11 +6003,19 @@ xi.squad.convertSupplyCounters = function(player, mate)
     end
 end
 
+local callLegacyTrust
+
 -- Both a manual Call and an automatic return require V2. Never spend a call timer or
 -- spawn a Trust here, even if an older recruits module declines the request.
 local function callMate(player, mate, opts)
     local recruits = rawget(xi, 'recruits')
     if type(recruits) ~= 'table' or type(recruits.callMate) ~= 'function' then
+        -- The 3DS's lite server (XI_LITE) has no bot players to be V2 bodies, so its mates still come as Trusts.
+        if rawget(_G, 'XI_LITE') then
+            callLegacyTrust(player, mate, opts)
+            return
+        end
+
         say(player, 'Squadmates V2 is unavailable. Update your launcher and server together, then PLAY.')
         return
     end
@@ -6024,7 +6032,7 @@ end
 
 -- V1 BEGIN: calling a squad mate as a Trust (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Retained for the transition release only. No dispatch or export points here.
-local function callLegacyTrust(player, mate, opts)
+callLegacyTrust = function(player, mate, opts)
     -- (2026-12-09) a fallen mate waits (xi.squad.fallenWait); a Raise does not
     if not (opts and opts.raised) then
         local wait = xi.squad.fallenWait(player, mate)
