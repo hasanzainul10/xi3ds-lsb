@@ -3,6 +3,7 @@
 # (3ds/tools/bytecode_bake.c). The tool is built 32-bit, like the 3DS, from
 # a clone of the 3DS's own LuaJIT commit (build_luajit.sh), so the 3DS
 # loads its bytecode. The clone and the tool are kept for the next card.
+# LUA_DEBUG=1 keeps line numbers in the bytecode, for errors that name them.
 #
 #   make_bytecode.sh /w/card/xiserver
 set -e
@@ -37,4 +38,4 @@ if [ ! -x "$tool" ] || [ "$src/3ds/tools/bytecode_bake.c" -nt "$tool" ]; then
 	gcc -m32 -O2 -I"$host/src" "$src/3ds/tools/bytecode_bake.c" \
 		"$host/src/libluajit.a" -lm -ldl -o "$tool"
 fi
-"$tool" "$out"
+"$tool" ${LUA_DEBUG:+--full} "$out"

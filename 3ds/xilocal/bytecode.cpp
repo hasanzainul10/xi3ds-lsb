@@ -117,8 +117,10 @@ auto cached(lua_State* L, const char* path, const std::function<int()>& parse) -
     std::string    bytes;
     if (litepack::find(litepack::server(), key, bytes))
     {
-        // The chunk name comes from the bytecode: the one it was parsed under.
-        if (luaL_loadbuffer(L, bytes.data(), bytes.size(), path) == 0)
+        // Bytecode with debug info keeps the name it was parsed under.
+        // Stripped bytecode (3ds/tools/bytecode_bake.c) takes this one.
+        const std::string name = std::string("@") + path;
+        if (luaL_loadbuffer(L, bytes.data(), bytes.size(), name.c_str()) == 0)
         {
             return 0;
         }

@@ -8,7 +8,12 @@
  * the same GC64 choice. Build this 32-bit, against the 3DS's LuaJIT source
  * (3ds/make_bytecode.sh does).
  *
- *   bytecode_bake <card folder>
+ * The bytecode keeps no line or variable names, unless --full is given.
+ * Those take heap on the 3DS for each loaded function. Without them an
+ * error names no line. The 3DS loads each script under its "@path" name,
+ * so a script still knows its own file.
+ *
+ *   bytecode_bake [--full] <card folder>
  */
 #include <errno.h>
 #include <inttypes.h>
@@ -147,6 +152,30 @@ static int collect(lua_State *L, const void *p, size_t n, void *data)
 	return 0;
 }
 
+/*
+ * Dumps the function on top of the stack into out. string.dump strips; the
+ * C API's lua_dump cannot.
+ */
+static int dump(lua_State *L, struct output *out, int full)
+{
+	const char *p;
+	size_t n;
+
+	if (full)
+		return lua_dump(L, collect, out);
+	lua_getglobal(L, "string");
+	lua_getfield(L, -1, "dump");
+	lua_pushvalue(L, -3);
+	lua_pushboolean(L, 1);
+	if (lua_pcall(L, 2, 1, 0))
+		return 1;
+	p = lua_tolstring(L, -1, &n);
+	if (!p || collect(L, p, n, out))
+		return 1;
+	lua_pop(L, 2);
+	return 0;
+}
+
 static void write_all(FILE *f, const void *p, size_t n, const char *path)
 {
 	if (fwrite(p, 1, n, f) != n)
@@ -169,13 +198,15 @@ int main(int argc, char **argv)
 	unsigned char record[16];
 	uint64_t stamp, offset = 0;
 	unsigned int made = 0, failed = 0;
+	int full = argc == 3 && !strcmp(argv[1], "--full");
+	const char *card = argv[argc - 1];
 	lua_State *L;
 
-	if (argc != 2) {
-		fprintf(stderr, "usage: %s <card folder>\n", argv[0]);
+	if (argc != 2 && !full) {
+		fprintf(stderr, "usage: %s [--full] <card folder>\n", argv[0]);
 		return 2;
 	}
-	snprintf(path, sizeof(path), "%s/xi.bundle", argv[1]);
+	snprintf(path, sizeof(path), "%s/xi.bundle", card);
 	open_bundle(path);
 	list = read_bundled("xi.bundle.files", &list_size);
 	text = read_bundled("xi.bundle.stamp", &stamp_size);
@@ -188,7 +219,7 @@ int main(int argc, char **argv)
 		text[128] = '\0';
 	stamp = fnv1a64(text, fnv1a64(LUAJIT_VERSION, FNV_OFFSET));
 
-	snprintf(path, sizeof(path), "%s/cache", argv[1]);
+	snprintf(path, sizeof(path), "%s/cache", card);
 	if (mkdir(path, 0777) && errno != EEXIST)
 		die("cannot make", path);
 	snprintf(pack_path, sizeof(pack_path), "%s/server.pack", path);
@@ -205,6 +236,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "bytecode_bake: LuaJIT would not start\n");
 		return 1;
 	}
+	luaL_openlibs(L);
 	for (line = list; *line; line = next) {
 		next = line + strcspn(line, "\n");
 		if (*next)
@@ -216,7 +248,7 @@ int main(int argc, char **argv)
 		snprintf(name, sizeof(name), "@./%s", line);
 		out.size = 0;
 		if (luaL_loadbuffer(L, bytes, size, name) ||
-		    lua_dump(L, collect, &out) || !out.size) {
+		    dump(L, &out, full) || !out.size) {
 			fprintf(stderr, "bytecode_bake: %s: %s\n", line,
 				lua_isstring(L, -1) ? lua_tostring(L, -1) : "");
 			failed++;
@@ -243,14 +275,15 @@ int main(int argc, char **argv)
 	close_file(pack, pack_path);
 	close_file(index, index_path);
 
-	snprintf(path, sizeof(path), "%s/cache/lua.stamp", argv[1]);
+	snprintf(path, sizeof(path), "%s/cache/lua.stamp", card);
 	note = fopen(path, "wb");
 	if (!note)
 		die("cannot make", path);
 	fprintf(note, "%" PRIu64, stamp);
 	close_file(note, path);
 
-	printf("%u scripts, %" PRIu64 " MB of bytecode, %u failed (%s)\n",
-	       made, offset >> 20, failed, LUAJIT_VERSION);
+	printf("%u scripts, %" PRIu64 " MB of bytecode%s, %u failed (%s)\n",
+	       made, offset >> 20, full ? "" : " (stripped)", failed,
+	       LUAJIT_VERSION);
 	return failed != 0;
 }

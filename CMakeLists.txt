@@ -88,6 +88,10 @@ if(XI_3DS)
     # char is signed, as on x86, where the code is written and tested: on
     # ARM it is unsigned, and the zone packets' checksums failed.
     add_compile_options(-ftls-model=local-exec -fsigned-char)
+    # The server shares 124 MB with the game, and its code is most of what
+    # the game cannot use. Built for size, the code leaves more heap. This
+    # comes after the build type's -O2, so it wins.
+    add_compile_options(-Os -fdata-sections)
     add_library(xi3ds_compat STATIC ${CMAKE_SOURCE_DIR}/src/common/compat3ds/compat3ds.c
         ${CMAKE_SOURCE_DIR}/src/common/compat3ds/memnet.c)
     # ext/ links these names. They are empty here, except LuaJIT.
